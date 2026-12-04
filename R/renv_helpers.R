@@ -22,6 +22,7 @@
     skip = skip,
     skip_if_dep_unavailable = skip_if_dep_unavailable,
     lockfile_deps = lockfile_deps,
+    lockfile_packages = lockfile_list_pkg,
     prompt = prompt,
     transactional = transactional,
     args_restore = args_restore,
@@ -38,6 +39,7 @@
     skip = skip,
     skip_if_dep_unavailable = skip_if_dep_unavailable,
     lockfile_deps = lockfile_deps,
+    lockfile_packages = lockfile_list_pkg,
     prompt = prompt,
     transactional = transactional,
     args_restore = args_restore,
@@ -54,6 +56,7 @@
     skip = skip,
     skip_if_dep_unavailable = skip_if_dep_unavailable,
     lockfile_deps = lockfile_deps,
+    lockfile_packages = lockfile_list_pkg,
     prompt = prompt,
     transactional = transactional,
     args_restore = args_restore,
@@ -71,6 +74,7 @@
                                                    skip = character(0),
                                                    skip_if_dep_unavailable = TRUE,
                                                    lockfile_deps = list(),
+                                                   lockfile_packages = NULL,
                                                    prompt = FALSE,
                                                    transactional = FALSE,
                                                    args_restore = list(),
@@ -105,6 +109,7 @@
       is_bioc = (source == "Bioconductor"),
       skip_if_dep_unavailable = skip_if_dep_unavailable,
       lockfile_deps = lockfile_deps,
+      lockfile_packages = lockfile_packages,
       prompt = prompt,
       transactional = transactional,
       args_restore = args_restore,
@@ -121,6 +126,7 @@
                                         is_bioc,
                                         skip_if_dep_unavailable = TRUE,
                                         lockfile_deps = list(),
+                                        lockfile_packages = NULL,
                                         prompt = FALSE,
                                         transactional = FALSE,
                                         args_restore = list(),
@@ -164,9 +170,15 @@
       args_restore = args_restore
     )
 
-    # Read lockfile for strict verification
-    lock_data <- tryCatch(renv::lockfile_read(.renv_paths_lockfile()), error = function(e) NULL)
-    lock_packages <- if (!is.null(lock_data)) lock_data$Packages else NULL
+    # Read lockfile only if not already provided
+    lock_packages <- lockfile_packages
+    if (is.null(lock_packages)) {
+      lock_data <- tryCatch(
+        renv::lockfile_read(.renv_paths_lockfile()),
+        error = function(e) NULL
+      )
+      lock_packages <- if (!is.null(lock_data)) lock_data$Packages else NULL
+    }
 
     tryCatch(
       do.call(renv::restore, call_args),
@@ -182,14 +194,18 @@
     )
     cli::cli_alert_info("Checking for packages that failed to restore.")
     
-    .renv_restore_remaining(
+    restore_incomplete <- .renv_restore_remaining(
       pkg,
       skip_if_dep_unavailable = skip_if_dep_unavailable,
       lockfile_deps = lockfile_deps,
+      lockfile_packages = lock_packages,
       prompt = prompt,
       transactional = transactional,
       args_restore = args_restore
     )
+    if (!isTRUE(restore_incomplete)) {
+      return(invisible(TRUE))
+    }
   } else {
     cli::cli_alert_info(
       "Installing latest {pkg_type} packages: {.pkg {pkg_names}}"
@@ -204,6 +220,7 @@
     is_bioc,
     skip_if_dep_unavailable = skip_if_dep_unavailable,
     lockfile_deps = lockfile_deps,
+    lockfile_packages = lockfile_list_pkg,
     prompt = prompt,
     args_install = args_install,
     args_update = args_update
@@ -214,17 +231,24 @@
 .renv_restore_remaining <- function(pkg,
                                     skip_if_dep_unavailable = TRUE,
                                     lockfile_deps = list(),
+                                    lockfile_packages = NULL,
                                     prompt = FALSE,
                                     transactional = FALSE,
                                     args_restore = list()) {
   .ensure_cli()
 
-  lock_data <- tryCatch(renv::lockfile_read(.renv_paths_lockfile()), error = function(e) NULL)
-  lock_packages <- if (!is.null(lock_data)) lock_data$Packages else NULL
+  lock_packages <- lockfile_packages
+  if (is.null(lock_packages)) {
+    lock_data <- tryCatch(
+      renv::lockfile_read(.renv_paths_lockfile()),
+      error = function(e) NULL
+    )
+    lock_packages <- if (!is.null(lock_data)) lock_data$Packages else NULL
+  }
 
   pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
   missing_pkgs <- .get_missing_pkgs(pkg, lockfile_packages = lock_packages)
-  
+
   idx_missing <- pkg %in% missing_pkgs
   pkg_remaining <- pkg[idx_missing]
   pkg_names_remaining <- pkg_names[idx_missing]
@@ -234,18 +258,24 @@
     return(invisible(FALSE))
   }
 
+  dep_order <- .order_by_deps(pkg_names_remaining, lockfile_deps)
+  pkg_remaining <- pkg_remaining[dep_order]
+  pkg_names_remaining <- pkg_names_remaining[dep_order]
+
   cli::cli_alert_warning(
     "Packages that failed to restore: {.pkg {pkg_names_remaining}}"
   )
   cli::cli_alert_info("Attempting to restore packages individually.")
 
   failed_pkgs <- character(0)
-  installed_now <- rownames(utils::installed.packages())
+  installed_now <- pkg_names[
+    !is.na(vapply(pkg_names, .pkg_installed_version, character(1)))
+  ]
 
   for (i in seq_along(pkg_remaining)) {
     x <- pkg_remaining[i]
     pname <- pkg_names_remaining[i]
-    
+
     if (!is.character(pname) || is.na(pname) || pname == "") {
       failed_pkgs <- c(failed_pkgs, pname)
       next
@@ -264,7 +294,7 @@
       }
 
       call_args <- .renv_restore_args(
-        packages = x,
+        packages = pname,
         prompt = prompt,
         transactional = transactional,
         args_restore = args_restore
@@ -273,10 +303,15 @@
       tryCatch(
         do.call(renv::restore, call_args),
         error = function(e) {
-          missing_loop <- .get_missing_pkgs(pname, lockfile_packages = lock_packages)
+          missing_loop <- .get_missing_pkgs(
+            pname,
+            lockfile_packages = lock_packages
+          )
           if (length(missing_loop) > 0L) {
             safe_x <- gsub("[{}]", "", x)
-            cli::cli_alert_danger("Failed to restore package: {.pkg {safe_x}}.")
+            cli::cli_alert_danger(
+              "Failed to restore package: {.pkg {safe_x}}."
+            )
             message("Error: ", e$message)
           }
         }
@@ -288,6 +323,7 @@
       }
     }
   }
+  invisible(length(failed_pkgs) > 0L)
 }
 
 .renv_restore_args <- function(packages,
@@ -399,8 +435,10 @@
   .ensure_cli()
 
   pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
-  installed_pkgs <- rownames(utils::installed.packages())
-  
+  installed_pkgs <- pkg_names[
+    !is.na(vapply(pkg_names, .pkg_installed_version, character(1)))
+  ]
+
   idx_missing <- !pkg_names %in% installed_pkgs
   pkg_remaining <- pkg[idx_missing]
   pkg_names_remaining <- pkg_names[idx_missing]
@@ -428,13 +466,19 @@
     return(invisible(TRUE))
   }
 
+  dep_order <- .order_by_deps(pkg_names_still_missing, lockfile_deps)
+  pkg_still_missing_final <- pkg_still_missing_final[dep_order]
+  pkg_names_still_missing <- pkg_names_still_missing[dep_order]
+
   cli::cli_alert_warning(
     "Packages that failed to install: {.pkg {pkg_names_still_missing}}"
   )
   cli::cli_alert_info("Attempting to install missing packages individually.")
 
   failed_pkgs <- character(0)
-  installed_now <- rownames(utils::installed.packages())
+  installed_now <- pkg_names_remaining[
+    !is.na(vapply(pkg_names_remaining, .pkg_installed_version, character(1)))
+  ]
 
   for (i in seq_along(pkg_still_missing_final)) {
     x <- pkg_still_missing_final[i]
@@ -578,38 +622,99 @@
   pkg
 }
 
+# Fast O(1) installed package version lookup without scanning the whole library
+.pkg_installed_version <- function(pkg) {
+  if (!is.character(pkg) || length(pkg) != 1L || is.na(pkg) || !nzchar(pkg)) {
+    return(NA_character_)
+  }
+  pkg_path <- find.package(pkg, quiet = TRUE)
+  if (length(pkg_path) == 0L) {
+    return(NA_character_)
+  }
+  desc_path <- file.path(pkg_path[1L], "DESCRIPTION")
+  if (!file.exists(desc_path)) {
+    return(NA_character_)
+  }
+  ver <- tryCatch(
+    as.character(read.dcf(desc_path, fields = "Version")[1L, 1L]),
+    error = function(e) NA_character_
+  )
+  if (length(ver) == 0L || is.na(ver) || !nzchar(ver)) NA_character_ else ver
+}
+
 # Check for missing packages
 .get_missing_pkgs <- function(pkgs, lockfile_packages = NULL) {
   if (length(pkgs) == 0L) return(character(0))
   pkg_names <- vapply(pkgs, .extract_pkg_name, character(1))
-  
-  inst <- utils::installed.packages()
-  inst_versions <- if (nrow(inst) > 0) inst[, "Version"] else character(0)
-  
+
   is_missing <- vapply(seq_along(pkg_names), function(i) {
     p <- pkg_names[i]
-    if (!is.character(p) || length(p) == 0 || is.na(p) || p == "") return(TRUE)
-    
-    # 1. Base check: Is the namespace loadable?
-    if (!requireNamespace(p, quietly = TRUE)) return(TRUE)
-    
-    # 2. Strict Version Verification (Scenario A protection)
+    if (!is.character(p) || length(p) == 0L || is.na(p) || !nzchar(p)) {
+      return(TRUE)
+    }
+
+    actual <- .pkg_installed_version(p)
+    if (is.na(actual)) {
+      return(TRUE)
+    }
+
+    # Strict Version Verification (Scenario A protection)
     if (!is.null(lockfile_packages) && p %in% names(lockfile_packages)) {
       expected <- lockfile_packages[[p]]$Version
-      
-      # Check if the package actually exists in the installed packages list
-      if (!(p %in% names(inst_versions))) return(TRUE)
-      
-      actual <- inst_versions[[p]]
-      
-      # If the old version is still sitting on disk, it's a failed install
-      if (!identical(expected, actual)) return(TRUE)
+      if (!is.null(expected) && !identical(expected, actual)) {
+        return(TRUE)
+      }
     }
-    
+
     FALSE
   }, logical(1))
-  
+
   pkgs[is_missing]
+}
+
+# Order packages so lockfile dependencies are processed before dependents
+.order_by_deps <- function(pkg_names, lockfile_deps) {
+  n <- length(pkg_names)
+  if (n <= 1L || length(lockfile_deps) == 0L) {
+    return(seq_len(n))
+  }
+
+  dependents <- vector("list", n)
+  in_degree <- integer(n)
+
+  for (i in seq_len(n)) {
+    p <- pkg_names[i]
+    deps <- lockfile_deps[[p]]
+    if (length(deps) == 0L) next
+    dep_idx <- unique(match(deps, pkg_names, nomatch = 0L))
+    dep_idx <- dep_idx[dep_idx > 0L & dep_idx != i]
+    if (length(dep_idx) == 0L) next
+    in_degree[i] <- length(dep_idx)
+    for (d in dep_idx) {
+      dependents[[d]] <- c(dependents[[d]], i)
+    }
+  }
+
+  queue <- which(in_degree == 0L)
+  ordered <- integer(0)
+  head <- 1L
+
+  while (head <= length(queue)) {
+    curr <- queue[head]
+    head <- head + 1L
+    ordered <- c(ordered, curr)
+    for (nxt in dependents[[curr]]) {
+      in_degree[nxt] <- in_degree[nxt] - 1L
+      if (in_degree[nxt] == 0L) {
+        queue <- c(queue, nxt)
+      }
+    }
+  }
+
+  if (length(ordered) < n) {
+    ordered <- c(ordered, setdiff(seq_len(n), ordered))
+  }
+  ordered
 }
 
 .parse_dep_field <- function(field_val) {

@@ -44,10 +44,9 @@ renvvv_install <- function(packages, prompt = FALSE, args_install = list()) {
   # Extract pure package names from references (e.g. "user/repo@v1" -> "repo")
   pkg_names <- vapply(packages, .extract_pkg_name, character(1))
 
-  # Record library state before installation
-  # installed.packages() returns a matrix where rownames are package names
-  old_inst <- utils::installed.packages()
-  old_versions <- if (nrow(old_inst) > 0) old_inst[, "Version"] else character(0)
+  # Record installed versions for requested packages before installation
+  old_versions <- vapply(pkg_names, .pkg_installed_version, character(1))
+  names(old_versions) <- pkg_names
 
   cli::cli_alert_info("Attempting vectorized installation of {length(packages)} package(s).")
 
@@ -72,8 +71,8 @@ renvvv_install <- function(packages, prompt = FALSE, args_install = list()) {
 
   cli::cli_alert_info("Checking package installation states for fallback...")
 
-  new_inst <- utils::installed.packages()
-  new_versions <- if (nrow(new_inst) > 0) new_inst[, "Version"] else character(0)
+  new_versions <- vapply(pkg_names, .pkg_installed_version, character(1))
+  names(new_versions) <- pkg_names
 
   pkgs_to_retry <- character(0)
   names_to_retry <- character(0)
@@ -87,16 +86,16 @@ renvvv_install <- function(packages, prompt = FALSE, args_install = list()) {
     }
 
     # Identify failures: either completely missing, or version hasn't changed
-    if (!nm %in% names(new_versions)) {
+    if (is.na(new_versions[[nm]])) {
       pkgs_to_retry <- c(pkgs_to_retry, rem)
       names_to_retry <- c(names_to_retry, nm)
-    } else if (nm %in% names(old_versions)) {
-      if (new_versions[[nm]] == old_versions[[nm]]) {
-        # Note: If it was already up-to-date, it will trigger here too.
-        # This is safe because individual renv::install handles up-to-date packages gracefully.
-        pkgs_to_retry <- c(pkgs_to_retry, rem)
-        names_to_retry <- c(names_to_retry, nm)
-      }
+    } else if (!is.na(old_versions[[nm]]) &&
+               identical(new_versions[[nm]], old_versions[[nm]])) {
+      # Note: If it was already up-to-date, it will trigger here too.
+      # This is safe because individual renv::install handles up-to-date
+      # packages gracefully.
+      pkgs_to_retry <- c(pkgs_to_retry, rem)
+      names_to_retry <- c(names_to_retry, nm)
     }
   }
 
@@ -126,8 +125,8 @@ renvvv_install <- function(packages, prompt = FALSE, args_install = list()) {
       {
         do.call(renv::install, single_call_args)
         
-        # Validate successful installation natively
-        if (!requireNamespace(nm, quietly = TRUE)) {
+        # Validate successful installation natively without loading namespaces
+        if (is.na(.pkg_installed_version(nm))) {
           failed_final <- c(failed_final, nm)
           cli::cli_alert_danger("Failed to install {.pkg {nm}}.")
         } else {
@@ -136,12 +135,12 @@ renvvv_install <- function(packages, prompt = FALSE, args_install = list()) {
       },
       error = function(e) {
         # Trust but verify on JSON errors
-        if (!requireNamespace(nm, quietly = TRUE)) {
+        if (is.na(.pkg_installed_version(nm))) {
           cli::cli_alert_danger("Error installing {.pkg {nm}}.")
           message("Error: ", e$message)
           failed_final <<- c(failed_final, nm)
         } else {
-          cli::cli_alert_warning("renv reported an error, but {.pkg {nm}} is loadable.")
+          cli::cli_alert_warning("renv reported an error, but {.pkg {nm}} is installed.")
         }
       }
     )

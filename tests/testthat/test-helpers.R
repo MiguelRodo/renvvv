@@ -510,6 +510,57 @@ test_that(".renv_restore_args omits transactional for older renv::restore", {
   expect_false(new_args$transactional)
 })
 
+# Test .pkg_installed_version and .get_missing_pkgs
+test_that(".pkg_installed_version finds base packages and handles missing", {
+  ver <- .pkg_installed_version("base")
+  expect_true(is.character(ver) && !is.na(ver) && nzchar(ver))
+  expect_true(is.na(.pkg_installed_version("definitely_nonexistent_pkg_xyz")))
+  expect_true(is.na(.pkg_installed_version("")))
+  expect_true(is.na(.pkg_installed_version(NA_character_)))
+})
+
+test_that(".get_missing_pkgs checks presence and lockfile version", {
+  base_ver <- .pkg_installed_version("base")
+  expect_equal(
+    .get_missing_pkgs(c("base", "definitely_nonexistent_pkg_xyz")),
+    "definitely_nonexistent_pkg_xyz"
+  )
+  expect_equal(
+    .get_missing_pkgs(
+      "base",
+      lockfile_packages = list(base = list(Version = base_ver))
+    ),
+    character(0)
+  )
+  expect_equal(
+    .get_missing_pkgs(
+      "base",
+      lockfile_packages = list(base = list(Version = "0.0.0-mismatch"))
+    ),
+    "base"
+  )
+})
+
+# Test .order_by_deps
+test_that(".order_by_deps orders dependencies before dependents", {
+  pkgs <- c("R.cache", "R.methodsS3", "R.oo", "R.utils")
+  deps <- list(
+    R.cache = c("R.methodsS3", "R.oo", "R.utils"),
+    R.oo = "R.methodsS3",
+    R.utils = c("R.methodsS3", "R.oo")
+  )
+  ordered <- pkgs[.order_by_deps(pkgs, deps)]
+  expect_equal(ordered, c("R.methodsS3", "R.oo", "R.utils", "R.cache"))
+})
+
+test_that(".order_by_deps preserves all packages when cycles exist", {
+  pkgs <- c("a", "b", "c")
+  deps <- list(a = "b", b = "a")
+  ordered <- pkgs[.order_by_deps(pkgs, deps)]
+  expect_setequal(ordered, pkgs)
+  expect_equal(ordered[1L], "c")
+})
+
 # Test .renv_install
 test_that(".renv_install function exists", {
   expect_true(is.function(.renv_install))
