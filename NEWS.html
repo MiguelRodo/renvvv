@@ -46,7 +46,7 @@ ul.task-list li input[type="checkbox"] {
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-96e7cdb913fa55cb0816f9e453587b79.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -126,7 +126,8 @@ ul.task-list li input[type="checkbox"] {
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#renvvv-0.1.1" id="toc-renvvv-0.1.1" class="nav-link active" data-scroll-target="#renvvv-0.1.1">renvvv 0.1.1</a></li>
+  <li><a href="#renvvv-0.5.0" id="toc-renvvv-0.5.0" class="nav-link active" data-scroll-target="#renvvv-0.5.0">renvvv 0.5.0</a></li>
+  <li><a href="#renvvv-0.1.1" id="toc-renvvv-0.1.1" class="nav-link" data-scroll-target="#renvvv-0.1.1">renvvv 0.1.1</a></li>
   </ul>
 </nav>
     </div>
@@ -136,6 +137,15 @@ ul.task-list li input[type="checkbox"] {
 
 
 
+<section id="renvvv-0.5.0" class="level1">
+<h1>renvvv 0.5.0</h1>
+<ul>
+<li>Fix compatibility with older <code>renv</code> versions (e.g.&nbsp;<code>renv 1.0.3</code>) that do not accept the <code>transactional</code> argument in <code>renv::restore()</code>.</li>
+<li>Add scoped speed options (<code>prefer_binaries</code>, <code>ncpus</code>, <code>use_pak</code>) across <code>renvvv_restore()</code>, <code>renvvv_update()</code>, <code>renvvv_restore_and_update()</code>, and <code>renvvv_install()</code> to prefer Posit Package Manager binaries on Linux, enable HPC-safe parallel source compilation, and optionally use <code>pak</code>.</li>
+<li>Replace full-library <code>utils::installed.packages()</code> scans and namespace loading loops with O(1) <code>find.package()</code>/<code>DESCRIPTION</code> lookups, reuse parsed lockfile data, skip redundant install passes after complete restores, and skip already-up-to-date CRAN packages during updates.</li>
+<li>Add topological dependency-level batching for fallback restores/installs and fix individual GitHub package restoration to pass package names to <code>renv::restore()</code>.</li>
+</ul>
+</section>
 <section id="renvvv-0.1.1" class="level1">
 <h1>renvvv 0.1.1</h1>
 <ul>
