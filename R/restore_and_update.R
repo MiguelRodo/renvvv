@@ -30,6 +30,16 @@
 #' @param args_restore List. Arbitrary arguments to pass down to `renv::restore()`.
 #' @param args_update List. Arbitrary arguments to pass down for update operations.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
+#' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
+#'   binary package repositories (Posit Package Manager on supported Linux
+#'   distros, `pkgType = "both"` on macOS/Windows) and enables
+#'   `renv.config.ppm.enabled` for faster installations.
+#' @param ncpus Integer or `NULL`. Number of CPUs for parallel source builds.
+#'   When `NULL` (default), respects any existing `getOption("Ncpus")`,
+#'   otherwise uses scheduler environment variables (`SLURM_CPUS_PER_TASK`,
+#'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
+#' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
+#'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
 #'
 #' @return Invisibly returns `TRUE` upon successful completion.
 #'
@@ -44,16 +54,22 @@ renvvv_restore_and_update <- function(github = TRUE,
                                       transactional = FALSE,
                                       args_restore = list(),
                                       args_update = list(),
-                                      args_install = list()) {
+                                      args_install = list(),
+                                      prefer_binaries = TRUE,
+                                      ncpus = NULL,
+                                      use_pak = FALSE) {
   renvvv_restore(
-    github = github, 
-    non_github = non_github, 
-    biocmanager_install = biocmanager_install, 
+    github = github,
+    non_github = non_github,
+    biocmanager_install = biocmanager_install,
     skip = skip,
     prompt = prompt,
     transactional = transactional,
     args_restore = args_restore,
-    args_install = args_install
+    args_install = args_install,
+    prefer_binaries = prefer_binaries,
+    ncpus = ncpus,
+    use_pak = use_pak
   )
   renvvv_update(
     github = github,
@@ -64,7 +80,10 @@ renvvv_restore_and_update <- function(github = TRUE,
     prompt = prompt,
     transactional = transactional,
     args_update = args_update,
-    args_install = args_install
+    args_install = args_install,
+    prefer_binaries = prefer_binaries,
+    ncpus = ncpus,
+    use_pak = use_pak
   )
   invisible(TRUE)
 }

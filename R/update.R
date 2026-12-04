@@ -29,6 +29,16 @@
 #'   restoration. Default is `FALSE`.
 #' @param args_update List. Arbitrary arguments to pass down for update operations.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
+#' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
+#'   binary package repositories (Posit Package Manager on supported Linux
+#'   distros, `pkgType = "both"` on macOS/Windows) and enables
+#'   `renv.config.ppm.enabled` for faster installations.
+#' @param ncpus Integer or `NULL`. Number of CPUs for parallel source builds.
+#'   When `NULL` (default), respects any existing `getOption("Ncpus")`,
+#'   otherwise uses scheduler environment variables (`SLURM_CPUS_PER_TASK`,
+#'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
+#' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
+#'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
 #'
 #' @return Invisibly returns `TRUE` upon successful completion.
 #'
@@ -42,7 +52,10 @@ renvvv_update <- function(github = TRUE,
                           prompt = FALSE,
                           transactional = FALSE,
                           args_update = list(),
-                          args_install = list()) {
+                          args_install = list(),
+                          prefer_binaries = TRUE,
+                          ncpus = NULL,
+                          use_pak = FALSE) {
   # Sanitize to prevent overriding core arguments
   args_update[c("packages", "prompt", "transactional")] <- NULL
   args_install[c("packages", "prompt")] <- NULL
@@ -51,26 +64,33 @@ renvvv_update <- function(github = TRUE,
   .ensure_cli()
   .check_renv_activation()
 
-  cli::cli_h1("Starting renv environment update")
+  .with_fast_options(
+    prefer_binaries = prefer_binaries,
+    ncpus = ncpus,
+    use_pak = use_pak,
+    {
+      cli::cli_h1("Starting renv environment update")
 
-  lockfile_list_pkg <- .renv_lockfile_read_pkgs()
-  package_list <- .renv_lockfile_pkg_get(lockfile_list_pkg)
-  .renv_restore_or_update_impl(
-    package_list = package_list,
-    non_github = non_github,
-    github = github,
-    restore = FALSE,
-    biocmanager_install = biocmanager_install,
-    skip = skip,
-    skip_if_dep_unavailable = skip_if_dep_unavailable,
-    lockfile_list_pkg = lockfile_list_pkg,
-    prompt = prompt,
-    transactional = transactional,
-    args_restore = list(),
-    args_install = args_install,
-    args_update = args_update
+      lockfile_list_pkg <- .renv_lockfile_read_pkgs()
+      package_list <- .renv_lockfile_pkg_get(lockfile_list_pkg)
+      .renv_restore_or_update_impl(
+        package_list = package_list,
+        non_github = non_github,
+        github = github,
+        restore = FALSE,
+        biocmanager_install = biocmanager_install,
+        skip = skip,
+        skip_if_dep_unavailable = skip_if_dep_unavailable,
+        lockfile_list_pkg = lockfile_list_pkg,
+        prompt = prompt,
+        transactional = transactional,
+        args_restore = list(),
+        args_install = args_install,
+        args_update = args_update
+      )
+      cli::cli_h1("renv environment update completed")
+    }
   )
-  cli::cli_h1("renv environment update completed")
   invisible(TRUE)
 }
 

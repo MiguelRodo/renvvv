@@ -207,6 +207,21 @@
       return(invisible(TRUE))
     }
   } else {
+    if (pkg_type == "CRAN") {
+      pkg_to_install <- .filter_outdated_cran_pkgs(pkg)
+      n_skipped <- length(pkg) - length(pkg_to_install)
+      if (n_skipped > 0L) {
+        cli::cli_alert_info(
+          "Skipping {n_skipped} already up-to-date CRAN package(s)."
+        )
+      }
+      if (length(pkg_to_install) == 0L) {
+        cli::cli_alert_success("All CRAN packages are already up to date.")
+        return(invisible(TRUE))
+      }
+      pkg <- pkg_to_install
+      pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
+    }
     cli::cli_alert_info(
       "Installing latest {pkg_type} packages: {.pkg {pkg_names}}"
     )
@@ -258,7 +273,8 @@
     return(invisible(FALSE))
   }
 
-  dep_order <- .order_by_deps(pkg_names_remaining, lockfile_deps)
+  dep_levels <- .group_by_dep_levels(pkg_names_remaining, lockfile_deps)
+  dep_order <- unlist(dep_levels, use.names = FALSE)
   pkg_remaining <- pkg_remaining[dep_order]
   pkg_names_remaining <- pkg_names_remaining[dep_order]
 
@@ -272,54 +288,98 @@
     !is.na(vapply(pkg_names, .pkg_installed_version, character(1)))
   ]
 
-  for (i in seq_along(pkg_remaining)) {
-    x <- pkg_remaining[i]
-    pname <- pkg_names_remaining[i]
+  n_total <- length(pkg_remaining)
+  pos <- 1L
+  for (lvl in dep_levels) {
+    lvl_len <- length(lvl)
+    lvl_idx <- seq.int(pos, pos + lvl_len - 1L)
+    pos <- pos + lvl_len
 
-    if (!is.character(pname) || is.na(pname) || pname == "") {
-      failed_pkgs <- c(failed_pkgs, pname)
-      next
+    lvl_pkgs <- pkg_remaining[lvl_idx]
+    lvl_pnames <- pkg_names_remaining[lvl_idx]
+
+    # Try batching this dependency level if it is a smaller subset than total
+    if (lvl_len > 1L && lvl_len < n_total) {
+      unblocked <- vapply(lvl_pnames, function(pn) {
+        is.character(pn) && !is.na(pn) && nzchar(pn) &&
+          !.is_blocked_by_failed_deps(
+            pkg_name = pn,
+            failed_pkgs = failed_pkgs,
+            installed_now = installed_now,
+            skip_if_dep_unavailable = skip_if_dep_unavailable,
+            lockfile_deps = lockfile_deps
+          )
+      }, logical(1))
+      batch_pnames <- lvl_pnames[unblocked]
+      if (length(batch_pnames) > 1L) {
+        batch_args <- .renv_restore_args(
+          packages = batch_pnames,
+          prompt = prompt,
+          transactional = transactional,
+          args_restore = args_restore
+        )
+        tryCatch(
+          do.call(renv::restore, batch_args),
+          error = function(e) NULL
+        )
+        restored_batch <- batch_pnames[
+          vapply(batch_pnames, function(pn) {
+            length(.get_missing_pkgs(pn, lockfile_packages = lock_packages)) == 0L
+          }, logical(1))
+        ]
+        installed_now <- unique(c(installed_now, restored_batch))
+      }
     }
 
-    if (length(.get_missing_pkgs(pname, lockfile_packages = lock_packages)) > 0L) {
-      if (.is_blocked_by_failed_deps(
-        pkg_name = pname,
-        failed_pkgs = failed_pkgs,
-        installed_now = installed_now,
-        skip_if_dep_unavailable = skip_if_dep_unavailable,
-        lockfile_deps = lockfile_deps
-      )) {
+    for (j in seq_along(lvl_pkgs)) {
+      x <- lvl_pkgs[j]
+      pname <- lvl_pnames[j]
+
+      if (!is.character(pname) || is.na(pname) || pname == "") {
         failed_pkgs <- c(failed_pkgs, pname)
         next
       }
 
-      call_args <- .renv_restore_args(
-        packages = pname,
-        prompt = prompt,
-        transactional = transactional,
-        args_restore = args_restore
-      )
-
-      tryCatch(
-        do.call(renv::restore, call_args),
-        error = function(e) {
-          missing_loop <- .get_missing_pkgs(
-            pname,
-            lockfile_packages = lock_packages
-          )
-          if (length(missing_loop) > 0L) {
-            safe_x <- gsub("[{}]", "", x)
-            cli::cli_alert_danger(
-              "Failed to restore package: {.pkg {safe_x}}."
-            )
-            message("Error: ", e$message)
-          }
-        }
-      )
       if (length(.get_missing_pkgs(pname, lockfile_packages = lock_packages)) > 0L) {
-        failed_pkgs <- c(failed_pkgs, pname)
-      } else {
-        installed_now <- c(installed_now, pname)
+        if (.is_blocked_by_failed_deps(
+          pkg_name = pname,
+          failed_pkgs = failed_pkgs,
+          installed_now = installed_now,
+          skip_if_dep_unavailable = skip_if_dep_unavailable,
+          lockfile_deps = lockfile_deps
+        )) {
+          failed_pkgs <- c(failed_pkgs, pname)
+          next
+        }
+
+        call_args <- .renv_restore_args(
+          packages = pname,
+          prompt = prompt,
+          transactional = transactional,
+          args_restore = args_restore
+        )
+
+        tryCatch(
+          do.call(renv::restore, call_args),
+          error = function(e) {
+            missing_loop <- .get_missing_pkgs(
+              pname,
+              lockfile_packages = lock_packages
+            )
+            if (length(missing_loop) > 0L) {
+              safe_x <- gsub("[{}]", "", x)
+              cli::cli_alert_danger(
+                "Failed to restore package: {.pkg {safe_x}}."
+              )
+              message("Error: ", e$message)
+            }
+          }
+        )
+        if (length(.get_missing_pkgs(pname, lockfile_packages = lock_packages)) > 0L) {
+          failed_pkgs <- c(failed_pkgs, pname)
+        } else {
+          installed_now <- c(installed_now, pname)
+        }
       }
     }
   }
@@ -466,7 +526,8 @@
     return(invisible(TRUE))
   }
 
-  dep_order <- .order_by_deps(pkg_names_still_missing, lockfile_deps)
+  dep_levels <- .group_by_dep_levels(pkg_names_still_missing, lockfile_deps)
+  dep_order <- unlist(dep_levels, use.names = FALSE)
   pkg_still_missing_final <- pkg_still_missing_final[dep_order]
   pkg_names_still_missing <- pkg_names_still_missing[dep_order]
 
@@ -480,31 +541,69 @@
     !is.na(vapply(pkg_names_remaining, .pkg_installed_version, character(1)))
   ]
 
-  for (i in seq_along(pkg_still_missing_final)) {
-    x <- pkg_still_missing_final[i]
-    pname <- pkg_names_still_missing[i]
-    
-    if (!is.character(pname) || is.na(pname) || pname == "") {
-      failed_pkgs <- c(failed_pkgs, pname)
-      next
+  n_total <- length(pkg_still_missing_final)
+  pos <- 1L
+  for (lvl in dep_levels) {
+    lvl_len <- length(lvl)
+    lvl_idx <- seq.int(pos, pos + lvl_len - 1L)
+    pos <- pos + lvl_len
+
+    lvl_pkgs <- pkg_still_missing_final[lvl_idx]
+    lvl_pnames <- pkg_names_still_missing[lvl_idx]
+
+    if (lvl_len > 1L && lvl_len < n_total) {
+      unblocked <- vapply(lvl_pnames, function(pn) {
+        is.character(pn) && !is.na(pn) && nzchar(pn) &&
+          !.is_blocked_by_failed_deps(
+            pkg_name = pn,
+            failed_pkgs = failed_pkgs,
+            installed_now = installed_now,
+            skip_if_dep_unavailable = skip_if_dep_unavailable,
+            lockfile_deps = lockfile_deps
+          )
+      }, logical(1))
+      batch_pkgs <- lvl_pkgs[unblocked]
+      batch_pnames <- lvl_pnames[unblocked]
+      if (length(batch_pkgs) > 1L) {
+        .renv_install(
+          batch_pkgs, biocmanager_install, is_bioc, prompt,
+          args_install, args_update
+        )
+        installed_batch <- batch_pnames[
+          !is.na(vapply(batch_pnames, .pkg_installed_version, character(1)))
+        ]
+        installed_now <- unique(c(installed_now, installed_batch))
+      }
     }
 
-    if (!requireNamespace(pname, quietly = TRUE)) {
-      if (.is_blocked_by_failed_deps(
-        pkg_name = pname,
-        failed_pkgs = failed_pkgs,
-        installed_now = installed_now,
-        skip_if_dep_unavailable = skip_if_dep_unavailable,
-        lockfile_deps = lockfile_deps
-      )) {
+    for (j in seq_along(lvl_pkgs)) {
+      x <- lvl_pkgs[j]
+      pname <- lvl_pnames[j]
+
+      if (!is.character(pname) || is.na(pname) || pname == "") {
         failed_pkgs <- c(failed_pkgs, pname)
         next
       }
-      .renv_install(x, biocmanager_install, is_bioc, prompt, args_install, args_update)
+
       if (!requireNamespace(pname, quietly = TRUE)) {
-        failed_pkgs <- c(failed_pkgs, pname)
-      } else {
-        installed_now <- c(installed_now, pname)
+        if (.is_blocked_by_failed_deps(
+          pkg_name = pname,
+          failed_pkgs = failed_pkgs,
+          installed_now = installed_now,
+          skip_if_dep_unavailable = skip_if_dep_unavailable,
+          lockfile_deps = lockfile_deps
+        )) {
+          failed_pkgs <- c(failed_pkgs, pname)
+          next
+        }
+        .renv_install(
+          x, biocmanager_install, is_bioc, prompt, args_install, args_update
+        )
+        if (!requireNamespace(pname, quietly = TRUE)) {
+          failed_pkgs <- c(failed_pkgs, pname)
+        } else {
+          installed_now <- c(installed_now, pname)
+        }
       }
     }
   }
@@ -672,11 +771,12 @@
   pkgs[is_missing]
 }
 
-# Order packages so lockfile dependencies are processed before dependents
-.order_by_deps <- function(pkg_names, lockfile_deps) {
+# Group packages into topological dependency levels (leaves first)
+.group_by_dep_levels <- function(pkg_names, lockfile_deps) {
   n <- length(pkg_names)
-  if (n <= 1L || length(lockfile_deps) == 0L) {
-    return(seq_len(n))
+  if (n == 0L) return(list())
+  if (n == 1L || length(lockfile_deps) == 0L) {
+    return(list(seq_len(n)))
   }
 
   dependents <- vector("list", n)
@@ -695,26 +795,212 @@
     }
   }
 
-  queue <- which(in_degree == 0L)
-  ordered <- integer(0)
-  head <- 1L
+  levels <- list()
+  visited <- logical(n)
+  current <- which(in_degree == 0L)
 
-  while (head <= length(queue)) {
-    curr <- queue[head]
-    head <- head + 1L
-    ordered <- c(ordered, curr)
-    for (nxt in dependents[[curr]]) {
-      in_degree[nxt] <- in_degree[nxt] - 1L
-      if (in_degree[nxt] == 0L) {
-        queue <- c(queue, nxt)
+  while (length(current) > 0L) {
+    levels[[length(levels) + 1L]] <- current
+    visited[current] <- TRUE
+    next_level <- integer(0)
+    for (curr in current) {
+      for (nxt in dependents[[curr]]) {
+        in_degree[nxt] <- in_degree[nxt] - 1L
+        if (in_degree[nxt] == 0L) {
+          next_level <- c(next_level, nxt)
+        }
       }
+    }
+    current <- next_level
+  }
+
+  remaining <- which(!visited)
+  if (length(remaining) > 0L) {
+    levels[[length(levels) + 1L]] <- remaining
+  }
+  levels
+}
+
+# Order packages so lockfile dependencies are processed before dependents
+.order_by_deps <- function(pkg_names, lockfile_deps) {
+  levels <- .group_by_dep_levels(pkg_names, lockfile_deps)
+  if (length(levels) == 0L) return(integer(0))
+  unlist(levels, use.names = FALSE)
+}
+
+# Detect Posit Package Manager Linux binary codename from /etc/os-release
+.detect_linux_p3m_codename <- function(os_release_path = "/etc/os-release") {
+  if (!file.exists(os_release_path)) return(NULL)
+  lines <- tryCatch(
+    readLines(os_release_path, warn = FALSE),
+    error = function(e) character(0)
+  )
+  if (length(lines) == 0L) return(NULL)
+
+  get_val <- function(key) {
+    prefix <- paste0(key, "=")
+    hit <- lines[startsWith(lines, prefix)]
+    if (length(hit) == 0L) return("")
+    val <- sub(paste0("^", prefix), "", hit[1L])
+    gsub('^"|"$', "", trimws(val))
+  }
+
+  id <- tolower(get_val("ID"))
+  codename <- tolower(get_val("VERSION_CODENAME"))
+  ver_id <- get_val("VERSION_ID")
+
+  if (id %in% c("ubuntu", "debian")) {
+    supported <- c("focal", "jammy", "noble", "bullseye", "bookworm", "trixie")
+    if (codename %in% supported) return(codename)
+  } else if (id %in% c("rhel", "rocky", "almalinux", "centos", "ol")) {
+    major <- sub("\\..*$", "", ver_id)
+    if (major %in% c("8", "9")) return(paste0("rhel", major))
+  }
+  NULL
+}
+
+# Build scoped options for preferring binary packages
+.binary_options <- function(sysname = Sys.info()[["sysname"]],
+                            os_release_path = "/etc/os-release",
+                            repos = getOption("repos"),
+                            user_agent = getOption("HTTPUserAgent")) {
+  opts <- list()
+
+  if (identical(sysname, "Linux")) {
+    opts$renv.config.ppm.enabled <- TRUE
+    codename <- .detect_linux_p3m_codename(os_release_path)
+    if (!is.null(codename)) {
+      cran_url <- if (is.character(repos) && "CRAN" %in% names(repos)) {
+        repos[["CRAN"]]
+      } else {
+        ""
+      }
+      already_p3m <- grepl(
+        "(packagemanager\\.(posit|rstudio)\\.co|p3m\\.dev).*/__linux__/",
+        cran_url
+      )
+      if (!already_p3m) {
+        new_repos <- if (is.character(repos)) repos else character(0)
+        new_repos[["CRAN"]] <- paste0(
+          "https://packagemanager.posit.co/cran/__linux__/",
+          codename,
+          "/latest"
+        )
+        opts$repos <- new_repos
+      }
+      if (is.null(user_agent) || !grepl("^R/", as.character(user_agent)[1L])) {
+        r_ver <- as.character(getRversion())
+        opts$HTTPUserAgent <- sprintf(
+          "R/%s R (%s %s %s %s)",
+          r_ver, r_ver, R.version$platform, R.version$arch, R.version$os
+        )
+      }
+    }
+  } else if (sysname %in% c("Darwin", "Windows")) {
+    opts$pkgType <- "both"
+  }
+
+  opts
+}
+
+# Resolve safe Ncpus value (respecting existing option and HPC schedulers)
+.resolve_ncpus <- function(ncpus = NULL,
+                           current_opt = getOption("Ncpus"),
+                           env_vars = c(
+                             "SLURM_CPUS_PER_TASK",
+                             "PBS_NP",
+                             "NSLOTS",
+                             "MC_CORES"
+                           )) {
+  if (!is.null(ncpus)) {
+    val <- suppressWarnings(as.integer(ncpus[1L]))
+    if (!is.na(val) && val >= 1L) return(val)
+    return(1L)
+  }
+  if (!is.null(current_opt)) {
+    return(NULL)
+  }
+  for (v in env_vars) {
+    raw <- Sys.getenv(v, unset = "")
+    if (nzchar(raw)) {
+      val <- suppressWarnings(as.integer(raw))
+      if (!is.na(val) && val >= 1L) return(val)
+    }
+  }
+  detected <- tryCatch(
+    parallel::detectCores(logical = FALSE),
+    error = function(e) NA_integer_
+  )
+  if (is.na(detected) || detected < 1L) {
+    detected <- tryCatch(
+      parallel::detectCores(),
+      error = function(e) 1L
+    )
+  }
+  if (is.na(detected) || detected < 1L) return(1L)
+  min(4L, max(1L, as.integer(detected) - 1L))
+}
+
+# Execute code with scoped speed options (restored automatically on exit)
+.with_fast_options <- function(prefer_binaries = TRUE,
+                               ncpus = NULL,
+                               use_pak = FALSE,
+                               code) {
+  opts_new <- list()
+
+  if (isTRUE(prefer_binaries)) {
+    opts_new <- c(opts_new, .binary_options())
+  }
+
+  resolved_ncpus <- .resolve_ncpus(ncpus)
+  if (!is.null(resolved_ncpus)) {
+    opts_new$Ncpus <- resolved_ncpus
+  }
+
+  if (isTRUE(use_pak)) {
+    if (requireNamespace("pak", quietly = TRUE)) {
+      opts_new$renv.config.pak.enabled <- TRUE
+    } else {
+      cli::cli_alert_warning(
+        "use_pak = TRUE requested, but {.pkg pak} is not installed."
+      )
     }
   }
 
-  if (length(ordered) < n) {
-    ordered <- c(ordered, setdiff(seq_len(n), ordered))
+  if (length(opts_new) > 0L) {
+    old_opts <- do.call(options, opts_new)
+    on.exit(options(old_opts), add = TRUE)
   }
-  ordered
+
+  force(code)
+}
+
+# Filter CRAN packages to only those missing or older than latest available
+.filter_outdated_cran_pkgs <- function(pkgs, avail = NULL) {
+  if (length(pkgs) == 0L) return(character(0))
+  if (is.null(avail)) {
+    avail <- tryCatch(
+      utils::available.packages(),
+      error = function(e) NULL
+    )
+  }
+  if (is.null(avail) || !("Version" %in% colnames(avail))) {
+    return(pkgs)
+  }
+
+  avail_versions <- avail[, "Version"]
+  keep <- vapply(pkgs, function(p) {
+    pname <- .extract_pkg_name(p)
+    inst_ver <- .pkg_installed_version(pname)
+    if (is.na(inst_ver)) return(TRUE)
+    if (!(pname %in% names(avail_versions))) return(TRUE)
+    tryCatch(
+      utils::compareVersion(inst_ver, avail_versions[[pname]]) < 0L,
+      error = function(e) TRUE
+    )
+  }, logical(1))
+
+  pkgs[keep]
 }
 
 .parse_dep_field <- function(field_val) {

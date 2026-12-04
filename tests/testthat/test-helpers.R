@@ -561,6 +561,112 @@ test_that(".order_by_deps preserves all packages when cycles exist", {
   expect_equal(ordered[1L], "c")
 })
 
+test_that(".group_by_dep_levels groups leaves and dependents by level", {
+  pkgs <- c("R.cache", "R.methodsS3", "R.oo", "R.utils", "cli")
+  deps <- list(
+    R.cache = c("R.methodsS3", "R.oo", "R.utils"),
+    R.oo = "R.methodsS3",
+    R.utils = c("R.methodsS3", "R.oo")
+  )
+  levels <- lapply(.group_by_dep_levels(pkgs, deps), function(idx) pkgs[idx])
+  expect_equal(levels[[1L]], c("R.methodsS3", "cli"))
+  expect_equal(levels[[2L]], "R.oo")
+  expect_equal(levels[[3L]], "R.utils")
+  expect_equal(levels[[4L]], "R.cache")
+})
+
+test_that(".detect_linux_p3m_codename parses Ubuntu, Debian, and RHEL", {
+  tmp_ubuntu <- tempfile()
+  writeLines(c('ID=ubuntu', 'VERSION_CODENAME=jammy'), tmp_ubuntu)
+  on.exit(unlink(tmp_ubuntu), add = TRUE)
+  expect_equal(.detect_linux_p3m_codename(tmp_ubuntu), "jammy")
+
+  tmp_rocky <- tempfile()
+  writeLines(c('ID="rocky"', 'VERSION_ID="9.3"'), tmp_rocky)
+  on.exit(unlink(tmp_rocky), add = TRUE)
+  expect_equal(.detect_linux_p3m_codename(tmp_rocky), "rhel9")
+
+  tmp_other <- tempfile()
+  writeLines(c('ID=alpine', 'VERSION_ID=3.19'), tmp_other)
+  on.exit(unlink(tmp_other), add = TRUE)
+  expect_null(.detect_linux_p3m_codename(tmp_other))
+})
+
+test_that(".binary_options configures P3M on Linux and pkgType on macOS", {
+  tmp_ubuntu <- tempfile()
+  writeLines(c('ID=ubuntu', 'VERSION_CODENAME=jammy'), tmp_ubuntu)
+  on.exit(unlink(tmp_ubuntu), add = TRUE)
+
+  linux_opts <- .binary_options(
+    sysname = "Linux",
+    os_release_path = tmp_ubuntu,
+    repos = c(CRAN = "https://cloud.r-project.org"),
+    user_agent = NULL
+  )
+  expect_true(linux_opts$renv.config.ppm.enabled)
+  expect_equal(
+    linux_opts$repos[["CRAN"]],
+    "https://packagemanager.posit.co/cran/__linux__/jammy/latest"
+  )
+  expect_true(grepl("^R/", linux_opts$HTTPUserAgent))
+
+  # Does not overwrite an existing P3M Linux binary repo
+  existing_p3m <- "https://packagemanager.posit.co/cran/__linux__/noble/latest"
+  p3m_opts <- .binary_options(
+    sysname = "Linux",
+    os_release_path = tmp_ubuntu,
+    repos = c(CRAN = existing_p3m),
+    user_agent = "R/4.3.1 R (x86_64)"
+  )
+  expect_null(p3m_opts$repos)
+  expect_null(p3m_opts$HTTPUserAgent)
+
+  mac_opts <- .binary_options(sysname = "Darwin")
+  expect_equal(mac_opts$pkgType, "both")
+})
+
+test_that(".resolve_ncpus respects explicit value, option, and env vars", {
+  expect_equal(.resolve_ncpus(ncpus = 3L), 3L)
+  expect_null(.resolve_ncpus(ncpus = NULL, current_opt = 2L))
+
+  old_slurm <- Sys.getenv("SLURM_CPUS_PER_TASK", unset = NA_character_)
+  on.exit({
+    if (is.na(old_slurm)) {
+      Sys.unsetenv("SLURM_CPUS_PER_TASK")
+    } else {
+      Sys.setenv(SLURM_CPUS_PER_TASK = old_slurm)
+    }
+  }, add = TRUE)
+  Sys.setenv(SLURM_CPUS_PER_TASK = "6")
+  expect_equal(.resolve_ncpus(ncpus = NULL, current_opt = NULL), 6L)
+})
+
+test_that(".with_fast_options restores options on exit", {
+  old_ncpus <- getOption("Ncpus")
+  seen <- .with_fast_options(
+    prefer_binaries = FALSE,
+    ncpus = 2L,
+    use_pak = FALSE,
+    getOption("Ncpus")
+  )
+  expect_equal(seen, 2L)
+  expect_identical(getOption("Ncpus"), old_ncpus)
+})
+
+test_that(".filter_outdated_cran_pkgs skips up-to-date installed packages", {
+  base_ver <- .pkg_installed_version("base")
+  avail <- matrix(
+    c(base_ver, "99.99.99"),
+    ncol = 1L,
+    dimnames = list(c("base", "stats"), "Version")
+  )
+  res <- .filter_outdated_cran_pkgs(
+    c("base", "stats", "definitely_nonexistent_pkg_xyz"),
+    avail = avail
+  )
+  expect_equal(res, c("stats", "definitely_nonexistent_pkg_xyz"))
+})
+
 # Test .renv_install
 test_that(".renv_install function exists", {
   expect_true(is.function(.renv_install))

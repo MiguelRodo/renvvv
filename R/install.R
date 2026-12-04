@@ -13,6 +13,16 @@
 #' @param prompt Logical. Whether to prompt for user confirmation during
 #'   installation. Default is `FALSE`.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
+#' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
+#'   binary package repositories (Posit Package Manager on supported Linux
+#'   distros, `pkgType = "both"` on macOS/Windows) and enables
+#'   `renv.config.ppm.enabled` for faster installations.
+#' @param ncpus Integer or `NULL`. Number of CPUs for parallel source builds.
+#'   When `NULL` (default), respects any existing `getOption("Ncpus")`,
+#'   otherwise uses scheduler environment variables (`SLURM_CPUS_PER_TASK`,
+#'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
+#' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
+#'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
 #'
 #' @return Invisibly returns `TRUE` upon completion.
 #'
@@ -27,7 +37,12 @@
 #'
 #' @export
 #' @aliases renv3_install
-renvvv_install <- function(packages, prompt = FALSE, args_install = list()) {
+renvvv_install <- function(packages,
+                           prompt = FALSE,
+                           args_install = list(),
+                           prefer_binaries = TRUE,
+                           ncpus = NULL,
+                           use_pak = FALSE) {
   # Sanitize to prevent overriding core arguments
   args_install[c("packages", "prompt")] <- NULL
 
@@ -39,6 +54,19 @@ renvvv_install <- function(packages, prompt = FALSE, args_install = list()) {
     return(invisible(TRUE))
   }
 
+  .with_fast_options(
+    prefer_binaries = prefer_binaries,
+    ncpus = ncpus,
+    use_pak = use_pak,
+    .renv_install_robust_impl(
+      packages = packages,
+      prompt = prompt,
+      args_install = args_install
+    )
+  )
+}
+
+.renv_install_robust_impl <- function(packages, prompt, args_install) {
   cli::cli_h1("Starting robust package installation")
 
   # Extract pure package names from references (e.g. "user/repo@v1" -> "repo")

@@ -5,7 +5,14 @@
 \alias{renv3_install}
 \title{Install Packages Robustly}
 \usage{
-renvvv_install(packages, prompt = FALSE, args_install = list())
+renvvv_install(
+  packages,
+  prompt = FALSE,
+  args_install = list(),
+  prefer_binaries = TRUE,
+  ncpus = NULL,
+  use_pak = FALSE
+)
 }
 \arguments{
 \item{packages}{A character vector of packages to install. Can contain CRAN,
@@ -15,6 +22,19 @@ Bioconductor, or GitHub package references (e.g., \code{"dplyr"}, \code{"user/re
 installation. Default is \code{FALSE}.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}.}
+
+\item{prefer_binaries}{Logical. If \code{TRUE} (default), temporarily configures
+binary package repositories (Posit Package Manager on supported Linux
+distros, \code{pkgType = "both"} on macOS/Windows) and enables
+\code{renv.config.ppm.enabled} for faster installations.}
+
+\item{ncpus}{Integer or \code{NULL}. Number of CPUs for parallel source builds.
+When \code{NULL} (default), respects any existing \code{getOption("Ncpus")},
+otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
+\code{PBS_NP}, \code{NSLOTS}, \code{MC_CORES}) or caps at \code{min(4L, cores - 1L)}.}
+
+\item{use_pak}{Logical. If \code{TRUE} and the \code{pak} package is installed,
+temporarily enables \code{renv.config.pak.enabled}. Default is \code{FALSE}.}
 }
 \value{
 Invisibly returns \code{TRUE} upon completion.

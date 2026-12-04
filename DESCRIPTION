@@ -16,7 +16,9 @@ Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 Imports:
     renv,
-    cli
+    cli,
+    parallel,
+    utils
 Suggests:
     mockery,
     BiocManager,
