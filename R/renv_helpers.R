@@ -235,7 +235,6 @@
     is_bioc,
     skip_if_dep_unavailable = skip_if_dep_unavailable,
     lockfile_deps = lockfile_deps,
-    lockfile_packages = lockfile_list_pkg,
     prompt = prompt,
     args_install = args_install,
     args_update = args_update

@@ -1,3 +1,8 @@
+# renvvv 0.5.1
+
+* Fix stray `lockfile_packages` argument passed to `.renv_install_remaining()`
+  during `renvvv_update()` and fallback installs.
+
 # renvvv 0.5.0
 
 * Fix compatibility with older `renv` versions (e.g. `renv 1.0.3`) that do not
