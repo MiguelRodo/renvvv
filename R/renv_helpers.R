@@ -157,8 +157,12 @@
     )
     
     # Safe combination of defaults + user arguments
-    call_args <- c(list(packages = pkg_names, prompt = prompt, transactional = transactional), args_restore)
-    call_args <- call_args[!duplicated(names(call_args))]
+    call_args <- .renv_restore_args(
+      packages = pkg_names,
+      prompt = prompt,
+      transactional = transactional,
+      args_restore = args_restore
+    )
 
     # Read lockfile for strict verification
     lock_data <- tryCatch(renv::lockfile_read(.renv_paths_lockfile()), error = function(e) NULL)
@@ -259,8 +263,12 @@
         next
       }
 
-      call_args <- c(list(packages = x, prompt = prompt, transactional = transactional), args_restore)
-      call_args <- call_args[!duplicated(names(call_args))]
+      call_args <- .renv_restore_args(
+        packages = x,
+        prompt = prompt,
+        transactional = transactional,
+        args_restore = args_restore
+      )
 
       tryCatch(
         do.call(renv::restore, call_args),
@@ -280,6 +288,26 @@
       }
     }
   }
+}
+
+.renv_restore_args <- function(packages,
+                               prompt,
+                               transactional,
+                               args_restore,
+                               restore_fn = renv::restore) {
+  call_args <- c(
+    list(
+      packages = packages,
+      prompt = prompt,
+      transactional = transactional
+    ),
+    args_restore
+  )
+  call_args <- call_args[!duplicated(names(call_args))]
+  if (!("transactional" %in% names(formals(restore_fn)))) {
+    call_args$transactional <- NULL
+  }
+  call_args
 }
 
 .renv_install <- function(pkg, biocmanager_install, is_bioc, prompt = FALSE, args_install = list(), args_update = list()) {

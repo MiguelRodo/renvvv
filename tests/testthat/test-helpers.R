@@ -479,6 +479,37 @@ test_that(".renv_restore_remaining accepts skip_if_dep_unavailable=FALSE", {
   expect_false(result)
 })
 
+# Test .renv_restore_args
+test_that(".renv_restore_args omits transactional for older renv::restore", {
+  old_restore <- function(packages = NULL, prompt = TRUE, ...) NULL
+  new_restore <- function(packages = NULL,
+                          prompt = TRUE,
+                          transactional = TRUE,
+                          ...) NULL
+
+  old_args <- .renv_restore_args(
+    packages = "pkgA",
+    prompt = FALSE,
+    transactional = FALSE,
+    args_restore = list(clean = FALSE),
+    restore_fn = old_restore
+  )
+  expect_false("transactional" %in% names(old_args))
+  expect_equal(old_args$packages, "pkgA")
+  expect_false(old_args$prompt)
+  expect_false(old_args$clean)
+
+  new_args <- .renv_restore_args(
+    packages = "pkgA",
+    prompt = FALSE,
+    transactional = FALSE,
+    args_restore = list(clean = FALSE),
+    restore_fn = new_restore
+  )
+  expect_true("transactional" %in% names(new_args))
+  expect_false(new_args$transactional)
+})
+
 # Test .renv_install
 test_that(".renv_install function exists", {
   expect_true(is.function(.renv_install))
