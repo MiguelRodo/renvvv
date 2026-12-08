@@ -10,7 +10,8 @@
                                          transactional = FALSE,
                                          args_restore = list(),
                                          args_install = list(),
-                                         args_update = list()) {
+                                         args_update = list(),
+                                         prefer_cache = FALSE) {
   lockfile_deps <- .renv_lockfile_deps_get(lockfile_list_pkg)
 
   .renv_restore_or_update_actual_wrapper(
@@ -27,7 +28,8 @@
     transactional = transactional,
     args_restore = args_restore,
     args_install = args_install,
-    args_update = args_update
+    args_update = args_update,
+    prefer_cache = prefer_cache
   )
 
   .renv_restore_or_update_actual_wrapper(
@@ -44,7 +46,8 @@
     transactional = transactional,
     args_restore = args_restore,
     args_install = args_install,
-    args_update = args_update
+    args_update = args_update,
+    prefer_cache = prefer_cache
   )
 
   .renv_restore_or_update_actual_wrapper(
@@ -61,7 +64,8 @@
     transactional = transactional,
     args_restore = args_restore,
     args_install = args_install,
-    args_update = args_update
+    args_update = args_update,
+    prefer_cache = prefer_cache
   )
   invisible(TRUE)
 }
@@ -79,7 +83,8 @@
                                                    transactional = FALSE,
                                                    args_restore = list(),
                                                    args_install = list(),
-                                                   args_update = list()) {
+                                                   args_update = list(),
+                                                   prefer_cache = FALSE) {
   pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
   
   idx_keep <- !pkg_names %in% skip
@@ -100,6 +105,21 @@
   }
 
   if (act) {
+    if (isTRUE(prefer_cache)) {
+      library <- if (restore) args_restore$library else args_update$library
+      if (restore && is.null(library)) {
+        library <- renv::paths$library(project = args_restore$project)
+      }
+      if (is.null(library) && !restore) library <- args_install$library
+      cached <- .renv_install_cached(
+        pkg_to_process, library = library, prompt = prompt
+      )
+      pkg_to_process <- pkg_to_process[
+        !vapply(pkg_to_process, .extract_pkg_name, character(1)) %in% cached
+      ]
+      if (length(pkg_to_process) == 0L) return(invisible(TRUE))
+    }
+
     action <- if (restore) "Restoring" else "Installing latest"
     cli::cli_alert_info("{action} {source} packages.")
     .renv_restore_update_actual(
@@ -403,6 +423,101 @@
     call_args$transactional <- NULL
   }
   call_args
+}
+
+.renv_install_cached <- function(packages, library = NULL, prompt = FALSE) {
+  if (utils::packageVersion("renv") < "1.2.4") {
+    stop("prefer_cache = TRUE requires renv >= 1.2.4.")
+  }
+  if (length(packages) == 0L) return(character())
+
+  if (is.null(library)) library <- .libPaths()[1L]
+  old_libpaths <- .libPaths()
+  on.exit(.libPaths(old_libpaths), add = TRUE)
+
+  pkg_names <- unique(vapply(packages, .extract_pkg_name, character(1)))
+  pkg_names <- pkg_names[!is.na(pkg_names) & nzchar(pkg_names)]
+  if (isTRUE(prompt) && interactive()) {
+    cli::cli_alert_info("Prefer cached versions of {.pkg {pkg_names}}.")
+    if (!isTRUE(utils::askYesNo("Install from the cache?"))) {
+      stop("Cache installation cancelled.")
+    }
+  }
+  linked <- tryCatch(
+    do.call(
+      renv::use,
+      c(as.list(unname(pkg_names)), list(
+        repos = NULL,
+        library = library,
+        isolate = FALSE,
+        sandbox = FALSE,
+        attach = FALSE
+      ))
+    ),
+    error = function(e) {
+      cli::cli_alert_warning("Cache installation failed: {e$message}")
+      NULL
+    }
+  )
+
+  installed <- vapply(pkg_names, function(pkg) {
+    length(find.package(pkg, lib.loc = library, quiet = TRUE)) > 0L
+  }, logical(1))
+  cached <- pkg_names[installed]
+  if (length(cached) == 0L) return(character())
+
+  complete <- rep(FALSE, length(cached))
+  on.exit({
+    incomplete <- intersect(cached[!complete], names(linked))
+    unlink(file.path(library, incomplete), recursive = TRUE)
+  }, add = TRUE)
+  tryCatch(
+    {
+      installed <- utils::installed.packages(
+        lib.loc = unique(c(library, old_libpaths))
+      )
+      deps <- tools::package_dependencies(
+        cached, db = installed, recursive = TRUE
+      )
+      complete <- vapply(cached, function(pkg) {
+        required <- unique(c(pkg, deps[[pkg]]))
+        if (!all(required %in% rownames(installed))) return(FALSE)
+        for (dep in required) {
+          desc <- file.path(installed[dep, "LibPath"], dep, "DESCRIPTION")
+          requirements <- renv::dependencies(
+            desc, quiet = TRUE, progress = FALSE, errors = "fatal"
+          )
+          requirements <- requirements[
+            requirements$Type %in% c("Depends", "Imports", "LinkingTo") &
+              nzchar(requirements$Require),
+          ]
+          for (i in seq_len(nrow(requirements))) {
+            cmp <- utils::compareVersion(
+              installed[requirements$Package[i], "Version"],
+              requirements$Version[i]
+            )
+            satisfied <- switch(
+              requirements$Require[i],
+              ">=" = cmp >= 0L, ">" = cmp > 0L,
+              "<=" = cmp <= 0L, "<" = cmp < 0L,
+              "==" = cmp == 0L, "!=" = cmp != 0L,
+              FALSE
+            )
+            if (!satisfied) return(FALSE)
+          }
+        }
+        TRUE
+      }, logical(1))
+      if (any(!complete)) {
+        cli::cli_alert_warning("Some cache dependencies are unavailable.")
+      }
+      cached[complete]
+    },
+    error = function(e) {
+      cli::cli_alert_warning("Cache dependencies failed: {e$message}")
+      character()
+    }
+  )
 }
 
 .renv_install <- function(pkg, biocmanager_install, is_bioc, prompt = FALSE, args_install = list(), args_update = list()) {
@@ -712,6 +827,7 @@
 # Robust package name extraction
 .extract_pkg_name <- function(x) {
   if (!is.character(x) || length(x) == 0 || is.na(x)) return("")
+  x <- sub("^[[:alnum:]]+::", "", x)
   # Remove trailing slashes and branches
   x <- sub("/+$", "", x)
   x <- sub("[@#].*$", "", x)

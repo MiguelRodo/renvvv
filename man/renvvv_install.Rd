@@ -11,7 +11,8 @@ renvvv_install(
   args_install = list(),
   prefer_binaries = TRUE,
   ncpus = NULL,
-  use_pak = FALSE
+  use_pak = FALSE,
+  prefer_cache = FALSE
 )
 }
 \arguments{
@@ -35,6 +36,12 @@ otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 
 \item{use_pak}{Logical. If \code{TRUE} and the \code{pak} package is installed,
 temporarily enables \code{renv.config.pak.enabled}. Default is \code{FALSE}.}
+
+\item{prefer_cache}{Logical. If \code{TRUE}, first install the newest version
+available in the global renv cache by package name, even if it differs
+from the requested version or source. Cache misses use the normal
+installation path. Packages already in the target library are accepted
+as installed. Requires renv >= 1.2.4. Default is \code{FALSE}.}
 }
 \value{
 Invisibly returns \code{TRUE} upon completion.
@@ -54,6 +61,9 @@ renvvv_install(c("dplyr", "ggplot2", "SATVILab/projr@dev"))
 
 # Pass arbitrary parameters down to renv::install
 renvvv_install(c("dplyr"), args_install = list(rebuild = TRUE))
+
+# Prefer a cached version, downloading only on a cache miss
+renvvv_install("dplyr", prefer_cache = TRUE)
 }
 
 }

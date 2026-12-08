@@ -23,6 +23,11 @@
 #'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
+#' @param prefer_cache Logical. If `TRUE`, first install the newest version
+#'   available in the global renv cache by package name, even if it differs
+#'   from the requested version or source. Cache misses use the normal
+#'   installation path. Packages already in the target library are accepted
+#'   as installed. Requires renv >= 1.2.4. Default is `FALSE`.
 #'
 #' @return Invisibly returns `TRUE` upon completion.
 #'
@@ -33,6 +38,9 @@
 #'
 #' # Pass arbitrary parameters down to renv::install
 #' renvvv_install(c("dplyr"), args_install = list(rebuild = TRUE))
+#'
+#' # Prefer a cached version, downloading only on a cache miss
+#' renvvv_install("dplyr", prefer_cache = TRUE)
 #' }
 #'
 #' @export
@@ -42,12 +50,22 @@ renvvv_install <- function(packages,
                            args_install = list(),
                            prefer_binaries = TRUE,
                            ncpus = NULL,
-                           use_pak = FALSE) {
+                           use_pak = FALSE,
+                           prefer_cache = FALSE) {
   # Sanitize to prevent overriding core arguments
   args_install[c("packages", "prompt")] <- NULL
 
   .check_renv()
   .ensure_cli()
+
+  if (isTRUE(prefer_cache)) {
+    cached <- .renv_install_cached(
+      packages, library = args_install$library, prompt = prompt
+    )
+    packages <- packages[
+      !vapply(packages, .extract_pkg_name, character(1)) %in% cached
+    ]
+  }
 
   if (length(packages) == 0L) {
     cli::cli_alert_info("No packages specified for installation.")

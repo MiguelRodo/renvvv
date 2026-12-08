@@ -39,6 +39,7 @@
 #'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
+#' @inheritParams renvvv_install
 #'
 #' @return Invisibly returns `TRUE` upon successful completion.
 #'
@@ -55,7 +56,8 @@ renvvv_update <- function(github = TRUE,
                           args_install = list(),
                           prefer_binaries = TRUE,
                           ncpus = NULL,
-                          use_pak = FALSE) {
+                          use_pak = FALSE,
+                          prefer_cache = FALSE) {
   # Sanitize to prevent overriding core arguments
   args_update[c("packages", "prompt", "transactional")] <- NULL
   args_install[c("packages", "prompt")] <- NULL
@@ -86,7 +88,8 @@ renvvv_update <- function(github = TRUE,
         transactional = transactional,
         args_restore = list(),
         args_install = args_install,
-        args_update = args_update
+        args_update = args_update,
+        prefer_cache = prefer_cache
       )
       cli::cli_h1("renv environment update completed")
     }

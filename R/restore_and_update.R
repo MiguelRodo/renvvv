@@ -40,6 +40,7 @@
 #'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
+#' @inheritParams renvvv_install
 #'
 #' @return Invisibly returns `TRUE` upon successful completion.
 #'
@@ -57,7 +58,8 @@ renvvv_restore_and_update <- function(github = TRUE,
                                       args_install = list(),
                                       prefer_binaries = TRUE,
                                       ncpus = NULL,
-                                      use_pak = FALSE) {
+                                      use_pak = FALSE,
+                                      prefer_cache = FALSE) {
   renvvv_restore(
     github = github,
     non_github = non_github,
@@ -69,7 +71,8 @@ renvvv_restore_and_update <- function(github = TRUE,
     args_install = args_install,
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
-    use_pak = use_pak
+    use_pak = use_pak,
+    prefer_cache = prefer_cache
   )
   renvvv_update(
     github = github,
@@ -83,7 +86,8 @@ renvvv_restore_and_update <- function(github = TRUE,
     args_install = args_install,
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
-    use_pak = use_pak
+    use_pak = use_pak,
+    prefer_cache = prefer_cache
   )
   invisible(TRUE)
 }

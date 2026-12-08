@@ -37,6 +37,7 @@
 #'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
+#' @inheritParams renvvv_install
 #'
 #' @return Invisibly returns `TRUE` upon successful completion.
 #'
@@ -50,6 +51,9 @@
 #'
 #' # Pass clean = FALSE to renv::restore
 #' renvvv_restore(args_restore = list(clean = FALSE))
+#'
+#' # Accept cached versions instead of requiring the lockfile versions
+#' renvvv_restore(prefer_cache = TRUE)
 #' }
 #'
 #' @export
@@ -64,7 +68,8 @@ renvvv_restore <- function(github = TRUE,
                            args_install = list(),
                            prefer_binaries = TRUE,
                            ncpus = NULL,
-                           use_pak = FALSE) {
+                           use_pak = FALSE,
+                           prefer_cache = FALSE) {
   # Sanitize to prevent overriding core arguments
   args_restore[c("packages", "prompt", "transactional")] <- NULL
   args_install[c("packages", "prompt")] <- NULL
@@ -95,7 +100,8 @@ renvvv_restore <- function(github = TRUE,
         transactional = transactional,
         args_restore = args_restore,
         args_install = args_install,
-        args_update = list()
+        args_update = list(),
+        prefer_cache = prefer_cache
       )
       cli::cli_h1("renv environment restoration completed")
     }

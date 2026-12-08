@@ -16,7 +16,8 @@ renvvv_restore(
   args_install = list(),
   prefer_binaries = TRUE,
   ncpus = NULL,
-  use_pak = FALSE
+  use_pak = FALSE,
+  prefer_cache = FALSE
 )
 }
 \arguments{
@@ -57,6 +58,12 @@ otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 
 \item{use_pak}{Logical. If \code{TRUE} and the \code{pak} package is installed,
 temporarily enables \code{renv.config.pak.enabled}. Default is \code{FALSE}.}
+
+\item{prefer_cache}{Logical. If \code{TRUE}, first install the newest version
+available in the global renv cache by package name, even if it differs
+from the requested version or source. Cache misses use the normal
+installation path. Packages already in the target library are accepted
+as installed. Requires renv >= 1.2.4. Default is \code{FALSE}.}
 }
 \value{
 Invisibly returns \code{TRUE} upon successful completion.
@@ -81,6 +88,9 @@ renvvv_restore(github = FALSE)
 
 # Pass clean = FALSE to renv::restore
 renvvv_restore(args_restore = list(clean = FALSE))
+
+# Accept cached versions instead of requiring the lockfile versions
+renvvv_restore(prefer_cache = TRUE)
 }
 
 }
