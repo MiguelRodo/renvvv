@@ -62,8 +62,18 @@ temporarily enables \code{renv.config.pak.enabled}. Default is \code{FALSE}.}
 \item{prefer_cache}{Logical. If \code{TRUE}, first install the newest version
 available in the global renv cache by package name, even if it differs
 from the requested version or source. Cache misses use the normal
-installation path. Packages already in the target library are accepted
-as installed. Requires renv >= 1.2.4. Default is \code{FALSE}.}
+installation path. A newer cached candidate replaces an installed
+version; without a cached candidate, normal installation is attempted.
+This is not reproducible and can leave the library out of sync with the
+lockfile, which is not changed automatically. Missing or incompatible
+dependencies after fallback cause an error. It cannot be combined with
+transactional installation or different target libraries. With this
+option, the only supported \code{args_install}, \code{args_restore}, and
+\code{args_update} entry is \code{library}; other arguments such as \code{rebuild},
+\code{lock}, \code{project}, and \code{clean} are rejected. If specifying a fallback or
+update library for a restore, also supply it in \code{args_restore$library}.
+Requires renv >= 1.2.4.
+Default is \code{FALSE}.}
 }
 \value{
 Invisibly returns \code{TRUE} upon successful completion.

@@ -74,6 +74,20 @@ renvvv_restore <- function(github = TRUE,
   args_restore[c("packages", "prompt", "transactional")] <- NULL
   args_install[c("packages", "prompt")] <- NULL
 
+  if (isTRUE(prefer_cache)) {
+    .check_cache_options(
+      transactional = transactional,
+      args_restore = args_restore,
+      args_install = args_install
+    )
+    if (!is.null(args_install$library) && is.null(args_restore$library)) {
+      stop("Specify args_restore$library when setting args_install$library.")
+    }
+    if (is.null(args_install$library)) {
+      args_install$library <- args_restore$library
+    }
+  }
+
   .check_renv()
   .ensure_cli()
   .check_renv_activation()

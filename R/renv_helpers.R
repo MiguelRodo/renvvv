@@ -67,6 +67,18 @@
     args_update = args_update,
     prefer_cache = prefer_cache
   )
+  if (isTRUE(prefer_cache)) {
+    packages <- c(
+      if (non_github) package_list[["regular"]],
+      if (non_github) package_list[["bioc"]],
+      if (github) package_list[["gh"]]
+    )
+    names <- vapply(packages, .extract_pkg_name, character(1))
+    library <- if (restore) args_restore$library else args_update$library
+    if (is.null(library) && !restore) library <- args_install$library
+    if (is.null(library) && restore) library <- .libPaths()[1L]
+    .check_cache_final(setdiff(names, skip), library = library)
+  }
   invisible(TRUE)
 }
 
@@ -107,7 +119,7 @@
   if (act) {
     if (isTRUE(prefer_cache)) {
       library <- if (restore) args_restore$library else args_update$library
-      if (restore && is.null(library)) {
+      if (restore && is.null(library) && !is.null(args_restore$project)) {
         library <- renv::paths$library(project = args_restore$project)
       }
       if (is.null(library) && !restore) library <- args_install$library
@@ -425,6 +437,74 @@
   call_args
 }
 
+.check_cache_options <- function(transactional = FALSE, args_restore = list(),
+                                 args_install = list(), args_update = list()) {
+  conflict <- vapply(list(args_restore, args_install, args_update), function(x) {
+    supplied <- !vapply(x, is.null, logical(1))
+    length(x) > 0L && (is.null(names(x)) ||
+      any(!names(x)[supplied] %in% "library"))
+  }, logical(1))
+  if (isTRUE(transactional) || any(conflict)) {
+    stop(paste(
+      "prefer_cache cannot be combined with transactional operations",
+      "or extra arguments other than library."
+    ))
+  }
+  libraries <- Filter(Negate(is.null), list(
+    args_restore$library, args_install$library, args_update$library
+  ))
+  if (length(unique(unlist(libraries))) > 1L) {
+    stop("prefer_cache requires the same target library for all operations.")
+  }
+}
+
+.cache_valid <- function(packages, libraries) {
+  if (length(packages) == 0L) return(logical())
+  installed <- utils::installed.packages(
+    lib.loc = unique(libraries), noCache = TRUE
+  )
+  deps <- tools::package_dependencies(packages, db = installed, recursive = TRUE)
+  vapply(packages, function(pkg) {
+    required <- unique(c(pkg, deps[[pkg]]))
+    if (!all(required %in% rownames(installed))) return(FALSE)
+    for (dep in required) {
+      desc <- file.path(installed[dep, "LibPath"], dep, "DESCRIPTION")
+      requirements <- renv::dependencies(
+        desc, quiet = TRUE, progress = FALSE, errors = "fatal"
+      )
+      requirements <- requirements[
+        requirements$Type %in% c("Depends", "Imports", "LinkingTo") &
+          nzchar(requirements$Require),
+      ]
+      for (i in seq_len(nrow(requirements))) {
+        cmp <- utils::compareVersion(
+          installed[requirements$Package[i], "Version"],
+          requirements$Version[i]
+        )
+        satisfied <- switch(
+          requirements$Require[i],
+          ">=" = cmp >= 0L, ">" = cmp > 0L,
+          "<=" = cmp <= 0L, "<" = cmp < 0L,
+          "==" = cmp == 0L, "!=" = cmp != 0L,
+          FALSE
+        )
+        if (!satisfied) return(FALSE)
+      }
+    }
+    TRUE
+  }, logical(1))
+}
+
+.check_cache_final <- function(packages, library = NULL) {
+  if (is.null(library)) library <- .libPaths()[1L]
+  valid <- .cache_valid(unique(packages), c(library, .libPaths()))
+  if (any(!valid)) {
+    stop("Incompatible or missing packages after cache preference: ",
+         paste(names(valid)[!valid], collapse = ", "))
+  }
+  invisible(TRUE)
+}
+
 .renv_install_cached <- function(packages, library = NULL, prompt = FALSE) {
   if (utils::packageVersion("renv") < "1.2.4") {
     stop("prefer_cache = TRUE requires renv >= 1.2.4.")
@@ -433,7 +513,14 @@
 
   if (is.null(library)) library <- .libPaths()[1L]
   old_libpaths <- .libPaths()
-  on.exit(.libPaths(old_libpaths), add = TRUE)
+  dir.create(library, recursive = TRUE, showWarnings = FALSE)
+  stage <- tempfile(".renvvv-stage-", tmpdir = library)
+  if (!dir.create(stage)) stop("Unable to create cache staging library.")
+  preserve_stage <- FALSE
+  on.exit({
+    .libPaths(old_libpaths)
+    if (!preserve_stage) unlink(stage, recursive = TRUE)
+  }, add = TRUE)
 
   pkg_names <- unique(vapply(packages, .extract_pkg_name, character(1)))
   pkg_names <- pkg_names[!is.na(pkg_names) & nzchar(pkg_names)]
@@ -448,7 +535,7 @@
       renv::use,
       c(as.list(unname(pkg_names)), list(
         repos = NULL,
-        library = library,
+        library = stage,
         isolate = FALSE,
         sandbox = FALSE,
         attach = FALSE
@@ -459,65 +546,67 @@
       NULL
     }
   )
+  if (is.null(linked)) return(character())
 
   installed <- vapply(pkg_names, function(pkg) {
-    length(find.package(pkg, lib.loc = library, quiet = TRUE)) > 0L
+    length(find.package(pkg, lib.loc = stage, quiet = TRUE)) > 0L
   }, logical(1))
   cached <- pkg_names[installed]
   if (length(cached) == 0L) return(character())
 
-  complete <- rep(FALSE, length(cached))
-  on.exit({
-    incomplete <- intersect(cached[!complete], names(linked))
-    unlink(file.path(library, incomplete), recursive = TRUE)
-  }, add = TRUE)
-  tryCatch(
-    {
-      installed <- utils::installed.packages(
-        lib.loc = unique(c(library, old_libpaths))
-      )
-      deps <- tools::package_dependencies(
-        cached, db = installed, recursive = TRUE
-      )
-      complete <- vapply(cached, function(pkg) {
-        required <- unique(c(pkg, deps[[pkg]]))
-        if (!all(required %in% rownames(installed))) return(FALSE)
-        for (dep in required) {
-          desc <- file.path(installed[dep, "LibPath"], dep, "DESCRIPTION")
-          requirements <- renv::dependencies(
-            desc, quiet = TRUE, progress = FALSE, errors = "fatal"
-          )
-          requirements <- requirements[
-            requirements$Type %in% c("Depends", "Imports", "LinkingTo") &
-              nzchar(requirements$Require),
-          ]
-          for (i in seq_len(nrow(requirements))) {
-            cmp <- utils::compareVersion(
-              installed[requirements$Package[i], "Version"],
-              requirements$Version[i]
-            )
-            satisfied <- switch(
-              requirements$Require[i],
-              ">=" = cmp >= 0L, ">" = cmp > 0L,
-              "<=" = cmp <= 0L, "<" = cmp < 0L,
-              "==" = cmp == 0L, "!=" = cmp != 0L,
-              FALSE
-            )
-            if (!satisfied) return(FALSE)
-          }
-        }
-        TRUE
-      }, logical(1))
-      if (any(!complete)) {
-        cli::cli_alert_warning("Some cache dependencies are unavailable.")
-      }
-      cached[complete]
-    },
-    error = function(e) {
-      cli::cli_alert_warning("Cache dependencies failed: {e$message}")
-      character()
-    }
+  valid <- tryCatch(
+    all(.cache_valid(cached, c(stage, library, old_libpaths))),
+    error = function(e) FALSE
   )
+  if (!valid) {
+    cli::cli_alert_warning("Some cache dependencies are unavailable.")
+    return(character())
+  }
+
+  changes <- intersect(names(linked), list.files(stage))
+  existing <- rownames(utils::installed.packages(
+    lib.loc = library, noCache = TRUE
+  ))
+  valid <- tryCatch({
+    before <- .cache_valid(existing, c(library, old_libpaths))
+    after <- .cache_valid(existing[before], c(stage, library, old_libpaths))
+    all(after)
+  }, error = function(e) FALSE)
+  if (!valid) {
+    cli::cli_alert_warning("Cached packages would break the target library.")
+    return(character())
+  }
+  backup <- file.path(stage, ".backup")
+  dir.create(backup)
+  moved <- character()
+  replaced <- character()
+  committed <- FALSE
+  on.exit({
+    if (!committed) {
+      for (pkg in rev(moved)) unlink(file.path(library, pkg), recursive = TRUE)
+      for (pkg in rev(replaced)) {
+        if (!file.rename(file.path(backup, pkg), file.path(library, pkg))) {
+          preserve_stage <- TRUE
+          stop("Failed to restore package backup: ", file.path(backup, pkg))
+        }
+      }
+    }
+  }, add = TRUE, after = FALSE)
+  for (pkg in changes) {
+    target <- file.path(library, pkg)
+    if (file.exists(target) || dir.exists(target)) {
+      if (!file.rename(target, file.path(backup, pkg))) {
+        stop("Unable to back up installed package: ", pkg)
+      }
+      replaced <- c(replaced, pkg)
+    }
+    if (!file.rename(file.path(stage, pkg), target)) {
+      stop("Unable to install staged cache package: ", pkg)
+    }
+    moved <- c(moved, pkg)
+  }
+  committed <- TRUE
+  cached
 }
 
 .renv_install <- function(pkg, biocmanager_install, is_bioc, prompt = FALSE, args_install = list(), args_update = list()) {

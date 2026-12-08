@@ -26,8 +26,18 @@
 #' @param prefer_cache Logical. If `TRUE`, first install the newest version
 #'   available in the global renv cache by package name, even if it differs
 #'   from the requested version or source. Cache misses use the normal
-#'   installation path. Packages already in the target library are accepted
-#'   as installed. Requires renv >= 1.2.4. Default is `FALSE`.
+#'   installation path. A newer cached candidate replaces an installed
+#'   version; without a cached candidate, normal installation is attempted.
+#'   This is not reproducible and can leave the library out of sync with the
+#'   lockfile, which is not changed automatically. Missing or incompatible
+#'   dependencies after fallback cause an error. It cannot be combined with
+#'   transactional installation or different target libraries. With this
+#'   option, the only supported `args_install`, `args_restore`, and
+#'   `args_update` entry is `library`; other arguments such as `rebuild`,
+#'   `lock`, `project`, and `clean` are rejected. If specifying a fallback or
+#'   update library for a restore, also supply it in `args_restore$library`.
+#'   Requires renv >= 1.2.4.
+#'   Default is `FALSE`.
 #'
 #' @return Invisibly returns `TRUE` upon completion.
 #'
@@ -55,6 +65,9 @@ renvvv_install <- function(packages,
   # Sanitize to prevent overriding core arguments
   args_install[c("packages", "prompt")] <- NULL
 
+  if (isTRUE(prefer_cache)) {
+    .check_cache_options(args_install = args_install)
+  }
   .check_renv()
   .ensure_cli()
 
@@ -72,7 +85,7 @@ renvvv_install <- function(packages,
     return(invisible(TRUE))
   }
 
-  .with_fast_options(
+  result <- .with_fast_options(
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
     use_pak = use_pak,
@@ -82,6 +95,10 @@ renvvv_install <- function(packages,
       args_install = args_install
     )
   )
+  if (isTRUE(prefer_cache)) {
+    .check_cache_final(cached, library = args_install$library)
+  }
+  result
 }
 
 .renv_install_robust_impl <- function(packages, prompt, args_install) {

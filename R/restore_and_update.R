@@ -60,6 +60,22 @@ renvvv_restore_and_update <- function(github = TRUE,
                                       ncpus = NULL,
                                       use_pak = FALSE,
                                       prefer_cache = FALSE) {
+  if (isTRUE(prefer_cache)) {
+    .check_cache_options(
+      transactional = transactional,
+      args_restore = args_restore,
+      args_install = args_install,
+      args_update = args_update
+    )
+    update_library <- args_update$library
+    if (is.null(update_library)) update_library <- args_install$library
+    if (!is.null(update_library) && is.null(args_restore$library)) {
+      stop("Specify args_restore$library when setting an update library.")
+    }
+    if (is.null(args_install$library)) {
+      args_install$library <- args_restore$library
+    }
+  }
   renvvv_restore(
     github = github,
     non_github = non_github,
