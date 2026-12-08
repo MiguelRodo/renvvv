@@ -1,5 +1,13 @@
 testthat::skip_if_not_installed("testthat", "3.1.7")
 
+.write_cache_metadata <- function(path, desc) {
+  desc <- c(desc, Built = as.character(getRversion()))
+  saveRDS(
+    list(DESCRIPTION = desc, Built = list(R = getRversion())),
+    file.path(path, "Meta", "package.rds")
+  )
+}
+
 test_that("cache preference installs the newest cached version offline", {
   skip_if_not_installed("renv", "1.2.4")
   cache <- tempfile("renvvv-cache-")
@@ -32,7 +40,7 @@ test_that("cache preference installs the newest cached version offline", {
     desc <- c(Package = package, Version = version)
     if (package == "cachetest") desc <- c(desc, Imports = "cachedep")
     write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
-    saveRDS(list(DESCRIPTION = desc), file.path(path, "Meta", "package.rds"))
+    .write_cache_metadata(path, desc)
   }
 
   result <- suppressMessages(.renv_install_cached(
@@ -63,8 +71,7 @@ test_that("cache preference installs the newest cached version offline", {
   dir.create(file.path(installed_path, "Meta"), recursive = TRUE)
   installed_desc <- c(Package = "cachetest", Version = "0.11.0")
   write.dcf(as.list(installed_desc), file.path(installed_path, "DESCRIPTION"))
-  saveRDS(list(DESCRIPTION = installed_desc),
-          file.path(installed_path, "Meta", "package.rds"))
+  .write_cache_metadata(installed_path, installed_desc)
   expect_equal(
     suppressMessages(.renv_install_cached("cachetest", library)), "cachetest"
   )
@@ -80,8 +87,7 @@ test_that("cache preference installs the newest cached version offline", {
     Imports = "cachedep (>= 2.0.0)"
   )
   write.dcf(as.list(desc), file.path(cached_path, "DESCRIPTION"))
-  saveRDS(list(DESCRIPTION = desc),
-          file.path(cached_path, "Meta", "package.rds"))
+  .write_cache_metadata(cached_path, desc)
   expect_equal(
     suppressMessages(.renv_install_cached("cachetest", library)),
     character()
@@ -298,7 +304,7 @@ test_that("Bioconductor cache misses use the explicit target library", {
       dir.create(file.path(path, "Meta"), recursive = TRUE)
       desc <- c(Package = pkgs, Version = "1.0")
       write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
-      saveRDS(list(DESCRIPTION = desc), file.path(path, "Meta", "package.rds"))
+      .write_cache_metadata(path, desc)
     },
     .package = "BiocManager"
   )
@@ -375,7 +381,7 @@ test_that("failed cache replacement and fallback preserve installed packages", {
     desc <- c(Package = package, Version = version)
     if (!is.null(imports)) desc <- c(desc, Imports = imports)
     write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
-    saveRDS(list(DESCRIPTION = desc), file.path(path, "Meta", "package.rds"))
+    .write_cache_metadata(path, desc)
   }
   make_package(file.path(library, "cachetop"), "cachetop", "1.0", "cachedep")
   make_package(file.path(library, "cachedep"), "cachedep", "1.0")
@@ -414,7 +420,7 @@ test_that("cached dependencies do not break an existing package", {
     desc <- c(Package = package, Version = version)
     if (!is.null(imports)) desc <- c(desc, Imports = imports)
     write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
-    saveRDS(list(DESCRIPTION = desc), file.path(path, "Meta", "package.rds"))
+    .write_cache_metadata(path, desc)
   }
   make_package(
     file.path(library, "existingapp"), "existingapp", "1.0",
@@ -504,7 +510,7 @@ test_that("final validation detects dependency changes across source groups", {
     desc <- c(Package = package, Version = version)
     if (!is.null(imports)) desc <- c(desc, Imports = imports)
     write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
-    saveRDS(list(DESCRIPTION = desc), file.path(path, "Meta", "package.rds"))
+    .write_cache_metadata(path, desc)
   }
   make_package("githubdep", "2.0")
   path <- file.path(
@@ -514,16 +520,15 @@ test_that("final validation detects dependency changes across source groups", {
   desc <- c(Package = "cachedcran", Version = "1.0",
             Imports = "githubdep (>= 2.0)")
   write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
-  saveRDS(list(DESCRIPTION = desc), file.path(path, "Meta", "package.rds"))
+  .write_cache_metadata(path, desc)
   fallback <- character()
   testthat::local_mocked_bindings(
     .renv_restore_update_actual = function(pkg, ...) {
       fallback <<- c(fallback, pkg)
       write.dcf(list(Package = "githubdep", Version = "1.0"),
                 file.path(library, "githubdep", "DESCRIPTION"))
-      saveRDS(
-        list(DESCRIPTION = c(Package = "githubdep", Version = "1.0")),
-        file.path(library, "githubdep", "Meta", "package.rds")
+      .write_cache_metadata(
+        file.path(library, "githubdep"), c(Package = "githubdep", Version = "1.0")
       )
     }
   )
