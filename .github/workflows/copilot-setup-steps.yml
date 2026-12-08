@@ -1,0 +1,53 @@
+name: Copilot Setup Steps
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+  pull_request:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev \
+            libgit2-dev libjpeg-dev libpng-dev libx11-dev \
+            libharfbuzz-dev libfribidi-dev libtiff-dev
+
+      - uses: r-lib/actions/setup-r@465b7d8e732ca3921382b1674c59bada9cbf3399 # v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-pandoc@465b7d8e732ca3921382b1674c59bada9cbf3399 # v2
+
+      - uses: quarto-dev/quarto-actions/setup@8a96df13519ee81fd526f2dfca5962811136661b # v2.2.0
+
+      - uses: r-lib/actions/setup-r-dependencies@465b7d8e732ca3921382b1674c59bada9cbf3399 # v2
+        env:
+          GITHUB_PAT: ${{ github.token }}
+        with:
+          extra-packages: |
+            any::rcmdcheck
+            any::devtools
+            any::roxygen2
+            any::covr
+          needs: check
+
+      - name: Verify development tools
+        run: |
+          Rscript -e 'stopifnot(all(vapply(c("renv", "testthat", "devtools", "roxygen2", "rcmdcheck"), requireNamespace, logical(1), quietly = TRUE))); print(packageVersion("renv")); sessionInfo()'
+          quarto --version

@@ -1,178 +1,41 @@
-# AGENTS.md
+# Agent instructions for renvvv
 
-Configuration file for AI coding agents (e.g., Google Jules, GitHub Copilot).
+## Purpose and boundaries
 
----
+`renvvv` wraps renv for resilient, best-effort R package provisioning, especially shared-cache devcontainer builds and workspace initialisation. A recoverable package failure should not stop independent packages being attempted. Exact reproducibility remains renv's responsibility; never silently change a project's lockfile or claim a partial environment is a reproducible restore.
 
-## Core Philosophy / Project Context
+- Use public renv APIs and existing helpers before introducing custom cache, dependency or installation logic. Verify behaviour against the installed renv version; do not assume that current upstream APIs exist in older versions.
+- Preserve existing public defaults and compatibility aliases. Cache preference or version deviations must be deliberate, documented and tested; do not automatically enable them for ordinary restores.
+- Distinguish recoverable package failures from invalid configuration, bootstrap failures and unsafe filesystem operations. Report missing, failed and skipped packages accurately. Existing functions may return invisible TRUE after attempting a partial operation; do not treat that as proof that all packages were installed.
+- Preserve working libraries, project/profile selection and explicit target libraries. Restore temporary options, environment variables, working directory and library paths on exit. Avoid modifying shared cache entries or damaging links/junctions.
+- Coordinate container integration with MiguelRodo/DevContainerFeatures (renv-cache). R 4.0.0 is the lower-bound target for that feature's compatibility investigation, not a claim that every current renv/renvvv dependency works on that version. Test and document supported combinations.
 
-`renvvv` is an R package that wraps [`renv`](https://rstudio.github.io/renv/)
-to provide more robust package restore and update functions. Standard
-`renv::restore()` stops on the first error; `renvvv` catches failures, retries
-them individually, and reports what could not be installed — so you don't lose
-progress on the packages that *can* be restored.
+## Code and documentation
 
-**Primary architectural patterns:**
+- Current exported functions: `renvvv_install()`, `renvvv_restore()`, `renvvv_update()`, `renvvv_restore_and_update()`, plus legacy `renv3_*` aliases. Consult NAMESPACE and DESCRIPTION for the actual API/dependencies.
+- Main source: `R/install.R`, `R/restore.R`, `R/update.R`, `R/restore_and_update.R`, `R/renv_helpers.R`. Use existing lockfile/profile and activation helpers. Respect interactive confirmation before project activation.
+- Use 2-space indentation, `<-` for assignment, snake_case, `renvvv_` for new public functions, and a leading dot for private helpers. Prefer namespace-qualified calls; guard optional Suggests with `requireNamespace()`. Use cli alerts for user-facing diagnostics.
+- Document public API changes with roxygen2 and regenerate NAMESPACE/man pages with `devtools::document()`. Do not hand-edit generated files. Keep examples safe and avoid automatic dependency installation from ordinary package code.
 
-- Exported functions delegate to internal engine helpers in `R/renv_helpers.R`.
-- Error handling uses `tryCatch()` with `cli` alerts; failures are reported but
-  execution continues.
-- Functions return `invisible(TRUE)` on success.
-- The package avoids global state modification (e.g., does not call
-  `renv::activate()` silently without user confirmation in interactive
-  sessions).
+## Development and validation
 
----
-
-## Tech Stack & Tooling
-
-| Layer | Choice |
-|---|---|
-| Language | R (>= 4.1 recommended) |
-| Package manager / lockfile | `renv` |
-| CLI output | `cli` |
-| Documentation | `roxygen2` (Markdown-enabled) |
-| Testing | `testthat` v3 (`Config/testthat/edition: 3`) |
-| Optional Bioconductor install | `BiocManager` (Suggests) |
-| Build tooling | `devtools`, `rcmdcheck` |
-| Vignettes | `knitr` + `rmarkdown` |
-
-**Do NOT use:**
-
-- `base::message()` / `base::warning()` / `base::cat()` for user-facing
-  output — use `cli::cli_alert_*()` instead.
-- `library()` inside package source files — use `pkg::fun()` qualified calls.
-- `=` for assignment — use `<-`.
-
----
-
-## Setup Commands
-
-### System dependencies (Ubuntu / Debian)
-
-```bash
-sudo apt-get update -y
-sudo apt-get install --no-install-recommends -y \
-  libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev \
-  libgit2-dev libjpeg-dev libpng-dev libx11-dev pandoc \
-  libharfbuzz-dev libfribidi-dev libtiff-dev
-```
-
-### R dependencies
+Run from the package root in an isolated environment. Copilot's setup workflow installs system and R check dependencies. For local setup, follow `.github/workflows/copilot-setup-steps.yml` and `DESCRIPTION`.
 
 ```r
-# Install devtools and roxygen2 if not already present
-install.packages(c("devtools", "roxygen2", "rcmdcheck"))
-
-# Install all package dependencies (declared in DESCRIPTION)
-devtools::install_deps(dependencies = TRUE)
+devtools::test(filter = "restore") # focused iteration
+devtools::test()                   # full package tests
+devtools::document()               # when roxygen or exports change
+devtools::check()                  # package-level verification
 ```
 
----
+For non-trivial behaviour, add a regression that would fail without the fix. Use temporary projects, libraries, cache paths and small deterministic local packages. Test actual installed version/source, dependency availability and package loadability, not just existence or a TRUE return. Test a broken package alongside independent successful ones. Test cold/warm and offline cache paths where relevant; distinguish cache hits from downloads. Run Windows/Linux CI for changes to links, paths, cache or rollback. Avoid real credentials and shared user libraries in tests.
 
-## Build & Test Instructions
+Consult the current R-CMD-check and coverage workflows for the CI matrix. Report actual R/renv/pak versions, commands, failures, warnings and skips. Do not mark a check successful when it was not run or skipped. Instructions-only changes do not require regenerating package docs or running an unrelated full package check; validate any changed workflow.
 
-```r
-# 1. Regenerate documentation (NAMESPACE + man/ pages) — run after any
-#    roxygen comment change
-devtools::document()
+## Changes and releases
 
-# 2. Run all tests
-devtools::test()
+Keep each PR focused and link relevant issues. Do not change DESCRIPTION version or publish a release as part of routine implementation. The separate `r-prepare-release.yml` workflow prepares a version-bump branch; merging its PR triggers `r-version-release.yml`. Preserve existing stable and floating release tags.
 
-# 3. Run a single test file
-testthat::test_file("tests/testthat/test-renv_dep_add.R")
+## Working style
 
-# 4. Full R CMD check (builds docs, runs tests, checks package conventions)
-devtools::check()
-```
-
-> **Before every commit:** run `devtools::document()`, `devtools::test()`, and
-> `devtools::check()` to ensure the package is in a clean state.
-
----
-
-## Coding Style & Conventions
-
-### Formatting
-
-- 2-space indentation; no tabs.
-- Maximum line length: 80 characters.
-- No trailing whitespace on any line (including blank lines).
-- Always add a blank line between headings and bullet/code blocks in roxygen
-  comments.
-
-### Naming
-
-| Kind | Pattern | Example |
-|---|---|---|
-| Exported functions | `renvvv_` prefix, `snake_case` | `renvvv_restore()` |
-| Internal functions | `.` prefix, `snake_case` | `.renv_paths_lockfile()` |
-| Test files | `test-<source_file_name>.R` | `test-renv_helpers.R` |
-
-### Function structure
-
-```r
-renvvv_example <- function(pkg) {
-  .check_renv()   # verify renv is available
-  .ensure_cli()   # verify cli is available
-
-  tryCatch(
-    some_operation(pkg),
-    error = function(e) {
-      cli::cli_alert_danger("Failed: {e$message}")
-    }
-  )
-
-  invisible(TRUE)
-}
-```
-
-### Documentation
-
-All exported functions must have complete roxygen2 blocks:
-
-```r
-#' @title Short title
-#'
-#' @description One-sentence description.
-#'
-#' @param x Description of parameter x.
-#'
-#' @return Invisibly returns `TRUE` upon completion.
-#'
-#' @examples
-#' \dontrun{
-#' renvvv_example("pkg")
-#' }
-#'
-#' @export
-```
-
-### Dependencies
-
-- **Imports** (`renv`, `cli`): always available; call directly.
-- **Suggests** (`BiocManager`, `rcmdcheck`, `testthat`, etc.): guard with
-  `requireNamespace("pkg", quietly = TRUE)` before use.
-
-### Commits / PRs
-
-- Write commit messages in the imperative mood (`Add`, `Fix`, `Update`).
-- Keep each commit focused on a single logical change.
-- Run `devtools::document()` + `devtools::test()` + `devtools::check()` before
-  opening a PR; all three must succeed.
-- Do **not** edit `man/` files or `NAMESPACE` directly — they are
-  auto-generated by `devtools::document()`.
-
-
----
-
-## Ponytail
-
-For coding, refactoring, bug-fixing, review and implementation design, read
-`.agents/skills/ponytail/SKILL.md` and apply Ponytail in **full** mode by
-default. Do not use **ultra** unless the operator explicitly requests it.
-Vendoring/provenance notes are in `.agents/skills/ponytail/README.md`.
-
-Repository-specific constraints in this `AGENTS.md` take precedence over
-generic Ponytail guidance.
+Read `.agents/skills/ponytail/SKILL.md` for coding, review and implementation design. Apply **full** by default; **ultra** only when explicitly requested. Repository-specific safety, validation, and compatibility requirements take precedence.
