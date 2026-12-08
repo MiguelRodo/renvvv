@@ -391,6 +391,12 @@ test_that("cache preference rejects incompatible options before any changes", {
   expect_error(renvvv_restore(
     prefer_cache = TRUE, args_restore = list(clean = TRUE)
   ), "cannot be combined")
+  expect_error(renvvv_restore(
+    prefer_cache = TRUE, args_restore = list(transactional = TRUE)
+  ), "cannot be combined")
+  expect_error(renvvv_update(
+    prefer_cache = TRUE, args_update = list(transactional = TRUE)
+  ), "cannot be combined")
 })
 
 test_that("final validation detects dependency changes across source groups", {

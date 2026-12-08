@@ -63,12 +63,12 @@ renvvv_install <- function(packages,
                            ncpus = NULL,
                            use_pak = FALSE,
                            prefer_cache = FALSE) {
-  # Sanitize to prevent overriding core arguments
-  args_install[c("packages", "prompt")] <- NULL
-
   if (isTRUE(prefer_cache)) {
     .check_cache_options(args_install = args_install)
   }
+  # Sanitize to prevent overriding core arguments
+  args_install[c("packages", "prompt")] <- NULL
+
   .check_renv()
   .ensure_cli()
 

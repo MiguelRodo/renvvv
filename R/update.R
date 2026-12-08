@@ -58,10 +58,6 @@ renvvv_update <- function(github = TRUE,
                           ncpus = NULL,
                           use_pak = FALSE,
                           prefer_cache = FALSE) {
-  # Sanitize to prevent overriding core arguments
-  args_update[c("packages", "prompt", "transactional")] <- NULL
-  args_install[c("packages", "prompt")] <- NULL
-
   if (isTRUE(prefer_cache)) {
     .check_cache_options(
       transactional = transactional,
@@ -69,6 +65,10 @@ renvvv_update <- function(github = TRUE,
       args_update = args_update
     )
   }
+
+  # Sanitize to prevent overriding core arguments
+  args_update[c("packages", "prompt", "transactional")] <- NULL
+  args_install[c("packages", "prompt")] <- NULL
 
   .check_renv()
   .ensure_cli()
