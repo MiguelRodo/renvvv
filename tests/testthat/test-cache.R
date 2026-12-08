@@ -271,6 +271,93 @@ test_that("combined cache preference checks target libraries before restore", {
   expect_false(restored)
 })
 
+test_that("Bioconductor cache misses use the explicit target library", {
+  skip_if_not_installed("renv", "1.2.4")
+  skip_if_not_installed("BiocManager")
+  root <- tempfile("renvvv-bioc-")
+  default <- file.path(root, "default")
+  target <- file.path(root, "target")
+  dir.create(default, recursive = TRUE)
+  dir.create(target, recursive = TRUE)
+  old_libpaths <- .libPaths()
+  old_cache <- Sys.getenv("RENV_PATHS_CACHE", unset = NA_character_)
+  on.exit({
+    .libPaths(old_libpaths)
+    if (is.na(old_cache)) Sys.unsetenv("RENV_PATHS_CACHE") else
+      Sys.setenv(RENV_PATHS_CACHE = old_cache)
+    unlink(root, recursive = TRUE)
+  }, add = TRUE)
+  .libPaths(c(default, target, old_libpaths))
+  Sys.setenv(RENV_PATHS_CACHE = file.path(root, "empty-cache"))
+  pkg <- "renvvvbiocmissing"
+  calls <- list()
+  testthat::local_mocked_bindings(
+    install = function(pkgs, update, ask, lib) {
+      calls[[length(calls) + 1L]] <<- list(pkgs, update, ask, lib)
+      path <- file.path(lib, pkgs)
+      dir.create(file.path(path, "Meta"), recursive = TRUE)
+      desc <- c(Package = pkgs, Version = "1.0")
+      write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
+      saveRDS(list(DESCRIPTION = desc), file.path(path, "Meta", "package.rds"))
+    },
+    .package = "BiocManager"
+  )
+  testthat::local_mocked_bindings(
+    .check_renv_activation = function() NULL,
+    .renv_lockfile_read_pkgs = function() {
+      setNames(list(list(Package = pkg, Version = "1.0",
+                         Source = "Bioconductor")), pkg)
+    },
+    .renv_restore_remaining = function(...) TRUE
+  )
+  testthat::local_mocked_bindings(
+    restore = function(...) stop("Simulated restore failure"),
+    .package = "renv"
+  )
+
+  suppressMessages(renvvv_update(
+    github = FALSE, biocmanager_install = TRUE, prefer_cache = TRUE,
+    prefer_binaries = FALSE, args_update = list(library = target)
+  ))
+  unlink(file.path(target, pkg), recursive = TRUE)
+  suppressMessages(renvvv_update(
+    github = FALSE, biocmanager_install = TRUE, prefer_cache = TRUE,
+    prefer_binaries = FALSE, args_install = list(library = target)
+  ))
+  unlink(file.path(target, pkg), recursive = TRUE)
+  suppressMessages(renvvv_restore(
+    github = FALSE, biocmanager_install = TRUE, prefer_cache = TRUE,
+    prefer_binaries = FALSE, args_restore = list(library = target)
+  ))
+
+  expect_length(calls, 3L)
+  expect_true(all(vapply(calls, function(call) identical(call[[4L]], target),
+                         logical(1))))
+  expect_true(file.exists(file.path(target, pkg, "DESCRIPTION")))
+  expect_equal(list.files(default, all.files = TRUE, no.. = TRUE), character())
+})
+
+test_that("BiocManager library selection preserves precedence and default", {
+  skip_if_not_installed("BiocManager")
+  libraries <- list()
+  testthat::local_mocked_bindings(
+    install = function(pkgs, update, ask, lib) {
+      libraries[[length(libraries) + 1L]] <<- if (missing(lib)) {
+        "default"
+      } else {
+        lib
+      }
+    },
+    .package = "BiocManager"
+  )
+  suppressMessages(.renv_install("testpkg", TRUE, TRUE))
+  suppressMessages(.renv_install(
+    "testpkg", TRUE, TRUE, args_install = list(library = "install"),
+    args_update = list(library = "update")
+  ))
+  expect_equal(libraries, list("default", "update"))
+})
+
 test_that("failed cache replacement and fallback preserve installed packages", {
   skip_if_not_installed("renv", "1.2.4")
   cache <- tempfile("renvvv-cache-")

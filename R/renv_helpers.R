@@ -639,8 +639,12 @@
         cli::cli_alert_info(
           "Installing Bioconductor packages using BiocManager: {.pkg {pkg}}"
         )
+        library <- args_update$library
+        if (is.null(library)) library <- args_install$library
+        call_args <- list(pkgs = pkg, update = TRUE, ask = prompt)
+        if (!is.null(library)) call_args$lib <- library
         tryCatch(
-          BiocManager::install(pkg, update = TRUE, ask = prompt),
+          do.call(BiocManager::install, call_args),
           error = function(e) {
             missing <- .get_missing_pkgs(pkg)
             if (length(missing) > 0L) {
