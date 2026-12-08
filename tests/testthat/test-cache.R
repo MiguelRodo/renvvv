@@ -59,6 +59,19 @@ test_that("cache preference installs the newest cached version offline", {
   )))
 
   unlink(file.path(library, "cachetest"), recursive = TRUE)
+  installed_path <- file.path(library, "cachetest")
+  dir.create(file.path(installed_path, "Meta"), recursive = TRUE)
+  installed_desc <- c(Package = "cachetest", Version = "0.11.0")
+  write.dcf(as.list(installed_desc), file.path(installed_path, "DESCRIPTION"))
+  saveRDS(list(DESCRIPTION = installed_desc),
+          file.path(installed_path, "Meta", "package.rds"))
+  expect_equal(
+    suppressMessages(.renv_install_cached("cachetest", library)), "cachetest"
+  )
+  expect_equal(
+    as.character(packageVersion("cachetest", lib.loc = library)), "0.10.0"
+  )
+  unlink(installed_path, recursive = TRUE)
   cached_path <- file.path(
     renv::paths$cache(), "cachetest", "0.10.0", "testhash", "cachetest"
   )
@@ -151,8 +164,9 @@ test_that("default installation does not consult the cache", {
       installed <<- packages
     }
   )
-  renvvv_install("somepkg", prefer_binaries = FALSE)
+  result <- withVisible(renvvv_install("somepkg", prefer_binaries = FALSE))
   expect_equal(installed, "somepkg")
+  expect_false(result$visible)
 })
 
 test_that("restore and update filter skips before cache lookup", {
@@ -455,6 +469,25 @@ test_that("final install validation catches a conflicting cache miss", {
     c("cachedtop", "fallbackdep"), prefer_cache = TRUE,
     args_install = list(library = library)
   )), "Incompatible or missing packages.*cachedtop")
+})
+
+test_that("final install validation checks cache-miss packages", {
+  library <- tempfile("target-")
+  dir.create(library)
+  on.exit(unlink(library, recursive = TRUE), add = TRUE)
+  testthat::local_mocked_bindings(
+    .renv_install_cached = function(...) character(),
+    .renv_install_robust_impl = function(...) {
+      path <- file.path(library, "fallbacktop")
+      dir.create(path)
+      write.dcf(list(Package = "fallbacktop", Version = "1.0",
+                     Imports = "renvvvMissingDependency"),
+                file.path(path, "DESCRIPTION"))
+    }
+  )
+  expect_error(suppressMessages(renvvv_install(
+    "fallbacktop", prefer_cache = TRUE, args_install = list(library = library)
+  )), "Incompatible or missing packages.*fallbacktop")
 })
 
 test_that("real renv cache installs over an older target package", {

@@ -26,8 +26,9 @@
 #' @param prefer_cache Logical. If `TRUE`, first install the newest version
 #'   available in the global renv cache by package name, even if it differs
 #'   from the requested version or source. Cache misses use the normal
-#'   installation path. A newer cached candidate replaces an installed
-#'   version; without a cached candidate, normal installation is attempted.
+#'   installation path. A cached candidate replaces an installed version,
+#'   even if it is older; without a cached candidate, normal installation
+#'   is attempted.
 #'   This is not reproducible and can leave the library out of sync with the
 #'   lockfile, which is not changed automatically. Missing or incompatible
 #'   dependencies after fallback cause an error. It cannot be combined with
@@ -72,6 +73,7 @@ renvvv_install <- function(packages,
   .ensure_cli()
 
   if (isTRUE(prefer_cache)) {
+    requested <- vapply(packages, .extract_pkg_name, character(1))
     cached <- .renv_install_cached(
       packages, library = args_install$library, prompt = prompt
     )
@@ -81,6 +83,9 @@ renvvv_install <- function(packages,
   }
 
   if (length(packages) == 0L) {
+    if (isTRUE(prefer_cache)) {
+      .check_cache_final(requested, library = args_install$library)
+    }
     cli::cli_alert_info("No packages specified for installation.")
     return(invisible(TRUE))
   }
@@ -96,9 +101,9 @@ renvvv_install <- function(packages,
     )
   )
   if (isTRUE(prefer_cache)) {
-    .check_cache_final(cached, library = args_install$library)
+    .check_cache_final(requested, library = args_install$library)
   }
-  result
+  invisible(result)
 }
 
 .renv_install_robust_impl <- function(packages, prompt, args_install) {
