@@ -64,7 +64,8 @@ available in the global renv cache by package name, even if it differs
 from the requested version or source. Cache misses use the normal
 installation path. A cached candidate replaces an installed version,
 even if it is older; without a cached candidate, normal installation
-is attempted.
+is attempted. If the newest cached candidate has incompatible
+dependencies, older cached versions are not tried.
 This is not reproducible and can leave the library out of sync with the
 lockfile, which is not changed automatically. Missing or incompatible
 dependencies after fallback cause an error. It cannot be combined with

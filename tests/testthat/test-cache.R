@@ -107,6 +107,172 @@ test_that("cache preference installs the newest cached version offline", {
   )))
 })
 
+test_that("independent real cache hits survive an invalid batch offline", {
+  skip_if_not_installed("renv", "1.2.4")
+  root <- tempfile("renvvv-independent-")
+  project <- file.path(root, "project")
+  seed <- file.path(root, "seed")
+  target <- file.path(root, "target")
+  contrib <- file.path(root, "repo", "src", "contrib")
+  for (dir in c(project, seed, target, contrib)) {
+    dir.create(dir, recursive = TRUE)
+  }
+  old_wd <- getwd()
+  old_cache <- Sys.getenv("RENV_PATHS_CACHE", unset = NA_character_)
+  old_override <- Sys.getenv("RENV_CONFIG_REPOS_OVERRIDE", unset = NA_character_)
+  old_r_libs <- Sys.getenv("R_LIBS", unset = NA_character_)
+  old_repos <- getOption("repos")
+  old_libpaths <- .libPaths()
+  on.exit({
+    setwd(old_wd)
+    .libPaths(old_libpaths)
+    options(repos = old_repos)
+    if (is.na(old_cache)) Sys.unsetenv("RENV_PATHS_CACHE") else
+      Sys.setenv(RENV_PATHS_CACHE = old_cache)
+    if (is.na(old_override)) Sys.unsetenv("RENV_CONFIG_REPOS_OVERRIDE") else
+      Sys.setenv(RENV_CONFIG_REPOS_OVERRIDE = old_override)
+    if (is.na(old_r_libs)) Sys.unsetenv("R_LIBS") else
+      Sys.setenv(R_LIBS = old_r_libs)
+    unlink(root, recursive = TRUE)
+  }, add = TRUE)
+  Sys.setenv(RENV_PATHS_CACHE = file.path(root, "cache"))
+  Sys.unsetenv("RENV_CONFIG_REPOS_OVERRIDE")
+  r <- file.path(
+    R.home("bin"), if (.Platform$OS.type == "windows") "R.exe" else "R"
+  )
+  setwd(contrib)
+  for (pkg in c("cacheaadd", "cachegooda", "cachegoodb", "cachezzfail",
+                "cachebad", "cachemissingdep")) {
+    source <- file.path(root, pkg)
+    dir.create(file.path(source, "R"), recursive = TRUE)
+    writeLines("value <- function() 1", file.path(source, "R", "value.R"))
+    writeLines("export(value)", file.path(source, "NAMESPACE"))
+    desc <- list(
+      Package = pkg, Version = "1.0.0", Title = "Cache Test",
+      Description = "A package for testing cache reuse.",
+      `Authors@R` = 'person("Test", "Author", email="test@example.org", role=c("aut", "cre"))',
+      License = "MIT"
+    )
+    if (pkg == "cachebad") desc$Imports <- "cachemissingdep (>= 2.0.0)"
+    if (pkg == "cachegoodb") desc$Imports <- "cachegooda (>= 1.0.0)"
+    if (pkg == "cachemissingdep") desc$Version <- "2.0.0"
+    write.dcf(desc, file.path(source, "DESCRIPTION"))
+    output <- system2(
+      r, c("CMD", "build", shQuote(source)), stdout = TRUE, stderr = TRUE
+    )
+    expect_null(attr(output, "status"))
+  }
+  tools::write_PACKAGES(contrib, type = "source")
+  repo <- paste0(
+    "file:///", sub("^/", "", normalizePath(file.path(root, "repo"),
+                                              winslash = "/"))
+  )
+  setwd(project)
+  renv::install(
+    c("cacheaadd", "cachegooda", "cachebad", "cachegoodb", "cachezzfail"),
+    library = seed,
+    project = project, repos = c(CRAN = repo), type = "source", prompt = FALSE
+  )
+  unlink(renv::paths$cache("cachemissingdep"), recursive = TRUE)
+  Sys.setenv(RENV_CONFIG_REPOS_OVERRIDE = paste0(repo, "/absent"))
+  options(repos = c(CRAN = paste0(repo, "/absent")))
+  expect_error(suppressMessages(renvvv_install(
+    c("cachegooda@99.0.0", "cachebad@99.0.0", "cachegoodb@99.0.0"),
+    prefer_cache = TRUE, prefer_binaries = FALSE,
+    args_install = list(library = target)
+  )), "Incompatible or missing packages.*cachebad")
+  expect_equal(as.character(packageVersion("cachegooda", lib.loc = target)),
+               "1.0.0")
+  expect_equal(as.character(packageVersion("cachegoodb", lib.loc = target)),
+               "1.0.0")
+  expect_false(dir.exists(file.path(target, "cachebad")))
+
+  rollback_target <- file.path(root, "rollback")
+  dir.create(rollback_target)
+  Sys.setenv(R_LIBS = rollback_target)
+  for (pkg in c("cachegooda", "cachegoodb")) {
+    source <- file.path(root, pkg)
+    desc <- read.dcf(file.path(source, "DESCRIPTION"))[1, ]
+    desc["Version"] <- "0.5.0"
+    if (pkg == "cachegoodb") desc["Imports"] <- "cachegooda (>= 0.5.0)"
+    write.dcf(as.list(desc), file.path(source, "DESCRIPTION"))
+    output <- system2(
+      r, c("CMD", "INSTALL", "-l", shQuote(rollback_target), shQuote(source)),
+      stdout = TRUE, stderr = TRUE
+    )
+    expect_null(attr(output, "status"))
+  }
+  cache_descriptions <- unlist(lapply(
+    c("cacheaadd", "cachegooda", "cachegoodb", "cachezzfail"), function(pkg) {
+      list.files(renv::paths$cache(pkg), "DESCRIPTION", recursive = TRUE,
+                 full.names = TRUE)
+    }
+  ))
+  original_cache <- tools::md5sum(cache_descriptions)
+  original_rename <- .renv_cache_rename
+  original_use <- renv::use
+  testthat::local_mocked_bindings(
+    use = function(...) {
+      result <- original_use(...)
+      result[order(names(result))]
+    },
+    .package = "renv"
+  )
+  moves <- 0L
+  stage_links <- logical()
+  fail_restore <- FALSE
+  testthat::local_mocked_bindings(
+    .renv_cache_rename = function(from, to) {
+      if (fail_restore && basename(dirname(from)) == ".backup") {
+        if (basename(from) == "cachegoodb") stop("Injected rollback error")
+        return(FALSE)
+      }
+      if (identical(dirname(to), rollback_target) &&
+          startsWith(basename(dirname(from)), ".renvvv-stage-")) {
+        moves <<- moves + 1L
+        link <- Sys.readlink(from)
+        stage_links <<- c(stage_links, !is.na(link) && nzchar(link))
+        if (moves == 4L) return(FALSE)
+      }
+      original_rename(from, to)
+    }
+  )
+  expect_error(suppressMessages(.renv_install_cached(
+    c("cacheaadd", "cachegooda", "cachegoodb", "cachezzfail"), rollback_target
+  )), "Unable to install staged cache package")
+  expect_equal(moves, 4L)
+  expect_false(dir.exists(file.path(rollback_target, "cacheaadd")))
+  expect_equal(as.character(packageVersion("cachegooda",
+                                           lib.loc = rollback_target)), "0.5.0")
+  expect_equal(as.character(packageVersion("cachegoodb",
+                                           lib.loc = rollback_target)), "0.5.0")
+  expect_identical(tools::md5sum(cache_descriptions), original_cache)
+  if (.Platform$OS.type != "windows") expect_true(all(stage_links))
+  if (.Platform$OS.type == "windows") {
+    junction <- file.path(root, "junction-probe")
+    if (isTRUE(suppressWarnings(Sys.junction(seed, junction)))) {
+      expect_true(all(stage_links))
+      unlink(junction, recursive = TRUE)
+    }
+  }
+
+  moves <- 0L
+  fail_restore <- TRUE
+  error <- tryCatch(suppressMessages(.renv_install_cached(
+    c("cacheaadd", "cachegooda", "cachegoodb", "cachezzfail"), rollback_target
+  )), error = identity)
+  expect_match(conditionMessage(error),
+               "Cache rollback failed; recovery paths:.*\\.backup")
+  stage <- list.files(rollback_target, pattern = "^\\.renvvv-stage-",
+                      full.names = TRUE, all.files = TRUE)
+  expect_length(stage, 1L)
+  expect_true(file.exists(file.path(stage, ".backup", "cachegooda",
+                                    "DESCRIPTION")))
+  expect_true(file.exists(file.path(stage, ".backup", "cachegoodb",
+                                    "DESCRIPTION")))
+  expect_identical(tools::md5sum(cache_descriptions), original_cache)
+})
+
 test_that("cache errors restore library paths and permit fallback", {
   skip_if_not_installed("renv", "1.2.4")
   library <- tempfile("renvvv-library-")
@@ -160,6 +326,91 @@ test_that("cache misses retain normal installation and arguments", {
     "missingpkg", TRUE, list(library = tempdir())
   ))
   expect_true(cache_prompt)
+})
+
+test_that("explicit target misses are retried despite ambient installations", {
+  root <- tempfile("renvvv-target-")
+  default <- file.path(root, "default")
+  target <- file.path(root, "target")
+  dir.create(file.path(default, "targetprobe", "Meta"), recursive = TRUE)
+  dir.create(target, recursive = TRUE)
+  path <- file.path(default, "targetprobe")
+  desc <- c(Package = "targetprobe", Version = "1.0")
+  write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
+  .write_cache_metadata(path, desc)
+  old_libpaths <- .libPaths()
+  old_cache <- Sys.getenv("RENV_PATHS_CACHE", unset = NA_character_)
+  on.exit({
+    .libPaths(old_libpaths)
+    if (is.na(old_cache)) Sys.unsetenv("RENV_PATHS_CACHE") else
+      Sys.setenv(RENV_PATHS_CACHE = old_cache)
+    unlink(root, recursive = TRUE)
+  }, add = TRUE)
+  .libPaths(c(default, old_libpaths))
+  Sys.setenv(RENV_PATHS_CACHE = file.path(root, "empty"))
+  calls <- character()
+  testthat::local_mocked_bindings(
+    install = function(packages, ...) {
+      calls <<- c(calls, packages)
+      stop("offline")
+    },
+    .package = "renv"
+  )
+  expect_error(suppressMessages(renvvv_install(
+    "targetprobe@99.0", prefer_cache = TRUE, prefer_binaries = FALSE,
+    args_install = list(library = target)
+  )), "Incompatible or missing packages.*targetprobe")
+  expect_equal(calls, rep("targetprobe@99.0", 2))
+  expect_true(file.exists(file.path(path, "DESCRIPTION")))
+  expect_false(dir.exists(file.path(target, "targetprobe")))
+  expect_equal(.get_missing_pkgs("targetprobe", library = target), "targetprobe")
+  avail <- matrix("1.0", nrow = 1L,
+                  dimnames = list("targetprobe", "Version"))
+  expect_equal(.filter_outdated_cran_pkgs("targetprobe", avail, target),
+               "targetprobe")
+  expect_equal(.get_missing_pkgs("targetprobe"), character())
+})
+
+test_that("restore and update retries inspect the explicit target", {
+  root <- tempfile("renvvv-target-retries-")
+  default <- file.path(root, "default")
+  target <- file.path(root, "target")
+  path <- file.path(default, "targetprobe")
+  dir.create(file.path(path, "Meta"), recursive = TRUE)
+  dir.create(target, recursive = TRUE)
+  desc <- c(Package = "targetprobe", Version = "1.0")
+  write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
+  .write_cache_metadata(path, desc)
+  old_libpaths <- .libPaths()
+  on.exit({
+    .libPaths(old_libpaths)
+    unlink(root, recursive = TRUE)
+  }, add = TRUE)
+  .libPaths(c(default, old_libpaths))
+  restores <- character()
+  installs <- character()
+  testthat::local_mocked_bindings(
+    restore = function(packages, ...) {
+      restores <<- c(restores, packages)
+      stop("offline")
+    },
+    .package = "renv"
+  )
+  testthat::local_mocked_bindings(
+    .renv_install = function(pkg, ...) installs <<- c(installs, pkg)
+  )
+  expect_true(suppressMessages(.renv_restore_remaining(
+    "targetprobe", lockfile_packages = list(),
+    args_restore = list(library = target)
+  )))
+  suppressMessages(.renv_install_remaining(
+    "targetprobe", biocmanager_install = FALSE, is_bioc = FALSE,
+    args_update = list(library = target)
+  ))
+  expect_equal(unname(restores), "targetprobe")
+  expect_equal(installs, c("targetprobe", "targetprobe"))
+  expect_error(.check_cache_final("targetprobe", target),
+               "Incompatible or missing packages.*targetprobe")
 })
 
 test_that("default installation does not consult the cache", {

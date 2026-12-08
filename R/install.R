@@ -28,7 +28,8 @@
 #'   from the requested version or source. Cache misses use the normal
 #'   installation path. A cached candidate replaces an installed version,
 #'   even if it is older; without a cached candidate, normal installation
-#'   is attempted.
+#'   is attempted. If the newest cached candidate has incompatible
+#'   dependencies, older cached versions are not tried.
 #'   This is not reproducible and can leave the library out of sync with the
 #'   lockfile, which is not changed automatically. Missing or incompatible
 #'   dependencies after fallback cause an error. It cannot be combined with
@@ -113,7 +114,9 @@ renvvv_install <- function(packages,
   pkg_names <- vapply(packages, .extract_pkg_name, character(1))
 
   # Record installed versions for requested packages before installation
-  old_versions <- vapply(pkg_names, .pkg_installed_version, character(1))
+  old_versions <- vapply(
+    pkg_names, .pkg_installed_version, character(1), library = args_install$library
+  )
   names(old_versions) <- pkg_names
 
   cli::cli_alert_info("Attempting vectorized installation of {length(packages)} package(s).")
@@ -139,7 +142,9 @@ renvvv_install <- function(packages,
 
   cli::cli_alert_info("Checking package installation states for fallback...")
 
-  new_versions <- vapply(pkg_names, .pkg_installed_version, character(1))
+  new_versions <- vapply(
+    pkg_names, .pkg_installed_version, character(1), library = args_install$library
+  )
   names(new_versions) <- pkg_names
 
   pkgs_to_retry <- character(0)
@@ -194,7 +199,7 @@ renvvv_install <- function(packages,
         do.call(renv::install, single_call_args)
         
         # Validate successful installation natively without loading namespaces
-        if (is.na(.pkg_installed_version(nm))) {
+        if (is.na(.pkg_installed_version(nm, args_install$library))) {
           failed_final <- c(failed_final, nm)
           cli::cli_alert_danger("Failed to install {.pkg {nm}}.")
         } else {
@@ -203,7 +208,7 @@ renvvv_install <- function(packages,
       },
       error = function(e) {
         # Trust but verify on JSON errors
-        if (is.na(.pkg_installed_version(nm))) {
+        if (is.na(.pkg_installed_version(nm, args_install$library))) {
           cli::cli_alert_danger("Error installing {.pkg {nm}}.")
           message("Error: ", e$message)
           failed_final <<- c(failed_final, nm)
