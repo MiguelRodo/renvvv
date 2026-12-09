@@ -72,12 +72,25 @@ path expected by the pinned renv**, not its library root; versions of
 renv can choose different platform prefixes. Set `profile` explicitly
 or let the worker use `RENV_PROFILE` or `renv/profile`. Pass repository,
 cache and other provisioning options explicitly rather than relying on
-project startup code. The worker stages settings and a lockfile in a
-scratch project, so project-relative lockfile sources and custom
-activation hooks are not supported. Install or migrate the project's
-own `renv` separately using its usual bootstrap. The launcher never
-updates that pin, writes the original lockfile, or turns a best-effort
-operation into a strict restore.
+project startup code. Explicit `repos` wins, then the lockfile's
+repositories, then the caller's repositories. Ambient renv repository
+overrides and binary preferences cannot replace those URLs.
+
+The worker stages settings and a lockfile in a scratch project. Local
+lockfile sources, project external libraries, forced rebuilds, and custom
+activation hooks are not supported. The worker honors the explicit cache
+or `RENV_PATHS_CACHE`, standard cache enable/link flags, simple renv
+platform prefixes, and `RENV_PATHS_LOCKFILE` within the project. It keeps
+staging, downloads, and pak's own caches in scratch space and does not
+inherit external libraries. Target and cache paths must not overlap any
+protected library. Install or migrate the project's own `renv` separately.
+For a linked pin the worker uses a private copy during the operation. It
+restores the original link if its cache entry is intact; otherwise it
+restores a private package copy and reports the cache change without
+repairing the shared cache. Do not provision into a library concurrently
+with another writer. Process termination cannot guarantee rollback or
+cleanup; an interrupted operation may leave a `.renvvv-pin-*` backup in
+the target library.
 
 The first selection resolves the newest suitable **stable GitHub
 release** from `rstudio/renv` (minimum renv 1.0.3), checks its declared R
@@ -86,7 +99,9 @@ dedicated tool directory. Repeated calls reuse a verified installation.
 Use `refresh = TRUE` to look for a newer stable release,
 `offline = TRUE` to prohibit bootstrap downloads, or `ref = "1.3.1"`
 to pin a release. A failed bootstrap does not silently replace your
-selection. `offline` does not prevent package operations from accessing
+selection. Fresh resolution uses the public GitHub API and may be
+rate-limited; repeated cached selections do not need the API. `offline`
+does not prevent package operations from accessing
 their configured repositories.
 
 Native renv is the default. Pak needs released **pak 0.11.2** already
@@ -120,6 +135,10 @@ The launcher's `engine` records selection and fallback; `result` is the
 underlying operation's result. Native renv 1.3.1 was tested on Linux R
 4.0.0 with archived `fs` 1.6.6; current helper releases may require a
 newer R. The experimental pak combination was tested on Linux R 4.6.2.
+To reproduce its cache-switching test, select that exact pak-capable
+engine, set `RENVVV_TEST_PAK_ENGINE` to its `tool_dir`, and run
+`testthat::test_local(filter = "provision")` with the current checkout
+installed in an isolated R library.
 
 ### Machine-readable results
 
@@ -139,6 +158,9 @@ Unknown dependency compatibility does not count as complete. Check each
 package's `lockfile_match` before treating a cache substitution as exact.
 With the serialization settings above, collections stay JSON arrays even
 with zero or one item. See `?renvvv::provisioning_results` for the schema.
+When calling `renvvv_provision(..., details = TRUE)`, this report is in
+`result`; the separate `engine` field records the launcher's selection
+and any backend fallback.
 
 ## License
 

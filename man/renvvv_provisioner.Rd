@@ -22,7 +22,8 @@ and major/minor version. Share only with users you trust to install code.}
 a full 40-character development commit reachable from upstream \code{main}.}
 
 \item{backend}{\code{"native"} (default) or \code{"pak"}. Pak requires the upstream
-renv cache fix and an existing installation of released pak 0.11.2.}
+renv cache fix and the tested released pak 0.11.2. Other pak versions
+are not selected automatically.}
 
 \item{fallback_native}{Allow an explicitly reported native backend when pak
 is unsuitable. Never changes an explicitly pinned renv revision.}

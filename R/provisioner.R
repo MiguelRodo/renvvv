@@ -10,7 +10,8 @@
 #' @param ref `"stable"`, an exact release version (with or without `v`), or
 #'   a full 40-character development commit reachable from upstream `main`.
 #' @param backend `"native"` (default) or `"pak"`. Pak requires the upstream
-#'   renv cache fix and an existing installation of released pak 0.11.2.
+#'   renv cache fix and the tested released pak 0.11.2. Other pak versions
+#'   are not selected automatically.
 #' @param fallback_native Allow an explicitly reported native backend when pak
 #'   is unsuitable. Never changes an explicitly pinned renv revision.
 #' @param refresh Recheck upstream releases instead of reusing the cached stable
@@ -52,7 +53,7 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
   cached <- lapply(list.files(store, "^engine-", full.names = TRUE), function(path) {
     stamp <- tryCatch(readRDS(file.path(path, "engine.rds")), error = function(e) NULL)
     if (is.null(stamp) || !identical(stamp$ref, ref)) return(NULL)
-    stamp$library <- path
+    stamp$library <- normalizePath(path, winslash = "/", mustWork = TRUE)
     stamp
   })
   cached <- Filter(Negate(is.null), cached)
@@ -61,9 +62,10 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
                            decreasing = TRUE)]
   }
   want_pak <- backend == "pak" && is.null(reason)
-  reuse <- function(require_pak) {
+  reuse <- function(require_pak, checked = FALSE) {
     for (engine in cached) {
       if (require_pak && !isTRUE(engine$pak_cache)) next
+      if (checked && !isTRUE(engine$pak_checked)) next
       probe <- tryCatch(.provision_r(.provision_probe, list(engine)),
                         error = function(e) FALSE)
       if (isTRUE(probe)) return(engine)
@@ -76,8 +78,7 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
     # A cached stable decision also records whether a newer pak-capable
     # stable release was unavailable when it was resolved.
     if (is.null(engine) && want_pak && fallback_native) {
-      native <- reuse(FALSE)
-      if (!is.null(native) && (offline || isTRUE(native$pak_checked))) engine <- native
+      engine <- reuse(FALSE, checked = !offline)
     }
   }
   if (is.null(engine)) {
@@ -109,6 +110,27 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
 .provision_r <- function(fun, args = list(), show = FALSE, repos = getOption("repos")) {
   environment(fun) <- baseenv()
   result <- callr::r(function(fun, args) {
+    scratch <- tempfile("renvvv-worker-")
+    if (!dir.create(scratch, mode = "0700")) stop("Unable to create a worker directory.")
+    wd <- setwd(scratch)
+    on.exit({
+      setwd(wd)
+      unlink(scratch, recursive = TRUE)
+    })
+    root <- Sys.getenv("RENV_PATHS_ROOT", unset = NA)
+    paths <- grep("^RENV_(PATHS|CONFIG|SETTINGS)_", names(Sys.getenv()), value = TRUE)
+    keep <- c("RENV_PATHS_CACHE", "RENV_PATHS_LOCKFILE",
+              "RENV_PATHS_PREFIX", "RENV_PATHS_PREFIX_AUTO", "RENV_PATHS_PREFIX_OVERRIDE",
+              "RENV_CONFIG_CACHE_SYMLINKS", "RENV_CONFIG_CACHE_ENABLED",
+              "RENV_CONFIG_CONNECT_TIMEOUT", "RENV_CONFIG_CONNECT_RETRY",
+              "RENV_CONFIG_INSTALL_VERBOSE")
+    Sys.unsetenv(c(setdiff(paths, keep), "RENV_PROJECT", "R_LIBS", "R_LIBS_SITE",
+                   "R_BIOC_VERSION", "RENV_PPM_ENABLED", "RENV_RSPM_ENABLED",
+                   "RENV_CACHE_ACLS", "RENV_CACHE_USER", "RENV_CACHE_MODE",
+                   "RENV_CACHE_VERSION", "RENV_LOG_FILE", "RENV_EXT_ENABLED"))
+    Sys.setenv(RENV_PATHS_ROOT = file.path(scratch, "root"),
+               RENV_PATHS_SANDBOX = file.path(scratch, "sandbox"))
+    options(renv.config.sandbox.enabled = FALSE, renvvv.provision.original_root = root)
     tryCatch(list(value = do.call(fun, args)),
              error = function(e) list(error = conditionMessage(e)))
   }, list(fun, args), cmdargs = c("--vanilla", "--slave"), user_profile = FALSE,
@@ -161,8 +183,14 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
 .provision_github <- function(path) {
   file <- tempfile()
   on.exit(unlink(file))
-  .provision_download(paste0("https://api.github.com/repos/rstudio/renv/", path), file)
-  jsonlite::fromJSON(file, simplifyVector = FALSE)
+  tryCatch({
+    .provision_download(paste0("https://api.github.com/repos/rstudio/renv/", path), file)
+    jsonlite::fromJSON(file, simplifyVector = FALSE)
+  }, error = function(e) {
+    stop("Cannot resolve upstream renv metadata (", path, "). ",
+         conditionMessage(e), ". Check GitHub availability or rate limits; ",
+         "use offline = TRUE with an already verified engine.")
+  })
 }
 
 .provision_ancestor <- function(ancestor, revision) {
@@ -199,6 +227,13 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
   if (dev && !.provision_ancestor(ref, "main")) {
     stop("The pinned commit is not reachable from upstream renv main.")
   }
+  if (!dev && ref != "stable") {
+    release <- .provision_github(paste0("releases/tags/v", ref))
+    if (!identical(release$tag_name, paste0("v", ref)) ||
+        !identical(release$draft, FALSE) || !identical(release$prerelease, FALSE)) {
+      stop("The requested renv version is not a stable upstream release: ", ref)
+    }
+  }
   candidates <- if (ref == "stable") .provision_releases() else if (dev) ref else paste0("v", ref)
   stage <- tempfile(".stage-", tmpdir = normalizePath(store, mustWork = TRUE))
   if (!dir.create(stage, mode = "0700")) stop("Unable to stage a provisioner installation.")
@@ -208,6 +243,8 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
   selected <- NULL
   for (candidate in candidates) {
     if (!dev && numeric_version(sub("^v", "", candidate)) < "1.0.3") break
+    if (!dev && want_pak && !is.null(selected) &&
+        numeric_version(sub("^v", "", candidate)) <= "1.3.1") break
     if (!dev && want_pak && !fallback_native &&
         numeric_version(sub("^v", "", candidate)) <= "1.3.1") break
     commit <- if (dev) candidate else .provision_github(paste0("commits/", candidate))$sha
@@ -240,16 +277,24 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
 
   library <- file.path(stage, "library")
   dir.create(library)
+  .provision_install_engine(archive, library)
+  stamp <- selected
+  selected$library <- library
+  .provision_r(.provision_probe, list(selected))
+  selected$library <- .provision_publish(library, store, stamp)
+  selected
+}
+
+.provision_install_engine <- function(archive, library) {
   .provision_r(function(archive, library) {
     setwd(dirname(archive))
     utils::install.packages(archive, lib = library, repos = NULL, type = "source")
   }, list(archive, library), show = TRUE)
-  stamp <- selected
-  selected$library <- library
-  .provision_r(.provision_probe, list(selected))
+}
+
+.provision_publish <- function(library, store, stamp) {
   saveRDS(stamp, file.path(library, "engine.rds"))
   published <- tempfile("engine-", tmpdir = normalizePath(store, mustWork = TRUE))
   if (!file.rename(library, published)) stop("Could not publish the verified provisioner.")
-  selected$library <- published
-  selected
+  normalizePath(published, winslash = "/", mustWork = TRUE)
 }
