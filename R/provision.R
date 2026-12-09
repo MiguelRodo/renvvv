@@ -5,9 +5,6 @@
 #' It skips the project's renv package; install or migrate that pin separately.
 #' The original lockfile is not written. Operations keep their existing
 #' best-effort semantics; this is not a strict restore.
-#' Linked renv pins use a private copy during the operation. Do not run
-#' concurrent writers against the same target. Process termination cannot
-#' guarantee rollback or cleanup.
 #'
 #' @param engine A descriptor returned by [renvvv::renvvv_provisioner()].
 #' @param operation One of `"install"`, `"restore"`, `"update"`, or
@@ -19,16 +16,15 @@
 #'   `RENV_PATHS_CACHE` or uses the upstream default.
 #' @param profile Profile name. `NULL` uses `RENV_PROFILE` or the project's
 #'   `renv/profile` file, if present.
-#' @param repos Named repository URLs for all attempts. This explicitly
-#'   overrides lockfile repositories. `NULL` uses the lockfile repositories
-#'   when available and the caller's repositories otherwise. Ambient renv
-#'   overrides and binary preferences never replace the selected URLs.
+#' @param repos Named repository URLs for installation and updates. `NULL`
+#'   uses the lockfile repositories if available, otherwise the caller's
+#'   repositories. Restore uses lockfile repositories by default.
 #' @param backend Backend for this attempt. Defaults to the engine's selected
 #'   backend. Use `"native"` to retry a subset without pak, without changing
 #'   the selected renv. `"pak"` requires an engine selected with pak available.
 #' @param ... Named arguments for the corresponding renvvv function. Library,
 #'   project, lockfile, and backend are controlled by the launcher. Interactive
-#'   prompts, forced rebuilds, library cleaning, snapshotting, and BiocManager's direct installer
+#'   prompts, library cleaning, snapshotting, and BiocManager's direct installer
 #'   are not supported in this worker.
 #'
 #' @return Invisibly, a list with the effective `engine` and the operation's
@@ -61,19 +57,13 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   installed <- find.package("renvvv", lib.loc = .libPaths(), quiet = TRUE)
   if (!length(installed)) stop("Install renvvv before starting a provisioning worker.")
   library <- .provision_path(library)
-  user_libraries <- .provision_paths(Sys.getenv("R_LIBS_USER"))
-  ambient_libraries <- .libPaths()
-  external_libraries <- c(.provision_paths(Sys.getenv(c(
-    "R_LIBS", "R_LIBS_SITE", "RENV_CONFIG_EXTERNAL_LIBRARIES"
-  ))), renv::config$external.libraries())
+  user_libraries <- strsplit(Sys.getenv("R_LIBS_USER"), .Platform$path.sep, fixed = TRUE)[[1L]]
+  user_libraries <- vapply(user_libraries[nzchar(user_libraries)], .provision_path, "")
   if (identical(renv::project(), project) &&
       identical(.provision_path(.libPaths()[1L]), library)) {
     user_libraries <- setdiff(user_libraries, library)
-    ambient_libraries <- setdiff(ambient_libraries, library)
   }
-  protected <- unique(c(ambient_libraries, external_libraries, .Library, .Library.site, dirname(engine$library),
-                        dirname(installed), user_libraries,
-                        if (!is.null(engine$pak_path)) dirname(engine$pak_path)))
+  protected <- c(.Library, .Library.site, dirname(engine$library), dirname(installed), user_libraries)
   protected <- vapply(protected[nzchar(protected)], .provision_path, "")
   if (.provision_overlaps(library, protected) ||
       library == project || startsWith(project, paste0(library, "/"))) {
@@ -85,7 +75,7 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   probe <- .provision_probe
   environment(probe) <- baseenv()
   invisible(.provision_r(function(engine, operation, project, library, cache, profile, repos,
-                                  args, installed, version, probe, protected) {
+                                  args, installed, version, probe) {
     probe(engine)
     ns <- loadNamespace("renvvv", lib.loc = dirname(installed))
     if (!identical(as.character(getNamespaceVersion(ns)), version)) {
@@ -93,11 +83,9 @@ renvvv_provision <- function(engine, operation, project, library, ...,
     }
     loadNamespace("cli")
     loadNamespace("fs")
-    get(".provision_execute", ns)(engine, operation, project, library, cache, profile,
-                                  repos, args, protected, getwd(),
-                                  getOption("renvvv.provision.original_root"))
+    get(".provision_execute", ns)(engine, operation, project, library, cache, profile, repos, args)
   }, list(engine, operation, project, library, cache, profile, repos, args, installed[1L],
-          as.character(getNamespaceVersion("renvvv")), probe, protected),
+          as.character(getNamespaceVersion("renvvv")), probe),
   show = TRUE))
 }
 
@@ -107,11 +95,6 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   parent <- dirname(path)
   if (identical(parent, path)) stop("Cannot resolve path: ", path)
   file.path(.provision_path(parent), basename(path))
-}
-
-.provision_paths <- function(x) {
-  paths <- unlist(strsplit(x, if (.Platform$OS.type == "windows") ";" else "[:;]"))
-  vapply(paths[nzchar(paths)], .provision_path, "", USE.NAMES = FALSE)
 }
 
 .provision_overlaps <- function(path, protected) {
@@ -133,7 +116,7 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   if (!is.null(args$use_pak) || isTRUE(args$prompt) || isTRUE(args$biocmanager_install)) {
     stop("The worker controls the backend and does not use interactive or direct BiocManager installation.")
   }
-  reserved <- c("library", "project", "lockfile", "lock", "clean", "repos", "rebuild")
+  reserved <- c("library", "project", "lockfile", "lock", "clean")
   for (arg in c("args_restore", "args_install", "args_update")) {
     extra <- args[[arg]]
     if (!is.null(extra) && (!is.list(extra) || is.null(names(extra)) && length(extra) ||
@@ -144,8 +127,7 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   }
 }
 
-.provision_execute <- function(engine, operation, project, library, cache, profile,
-                               repos, args, protected, scratch, root) {
+.provision_execute <- function(engine, operation, project, library, cache, profile, repos, args) {
   setwd(project)
   if (is.null(profile)) {
     profile <- Sys.getenv("RENV_PROFILE")
@@ -158,71 +140,46 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   }
   Sys.setenv(RENV_PROFILE = profile)
   lockfile <- renv::paths$lockfile(project = project)
-  lockfile <- .provision_path(lockfile)
-  if (!startsWith(lockfile, paste0(project, "/"))) {
-    stop("The selected lockfile must be inside the target project: ", lockfile)
-  }
   settings <- renv::paths$settings(project = project)
-  external <- renv::settings$external.libraries(project = project)
-  if (length(external)) {
-    stop("Project external libraries are not supported by the isolated worker.")
-  }
   lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile)
   if (is.null(lock) && operation != "install") stop("No lockfile found at ", lockfile)
   pin <- lock$Packages[["renv"]]$Version
-  if (operation %in% c("restore", "restore_and_update")) .provision_check_sources(lock)
-  if (is.null(repos)) repos <- lock$R$Repositories
-  if (!length(repos)) repos <- getOption("repos")
 
   if (isTRUE(args$prefer_cache) &&
       (!"use" %in% getNamespaceExports("renv") || numeric_version(engine$version) < "1.2.4")) {
     stop("prefer_cache = TRUE requires renv >= 1.2.4.")
   }
   if (is.null(cache)) {
-    cache <- Sys.getenv("RENV_PATHS_CACHE", unset = NA)
-    if (is.na(cache)) {
-      if (is.na(root)) {
-        Sys.unsetenv("RENV_PATHS_ROOT")
-        root <- renv::paths$root()
-        Sys.setenv(RENV_PATHS_ROOT = file.path(scratch, "root"))
-      }
-      cache <- file.path(root, "cache")
-    }
+    cache <- Sys.getenv("RENV_PATHS_CACHE", unset = renv::paths$root("cache"))
   }
   if (!is.character(cache) || !length(cache) || anyNA(cache) || any(!nzchar(cache))) {
     stop("cache must contain one or more renv cache roots.")
   }
-  cache <- .provision_paths(cache)
-  if (!length(cache) || any(vapply(cache, .provision_overlaps, FALSE,
-                                  protected = c(library, protected))) ||
-      any(cache == project | startsWith(project, paste0(cache, "/")))) {
-    stop("Cache roots must not overlap the target, a system/user library, or the provisioning library.")
+  cache <- unlist(strsplit(cache, if (.Platform$OS.type == "windows") ";" else "[:;]"))
+  cache <- vapply(cache[nzchar(cache)], .provision_path, "")
+  if (!length(cache) || .provision_overlaps(library, cache)) {
+    stop("The target library and cache roots must not overlap.")
   }
 
-  # Only the scratch project may be activated or have its metadata changed.
-  for (prefix in Sys.getenv(c("RENV_PATHS_PREFIX", "RENV_PATHS_PREFIX_OVERRIDE"))) {
-    if (nzchar(prefix) && (!grepl("^[a-zA-Z0-9._-]+$", prefix) ||
-                         prefix %in% c(".", ".."))) {
-      stop("Unsupported renv platform prefix.")
-    }
-  }
-  pak_cache <- file.path(scratch, "pak-cache")
-  Sys.setenv(RENV_PATHS_RENV = "renv",
+  # Only upstream's scratch project may be activated or have its metadata changed.
+  scratch <- tempfile("renvvv-project-")
+  if (!dir.create(scratch, mode = "0700")) stop("Unable to create a scratch project.")
+  on.exit({
+    setwd(project)
+    unlink(scratch, recursive = TRUE)
+  }, add = TRUE)
+  Sys.setenv(RENV_PATHS_ROOT = file.path(scratch, "root"),
+             RENV_PATHS_RENV = "renv",
              RENV_PATHS_LIBRARY = file.path(scratch, "library"),
              RENV_PATHS_LOCKFILE = file.path(scratch, "renv.lock"),
              RENV_PATHS_SANDBOX = file.path(scratch, "sandbox"),
              RENV_PATHS_CACHE = paste(cache, collapse = .Platform$path.sep),
-             RENV_CONFIG_PAK_ENABLED = "FALSE", RENV_PPM_ENABLED = "FALSE",
-             R_PKG_CACHE_DIR = pak_cache, PKG_CACHE_DIR = pak_cache,
-             PKG_METADATA_CACHE_DIR = file.path(pak_cache, "metadata"),
-             PKG_PACKAGE_CACHE_DIR = file.path(pak_cache, "packages"),
-             PKG_SYSREQS = "FALSE", PKG_SYSREQS_DB_UPDATE = "FALSE")
+             RENV_CONFIG_PAK_ENABLED = "FALSE")
   options(renv.config.auto.snapshot = FALSE, renv.config.activate.prompt = FALSE,
           renv.config.pak.enabled = FALSE,
           renv.config.user.profile = FALSE, renv.config.user.environ = FALSE,
           renv.config.sandbox.enabled = FALSE, renv.config.shims.enabled = FALSE,
-          renv.config.synchronized.check = FALSE, renv.config.sysreqs.check = FALSE,
-          renvvv.provision.keep_repos = TRUE)
+          renv.config.synchronized.check = FALSE)
   if (file.exists(settings)) {
     destination <- renv::paths$settings(project = scratch)
     dir.create(dirname(destination), recursive = TRUE, showWarnings = FALSE)
@@ -239,7 +196,7 @@ renvvv_provision <- function(engine, operation, project, library, ...,
                  normalizePath(scratch, winslash = "/"))) {
     stop("The worker did not load its scratch project.")
   }
-  options(repos = repos, renv.config.repos.override = repos)
+  if (!is.null(repos)) options(repos = repos)
   if (operation == "install") {
     packages <- args$packages
     if (!is.character(packages) || !length(packages) || anyNA(packages)) {
@@ -261,11 +218,27 @@ renvvv_provision <- function(engine, operation, project, library, ...,
 
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
   if (!dir.exists(library)) stop("Cannot create target library: ", library)
-  .libPaths(c(library, engine$library), include.site = FALSE)
+  .libPaths(c(library, engine$library, .libPaths()))
   Sys.setenv(R_LIBS_USER = library)
   # The explicit target is the project library, not the scratch project's path.
   options(renv.cache.linkable = TRUE)
-  engine <- .provision_activate_backend(engine, library, lock)
+  if (engine$backend == "pak") {
+    reason <- if ("pak" %in% names(lock$Packages)) {
+      "the project pins pak, which upstream renv could load in place of the tool version"
+    } else {
+      .provision_start_pak(engine$pak_path, library)
+    }
+    if (is.null(reason)) {
+      options(renv.config.pak.enabled = TRUE)
+      Sys.setenv(RENV_CONFIG_PAK_ENABLED = "TRUE")
+    } else {
+      if (!isTRUE(engine$fallback_native)) stop("Cannot use pak: ", reason, ".")
+      message("Using native renv: ", reason, ".")
+      engine$backend <- "native"
+      engine$fallback_reason <- reason
+      engine["pak_version"] <- list(NULL)
+    }
+  }
   message("Worker: renv ", engine$version, " (", engine$commit, "); ", engine$backend,
           "; project library ", library)
   args$use_pak <- identical(engine$backend, "pak")
@@ -274,40 +247,6 @@ renvvv_provision <- function(engine, operation, project, library, ...,
     do.call(fun, args)
   })
   invisible(list(engine = engine, result = result))
-}
-
-.provision_activate_backend <- function(engine, library, lock) {
-  if (engine$backend != "pak") return(engine)
-  reason <- if ("pak" %in% names(lock$Packages)) {
-    "the project pins pak, which upstream renv could load in place of the tool version"
-  } else {
-    .provision_start_pak(engine$pak_path, library)
-  }
-  if (is.null(reason)) {
-    options(renv.config.pak.enabled = TRUE)
-    Sys.setenv(RENV_CONFIG_PAK_ENABLED = "TRUE")
-    return(engine)
-  }
-  if (!isTRUE(engine$fallback_native)) stop("Cannot use pak: ", reason, ".")
-  message("Using native renv: ", reason, ".")
-  engine$backend <- "native"
-  engine$fallback_reason <- reason
-  engine["pak_version"] <- list(NULL)
-  engine
-}
-
-.provision_check_sources <- function(lock) {
-  local <- vapply(lock$Packages, function(record) {
-    source <- tolower(c(record$Source, record$RemoteType))
-    path <- c(record$Path, record$RemotePath, record$RemoteUrl)
-    if ("local" %in% source) return(TRUE)
-    "url" %in% source &&
-      (!length(path) || any(!grepl("^(/|[a-zA-Z]:[/\\\\]|[a-zA-Z]+://)", path)))
-  }, logical(1))
-  if (any(local)) {
-    stop("Local or project-relative lockfile sources are unsupported: ",
-         paste(names(local)[local], collapse = ", "))
-  }
 }
 
 .provision_start_pak <- function(path, library) {
@@ -333,70 +272,38 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   if (present && length(pin) && !identical(.pkg_installed_version("renv", library), pin)) {
     stop("The target library's renv does not match the lockfile pin (", pin, ").")
   }
-  contents <- function(path) {
-    files <- list.files(path, all.files = TRUE, recursive = TRUE, no.. = TRUE)
-    sums <- unname(tools::md5sum(file.path(path, files)))
-    if (anyNA(sums) || !dir.exists(path)) stop("Unable to verify renv contents: ", path)
-    stats::setNames(sums, files)
+  fingerprint <- function() {
+    if (!dir.exists(package)) return(NULL)
+    files <- file.path(package, c("DESCRIPTION", "Meta/package.rds", "R/renv.rdb"))
+    list(path = as.character(fs::path_real(package)), md5 = unname(tools::md5sum(files)))
   }
-  referent <- if (present) as.character(fs::path_real(package))
-  before <- if (present) contents(referent)
+  before <- fingerprint()
   backup <- tempfile(".renvvv-pin-", tmpdir = library)
   if (!dir.create(backup, mode = "0700")) stop("Unable to prepare pin rollback.")
   preserve <- FALSE
-  on.exit(if (!preserve) fs::dir_delete(backup), add = TRUE)
-  copied <- file.path(backup, "copy")
-  saved <- file.path(copied, "renv")
-  link <- file.path(backup, "original-link")
+  on.exit(if (!preserve) unlink(backup, recursive = TRUE), add = TRUE)
+  saved <- file.path(backup, "renv")
   if (present) {
-    dir.create(copied)
-    if (!isTRUE(file.copy(referent, copied, recursive = TRUE, copy.date = TRUE)) ||
-        (basename(referent) != "renv" &&
-          !file.rename(file.path(copied, basename(referent)), saved)) ||
-        !identical(contents(saved), before)) {
-      stop("Unable to back up the project's renv installation.")
-    }
+    copied <- if (linked) file.symlink(before$path, saved) else
+      file.copy(package, backup, recursive = TRUE, copy.date = TRUE)
+    if (!isTRUE(copied)) stop("Unable to back up the project's renv installation.")
   }
-  staged <- FALSE
-  failure <- NULL
   on.exit({
-    exists <- file.exists(package) || fs::is_link(package)
-    same <- function(path) tryCatch(identical(contents(path), before), error = function(e) FALSE)
-    referent_changed <- linked && !same(referent)
-    unchanged <- if (present) {
-      dir.exists(package) && identical(unname(fs::is_link(package)), linked && !staged) &&
-        same(package)
-    } else {
-      !exists
-    }
-    if (staged || !unchanged || referent_changed) {
-      original <- if (!is.null(failure)) paste0(" Original error: ", conditionMessage(failure))
+    after <- tryCatch(fingerprint(), error = function(e) FALSE)
+    changed <- !identical(before, after) ||
+      (!present && (file.exists(package) || fs::is_link(package)))
+    if (changed) {
       preserve <- TRUE
-      if (exists && !file.rename(package, file.path(backup, "unexpected"))) {
-        stop("Unable to quarantine a changed project renv. Backup: ", backup, original)
+      if ((file.exists(package) || fs::is_link(package)) &&
+          !file.rename(package, file.path(backup, "unexpected"))) {
+        stop("Unable to quarantine a changed project renv. Backup: ", backup)
       }
-      replacement <- if (staged && !referent_changed) link else saved
-      if (present && (!file.rename(replacement, package) || !same(package))) {
-        stop("Unable to restore project renv. Backup: ", backup, original)
+      if (present && !file.rename(saved, package)) {
+        stop("Unable to restore project renv. Backup: ", backup)
       }
       preserve <- FALSE
-      if (referent_changed) {
-        stop("The shared cache entry changed and was not repaired: ", referent,
-             ". The project renv was restored from a private copy.", original)
-      }
-      if (!unchanged && is.null(failure)) {
-        stop("Provisioning attempted to change the project's renv; the change was rolled back.")
-      }
+      stop("Provisioning attempted to change the project's renv; the change was rolled back.")
     }
   }, add = TRUE, after = FALSE)
-  withCallingHandlers({
-    if (linked) {
-      if (!file.rename(package, link)) stop("Unable to stage the project's renv link.")
-      staged <- TRUE
-      if (!isTRUE(file.copy(saved, library, recursive = TRUE, copy.date = TRUE))) {
-        stop("Unable to stage a private copy of the project's renv.")
-      }
-    }
-    force(code)
-  }, error = function(e) failure <<- e)
+  force(code)
 }
