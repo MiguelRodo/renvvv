@@ -62,8 +62,14 @@ fallback inherits this target unless given a separate project or library.
 \section{Outcomes}{
 
 \code{installed}, \code{updated}, \code{already_satisfied} and \code{already_current} describe
-observed provisioned packages. \code{updated} includes a source or commit
-change without a version change. \code{update_unavailable} means the queried
+observed provisioned packages. \code{updated} can include a commit change
+or a switch to the requested source without a version change. A known
+source mismatch does not count toward completion, even if the installed
+version is current or newer. The exception is a confirmed alternative
+cache hit explicitly allowed by \code{prefer_cache = TRUE}, which is reported
+as \code{cache_hit_alternative} rather than an ordinary update success.
+
+\code{update_unavailable} means the queried
 repository index did not advertise a candidate and no installation
 failure was observed on the last attempt. \code{repository_candidate} reports
 \code{available}, \code{unavailable} or \code{unverified} separately for updates, even

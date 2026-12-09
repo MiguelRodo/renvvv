@@ -53,8 +53,14 @@
 #'
 #' @section Outcomes:
 #' `installed`, `updated`, `already_satisfied` and `already_current` describe
-#' observed provisioned packages. `updated` includes a source or commit
-#' change without a version change. `update_unavailable` means the queried
+#' observed provisioned packages. `updated` can include a commit change
+#' or a switch to the requested source without a version change. A known
+#' source mismatch does not count toward completion, even if the installed
+#' version is current or newer. The exception is a confirmed alternative
+#' cache hit explicitly allowed by `prefer_cache = TRUE`, which is reported
+#' as `cache_hit_alternative` rather than an ordinary update success.
+#'
+#' `update_unavailable` means the queried
 #' repository index did not advertise a candidate and no installation
 #' failure was observed on the last attempt. `repository_candidate` reports
 #' `available`, `unavailable` or `unverified` separately for updates, even
@@ -376,6 +382,10 @@ NULL
                (is.null(after) || (report$operation == "restore" && match != "match"))) {
       reason <- paste("Unavailable dependencies:", paste(note$blocked, collapse = ", "))
       "dependency_blocked"
+    } else if (report$operation == "update" &&
+               .provision_compare(row$requested["source"], after["source"]) == "different") {
+      reason <- "Installed source differs from the update request."
+      if (retained && !is.null(error)) "failed_retained" else "failed"
     } else if (!is.null(note$candidate) && !is.null(after) && !is.na(after$version) &&
                utils::compareVersion(after$version, note$candidate) < 0L) {
       reason <- if (!is.null(error)) error else "Installed version is older than the update candidate."

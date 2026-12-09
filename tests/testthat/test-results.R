@@ -249,6 +249,49 @@ test_that("an explicit project selects the provisioned and inspected library", {
                     normalizePath(library, winslash = "/")))
 })
 
+test_that("a current or newer version from the wrong source cannot complete an update", {
+  skip_if_not_installed("testthat", "3.1.7")
+  project <- .result_tempdir()
+  target <- .result_tempdir()
+  on.exit(unlink(c(project, target), recursive = TRUE), add = TRUE)
+  packages <- c("resultcurrent", "resultnewer", "resultupgraded", "resultcorrect")
+  records <- lapply(setNames(packages, packages), function(package) list(
+    Package = package, Version = "1.0", Source = "Repository",
+    Repository = "CRAN", Requirements = character()
+  ))
+  renv::lockfile_write(list(Packages = records), file = file.path(project, "renv.lock"))
+  .result_fixture(target, "resultcurrent", "2.0", Repository = "other")
+  .result_fixture(target, "resultnewer", "3.0", Repository = "other")
+  .result_fixture(target, "resultupgraded", "1.0", Repository = "CRAN")
+  .result_fixture(target, "resultcorrect", "3.0", Repository = "CRAN")
+
+  testthat::local_mocked_bindings(.check_renv_activation = function() NULL)
+  testthat::local_mocked_bindings(
+    available.packages = function(...) matrix(
+      "2.0", nrow = length(packages), dimnames = list(packages, "Version")
+    ),
+    .package = "utils"
+  )
+  testthat::local_mocked_bindings(
+    install = function(packages, library, ...) {
+      expect_identical(unname(packages), "resultupgraded")
+      .result_fixture(library, "resultupgraded", "2.0", Repository = "other")
+    },
+    .package = "renv"
+  )
+  result <- suppressMessages(renvvv_update(
+    args_update = list(project = project, library = target),
+    prefer_binaries = FALSE, details = TRUE
+  ))
+  rows <- .result_rows(result)
+  expect_identical(result$status, "partial")
+  expect_identical(rows$resultcorrect$outcome, "already_current")
+  for (package in setdiff(packages, "resultcorrect")) {
+    expect_identical(rows[[package]]$outcome, "failed")
+    expect_match(rows[[package]]$reason, "source")
+  }
+})
+
 test_that("an inspection error does not verify completion or invalidate other packages", {
   skip_if_not_installed("testthat", "3.1.7")
   target <- .result_tempdir()
