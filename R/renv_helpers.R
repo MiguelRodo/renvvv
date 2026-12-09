@@ -501,13 +501,13 @@
   }
 }
 
-.cache_valid <- function(packages, libraries) {
+.cache_valid <- function(packages, libraries, on_error = NULL) {
   if (length(packages) == 0L) return(logical())
   installed <- utils::installed.packages(
     lib.loc = unique(libraries), noCache = TRUE
   )
   deps <- tools::package_dependencies(packages, db = installed, recursive = TRUE)
-  vapply(packages, function(pkg) {
+  validate <- function(pkg) {
     required <- unique(c(pkg, deps[[pkg]]))
     if (!all(required %in% rownames(installed))) return(FALSE)
     for (dep in required) {
@@ -535,6 +535,15 @@
       }
     }
     TRUE
+  }
+  if (is.null(on_error)) return(vapply(packages, validate, logical(1)))
+  vapply(packages, function(pkg) {
+    tryCatch({
+      if (!pkg %in% rownames(installed)) {
+        stop("Installed package metadata is unavailable.")
+      }
+      validate(pkg)
+    }, error = function(e) on_error(pkg, e))
   }, logical(1))
 }
 
@@ -608,6 +617,7 @@
 }
 
 .check_cache_final <- function(packages, library = NULL, report = NULL) {
+  if (!is.null(report)) return(invisible(NULL))
   packages <- unique(packages)
   explicit <- !is.null(library)
   if (!explicit) library <- .libPaths()[1L]
@@ -618,10 +628,6 @@
     ))
   }
   if (any(!valid)) {
-    if (!is.null(report)) {
-      .provision_note(report, names(valid)[!valid], "cache_valid", FALSE)
-      return(invisible(FALSE))
-    }
     stop("Incompatible or missing packages after cache preference: ",
          paste(names(valid)[!valid], collapse = ", "))
   }
@@ -772,6 +778,7 @@
   .ensure_cli()
   library <- args_update$library
   if (is.null(library)) library <- args_install$library
+  .provision_ensure_library(report, library)
 
   if (is_bioc) {
     if (biocmanager_install) {

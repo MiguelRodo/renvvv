@@ -114,7 +114,7 @@ renvvv_restore_and_update <- function(github = TRUE,
   phases <- list(restore = restored, update = result)
   result$operation <- "restore_and_update"
   result$phases <- phases
-  result$effective_backends <- union(restored$effective_backends, result$effective_backends)
+  result$effective_backends <- I(union(restored$effective_backends, result$effective_backends))
   result$attempts <- restored$attempts + result$attempts
   result$attempt_log <- c(restored$attempt_log, result$attempt_log)
   result$elapsed <- restored$elapsed + result$elapsed

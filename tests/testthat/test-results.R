@@ -4,7 +4,8 @@
   desc <- c(Package = package, Version = version, ...)
   write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
   saveRDS(
-    list(DESCRIPTION = desc, Built = list(R = getRversion())),
+    list(DESCRIPTION = c(desc, Built = as.character(getRversion())),
+         Built = list(R = getRversion())),
     file.path(path, "Meta", "package.rds")
   )
 }
@@ -50,13 +51,13 @@ test_that("install records each attempt but verifies only the target library", {
   expect_identical(rows$resultbad$outcome, "missing")
   expect_null(rows$resultbad$after)
   expect_match(rows$resultbad$reason, "fixture failed")
-  expect_identical(rows$resultbad$attempt_ids, c("install:1", "install:2"))
+  expect_identical(as.character(rows$resultbad$attempt_ids), c("install:1", "install:2"))
   expect_identical(rows$resultgood$after$version, "1.0")
   expect_identical(rows$resultgood$outcome, "installed")
   expect_identical(rows$resultgood$usability$dependencies, "compatible")
   expect_equal(rows$resultgood$library, normalizePath(target, winslash = "/"))
   expect_identical(result$attempts, 3L)
-  expect_identical(result$effective_backends, "renv")
+  expect_identical(as.character(result$effective_backends), "renv")
   expect_identical(result$attempt_log[[1]]$state, "error")
   expect_identical(result$attempt_log[[1]]$error$category, "unclassified")
   expect_identical(result$attempt_log[[3]]$state, "completed")
@@ -161,6 +162,7 @@ test_that("combined results retain both phases, git changes, and failed updates"
       }
     },
     install = function(packages, library, ...) {
+      if (identical(unname(packages), "resultgone")) return(invisible(NULL))
       if (!identical(packages, "example/resultgit")) stop("update failed")
       .result_fixture(library, "resultgit", "1.0", RemoteType = "github",
                       RemoteUsername = "example", RemoteRepo = "resultgit",
@@ -180,11 +182,138 @@ test_that("combined results retain both phases, git changes, and failed updates"
   expect_identical(rows$resultgit$before$version, rows$resultgit$after$version)
   expect_identical(rows$resultgit$after$commit, new)
   expect_identical(rows$resultgit$lockfile_match, "different")
-  expect_identical(rows$resultgone$outcome, "update_unavailable")
+  expect_identical(rows$resultgone$repository_candidate, "unavailable")
+  expect_identical(rows$resultgone$outcome, "failed_retained")
+  expect_identical(rows$resultgone$reason, "update failed")
   expect_identical(rows$resultcurrent$outcome, "already_current")
+  expect_identical(rows$resultbroken$repository_candidate, "available")
   expect_identical(rows$resultbroken$outcome, "failed_retained")
   expect_identical(rows$resultbroken$after, rows$resultbroken$before)
   expect_identical(rows$resultbroken$usability$dependencies, "compatible")
   expect_length(unique(vapply(result$attempt_log, `[[`, "", "id")), result$attempts)
   expect_identical(tools::md5sum(lock), original)
+
+  unavailable <- suppressMessages(renvvv_update(
+    args_update = list(library = target), skip = setdiff(packages, "resultgone"),
+    prefer_binaries = FALSE, details = TRUE
+  ))
+  gone <- .result_rows(unavailable)$resultgone
+  expect_identical(gone$outcome, "update_unavailable")
+  expect_identical(gone$repository_candidate, "unavailable")
+  expect_null(unavailable$attempt_log[[1L]]$error)
+})
+
+test_that("an explicit project selects the provisioned and inspected library", {
+  skip_if_not_installed("testthat", "3.1.7")
+  project <- .result_tempdir()
+  override <- .result_tempdir()
+  on.exit(unlink(c(project, override), recursive = TRUE), add = TRUE)
+  library <- renv::paths$library(project = project)
+  lock <- file.path(project, "renv.lock")
+  renv::lockfile_write(list(Packages = list(resultproject = list(
+    Package = "resultproject", Version = "1.0",
+    Source = "Repository", Repository = "CRAN", Requirements = character()
+  ))), file = lock)
+  testthat::local_mocked_bindings(.check_renv_activation = function() NULL)
+  testthat::local_mocked_bindings(
+    available.packages = function(...) matrix(
+      "2.0", ncol = 1, dimnames = list("resultproject", "Version")
+    ),
+    .package = "utils"
+  )
+  testthat::local_mocked_bindings(
+    restore = function(packages, project, library, ...) {
+      expect_identical(library, renv::paths$library(project = project))
+      stop("fixture archive missing")
+    },
+    install = function(packages, project, library, ...) {
+      expect_true(dir.exists(project))
+      version <- if (dir.exists(file.path(library, "resultproject"))) "2.0" else "1.0"
+      .result_fixture(library, "resultproject", version, Repository = "CRAN")
+    },
+    .package = "renv"
+  )
+  args <- list(project = project)
+  install <- suppressMessages(renvvv_install(
+    "resultproject", args_install = c(args, list(library = override)),
+    details = TRUE, prefer_binaries = FALSE
+  ))
+  combined <- suppressMessages(renvvv_restore_and_update(
+    args_restore = args, args_update = args, details = TRUE, prefer_binaries = FALSE
+  ))
+  expect_identical(install$packages[[1L]]$library, normalizePath(override, winslash = "/"))
+  expect_identical(combined$phases$restore$packages[[1L]]$after$version, "1.0")
+  expect_identical(combined$packages[[1L]]$library, normalizePath(library, winslash = "/"))
+  expect_identical(combined$packages[[1L]]$after$version, "2.0")
+  expect_true(all(vapply(combined$attempt_log, `[[`, "", "library") ==
+                    normalizePath(library, winslash = "/")))
+})
+
+test_that("an inspection error does not verify completion or invalidate other packages", {
+  skip_if_not_installed("testthat", "3.1.7")
+  target <- .result_tempdir()
+  on.exit(unlink(target, recursive = TRUE), add = TRUE)
+  original_dependencies <- renv::dependencies
+  testthat::local_mocked_bindings(
+    install = function(packages, library, ...) {
+      for (package in packages) .result_fixture(library, package, "1.0")
+    },
+    dependencies = function(path, ...) {
+      if (basename(dirname(path)) == "resultunknown") stop("fixture inspection error")
+      original_dependencies(path, ...)
+    },
+    .package = "renv"
+  )
+  args <- list(library = target)
+  mixed <- suppressMessages(renvvv_install(
+    c("resultunknown", "resultgood"), args_install = args, details = TRUE
+  ))
+  rows <- .result_rows(mixed)
+  expect_identical(mixed$status, "partial")
+  expect_identical(rows$resultgood$usability$dependencies, "compatible")
+  expect_identical(rows$resultunknown$outcome, "installed")
+  expect_identical(rows$resultunknown$usability$dependencies, "unverified")
+  expect_identical(rows$resultunknown$usability$reason, "fixture inspection error")
+  testthat::local_mocked_bindings(.renv_install_cached = function(...) character())
+  unknown <- suppressMessages(renvvv_install(
+    "resultunknown", args_install = args, details = TRUE, prefer_cache = TRUE
+  ))
+  expect_identical(unknown$status, "failed")
+  expect_identical(unknown$packages[[1L]]$usability$dependencies, "unverified")
+})
+
+test_that("the documented JSON encoding preserves arrays and null values", {
+  skip_if_not_installed("testthat", "3.1.7")
+  skip_if_not_installed("jsonlite")
+  target <- .result_tempdir()
+  on.exit(unlink(target, recursive = TRUE), add = TRUE)
+  testthat::local_mocked_bindings(
+    install = function(packages, library, ...) {
+      .result_fixture(library, packages, "1.0")
+      warning("fixture warning")
+    },
+    .package = "renv"
+  )
+  encode <- function(result) {
+    jsonlite::toJSON(result, auto_unbox = TRUE, null = "null", na = "null")
+  }
+  empty <- suppressMessages(renvvv_install(character(), details = TRUE))
+  for (field in c("packages", "attempt_log", "effective_backends")) {
+    expect_match(encode(empty), paste0('"', field, '":[]'), fixed = TRUE)
+  }
+  one <- suppressWarnings(suppressMessages(renvvv_install(
+    "resultjson", args_install = list(library = target), details = TRUE
+  )))
+  parsed <- jsonlite::fromJSON(encode(one), simplifyVector = FALSE)
+  expect_identical(parsed$status, "complete")
+  expect_identical(parsed$effective_backends, list("renv"))
+  expect_length(parsed$packages, 1L)
+  expect_length(parsed$attempt_log, 1L)
+  expect_identical(parsed$packages[[1L]]$backends, list("renv"))
+  expect_identical(parsed$packages[[1L]]$attempt_ids, list("install:1"))
+  expect_identical(parsed$attempt_log[[1L]]$packages, list("resultjson"))
+  expect_identical(parsed$attempt_log[[1L]]$references, list("resultjson"))
+  expect_identical(parsed$attempt_log[[1L]]$warnings, list("fixture warning"))
+  expect_match(encode(one), '"before":null', fixed = TRUE)
+  expect_match(encode(one), '"commit":null', fixed = TRUE)
 })

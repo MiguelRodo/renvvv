@@ -79,7 +79,7 @@ renvvv_install <- function(packages,
   .ensure_cli()
 
   report <- if (isTRUE(details)) {
-    .provision_project(args_install$project)
+    args_install <- .provision_target_args(args_install)
     .provision_begin("install", packages, library = args_install$library,
                      fallback = args_install$library, use_pak = use_pak)
   }
@@ -101,6 +101,7 @@ renvvv_install <- function(packages,
     return(invisible(if (is.null(report)) TRUE else .provision_result(report)))
   }
 
+  .provision_ensure_library(report, args_install$library)
   result <- .with_fast_options(
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,

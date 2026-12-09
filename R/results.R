@@ -7,9 +7,10 @@
 #'
 #' @section Result fields:
 #' - `operation` and `status`: `complete` when all non-skipped requests
-#'   succeeded under the selected policy (also for no requests), `partial` when
-#'   some succeeded, otherwise `failed`. This is not a reproducibility or
-#'   loadability guarantee. Invalid configuration detected before provisioning
+#'   succeeded under the selected policy and their dependency compatibility was
+#'   verified (also for no requests), `partial` when some did, otherwise
+#'   `failed`. This is not a reproducibility or loadability guarantee.
+#'   Invalid configuration detected before provisioning
 #'   (such as a missing lockfile or invalid target library) and unsafe cache
 #'   filesystem errors still raise errors. With details enabled, an incomplete
 #'   cache-preferred result is reported rather than raised as a package error.
@@ -25,6 +26,7 @@
 #' - Each package record has `outcome`, an available `reason`, `cache`,
 #'   `usability`, `attempts`, `attempt_ids` and `backends`. The dependency
 #'   check reports `compatible`, `incompatible`, `missing` or `unverified`.
+#'   `usability$reason` contains a dependency-inspection error when available.
 #'   Namespace loadability is `unverified`; reporting does not load the
 #'   installed packages. Compatibility uses the libraries visible to the
 #'   target and does not verify binaries or system dependencies.
@@ -45,13 +47,19 @@
 #' - `phases` is present for `restore_and_update`, with full `restore` and
 #'   `update` results. The top-level `packages` and `status` reflect the
 #'   final update targets. The top-level log and counts cover both phases.
+#' - With `details = TRUE`, an explicitly supplied `project` selects its
+#'   renv library unless the caller also supplies `library`. A restore's
+#'   fallback inherits this target unless given a separate project or library.
 #'
 #' @section Outcomes:
 #' `installed`, `updated`, `already_satisfied` and `already_current` describe
 #' observed provisioned packages. `updated` includes a source or commit
 #' change without a version change. `update_unavailable` means the queried
-#' repository index did not advertise a candidate; `failed_retained` means
-#' an operation failed without an observed change to the previous installed
+#' repository index did not advertise a candidate and no installation
+#' failure was observed on the last attempt. `repository_candidate` reports
+#' `available`, `unavailable` or `unverified` separately for updates, even
+#' when the backend fails. `failed_retained` means an operation failed
+#' without an observed change to the previous installed
 #' version/source. Check `usability` before relying on the retained package.
 #' Other outcomes include `skipped`, `dependency_blocked`, `missing`, `failed`
 #' and `unverified`.
@@ -62,6 +70,15 @@
 #' establish that the package is current. `not_reused` means a cache attempt
 #' did not produce a confirmed hit, not that the cache was necessarily empty.
 #' Cache reuse inside ordinary renv calls is not inferred.
+#'
+#' @section JSON serialization:
+#' Use `jsonlite::toJSON(result, auto_unbox = TRUE, null = "null", na = "null")`.
+#' Result records are objects, scalar fields are scalars, and unknown or
+#' absent values are JSON `null`. `packages`, `attempt_log`,
+#' `effective_backends`, package `attempt_ids` and `backends`, and attempt
+#' `packages`, `references`, `warnings` and `error$classes` are always
+#' arrays, including when empty or holding just one item. `phases`, when
+#' present, is an object keyed by `restore` and `update`.
 #'
 #' @examples
 #' \dontrun{
@@ -84,17 +101,36 @@ NULL
   }
   path <- path.expand(library[1L])
   if (!grepl("^(/|[[:alpha:]]:[/\\\\]|\\\\\\\\)", path)) path <- file.path(getwd(), path)
-  path <- normalizePath(path, winslash = "/", mustWork = FALSE)
   if (file.exists(path) && !dir.exists(path)) {
     stop("Target library is not a directory: ", path)
   }
-  path
+  if (!dir.exists(path) && dirname(path) != path) {
+    return(file.path(.provision_library(dirname(path)), basename(path)))
+  }
+  normalizePath(path, winslash = "/", mustWork = FALSE)
 }
 
 .provision_project <- function(project) {
   if (!is.null(project) && (!is.character(project) || length(project) != 1L ||
                             is.na(project) || !dir.exists(project))) {
     stop("Invalid renv project directory.")
+  }
+}
+
+.provision_target_args <- function(args) {
+  .provision_project(args$project)
+  if (!is.null(args$project) && is.null(args$library)) {
+    args$library <- renv::paths$library(project = args$project)
+  }
+  args
+}
+
+.provision_ensure_library <- function(report, library) {
+  if (is.null(report) || is.null(library)) return(invisible(NULL))
+  path <- .provision_library(library)
+  if (!dir.exists(path) && !dir.create(path, recursive = TRUE, showWarnings = FALSE) &&
+      !dir.exists(path)) {
+    stop("Cannot create the target library: ", path)
   }
 }
 
@@ -221,13 +257,14 @@ NULL
   event <- list(
     id = paste0(report$operation, ":", i),
     phase = report$operation, kind = kind, strategy = strategy,
-    packages = unname(vapply(packages, .extract_pkg_name, character(1))),
-    references = unname(packages), backend = backend,
+    packages = I(unname(vapply(packages, .extract_pkg_name, character(1)))),
+    references = I(unname(packages)), backend = backend,
     library = .provision_library(library), state = "completed",
     error = NULL, warnings = character()
   )
   report$events[[i]] <- event
   on.exit({
+    event$warnings <- I(event$warnings)
     event$elapsed <- proc.time()[["elapsed"]] - started
     report$events[[i]] <- event
   })
@@ -235,7 +272,7 @@ NULL
     code,
     error = function(e) {
       event$state <<- "error"
-      event$error <<- list(category = "unclassified", classes = class(e),
+      event$error <<- list(category = "unclassified", classes = I(class(e)),
                            message = conditionMessage(e))
     },
     warning = function(w) event$warnings <<- c(event$warnings, conditionMessage(w))
@@ -264,9 +301,17 @@ NULL
   present <- packages[vapply(packages, function(package) {
     !is.null(.provision_installed(package, report$library))
   }, logical(1))]
+  inspection_errors <- list()
   compatible <- tryCatch(
-    .cache_valid(present, report$libraries),
-    error = function(e) structure(rep(NA, length(present)), names = present)
+    .cache_valid(present, report$libraries, on_error = function(pkg, e) {
+      inspection_errors[[pkg]] <<- conditionMessage(e)
+      NA
+    }),
+    error = function(e) {
+      inspection_errors <<- structure(rep(list(conditionMessage(e)), length(present)),
+                                      names = present)
+      structure(rep(NA, length(present)), names = present)
+    }
   )
   rows <- lapply(report$packages, function(row) {
     package <- row$package
@@ -286,6 +331,11 @@ NULL
       after = .provision_installed(package, report$fallback)
     )
     if (!is.null(note$candidate)) row$requested$version <- note$candidate
+    repository_candidate <- if (report$operation == "update") {
+      if (!is.null(note$candidate)) "available" else if (isTRUE(note$unavailable)) {
+        "unavailable"
+      } else "unverified"
+    }
     match <- .provision_compare(row$requested, after)
     if (report$operation != "restore" && match == "match" &&
         is.na(row$requested$version) && is.na(row$requested$commit)) {
@@ -307,7 +357,7 @@ NULL
       "missing"
     } else if (isTRUE(usable)) {
       "compatible"
-    } else if (identical(usable, FALSE) || identical(note$cache_valid, FALSE)) {
+    } else if (identical(usable, FALSE)) {
       "incompatible"
     } else {
       "unverified"
@@ -332,7 +382,7 @@ NULL
       if (retained && !is.null(error)) "failed_retained" else "failed"
     } else if (isTRUE(note$current) && retained) {
       "already_current"
-    } else if (report$operation == "update" && isTRUE(note$unavailable) &&
+    } else if (identical(repository_candidate, "unavailable") && is.null(error) &&
                !changed && (retained || is.null(after))) {
       reason <- "No candidate in the queried repository index."
       "update_unavailable"
@@ -371,20 +421,24 @@ NULL
 
     list(package = package, reference = row$reference, requested = row$requested,
          library = library, before = row$before, after = after, fallback = fallback,
-         request_match = match,
+         request_match = match, repository_candidate = repository_candidate,
          lockfile = row$lock, lockfile_match = if (!is.null(row$lock)) {
            .provision_compare(row$lock, after)
          },
          outcome = outcome, reason = reason, cache = cache,
-         usability = list(dependencies = dependency_status, loadability = "unverified"),
+         usability = list(dependencies = dependency_status, loadability = "unverified",
+                          reason = inspection_errors[[package]]),
          attempts = length(events),
-         attempt_ids = vapply(events, `[[`, character(1), "id"),
-         backends = unique(vapply(events, `[[`, character(1), "backend")))
+         attempt_ids = I(vapply(events, `[[`, character(1), "id")),
+         backends = I(unique(vapply(events, `[[`, character(1), "backend"))))
   })
   outcomes <- vapply(rows, `[[`, character(1), "outcome")
   success <- outcomes %in% c("installed", "updated", "already_satisfied",
                              "already_current", "cache_hit_exact",
                              "cache_hit_alternative", "cache_hit_unverified")
+  success <- success & vapply(rows, function(row) {
+    row$usability$dependencies == "compatible"
+  }, logical(1))
   status <- if (all(success | outcomes == "skipped")) {
     "complete"
   } else if (any(success)) {
@@ -395,7 +449,7 @@ NULL
   list(
     operation = report$operation, status = status, packages = rows,
     requested_backend = report$requested_backend,
-    effective_backends = unique(vapply(report$events, `[[`, character(1), "backend")),
+    effective_backends = I(unique(vapply(report$events, `[[`, character(1), "backend"))),
     versions = list(
       renv = as.character(utils::packageVersion("renv")),
       pak = if (isNamespaceLoaded("pak")) as.character(getNamespaceVersion("pak"))

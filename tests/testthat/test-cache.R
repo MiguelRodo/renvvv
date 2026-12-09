@@ -212,6 +212,19 @@ test_that("independent real cache hits survive an invalid batch offline", {
     library = seed,
     project = project, repos = c(CRAN = repo), type = "source", prompt = FALSE
   )
+  explicit_project <- file.path(root, "explicit-project")
+  dir.create(explicit_project)
+  explicit_library <- renv::paths$library(project = explicit_project)
+  installed <- suppressMessages(renvvv_install(
+    "cachegooda", args_install = list(project = explicit_project,
+                                      repos = c(CRAN = repo), type = "source"),
+    details = TRUE, prefer_binaries = FALSE
+  ))
+  expect_identical(installed$status, "complete")
+  expect_identical(installed$packages[[1L]]$library,
+                   normalizePath(explicit_library, winslash = "/"))
+  expect_equal(as.character(packageVersion("cachegooda", lib.loc = explicit_library)),
+               "1.0.0")
   unlink(renv::paths$cache("cachemissingdep"), recursive = TRUE)
   Sys.setenv(RENV_CONFIG_REPOS_OVERRIDE = paste0(repo, "/absent"))
   options(repos = c(CRAN = paste0(repo, "/absent")))

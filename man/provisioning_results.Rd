@@ -13,9 +13,10 @@ supported by the \verb{renv3_*} aliases.
 
 \itemize{
 \item \code{operation} and \code{status}: \code{complete} when all non-skipped requests
-succeeded under the selected policy (also for no requests), \code{partial} when
-some succeeded, otherwise \code{failed}. This is not a reproducibility or
-loadability guarantee. Invalid configuration detected before provisioning
+succeeded under the selected policy and their dependency compatibility was
+verified (also for no requests), \code{partial} when some did, otherwise
+\code{failed}. This is not a reproducibility or loadability guarantee.
+Invalid configuration detected before provisioning
 (such as a missing lockfile or invalid target library) and unsafe cache
 filesystem errors still raise errors. With details enabled, an incomplete
 cache-preferred result is reported rather than raised as a package error.
@@ -31,6 +32,7 @@ recorded metadata, not package contents or hashes.
 \item Each package record has \code{outcome}, an available \code{reason}, \code{cache},
 \code{usability}, \code{attempts}, \code{attempt_ids} and \code{backends}. The dependency
 check reports \code{compatible}, \code{incompatible}, \code{missing} or \code{unverified}.
+\code{usability$reason} contains a dependency-inspection error when available.
 Namespace loadability is \code{unverified}; reporting does not load the
 installed packages. Compatibility uses the libraries visible to the
 target and does not verify binaries or system dependencies.
@@ -51,6 +53,9 @@ reached the solver. Internal renv/pak actions are not separate attempts.
 \item \code{phases} is present for \code{restore_and_update}, with full \code{restore} and
 \code{update} results. The top-level \code{packages} and \code{status} reflect the
 final update targets. The top-level log and counts cover both phases.
+\item With \code{details = TRUE}, an explicitly supplied \code{project} selects its
+renv library unless the caller also supplies \code{library}. A restore's
+fallback inherits this target unless given a separate project or library.
 }
 }
 
@@ -59,8 +64,11 @@ final update targets. The top-level log and counts cover both phases.
 \code{installed}, \code{updated}, \code{already_satisfied} and \code{already_current} describe
 observed provisioned packages. \code{updated} includes a source or commit
 change without a version change. \code{update_unavailable} means the queried
-repository index did not advertise a candidate; \code{failed_retained} means
-an operation failed without an observed change to the previous installed
+repository index did not advertise a candidate and no installation
+failure was observed on the last attempt. \code{repository_candidate} reports
+\code{available}, \code{unavailable} or \code{unverified} separately for updates, even
+when the backend fails. \code{failed_retained} means an operation failed
+without an observed change to the previous installed
 version/source. Check \code{usability} before relying on the retained package.
 Other outcomes include \code{skipped}, \code{dependency_blocked}, \code{missing}, \code{failed}
 and \code{unverified}.
@@ -71,6 +79,17 @@ request metadata. For example, a cache hit for an unpinned update cannot
 establish that the package is current. \code{not_reused} means a cache attempt
 did not produce a confirmed hit, not that the cache was necessarily empty.
 Cache reuse inside ordinary renv calls is not inferred.
+}
+
+\section{JSON serialization}{
+
+Use \code{jsonlite::toJSON(result, auto_unbox = TRUE, null = "null", na = "null")}.
+Result records are objects, scalar fields are scalars, and unknown or
+absent values are JSON \code{null}. \code{packages}, \code{attempt_log},
+\code{effective_backends}, package \code{attempt_ids} and \code{backends}, and attempt
+\code{packages}, \code{references}, \code{warnings} and \code{error$classes} are always
+arrays, including when empty or holding just one item. \code{phases}, when
+present, is an object keyed by \code{restore} and \code{update}.
 }
 
 \examples{

@@ -94,6 +94,15 @@ renvvv_restore <- function(github = TRUE,
   .ensure_cli()
   .check_renv_activation()
 
+  if (isTRUE(details)) {
+    args_restore <- .provision_target_args(args_restore)
+    if (is.null(args_install$library) && is.null(args_install$project)) {
+      args_install$library <- args_restore$library
+      args_install$project <- args_restore$project
+    }
+    args_install <- .provision_target_args(args_install)
+  }
+
   result <- .with_fast_options(
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
@@ -108,7 +117,6 @@ renvvv_restore <- function(github = TRUE,
       }
       package_list <- .renv_lockfile_pkg_get(lockfile_list_pkg)
       report <- if (isTRUE(details)) {
-        .provision_project(args_install$project)
         .provision_begin(
           "restore", unlist(package_list, use.names = FALSE), lockfile_list_pkg,
           library = args_restore$library,

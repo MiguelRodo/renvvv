@@ -65,9 +65,10 @@ writeLines(
 ```
 
 Use `result$status` to distinguish complete, partial and failed provisioning.
-Check each package's `lockfile_match` and `usability` before relying on the
-environment: a compatible cache substitution is not an exact restore. See
-`?renvvv::provisioning_results` for the schema and the per-backend attempt log.
+Unknown dependency compatibility does not count as complete. Check each
+package's `lockfile_match` before treating a cache substitution as exact.
+With the serialization settings above, collections stay JSON arrays even
+with zero or one item. See `?renvvv::provisioning_results` for the schema.
 
 ## License
 

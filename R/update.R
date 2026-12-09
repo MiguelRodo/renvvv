@@ -76,6 +76,12 @@ renvvv_update <- function(github = TRUE,
   .ensure_cli()
   .check_renv_activation()
 
+  if (isTRUE(details)) {
+    if (is.null(args_update$project)) args_update$project <- args_install$project
+    if (is.null(args_update$library)) args_update$library <- args_install$library
+    args_update <- .provision_target_args(args_update)
+  }
+
   result <- .with_fast_options(
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
