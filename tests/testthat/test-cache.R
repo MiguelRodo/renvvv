@@ -271,13 +271,15 @@ test_that("independent real cache hits survive an invalid batch offline", {
     list.files(rollback_target, full.names = TRUE),
     recovery_target, recursive = TRUE
   )))
-  cache_descriptions <- unlist(lapply(
+  cache_files <- unlist(lapply(
     c("cacheaadd", "cachegooda", "cachegoodb", "cachezzfail"), function(pkg) {
-      list.files(renv::paths$cache(pkg), "DESCRIPTION", recursive = TRUE,
+      list.files(renv::paths$cache(pkg), recursive = TRUE, all.files = TRUE,
                  full.names = TRUE)
     }
   ))
-  original_cache <- tools::md5sum(cache_descriptions)
+  original_cache <- tools::md5sum(cache_files)
+  expect_gt(length(original_cache), 0L)
+  expect_false(anyNA(original_cache))
   original_rename <- .renv_cache_rename
   original_use <- renv::use
   testthat::local_mocked_bindings(
@@ -299,6 +301,15 @@ test_that("independent real cache hits survive an invalid batch offline", {
     }
     identical(path1, path2)
   }
+  check_links <- TRUE
+  if (.Platform$OS.type == "windows") {
+    junction <- file.path(root, "junction-probe")
+    check_links <- isTRUE(suppressWarnings(Sys.junction(seed, junction)))
+    if (check_links) {
+      expect_true(unname(fs::is_link(junction)))
+      unlink(junction, recursive = TRUE)
+    }
+  }
   testthat::local_mocked_bindings(
     .renv_cache_rename = function(from, to) {
       if (fail_restore && basename(dirname(from)) == ".backup") {
@@ -308,8 +319,7 @@ test_that("independent real cache hits survive an invalid batch offline", {
       if (same_path(dirname(to), rollback_target) &&
           startsWith(basename(dirname(from)), ".renvvv-stage-")) {
         moves <<- moves + 1L
-        link <- Sys.readlink(from)
-        stage_links <<- c(stage_links, !is.na(link) && nzchar(link))
+        stage_links <<- c(stage_links, fs::is_link(from))
         if (moves == 4L) return(FALSE)
       }
       original_rename(from, to)
@@ -324,23 +334,18 @@ test_that("independent real cache hits survive an invalid batch offline", {
                                            lib.loc = rollback_target)), "0.5.0")
   expect_equal(as.character(packageVersion("cachegoodb",
                                            lib.loc = rollback_target)), "0.5.0")
-  expect_identical(tools::md5sum(cache_descriptions), original_cache)
-  if (.Platform$OS.type != "windows") expect_true(all(stage_links))
-  if (.Platform$OS.type == "windows") {
-    junction <- file.path(root, "junction-probe")
-    if (isTRUE(suppressWarnings(Sys.junction(seed, junction)))) {
-      expect_true(all(stage_links))
-      unlink(junction, recursive = TRUE)
-    }
-  }
+  expect_identical(tools::md5sum(cache_files), original_cache)
+  if (check_links) expect_true(all(stage_links))
 
   moves <- 0L
+  stage_links <- logical()
   rollback_target <- recovery_target
   fail_restore <- TRUE
   error <- tryCatch(suppressMessages(.renv_install_cached(
     c("cacheaadd", "cachegooda", "cachegoodb", "cachezzfail"), rollback_target
   )), error = identity)
   expect_equal(moves, 4L)
+  if (check_links) expect_true(all(stage_links))
   expect_s3_class(error, "error")
   if (inherits(error, "error")) {
     expect_match(conditionMessage(error),
@@ -353,7 +358,7 @@ test_that("independent real cache hits survive an invalid batch offline", {
                                     "DESCRIPTION")))
   expect_true(file.exists(file.path(stage, ".backup", "cachegoodb",
                                     "DESCRIPTION")))
-  expect_identical(tools::md5sum(cache_descriptions), original_cache)
+  expect_identical(tools::md5sum(cache_files), original_cache)
 })
 
 test_that("cache errors restore library paths and permit fallback", {
