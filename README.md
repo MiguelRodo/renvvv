@@ -51,6 +51,24 @@ All three functions handle CRAN, Bioconductor, and GitHub packages. Use
 the `github` and `non_github` arguments to control which sources to
 process.
 
+### Machine-readable results
+
+For automation such as renv-cache, opt in with `details = TRUE` on any of
+the four provisioning functions. For example, with `jsonlite` installed:
+
+```r
+result <- renvvv::renvvv_restore(prefer_cache = TRUE, details = TRUE)
+writeLines(
+  jsonlite::toJSON(result, auto_unbox = TRUE, null = "null", na = "null"),
+  "provisioning-result.json"
+)
+```
+
+Use `result$status` to distinguish complete, partial and failed provisioning.
+Check each package's `lockfile_match` and `usability` before relying on the
+environment: a compatible cache substitution is not an exact restore. See
+`?renvvv::provisioning_results` for the schema and the per-backend attempt log.
+
 ## License
 
 MIT

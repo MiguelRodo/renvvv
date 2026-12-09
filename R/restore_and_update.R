@@ -42,7 +42,9 @@
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
 #' @inheritParams renvvv_install
 #'
-#' @return Invisibly returns `TRUE` upon successful completion.
+#' @return Invisibly returns `TRUE` by default, even after recoverable package
+#'   failures. With `details = TRUE`, returns a [provisioning result][provisioning_results]
+#'   with both phase results.
 #'
 #' @export
 #' @aliases renv3_restore_and_update
@@ -59,7 +61,8 @@ renvvv_restore_and_update <- function(github = TRUE,
                                       prefer_binaries = TRUE,
                                       ncpus = NULL,
                                       use_pak = FALSE,
-                                      prefer_cache = FALSE) {
+                                      prefer_cache = FALSE,
+                                      details = FALSE) {
   if (isTRUE(prefer_cache)) {
     .check_cache_options(
       transactional = transactional,
@@ -76,7 +79,7 @@ renvvv_restore_and_update <- function(github = TRUE,
       args_install$library <- args_restore$library
     }
   }
-  renvvv_restore(
+  restored <- renvvv_restore(
     github = github,
     non_github = non_github,
     biocmanager_install = biocmanager_install,
@@ -88,9 +91,10 @@ renvvv_restore_and_update <- function(github = TRUE,
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
     use_pak = use_pak,
-    prefer_cache = prefer_cache
+    prefer_cache = prefer_cache,
+    details = details
   )
-  renvvv_update(
+  result <- renvvv_update(
     github = github,
     non_github = non_github,
     biocmanager_install = biocmanager_install,
@@ -103,9 +107,18 @@ renvvv_restore_and_update <- function(github = TRUE,
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
     use_pak = use_pak,
-    prefer_cache = prefer_cache
+    prefer_cache = prefer_cache,
+    details = details
   )
-  invisible(TRUE)
+  if (!isTRUE(details)) return(invisible(TRUE))
+  phases <- list(restore = restored, update = result)
+  result$operation <- "restore_and_update"
+  result$phases <- phases
+  result$effective_backends <- union(restored$effective_backends, result$effective_backends)
+  result$attempts <- restored$attempts + result$attempts
+  result$attempt_log <- c(restored$attempt_log, result$attempt_log)
+  result$elapsed <- restored$elapsed + result$elapsed
+  invisible(result)
 }
 
 #' @export

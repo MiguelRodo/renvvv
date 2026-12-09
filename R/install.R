@@ -32,7 +32,8 @@
 #'   dependencies, older cached versions are not tried.
 #'   This is not reproducible and can leave the library out of sync with the
 #'   lockfile, which is not changed automatically. Missing or incompatible
-#'   dependencies after fallback cause an error. It cannot be combined with
+#'   dependencies after fallback cause an error unless `details = TRUE`.
+#'   It cannot be combined with
 #'   transactional installation or different target libraries. With this
 #'   option, the only supported `args_install`, `args_restore`, and
 #'   `args_update` entry is `library`; other arguments such as `rebuild`,
@@ -40,8 +41,11 @@
 #'   update library for a restore, also supply it in `args_restore$library`.
 #'   Requires renv >= 1.2.4.
 #'   Default is `FALSE`.
+#' @param details Logical. If `TRUE`, return a machine-readable
+#'   [provisioning result][provisioning_results] instead of `TRUE`.
 #'
-#' @return Invisibly returns `TRUE` upon completion.
+#' @return Invisibly returns `TRUE` by default, even after recoverable package
+#'   failures. With `details = TRUE`, returns a [provisioning result][provisioning_results].
 #'
 #' @examples
 #' \dontrun{
@@ -63,7 +67,8 @@ renvvv_install <- function(packages,
                            prefer_binaries = TRUE,
                            ncpus = NULL,
                            use_pak = FALSE,
-                           prefer_cache = FALSE) {
+                           prefer_cache = FALSE,
+                           details = FALSE) {
   if (isTRUE(prefer_cache)) {
     .check_cache_options(args_install = args_install)
   }
@@ -73,10 +78,15 @@ renvvv_install <- function(packages,
   .check_renv()
   .ensure_cli()
 
+  report <- if (isTRUE(details)) {
+    .provision_project(args_install$project)
+    .provision_begin("install", packages, library = args_install$library,
+                     fallback = args_install$library, use_pak = use_pak)
+  }
   if (isTRUE(prefer_cache)) {
     requested <- vapply(packages, .extract_pkg_name, character(1))
     cached <- .renv_install_cached(
-      packages, library = args_install$library, prompt = prompt
+      packages, library = args_install$library, prompt = prompt, report = report
     )
     packages <- packages[
       !vapply(packages, .extract_pkg_name, character(1)) %in% cached
@@ -85,10 +95,10 @@ renvvv_install <- function(packages,
 
   if (length(packages) == 0L) {
     if (isTRUE(prefer_cache)) {
-      .check_cache_final(requested, library = args_install$library)
+      .check_cache_final(requested, library = args_install$library, report = report)
     }
     cli::cli_alert_info("No packages specified for installation.")
-    return(invisible(TRUE))
+    return(invisible(if (is.null(report)) TRUE else .provision_result(report)))
   }
 
   result <- .with_fast_options(
@@ -98,16 +108,17 @@ renvvv_install <- function(packages,
     .renv_install_robust_impl(
       packages = packages,
       prompt = prompt,
-      args_install = args_install
+      args_install = args_install,
+      report = report
     )
   )
   if (isTRUE(prefer_cache)) {
-    .check_cache_final(requested, library = args_install$library)
+    .check_cache_final(requested, library = args_install$library, report = report)
   }
-  invisible(result)
+  invisible(if (is.null(report)) result else .provision_result(report))
 }
 
-.renv_install_robust_impl <- function(packages, prompt, args_install) {
+.renv_install_robust_impl <- function(packages, prompt, args_install, report = NULL) {
   cli::cli_h1("Starting robust package installation")
 
   # Extract pure package names from references (e.g. "user/repo@v1" -> "repo")
@@ -126,7 +137,8 @@ renvvv_install <- function(packages,
 
   install_failed <- FALSE
   tryCatch(
-    do.call(renv::install, call_args),
+    .provision_attempt(report, packages, args_install$library, "renv", "install",
+                       do.call(renv::install, call_args)),
     error = function(e) {
       cli::cli_alert_danger("Vectorized installation encountered an error.")
       message("Error: ", e$message)
@@ -196,7 +208,8 @@ renvvv_install <- function(packages,
 
     tryCatch(
       {
-        do.call(renv::install, single_call_args)
+        .provision_attempt(report, rem, args_install$library, "renv", "install",
+                           do.call(renv::install, single_call_args))
         
         # Validate successful installation natively without loading namespaces
         if (is.na(.pkg_installed_version(nm, args_install$library))) {

@@ -226,6 +226,21 @@ test_that("independent real cache hits survive an invalid batch offline", {
                "1.0.0")
   expect_false(dir.exists(file.path(target, "cachebad")))
 
+  result <- suppressMessages(renvvv_install(
+    c("cachegooda@1.0.0", "cachegoodb@99.0.0", "cachebad@99.0.0"),
+    prefer_cache = TRUE, prefer_binaries = FALSE, details = TRUE,
+    args_install = list(library = target)
+  ))
+  expect_identical(result$status, "partial")
+  expect_identical(vapply(result$packages, `[[`, "", "outcome"),
+                   c("cache_hit_exact", "cache_hit_alternative", "missing"))
+  expect_identical(result$packages[[3L]]$cache, "not_reused")
+  expect_setequal(result$effective_backends, c("renv-cache", "renv"))
+  ns <- loadNamespace("cachegoodb", lib.loc = target)
+  expect_equal(get("value", envir = ns)(), 1)
+  unloadNamespace("cachegoodb")
+  if (isNamespaceLoaded("cachegooda")) unloadNamespace("cachegooda")
+
   lockfile <- file.path(project, "renv.lock")
   Sys.setenv(RENV_PATHS_LOCKFILE = lockfile)
   renv::lockfile_write(list(Packages = list(cacheaadd = list(
@@ -394,11 +409,11 @@ test_that("cache misses retain normal installation and arguments", {
   calls <- list()
   cache_prompt <- NULL
   testthat::local_mocked_bindings(
-    .renv_install_cached = function(packages, library, prompt) {
+    .renv_install_cached = function(packages, library, prompt, ...) {
       cache_prompt <<- prompt
       "cachedpkg"
     },
-    .renv_install_robust_impl = function(packages, prompt, args_install) {
+    .renv_install_robust_impl = function(packages, prompt, args_install, ...) {
       calls <<- list(packages, prompt, args_install)
     },
     .check_cache_final = function(...) NULL
@@ -519,7 +534,7 @@ test_that("restore and update filter skips before cache lookup", {
     cached <- NULL
     remaining <- NULL
     testthat::local_mocked_bindings(
-      .renv_install_cached = function(packages, library, prompt) {
+      .renv_install_cached = function(packages, library, prompt, ...) {
         cached <<- packages
         "cachedpkg"
       },
@@ -555,7 +570,7 @@ test_that("cache restore uses the requested project's library", {
   target <- NULL
   project <- tempdir()
   testthat::local_mocked_bindings(
-    .renv_install_cached = function(packages, library, prompt) {
+    .renv_install_cached = function(packages, library, prompt, ...) {
       target <<- library
       "somepkg"
     }
