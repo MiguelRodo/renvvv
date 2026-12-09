@@ -49,8 +49,22 @@ jobs:
       - uses: r-lib/actions/setup-r-dependencies@465b7d8e732ca3921382b1674c59bada9cbf3399 # v2
         with:
           cache-version: ${{ matrix.config.r == 'devel' && '2' || '1' }}
-          extra-packages: any::rcmdcheck
+          extra-packages: |
+            any::rcmdcheck
+            ${{ matrix.config.os == 'ubuntu-latest' && matrix.config.r == 'release' && 'pak@0.11.2' || '' }}
           needs: check
+
+      - name: Prepare the verified engine for the cold-pak regression
+        if: matrix.config.os == 'ubuntu-latest' && matrix.config.r == 'release'
+        shell: Rscript {0}
+        run: |
+          source("R/provisioner.R")
+          store <- file.path(Sys.getenv("RUNNER_TEMP"), "renvvv-pak-engine")
+          renvvv_provisioner(
+            store, ref = "f7cc5022e8d17558d9f4fa4840365e8339a11964", backend = "pak"
+          )
+          cat("RENVVV_TEST_PAK_ENGINE=", store, "\n", sep = "",
+              file = Sys.getenv("GITHUB_ENV"), append = TRUE)
 
       - uses: r-lib/actions/check-r-package@465b7d8e732ca3921382b1674c59bada9cbf3399 # v2
         with:

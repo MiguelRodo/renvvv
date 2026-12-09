@@ -21,6 +21,7 @@ Imports:
     tools,
     utils
 Suggests:
+    callr,
     mockery,
     BiocManager,
     knitr,
