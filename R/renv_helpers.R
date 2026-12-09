@@ -14,7 +14,7 @@
                                          prefer_cache = FALSE) {
   lockfile_deps <- .renv_lockfile_deps_get(lockfile_list_pkg)
 
-  .renv_restore_or_update_actual_wrapper(
+  cached_regular <- .renv_restore_or_update_actual_wrapper(
     pkg = package_list[["regular"]],
     act = non_github,
     restore = restore,
@@ -32,7 +32,7 @@
     prefer_cache = prefer_cache
   )
 
-  .renv_restore_or_update_actual_wrapper(
+  cached_bioc <- .renv_restore_or_update_actual_wrapper(
     pkg = package_list[["bioc"]],
     act = non_github,
     restore = restore,
@@ -50,7 +50,7 @@
     prefer_cache = prefer_cache
   )
 
-  .renv_restore_or_update_actual_wrapper(
+  cached_github <- .renv_restore_or_update_actual_wrapper(
     pkg = package_list[["gh"]],
     act = github,
     restore = restore,
@@ -76,6 +76,11 @@
     names <- vapply(packages, .extract_pkg_name, character(1))
     library <- if (restore) args_restore$library else args_update$library
     if (is.null(library) && !restore) library <- args_install$library
+    .cache_substitution_summary(
+      c(cached_regular, cached_bioc, cached_github),
+      lockfile_packages = lockfile_list_pkg,
+      library = library
+    )
     .check_cache_final(setdiff(names, skip), library = library)
   }
   invisible(TRUE)
@@ -110,12 +115,13 @@
     )
   }
 
+  cached <- character(0)
   if (length(pkg_to_process) == 0L) {
     cli::cli_alert_info("No {source} packages to process.")
-    return(invisible(FALSE))
+    return(invisible(if (isTRUE(prefer_cache)) cached else FALSE))
   }
 
-  if (act) {
+  result <- if (act) {
     if (isTRUE(prefer_cache)) {
       library <- if (restore) args_restore$library else args_update$library
       if (restore && is.null(library) && !is.null(args_restore$project)) {
@@ -128,7 +134,7 @@
       pkg_to_process <- pkg_to_process[
         !vapply(pkg_to_process, .extract_pkg_name, character(1)) %in% cached
       ]
-      if (length(pkg_to_process) == 0L) return(invisible(TRUE))
+      if (length(pkg_to_process) == 0L) return(invisible(cached))
     }
 
     action <- if (restore) "Restoring" else "Installing latest"
@@ -151,6 +157,7 @@
     action <- if (restore) "restoring" else "installing"
     cli::cli_alert_info("Skipping {action} {source} packages.")
   }
+  invisible(if (isTRUE(prefer_cache)) cached else result)
 }
 
 .renv_restore_update_actual <- function(pkg, restore, biocmanager_install,
@@ -507,6 +514,75 @@
     }
     TRUE
   }, logical(1))
+}
+
+.cache_source_label <- function(record) {
+  remote_type <- record$RemoteType
+  username <- record$RemoteUsername
+  repo <- record$RemoteRepo
+  if (is.null(remote_type) && identical(tolower(record$Source), "github")) {
+    remote_type <- "github"
+  }
+  if (!is.null(remote_type) && !is.null(username) && !is.null(repo)) {
+    return(paste(tolower(remote_type), paste(username, repo, sep = "/")))
+  }
+  if (!is.null(record$Repository)) return(as.character(record$Repository))
+  if (!is.null(record$Source)) return(as.character(record$Source))
+  NULL
+}
+
+.cache_substitution_summary <- function(packages, lockfile_packages,
+                                        library = NULL) {
+  packages <- intersect(unique(packages), names(lockfile_packages))
+  if (!length(packages)) return(invisible(NULL))
+  if (is.null(library)) library <- .libPaths()[1L]
+  substitutions <- character(0)
+  for (package in packages) {
+    requested <- lockfile_packages[[package]]
+    installed <- tryCatch(
+      as.list(read.dcf(file.path(library, package, "DESCRIPTION"))[1L, ]),
+      error = function(e) NULL
+    )
+    if (is.null(installed)) next
+
+    requested_version <- requested$Version
+    installed_version <- installed$Version
+    requested_source <- .cache_source_label(requested)
+    installed_source <- .cache_source_label(installed)
+
+    changes <- character(0)
+    if (!is.null(requested_version) && !is.null(installed_version) &&
+        !identical(as.character(requested_version), installed_version)) {
+      changes <- c(
+        changes,
+        paste0("version ", requested_version, " -> ", installed_version)
+      )
+    }
+    if (!is.null(requested_source) && !is.null(installed_source) &&
+        !identical(tolower(requested_source), tolower(installed_source))) {
+      changes <- c(
+        changes,
+        paste0("source ", requested_source, " -> ", installed_source)
+      )
+    }
+    if (length(changes)) {
+      substitutions <- c(
+        substitutions,
+        paste0(package, ": ", paste(changes, collapse = "; "))
+      )
+    }
+  }
+
+  if (length(substitutions)) {
+    cli::cli_alert_warning(
+      paste0("Cached substitutions (requested -> installed); ",
+             "{.file renv.lock} was not changed:")
+    )
+    for (substitution in substitutions) {
+      cli::cli_alert_info("{substitution}")
+    }
+  }
+  invisible(substitutions)
 }
 
 .check_cache_final <- function(packages, library = NULL) {

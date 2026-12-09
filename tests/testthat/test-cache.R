@@ -107,6 +107,42 @@ test_that("cache preference installs the newest cached version offline", {
   )))
 })
 
+test_that("cache substitutions report lockfile version and source changes", {
+  library <- tempfile("renvvv-library-")
+  package_path <- file.path(library, "cachetest")
+  dir.create(file.path(package_path, "Meta"), recursive = TRUE)
+  on.exit(unlink(library, recursive = TRUE), add = TRUE)
+
+  installed <- c(
+    Package = "cachetest",
+    Version = "2.0.0",
+    RemoteType = "github",
+    RemoteUsername = "newowner",
+    RemoteRepo = "cachetest"
+  )
+  write.dcf(as.list(installed), file.path(package_path, "DESCRIPTION"))
+  .write_cache_metadata(package_path, installed)
+
+  lockfile_packages <- list(cachetest = list(
+    Version = "1.0.0",
+    Source = "GitHub",
+    RemoteUsername = "oldowner",
+    RemoteRepo = "cachetest"
+  ))
+  output <- paste(capture.output(
+    .cache_substitution_summary("cachetest", lockfile_packages, library),
+    type = "message"
+  ), collapse = "\n")
+
+  expect_true(grepl("cachetest: version 1.0.0 -> 2.0.0", output, fixed = TRUE))
+  expect_true(grepl(
+    "source github oldowner/cachetest -> github newowner/cachetest",
+    output,
+    fixed = TRUE
+  ))
+  expect_true(grepl("was not changed", output, fixed = TRUE))
+})
+
 test_that("independent real cache hits survive an invalid batch offline", {
   skip_if_not_installed("renv", "1.2.4")
   root <- tempfile("renvvv-independent-")
@@ -121,6 +157,7 @@ test_that("independent real cache hits survive an invalid batch offline", {
   old_cache <- Sys.getenv("RENV_PATHS_CACHE", unset = NA_character_)
   old_override <- Sys.getenv("RENV_CONFIG_REPOS_OVERRIDE", unset = NA_character_)
   old_r_libs <- Sys.getenv("R_LIBS", unset = NA_character_)
+  old_lockfile <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA_character_)
   old_repos <- getOption("repos")
   old_libpaths <- .libPaths()
   on.exit({
@@ -133,6 +170,8 @@ test_that("independent real cache hits survive an invalid batch offline", {
       Sys.setenv(RENV_CONFIG_REPOS_OVERRIDE = old_override)
     if (is.na(old_r_libs)) Sys.unsetenv("R_LIBS") else
       Sys.setenv(R_LIBS = old_r_libs)
+    if (is.na(old_lockfile)) Sys.unsetenv("RENV_PATHS_LOCKFILE") else
+      Sys.setenv(RENV_PATHS_LOCKFILE = old_lockfile)
     unlink(root, recursive = TRUE)
   }, add = TRUE)
   Sys.setenv(RENV_PATHS_CACHE = file.path(root, "cache"))
@@ -187,8 +226,34 @@ test_that("independent real cache hits survive an invalid batch offline", {
                "1.0.0")
   expect_false(dir.exists(file.path(target, "cachebad")))
 
+  lockfile <- file.path(project, "renv.lock")
+  Sys.setenv(RENV_PATHS_LOCKFILE = lockfile)
+  renv::lockfile_write(list(Packages = list(cacheaadd = list(
+    Package = "cacheaadd", Version = "99.0.0",
+    Source = "Repository", Repository = "CRAN"
+  ))), file = lockfile)
+  original_lockfile <- tools::md5sum(lockfile)
+  output <- capture.output(
+    testthat::with_mocked_bindings(
+      renvvv_restore(
+        github = FALSE, prefer_cache = TRUE, prefer_binaries = FALSE,
+        args_restore = list(library = target)
+      ),
+      .check_renv_activation = function() NULL
+    ),
+    type = "message"
+  )
+  expect_match(paste(output, collapse = "\n"),
+               "cacheaadd: version 99.0.0 -> 1.0.0", fixed = TRUE)
+  expect_identical(tools::md5sum(lockfile), original_lockfile)
+  expect_equal(as.character(packageVersion("cacheaadd", lib.loc = target)),
+               "1.0.0")
+  expect_identical(.libPaths(), old_libpaths)
+
   rollback_target <- file.path(root, "rollback")
+  recovery_target <- file.path(root, "recovery")
   dir.create(rollback_target)
+  dir.create(recovery_target)
   Sys.setenv(R_LIBS = rollback_target)
   for (pkg in c("cachegooda", "cachegoodb")) {
     source <- file.path(root, pkg)
@@ -202,6 +267,10 @@ test_that("independent real cache hits survive an invalid batch offline", {
     )
     expect_null(attr(output, "status"))
   }
+  expect_true(all(file.copy(
+    list.files(rollback_target, full.names = TRUE),
+    recovery_target, recursive = TRUE
+  )))
   cache_descriptions <- unlist(lapply(
     c("cacheaadd", "cachegooda", "cachegoodb", "cachezzfail"), function(pkg) {
       list.files(renv::paths$cache(pkg), "DESCRIPTION", recursive = TRUE,
@@ -221,13 +290,22 @@ test_that("independent real cache hits survive an invalid batch offline", {
   moves <- 0L
   stage_links <- logical()
   fail_restore <- FALSE
+  same_path <- function(path1, path2) {
+    path1 <- normalizePath(path1, winslash = "/", mustWork = FALSE)
+    path2 <- normalizePath(path2, winslash = "/", mustWork = FALSE)
+    if (.Platform$OS.type == "windows") {
+      path1 <- tolower(path1)
+      path2 <- tolower(path2)
+    }
+    identical(path1, path2)
+  }
   testthat::local_mocked_bindings(
     .renv_cache_rename = function(from, to) {
       if (fail_restore && basename(dirname(from)) == ".backup") {
         if (basename(from) == "cachegoodb") stop("Injected rollback error")
         return(FALSE)
       }
-      if (identical(dirname(to), rollback_target) &&
+      if (same_path(dirname(to), rollback_target) &&
           startsWith(basename(dirname(from)), ".renvvv-stage-")) {
         moves <<- moves + 1L
         link <- Sys.readlink(from)
@@ -257,12 +335,17 @@ test_that("independent real cache hits survive an invalid batch offline", {
   }
 
   moves <- 0L
+  rollback_target <- recovery_target
   fail_restore <- TRUE
   error <- tryCatch(suppressMessages(.renv_install_cached(
     c("cacheaadd", "cachegooda", "cachegoodb", "cachezzfail"), rollback_target
   )), error = identity)
-  expect_match(conditionMessage(error),
-               "Cache rollback failed; recovery paths:.*\\.backup")
+  expect_equal(moves, 4L)
+  expect_s3_class(error, "error")
+  if (inherits(error, "error")) {
+    expect_match(conditionMessage(error),
+                 "Cache rollback failed; recovery paths:.*\\.backup")
+  }
   stage <- list.files(rollback_target, pattern = "^\\.renvvv-stage-",
                       full.names = TRUE, all.files = TRUE)
   expect_length(stage, 1L)
