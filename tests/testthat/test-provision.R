@@ -406,6 +406,19 @@ test_that("upstream pak and native link the same exact cache entry", {
   repos <- c(CRAN = paste0("file://", if (.Platform$OS.type == "windows") "/",
                             normalizePath(root, winslash = "/"), "/repo"))
   cache <- file.path(root, "cache")
+  ambient <- file.path(root, "ambient-pak-cache")
+  dir.create(ambient)
+  writeLines("unchanged", file.path(ambient, "sentinel"))
+  vars <- c("R_PKG_CACHE_DIR", "PKG_CACHE_DIR", "PKG_METADATA_CACHE_DIR",
+            "PKG_PACKAGE_CACHE_DIR", "PKG_USE_BIOCONDUCTOR")
+  old <- Sys.getenv(vars, unset = NA)
+  on.exit({
+    Sys.unsetenv(names(old)[is.na(old)])
+    do.call(Sys.setenv, as.list(old[!is.na(old)]))
+  }, add = TRUE)
+  Sys.setenv(R_PKG_CACHE_DIR = ambient, PKG_CACHE_DIR = ambient,
+             PKG_METADATA_CACHE_DIR = ambient, PKG_PACKAGE_CACHE_DIR = ambient,
+             PKG_USE_BIOCONDUCTOR = "FALSE")
   .provision_test_package(repo, "1.0.0")
   renv::lockfile_write(list(
     R = list(Version = as.character(getRversion()), Repositories = repos),
@@ -433,4 +446,5 @@ test_that("upstream pak and native link the same exact cache entry", {
       ProvisionFixture::fixture_version()
     }, list(target)), "1.0.0")
   }
+  expect_identical(list.files(ambient, all.files = TRUE, no.. = TRUE), "sentinel")
 })

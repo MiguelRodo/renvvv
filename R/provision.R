@@ -206,13 +206,17 @@ renvvv_provision <- function(engine, operation, project, library, ...,
       stop("Unsupported renv platform prefix.")
     }
   }
+  pak_cache <- file.path(scratch, "pak-cache")
   Sys.setenv(RENV_PATHS_RENV = "renv",
              RENV_PATHS_LIBRARY = file.path(scratch, "library"),
              RENV_PATHS_LOCKFILE = file.path(scratch, "renv.lock"),
              RENV_PATHS_SANDBOX = file.path(scratch, "sandbox"),
              RENV_PATHS_CACHE = paste(cache, collapse = .Platform$path.sep),
              RENV_CONFIG_PAK_ENABLED = "FALSE", RENV_PPM_ENABLED = "FALSE",
-             PKG_CACHE_DIR = file.path(scratch, "pak-cache"), PKG_SYSREQS = "FALSE")
+             R_PKG_CACHE_DIR = pak_cache, PKG_CACHE_DIR = pak_cache,
+             PKG_METADATA_CACHE_DIR = file.path(pak_cache, "metadata"),
+             PKG_PACKAGE_CACHE_DIR = file.path(pak_cache, "packages"),
+             PKG_SYSREQS = "FALSE", PKG_SYSREQS_DB_UPDATE = "FALSE")
   options(renv.config.auto.snapshot = FALSE, renv.config.activate.prompt = FALSE,
           renv.config.pak.enabled = FALSE,
           renv.config.user.profile = FALSE, renv.config.user.environ = FALSE,

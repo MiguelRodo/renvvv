@@ -79,8 +79,9 @@ overrides and binary preferences cannot replace those URLs.
 The worker stages settings and a lockfile in a scratch project. Local
 lockfile sources, project external libraries, forced rebuilds, and custom
 activation hooks are not supported. The worker honors the explicit cache
-or `RENV_PATHS_CACHE`, standard cache enable/link flags, and simple renv
-platform prefixes, but isolates staging and source downloads and does not
+or `RENV_PATHS_CACHE`, standard cache enable/link flags, simple renv
+platform prefixes, and `RENV_PATHS_LOCKFILE` within the project. It keeps
+staging, downloads, and pak's own caches in scratch space and does not
 inherit external libraries. Target and cache paths must not overlap any
 protected library. Install or migrate the project's own `renv` separately.
 For a linked pin the worker uses a private copy during the operation. It
