@@ -297,7 +297,7 @@
   vars <- c("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")
   old <- Sys.getenv(vars, unset = NA)
   Sys.setenv(GIT_CONFIG_COUNT = "1",
-             GIT_CONFIG_KEY_0 = paste0("url.file://", workspace, "/.insteadOf"),
+             GIT_CONFIG_KEY_0 = paste0("url.", .recovery_file_url(workspace), "/.insteadOf"),
              GIT_CONFIG_VALUE_0 = "https://fixture.invalid/org/")
   cleanup <- function() {
     Sys.unsetenv(names(old)[is.na(old)])

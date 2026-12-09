@@ -233,10 +233,19 @@
 }
 
 .recovery_loadable <- function(pkg, lib, script) {
+  # Point the child's ambient libraries at an empty path. Set them in this
+  # process: system2(env = ) prefixes a Unix shell command and fails on Windows.
+  variables <- c("R_LIBS", "R_LIBS_SITE", "R_LIBS_USER")
+  old <- Sys.getenv(variables, unset = NA)
+  on.exit({
+    Sys.unsetenv(variables[is.na(old)])
+    if (any(!is.na(old))) do.call(Sys.setenv, as.list(old[!is.na(old)]))
+  }, add = TRUE)
+  empty <- tempfile()
+  do.call(Sys.setenv, as.list(stats::setNames(rep(empty, 3L), variables)))
   status <- system2(
     file.path(R.home("bin"), "Rscript"),
     c("--vanilla", shQuote(script), shQuote(lib), shQuote(pkg)),
-    env = paste0(c("R_LIBS", "R_LIBS_SITE", "R_LIBS_USER"), "=", shQuote(tempfile())),
     stdout = FALSE, stderr = FALSE
   )
   if (!status %in% c(0L, 2L)) stop("Cannot verify ", pkg, ": Rscript exited ", status, call. = FALSE)

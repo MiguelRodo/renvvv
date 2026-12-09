@@ -1379,9 +1379,8 @@
   index_ok <- TRUE
   if (is.null(avail)) {
     query <- args[intersect(c("repos", "type"), names(args))]
-    if (!is.null(report) && is.null(query$repos)) {
-      query$repos <- renv::config$repos.override()
-    }
+    # Query the repositories renv will use, with or without a report.
+    if (is.null(query$repos)) query$repos <- renv::config$repos.override()
     avail <- tryCatch(
       withCallingHandlers(
         do.call(utils::available.packages, query),

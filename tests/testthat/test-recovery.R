@@ -402,7 +402,8 @@ test_that("pak recovery partitions by repository metadata, then falls back to na
 
 .recovery_update_public <- function(sb, fx, ...) {
   old <- setwd(sb$root)
-  old_repos <- options(repos = c(CRAN = fx$new))
+  # Under R CMD check, renv otherwise redirects repositories to its own test repo.
+  old_repos <- options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new)
   on.exit({
     setwd(old)
     options(old_repos)
@@ -499,7 +500,7 @@ test_that("pak update recovery bisects, falls back to native and keeps failures"
     lock_md5 <- unname(tools::md5sum(.recovery_update_project(sb, fx)))
     old <- setwd(sb$root)
     on.exit(setwd(old), add = TRUE)
-    options(repos = c(CRAN = fx$new))
+    options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new)
     result <- renvvv_update(args_update = list(project = sb$project, library = sb$library),
                             details = TRUE, prefer_binaries = FALSE, backend = "auto",
                             skip = "dcSkipped")
@@ -531,7 +532,7 @@ test_that("restore_and_update forwards the backend and continues after a partial
   sb <- .recovery_sandbox()
   renv::lockfile_write(fx$cases$incompatible, file.path(sb$project, "renv.lock"))
   old <- setwd(sb$root)
-  old_repos <- options(repos = c(CRAN = fx$repo))
+  old_repos <- options(repos = c(CRAN = fx$repo), renv.config.repos.override = fx$repo)
   on.exit({
     setwd(old)
     options(old_repos)
