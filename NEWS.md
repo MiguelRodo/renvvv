@@ -1,3 +1,5 @@
+# renvvv 0.6.0
+
 # renvvv 0.5.1
 
 * Fix stray `lockfile_packages` argument passed to `.renv_install_remaining()`
