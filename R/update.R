@@ -41,7 +41,8 @@
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
 #' @inheritParams renvvv_install
 #'
-#' @return Invisibly returns `TRUE` upon successful completion.
+#' @return Invisibly returns `TRUE` by default, even after recoverable package
+#'   failures. With `details = TRUE`, returns a [provisioning result][provisioning_results].
 #'
 #' @export
 #' @aliases renv3_update
@@ -57,7 +58,8 @@ renvvv_update <- function(github = TRUE,
                           prefer_binaries = TRUE,
                           ncpus = NULL,
                           use_pak = FALSE,
-                          prefer_cache = FALSE) {
+                          prefer_cache = FALSE,
+                          details = FALSE) {
   if (isTRUE(prefer_cache)) {
     .check_cache_options(
       transactional = transactional,
@@ -74,15 +76,33 @@ renvvv_update <- function(github = TRUE,
   .ensure_cli()
   .check_renv_activation()
 
-  .with_fast_options(
+  if (isTRUE(details)) {
+    if (is.null(args_update$project)) args_update$project <- args_install$project
+    if (is.null(args_update$library)) args_update$library <- args_install$library
+    args_update <- .provision_target_args(args_update)
+  }
+
+  result <- .with_fast_options(
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
     use_pak = use_pak,
     {
       cli::cli_h1("Starting renv environment update")
 
-      lockfile_list_pkg <- .renv_lockfile_read_pkgs()
+      update_args <- c(args_update, args_install)
+      lockfile_list_pkg <- if (isTRUE(details)) {
+        .provision_lockfile(list(project = update_args$project))
+      } else {
+        .renv_lockfile_read_pkgs()
+      }
       package_list <- .renv_lockfile_pkg_get(lockfile_list_pkg)
+      report <- if (isTRUE(details)) {
+        .provision_begin(
+          "update", unlist(package_list, use.names = FALSE), lockfile_list_pkg,
+          library = update_args$library, fallback = update_args$library,
+          use_pak = use_pak
+        )
+      }
       .renv_restore_or_update_impl(
         package_list = package_list,
         non_github = non_github,
@@ -97,12 +117,14 @@ renvvv_update <- function(github = TRUE,
         args_restore = list(),
         args_install = args_install,
         args_update = args_update,
-        prefer_cache = prefer_cache
+        prefer_cache = prefer_cache,
+        report = report
       )
       cli::cli_h1("renv environment update completed")
+      if (is.null(report)) TRUE else .provision_result(report)
     }
   )
-  invisible(TRUE)
+  invisible(result)
 }
 
 #' @export
