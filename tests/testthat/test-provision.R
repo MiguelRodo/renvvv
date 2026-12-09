@@ -401,7 +401,6 @@ test_that("a failed pak startup refuses or reports the native fallback", {
 test_that("upstream pak and native link the same exact cache entry", {
   store <- Sys.getenv("RENVVV_TEST_PAK_ENGINE")
   skip_if(!nzchar(store), "No verified upstream pak engine was supplied")
-  skip_if_not_installed("fs")
   ref <- "f7cc5022e8d17558d9f4fa4840365e8339a11964"
   engine <- renvvv_provisioner(store, ref = ref, backend = "pak", offline = TRUE)
   root <- tempfile("renvvv-pak-cache-")
