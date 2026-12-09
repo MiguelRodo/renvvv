@@ -29,7 +29,7 @@ library. Use the path expected by the project's pinned renv.}
 
 \item{...}{Named arguments for the corresponding renvvv function. Library,
 project, lockfile, and backend are controlled by the launcher. Interactive
-prompts, library cleaning, snapshotting, and BiocManager's direct installer
+prompts, forced rebuilds, library cleaning, snapshotting, and BiocManager's direct installer
 are not supported in this worker.}
 
 \item{cache}{Character vector of renv cache roots. \code{NULL} inherits
@@ -38,9 +38,10 @@ are not supported in this worker.}
 \item{profile}{Profile name. \code{NULL} uses \code{RENV_PROFILE} or the project's
 \code{renv/profile} file, if present.}
 
-\item{repos}{Named repository URLs for installation and updates. \code{NULL}
-uses the lockfile repositories if available, otherwise the caller's
-repositories. Restore uses lockfile repositories by default.}
+\item{repos}{Named repository URLs for all attempts. This explicitly
+overrides lockfile repositories. \code{NULL} uses the lockfile repositories
+when available and the caller's repositories otherwise. Ambient renv
+overrides and binary preferences never replace the selected URLs.}
 
 \item{backend}{Backend for this attempt. Defaults to the engine's selected
 backend. Use \code{"native"} to retry a subset without pak, without changing
@@ -56,4 +57,7 @@ uses scratch renv metadata and does not source the project's startup files.
 It skips the project's renv package; install or migrate that pin separately.
 The original lockfile is not written. Operations keep their existing
 best-effort semantics; this is not a strict restore.
+Linked renv pins use a private copy during the operation. Do not run
+concurrent writers against the same target. Process termination cannot
+guarantee rollback or cleanup.
 }

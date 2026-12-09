@@ -1295,6 +1295,9 @@
 
   if (isTRUE(prefer_binaries)) {
     opts_new <- c(opts_new, .binary_options())
+    if (isTRUE(getOption("renvvv.provision.keep_repos"))) {
+      opts_new[c("repos", "renv.config.ppm.enabled")] <- NULL
+    }
   }
 
   resolved_ncpus <- .resolve_ncpus(ncpus)
