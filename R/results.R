@@ -1,0 +1,470 @@
+#' Structured provisioning results
+#'
+#' Use `details = TRUE` with [renvvv_install()], [renvvv_restore()],
+#' [renvvv_update()] or [renvvv_restore_and_update()] to receive an invisible
+#' plain list rather than the legacy invisible `TRUE`. The same option is
+#' supported by the `renv3_*` aliases.
+#'
+#' @section Result fields:
+#' - `operation` and `status`: `complete` when all non-skipped requests
+#'   succeeded under the selected policy and their dependency compatibility was
+#'   verified (also for no requests), `partial` when some did, otherwise
+#'   `failed`. This is not a reproducibility or loadability guarantee.
+#'   Invalid configuration detected before provisioning
+#'   (such as a missing lockfile or invalid target library) and unsafe cache
+#'   filesystem errors still raise errors. With details enabled, an incomplete
+#'   cache-preferred result is reported rather than raised as a package error.
+#' - `packages`: one record per request with `package`, `reference`,
+#'   `requested`, target `library`, `before` and `after` metadata read in
+#'   that library, and `fallback` metadata if a different library was
+#'   targeted by a fallback. Metadata records contain `version`, `source`
+#'   and `commit` where available. Missing metadata fields are `NA`; an
+#'   absent package is `NULL`. The `lockfile` metadata is kept separately
+#'   from an update candidate. `request_match` and `lockfile_match` are
+#'   `match`, `different`, `missing` or `unverified`. They only compare
+#'   recorded metadata, not package contents or hashes.
+#' - Each package record has `outcome`, an available `reason`, `cache`,
+#'   `usability`, `attempts`, `attempt_ids` and `backends`. The dependency
+#'   check reports `compatible`, `incompatible`, `missing` or `unverified`.
+#'   `usability$reason` contains a dependency-inspection error when available.
+#'   Namespace loadability is `unverified`; reporting does not load the
+#'   installed packages. Compatibility uses the libraries visible to the
+#'   target and does not verify binaries or system dependencies.
+#' - `attempt_log`: ordered backend calls, counted by `attempts`. Each entry
+#'   has an `id` referenced by affected package rows, `phase`, `kind`,
+#'   `strategy`, `packages`, `references`, `backend`, `library`, `state`,
+#'   `error`, `warnings` and `elapsed` seconds. A batch counts once at operation level.
+#'   `completed` only means the call did not throw. Errors have a `category`,
+#'   condition `classes` and `message`; they remain `unclassified` unless the
+#'   backend supplies reliable evidence. Consumers should allow new categories
+#'   and strategies, such as solver conflicts, compatible subsets and native
+#'   fallback, without having to parse console text.
+#' - `requested_backend`, `effective_backends`, `versions` and `elapsed`:
+#'   the backend requested by `use_pak`, observed backend routes, the loaded
+#'   renv and (if known) pak versions, and elapsed seconds. A `pak` route
+#'   means renv was configured to delegate to pak, not that it necessarily
+#'   reached the solver. Internal renv/pak actions are not separate attempts.
+#' - `phases` is present for `restore_and_update`, with full `restore` and
+#'   `update` results. The top-level `packages` and `status` reflect the
+#'   final update targets. The top-level log and counts cover both phases.
+#' - With `details = TRUE`, an explicitly supplied `project` selects its
+#'   renv library unless the caller also supplies `library`. A restore's
+#'   fallback inherits this target unless given a separate project or library.
+#'
+#' @section Outcomes:
+#' `installed`, `updated`, `already_satisfied` and `already_current` describe
+#' observed provisioned packages. `updated` can include a commit change
+#' or a switch to the requested source without a version change. A known
+#' source mismatch does not count toward completion, even if the installed
+#' version is current or newer. The exception is a confirmed alternative
+#' cache hit explicitly allowed by `prefer_cache = TRUE`, which is reported
+#' as `cache_hit_alternative` rather than an ordinary update success.
+#'
+#' `update_unavailable` means the queried
+#' repository index did not advertise a candidate and no installation
+#' failure was observed on the last attempt. `repository_candidate` reports
+#' `available`, `unavailable` or `unverified` separately for updates, even
+#' when the backend fails. `failed_retained` means an operation failed
+#' without an observed change to the previous installed
+#' version/source. Check `usability` before relying on the retained package.
+#' Other outcomes include `skipped`, `dependency_blocked`, `missing`, `failed`
+#' and `unverified`.
+#'
+#' `cache_hit_exact`, `cache_hit_alternative` and `cache_hit_unverified`
+#' describe confirmed reuse by `prefer_cache`, compared with the known
+#' request metadata. For example, a cache hit for an unpinned update cannot
+#' establish that the package is current. `not_reused` means a cache attempt
+#' did not produce a confirmed hit, not that the cache was necessarily empty.
+#' Cache reuse inside ordinary renv calls is not inferred.
+#'
+#' @section JSON serialization:
+#' Use `jsonlite::toJSON(result, auto_unbox = TRUE, null = "null", na = "null")`.
+#' Result records are objects, scalar fields are scalars, and unknown or
+#' absent values are JSON `null`. `packages`, `attempt_log`,
+#' `effective_backends`, package `attempt_ids` and `backends`, and attempt
+#' `packages`, `references`, `warnings` and `error$classes` are always
+#' arrays, including when empty or holding just one item. `phases`, when
+#' present, is an object keyed by `restore` and `update`.
+#'
+#' @examples
+#' \dontrun{
+#' # In renv-cache, use the result instead of interpreting console output.
+#' result <- renvvv_restore(prefer_cache = TRUE, details = TRUE)
+#' if (result$status != "complete") {
+#'   message("Some requested packages were not provisioned.")
+#' }
+#' # For an exact-restore policy, also check lockfile_match and usability,
+#' # or use renv directly to enforce its reproducibility guarantees.
+#' }
+#' @name provisioning_results
+NULL
+
+.provision_library <- function(library) {
+  if (is.null(library)) library <- .libPaths()[1L]
+  if (!is.character(library) || !length(library) ||
+      anyNA(library) || any(!nzchar(library))) {
+    stop("Invalid target library.")
+  }
+  path <- path.expand(library[1L])
+  if (!grepl("^(/|[[:alpha:]]:[/\\\\]|\\\\\\\\)", path)) path <- file.path(getwd(), path)
+  if (file.exists(path) && !dir.exists(path)) {
+    stop("Target library is not a directory: ", path)
+  }
+  if (!dir.exists(path) && dirname(path) != path) {
+    return(file.path(.provision_library(dirname(path)), basename(path)))
+  }
+  normalizePath(path, winslash = "/", mustWork = FALSE)
+}
+
+.provision_project <- function(project) {
+  if (!is.null(project) && (!is.character(project) || length(project) != 1L ||
+                            is.na(project) || !dir.exists(project))) {
+    stop("Invalid renv project directory.")
+  }
+}
+
+.provision_target_args <- function(args) {
+  .provision_project(args$project)
+  if (!is.null(args$project) && is.null(args$library)) {
+    args$library <- renv::paths$library(project = args$project)
+  }
+  args
+}
+
+.provision_ensure_library <- function(report, library) {
+  if (is.null(report) || is.null(library)) return(invisible(NULL))
+  path <- .provision_library(library)
+  if (!dir.exists(path) && !dir.create(path, recursive = TRUE, showWarnings = FALSE) &&
+      !dir.exists(path)) {
+    stop("Cannot create the target library: ", path)
+  }
+}
+
+.provision_lockfile <- function(args) {
+  .provision_project(args$project)
+  lockfile <- args$lockfile
+  if (is.null(lockfile)) lockfile <- renv::paths$lockfile(project = args$project)
+  if (!is.list(lockfile)) {
+    if (!is.character(lockfile) || length(lockfile) != 1L ||
+        is.na(lockfile) || !file.exists(lockfile) || dir.exists(lockfile)) {
+      stop("Cannot read the requested renv lockfile: ", lockfile)
+    }
+    lockfile <- renv::lockfile_read(lockfile)
+  }
+  packages <- lockfile$Packages
+  if (is.null(packages)) packages <- list()
+  if (!is.list(packages) || (length(packages) && is.null(names(packages)))) {
+    stop("Invalid lockfile Packages section.")
+  }
+  packages
+}
+
+.provision_identity <- function(record) {
+  field <- function(key) {
+    value <- record[[key]]
+    if (is.null(value) || is.na(value) || !nzchar(value)) NA_character_ else value
+  }
+  source <- field("RemoteType")
+  if (!is.na(source) && tolower(source) %in% c("bioc", "bioconductor")) {
+    source <- "Bioconductor"
+  } else if (!is.na(source) && !tolower(source) %in% c("github", "standard", "repository")) {
+    url <- field("RemoteUrl")
+    source <- if (is.na(url)) NA_character_ else paste(source, url)
+  } else {
+    source <- .cache_source_label(record)
+  }
+  if (is.null(source) || tolower(source) %in% c("unknown", "repository", "github")) {
+    source <- NA_character_
+  }
+  commit <- field("RemoteSha")
+  if (is.na(commit)) commit <- field("GithubSHA1")
+  list(version = field("Version"), source = source, commit = commit)
+}
+
+.provision_installed <- function(package, library) {
+  if (!grepl("^[[:alnum:]][[:alnum:].]*$", package)) return(NULL)
+  if (!file.exists(file.path(library, package, "DESCRIPTION"))) return(NULL)
+  path <- find.package(package, lib.loc = library, quiet = TRUE)
+  if (!length(path)) return(NULL)
+  record <- tryCatch(
+    as.list(read.dcf(file.path(path[1L], "DESCRIPTION"))[1L, ]),
+    error = function(e) NULL
+  )
+  .provision_identity(record)
+}
+
+.provision_request <- function(reference) {
+  record <- list()
+  if (is.na(reference)) return(.provision_identity(record))
+  spec <- sub("^github::|^https?://(www\\.)?github\\.com/", "", reference)
+  if (grepl("^[[:alnum:]_.-]+/[[:alnum:]_.-]+(@[^/]+)?$", spec)) {
+    repo <- strsplit(sub("@.*$", "", spec), "/", fixed = TRUE)[[1L]]
+    record <- list(Source = "GitHub", RemoteUsername = repo[1L],
+                   RemoteRepo = repo[2L])
+    ref <- sub("^[^@]*@?", "", spec)
+    if (grepl("^[[:xdigit:]]{40}$", ref)) record$RemoteSha <- ref
+  } else if (grepl("^(cran::)?[[:alnum:].]+@[0-9]+([.-][0-9]+)*$", spec)) {
+    record$Version <- sub("^.*@", "", spec)
+  }
+  if (startsWith(reference, "cran::")) record$Repository <- "CRAN"
+  if (startsWith(reference, "bioc::")) record$Source <- "Bioconductor"
+  .provision_identity(record)
+}
+
+.provision_begin <- function(operation, references, records = NULL, library,
+                             fallback = NULL, use_pak) {
+  report <- new.env(parent = emptyenv())
+  report$operation <- operation
+  report$started <- proc.time()[["elapsed"]]
+  report$library <- .provision_library(library)
+  report$libraries <- if (is.null(library)) {
+    .libPaths()
+  } else {
+    c(report$library, library[-1L], .Library)
+  }
+  report$fallback <- .provision_library(fallback)
+  report$requested_backend <- if (isTRUE(use_pak)) "pak" else "renv"
+  report$events <- list()
+  report$notes <- list()
+  report$packages <- lapply(seq_along(references), function(i) {
+    reference <- references[[i]]
+    package <- .extract_pkg_name(reference)
+    record <- records[[package]]
+    lock <- if (!is.null(record)) .provision_identity(record)
+    requested <- if (operation == "install") .provision_request(reference) else lock
+    if (operation == "update") {
+      requested$version <- requested$commit <- NA_character_
+    }
+    list(
+      package = package, reference = reference, requested = requested, lock = lock,
+      before = .provision_installed(package, report$library),
+      fallback_before = if (report$fallback != report$library) {
+        .provision_installed(package, report$fallback)
+      }
+    )
+  })
+  report
+}
+
+.provision_note <- function(report, packages, key, value) {
+  if (is.null(report)) return(invisible(NULL))
+  for (package in packages[nzchar(packages)]) {
+    report$notes[[package]][[key]] <- value
+  }
+}
+
+.provision_attempt <- function(report, packages, library, backend, kind, code,
+                               strategy = if (length(packages) > 1L) "batch" else "individual") {
+  if (is.null(report)) return(force(code))
+  if (backend == "renv" && is.function(renv::config$pak.enabled) &&
+      isTRUE(renv::config$pak.enabled())) backend <- "pak"
+  i <- length(report$events) + 1L
+  started <- proc.time()[["elapsed"]]
+  event <- list(
+    id = paste0(report$operation, ":", i),
+    phase = report$operation, kind = kind, strategy = strategy,
+    packages = I(unname(vapply(packages, .extract_pkg_name, character(1)))),
+    references = I(unname(packages)), backend = backend,
+    library = .provision_library(library), state = "completed",
+    error = NULL, warnings = character()
+  )
+  report$events[[i]] <- event
+  on.exit({
+    event$warnings <- I(event$warnings)
+    event$elapsed <- proc.time()[["elapsed"]] - started
+    report$events[[i]] <- event
+  })
+  withCallingHandlers(
+    code,
+    error = function(e) {
+      event$state <<- "error"
+      event$error <<- list(category = "unclassified", classes = I(class(e)),
+                           message = conditionMessage(e))
+    },
+    warning = function(w) event$warnings <<- c(event$warnings, conditionMessage(w))
+  )
+}
+
+.provision_cached <- function(report, packages, library) {
+  if (is.null(report)) return(invisible(NULL))
+  for (package in packages) {
+    .provision_note(report, package, "cached", .provision_installed(package, library))
+  }
+}
+
+.provision_compare <- function(expected, actual) {
+  expected <- tolower(unlist(expected, use.names = FALSE))
+  actual <- tolower(unlist(actual, use.names = FALSE))
+  if (!length(actual)) return("missing")
+  known <- !is.na(expected)
+  if (any(known & !is.na(actual) & expected != actual)) return("different")
+  if (!any(known) || any(known & is.na(actual))) return("unverified")
+  "match"
+}
+
+.provision_result <- function(report) {
+  packages <- unique(vapply(report$packages, `[[`, character(1), "package"))
+  present <- packages[vapply(packages, function(package) {
+    !is.null(.provision_installed(package, report$library))
+  }, logical(1))]
+  inspection_errors <- list()
+  compatible <- tryCatch(
+    .cache_valid(present, report$libraries, on_error = function(pkg, e) {
+      inspection_errors[[pkg]] <<- conditionMessage(e)
+      NA
+    }),
+    error = function(e) {
+      inspection_errors <<- structure(rep(list(conditionMessage(e)), length(present)),
+                                      names = present)
+      structure(rep(NA, length(present)), names = present)
+    }
+  )
+  rows <- lapply(report$packages, function(row) {
+    package <- row$package
+    note <- report$notes[[package]]
+    library <- report$library
+    after <- .provision_installed(package, library)
+    events <- Filter(function(event) package %in% event$packages, report$events)
+    primary <- Filter(function(event) event$library == library &&
+                        event$backend != "renv-cache", events)
+    error <- if (length(primary)) {
+      primary[[length(primary)]]$error$message
+    }
+    fallback <- if (report$fallback != library &&
+                    any(vapply(events, function(x) x$library == report$fallback,
+                               logical(1)))) list(
+      library = report$fallback, before = row$fallback_before,
+      after = .provision_installed(package, report$fallback)
+    )
+    if (!is.null(note$candidate)) row$requested$version <- note$candidate
+    repository_candidate <- if (report$operation == "update") {
+      if (!is.null(note$candidate)) "available" else if (isTRUE(note$unavailable)) {
+        "unavailable"
+      } else "unverified"
+    }
+    match <- .provision_compare(row$requested, after)
+    if (report$operation != "restore" && match == "match" &&
+        is.na(row$requested$version) && is.na(row$requested$commit)) {
+      match <- "unverified"
+    }
+    changed <- !is.null(row$before) &&
+      .provision_compare(row$before, after) == "different"
+    retained <- !is.null(row$before) && !is.null(after) && !changed
+    cache <- if (!is.null(note$cached) && identical(note$cached, after)) {
+      switch(match, match = "cache_hit_exact", different = "cache_hit_alternative",
+             "cache_hit_unverified")
+    } else if (any(vapply(events, function(x) x$kind == "cache", logical(1)))) {
+      "not_reused"
+    } else {
+      "not_attempted"
+    }
+    usable <- unname(compatible[package])
+    dependency_status <- if (is.null(after)) {
+      "missing"
+    } else if (isTRUE(usable)) {
+      "compatible"
+    } else if (identical(usable, FALSE)) {
+      "incompatible"
+    } else {
+      "unverified"
+    }
+    reason <- NULL
+
+    outcome <- if (!is.null(note$skipped)) {
+      reason <- note$skipped
+      "skipped"
+    } else if (dependency_status == "incompatible") {
+      reason <- "Missing or incompatible dependencies in the target library."
+      "dependency_blocked"
+    } else if (startsWith(cache, "cache_hit_")) {
+      cache
+    } else if (!is.null(note$blocked) &&
+               (is.null(after) || (report$operation == "restore" && match != "match"))) {
+      reason <- paste("Unavailable dependencies:", paste(note$blocked, collapse = ", "))
+      "dependency_blocked"
+    } else if (report$operation == "update" &&
+               .provision_compare(row$requested["source"], after["source"]) == "different") {
+      reason <- "Installed source differs from the update request."
+      if (retained && !is.null(error)) "failed_retained" else "failed"
+    } else if (!is.null(note$candidate) && !is.null(after) && !is.na(after$version) &&
+               utils::compareVersion(after$version, note$candidate) < 0L) {
+      reason <- if (!is.null(error)) error else "Installed version is older than the update candidate."
+      if (retained && !is.null(error)) "failed_retained" else "failed"
+    } else if (isTRUE(note$current) && retained) {
+      "already_current"
+    } else if (identical(repository_candidate, "unavailable") && is.null(error) &&
+               !changed && (retained || is.null(after))) {
+      reason <- "No candidate in the queried repository index."
+      "update_unavailable"
+    } else if (is.null(after) && grepl("^[[:alnum:]][[:alnum:].]*$", package)) {
+      reason <- if (!is.null(error)) error else "Not installed in the target library."
+      "missing"
+    } else if (is.null(after)) {
+      reason <- "Package name could not be determined."
+      "unverified"
+    } else if (report$operation == "restore" && match == "different") {
+      reason <- if (!is.null(error)) error else "Installed metadata differs from the lockfile."
+      if (retained && !is.null(error)) "failed_retained" else "failed"
+    } else if (report$operation == "install" && match == "different") {
+      reason <- if (!is.null(error)) error else "Installed metadata differs from the request."
+      if (retained && !is.null(error)) "failed_retained" else "failed"
+    } else if (is.na(after$version) ||
+               (report$operation == "restore" && match == "unverified") ||
+               (report$operation == "install" && match == "unverified" &&
+                !all(is.na(unlist(row$requested))))) {
+      reason <- "Installed metadata does not verify the request."
+      "unverified"
+    } else if (is.null(row$before)) {
+      "installed"
+    } else if (changed) {
+      "updated"
+    } else if (report$operation != "update" && (match == "match" ||
+               (is.null(error) && identical(row$reference, package)))) {
+      "already_satisfied"
+    } else if (!is.null(error)) {
+      reason <- error
+      "failed_retained"
+    } else {
+      reason <- "No change or satisfaction of the request could be verified."
+      "unverified"
+    }
+
+    list(package = package, reference = row$reference, requested = row$requested,
+         library = library, before = row$before, after = after, fallback = fallback,
+         request_match = match, repository_candidate = repository_candidate,
+         lockfile = row$lock, lockfile_match = if (!is.null(row$lock)) {
+           .provision_compare(row$lock, after)
+         },
+         outcome = outcome, reason = reason, cache = cache,
+         usability = list(dependencies = dependency_status, loadability = "unverified",
+                          reason = inspection_errors[[package]]),
+         attempts = length(events),
+         attempt_ids = I(vapply(events, `[[`, character(1), "id")),
+         backends = I(unique(vapply(events, `[[`, character(1), "backend"))))
+  })
+  outcomes <- vapply(rows, `[[`, character(1), "outcome")
+  success <- outcomes %in% c("installed", "updated", "already_satisfied",
+                             "already_current", "cache_hit_exact",
+                             "cache_hit_alternative", "cache_hit_unverified")
+  success <- success & vapply(rows, function(row) {
+    row$usability$dependencies == "compatible"
+  }, logical(1))
+  status <- if (all(success | outcomes == "skipped")) {
+    "complete"
+  } else if (any(success)) {
+    "partial"
+  } else {
+    "failed"
+  }
+  list(
+    operation = report$operation, status = status, packages = rows,
+    requested_backend = report$requested_backend,
+    effective_backends = I(unique(vapply(report$events, `[[`, character(1), "backend"))),
+    versions = list(
+      renv = as.character(utils::packageVersion("renv")),
+      pak = if (isNamespaceLoaded("pak")) as.character(getNamespaceVersion("pak"))
+    ),
+    attempts = length(report$events), attempt_log = report$events,
+    elapsed = proc.time()[["elapsed"]] - report$started
+  )
+}

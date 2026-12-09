@@ -19,7 +19,8 @@ renvvv_restore_and_update(
   prefer_binaries = TRUE,
   ncpus = NULL,
   use_pak = FALSE,
-  prefer_cache = FALSE
+  prefer_cache = FALSE,
+  details = FALSE
 )
 }
 \arguments{
@@ -76,7 +77,8 @@ is attempted. If the newest cached candidate has incompatible
 dependencies, older cached versions are not tried.
 This is not reproducible and can leave the library out of sync with the
 lockfile, which is not changed automatically. Missing or incompatible
-dependencies after fallback cause an error. It cannot be combined with
+dependencies after fallback cause an error unless \code{details = TRUE}.
+It cannot be combined with
 transactional installation or different target libraries. With this
 option, the only supported \code{args_install}, \code{args_restore}, and
 \code{args_update} entry is \code{library}; other arguments such as \code{rebuild},
@@ -84,9 +86,14 @@ option, the only supported \code{args_install}, \code{args_restore}, and
 update library for a restore, also supply it in \code{args_restore$library}.
 Requires renv >= 1.2.4.
 Default is \code{FALSE}.}
+
+\item{details}{Logical. If \code{TRUE}, return a machine-readable
+\link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}
 }
 \value{
-Invisibly returns \code{TRUE} upon successful completion.
+Invisibly returns \code{TRUE} by default, even after recoverable package
+failures. With \code{details = TRUE}, returns a \link[=provisioning_results]{provisioning result}
+with both phase results.
 }
 \description{
 First restores packages from the lockfile, then updates them to the latest

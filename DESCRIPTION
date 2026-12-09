@@ -22,7 +22,6 @@ Imports:
     utils
 Suggests:
     callr,
-    jsonlite,
     mockery,
     BiocManager,
     knitr,
@@ -32,6 +31,7 @@ Suggests:
     testthat (>= 3.0.0),
     microbenchmark,
     fs,
+    jsonlite,
     pak
 Config/testthat/edition: 3
 VignetteBuilder: knitr

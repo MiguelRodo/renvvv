@@ -11,7 +11,8 @@
                                          args_restore = list(),
                                          args_install = list(),
                                          args_update = list(),
-                                         prefer_cache = FALSE) {
+                                         prefer_cache = FALSE,
+                                         report = NULL) {
   lockfile_deps <- .renv_lockfile_deps_get(lockfile_list_pkg)
 
   cached_regular <- .renv_restore_or_update_actual_wrapper(
@@ -29,7 +30,8 @@
     args_restore = args_restore,
     args_install = args_install,
     args_update = args_update,
-    prefer_cache = prefer_cache
+    prefer_cache = prefer_cache,
+    report = report
   )
 
   cached_bioc <- .renv_restore_or_update_actual_wrapper(
@@ -47,7 +49,8 @@
     args_restore = args_restore,
     args_install = args_install,
     args_update = args_update,
-    prefer_cache = prefer_cache
+    prefer_cache = prefer_cache,
+    report = report
   )
 
   cached_github <- .renv_restore_or_update_actual_wrapper(
@@ -65,7 +68,8 @@
     args_restore = args_restore,
     args_install = args_install,
     args_update = args_update,
-    prefer_cache = prefer_cache
+    prefer_cache = prefer_cache,
+    report = report
   )
   if (isTRUE(prefer_cache)) {
     packages <- c(
@@ -81,7 +85,7 @@
       lockfile_packages = lockfile_list_pkg,
       library = library
     )
-    .check_cache_final(setdiff(names, skip), library = library)
+    .check_cache_final(setdiff(names, skip), library = library, report = report)
   }
   invisible(TRUE)
 }
@@ -100,12 +104,17 @@
                                                    args_restore = list(),
                                                    args_install = list(),
                                                    args_update = list(),
-                                                   prefer_cache = FALSE) {
+                                                   prefer_cache = FALSE,
+                                                   report = NULL) {
   pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
   
   idx_keep <- !pkg_names %in% skip
   pkg_to_process <- pkg[idx_keep]
   pkg_skipped <- pkg[!idx_keep]
+  .provision_note(report, pkg_names[!idx_keep], "skipped", "Listed in skip.")
+  if (!act) {
+    .provision_note(report, pkg_names[idx_keep], "skipped", "Source disabled.")
+  }
 
   if (length(pkg_skipped) > 0L) {
     skipped_names <- pkg_names[!idx_keep]
@@ -129,7 +138,7 @@
       }
       if (is.null(library) && !restore) library <- args_install$library
       cached <- .renv_install_cached(
-        pkg_to_process, library = library, prompt = prompt
+        pkg_to_process, library = library, prompt = prompt, report = report
       )
       pkg_to_process <- pkg_to_process[
         !vapply(pkg_to_process, .extract_pkg_name, character(1)) %in% cached
@@ -151,7 +160,8 @@
       transactional = transactional,
       args_restore = args_restore,
       args_install = args_install,
-      args_update = args_update
+      args_update = args_update,
+      report = report
     )
   } else {
     action <- if (restore) "restoring" else "installing"
@@ -169,7 +179,8 @@
                                         transactional = FALSE,
                                         args_restore = list(),
                                         args_install = list(),
-                                        args_update = list()) {
+                                        args_update = list(),
+                                        report = NULL) {
   if (length(pkg) == 0L) {
     return(invisible(FALSE))
   }
@@ -221,7 +232,8 @@
     }
 
     tryCatch(
-      do.call(renv::restore, call_args),
+      .provision_attempt(report, pkg_names, library, "renv", "restore",
+                         do.call(renv::restore, call_args)),
       error = function(e) {
         missing <- .get_missing_pkgs(
           pkg_names, lockfile_packages = lock_packages, library = library
@@ -243,14 +255,18 @@
       lockfile_packages = lock_packages,
       prompt = prompt,
       transactional = transactional,
-      args_restore = args_restore
+      args_restore = args_restore,
+      report = report
     )
     if (!isTRUE(restore_incomplete)) {
       return(invisible(TRUE))
     }
   } else {
     if (pkg_type == "CRAN") {
-      pkg_to_install <- .filter_outdated_cran_pkgs(pkg, library = library)
+      pkg_to_install <- .filter_outdated_cran_pkgs(
+        pkg, library = library, report = report,
+        args = c(args_update, args_install)
+      )
       n_skipped <- length(pkg) - length(pkg_to_install)
       if (n_skipped > 0L) {
         cli::cli_alert_info(
@@ -267,7 +283,8 @@
     cli::cli_alert_info(
       "Installing latest {pkg_type} packages: {.pkg {pkg_names}}"
     )
-    .renv_install(pkg, biocmanager_install, is_bioc, prompt, args_install, args_update)
+    .renv_install(pkg, biocmanager_install, is_bioc, prompt, args_install,
+                  args_update, report = report)
   }
 
   cli::cli_alert_info("Checking for packages that are still not installed.")
@@ -279,7 +296,8 @@
     lockfile_deps = lockfile_deps,
     prompt = prompt,
     args_install = args_install,
-    args_update = args_update
+    args_update = args_update,
+    report = report
   )
   invisible(TRUE)
 }
@@ -290,7 +308,8 @@
                                     lockfile_packages = NULL,
                                     prompt = FALSE,
                                     transactional = FALSE,
-                                    args_restore = list()) {
+                                    args_restore = list(),
+                                    report = NULL) {
   .ensure_cli()
 
   lock_packages <- lockfile_packages
@@ -364,7 +383,8 @@
           args_restore = args_restore
         )
         tryCatch(
-          do.call(renv::restore, batch_args),
+          .provision_attempt(report, batch_pnames, library, "renv", "restore",
+                             do.call(renv::restore, batch_args)),
           error = function(e) NULL
         )
         restored_batch <- batch_pnames[
@@ -395,7 +415,8 @@
           failed_pkgs = failed_pkgs,
           installed_now = installed_now,
           skip_if_dep_unavailable = skip_if_dep_unavailable,
-          lockfile_deps = lockfile_deps
+          lockfile_deps = lockfile_deps,
+          report = report
         )) {
           failed_pkgs <- c(failed_pkgs, pname)
           next
@@ -409,7 +430,8 @@
         )
 
         tryCatch(
-          do.call(renv::restore, call_args),
+          .provision_attempt(report, pname, library, "renv", "restore",
+                             do.call(renv::restore, call_args)),
           error = function(e) {
             missing_loop <- .get_missing_pkgs(
               pname,
@@ -479,13 +501,13 @@
   }
 }
 
-.cache_valid <- function(packages, libraries) {
+.cache_valid <- function(packages, libraries, on_error = NULL) {
   if (length(packages) == 0L) return(logical())
   installed <- utils::installed.packages(
     lib.loc = unique(libraries), noCache = TRUE
   )
   deps <- tools::package_dependencies(packages, db = installed, recursive = TRUE)
-  vapply(packages, function(pkg) {
+  validate <- function(pkg) {
     required <- unique(c(pkg, deps[[pkg]]))
     if (!all(required %in% rownames(installed))) return(FALSE)
     for (dep in required) {
@@ -513,6 +535,15 @@
       }
     }
     TRUE
+  }
+  if (is.null(on_error)) return(vapply(packages, validate, logical(1)))
+  vapply(packages, function(pkg) {
+    tryCatch({
+      if (!pkg %in% rownames(installed)) {
+        stop("Installed package metadata is unavailable.")
+      }
+      validate(pkg)
+    }, error = function(e) on_error(pkg, e))
   }, logical(1))
 }
 
@@ -585,7 +616,8 @@
   invisible(substitutions)
 }
 
-.check_cache_final <- function(packages, library = NULL) {
+.check_cache_final <- function(packages, library = NULL, report = NULL) {
+  if (!is.null(report)) return(invisible(NULL))
   packages <- unique(packages)
   explicit <- !is.null(library)
   if (!explicit) library <- .libPaths()[1L]
@@ -602,7 +634,8 @@
   invisible(TRUE)
 }
 
-.renv_install_cached <- function(packages, library = NULL, prompt = FALSE) {
+.renv_install_cached <- function(packages, library = NULL, prompt = FALSE,
+                                 report = NULL) {
   if (utils::packageVersion("renv") < "1.2.4") {
     stop("prefer_cache = TRUE requires renv >= 1.2.4.")
   }
@@ -616,17 +649,21 @@
       stop("Cache installation cancelled.")
     }
   }
-  cached <- .renv_install_cached_attempt(pkg_names, library)
-  if (!is.null(cached)) return(cached)
-  if (length(pkg_names) < 2L) return(character())
-  unique(c(character(), unlist(lapply(pkg_names, function(pkg) {
-    .renv_install_cached_attempt(pkg, library)
-  }), use.names = FALSE)))
+  cached <- .renv_install_cached_attempt(pkg_names, library, report)
+  if (is.null(cached)) {
+    cached <- if (length(pkg_names) < 2L) character() else {
+      unique(c(character(), unlist(lapply(pkg_names, function(pkg) {
+        .renv_install_cached_attempt(pkg, library, report)
+      }), use.names = FALSE)))
+    }
+  }
+  .provision_cached(report, cached, .provision_library(library))
+  cached
 }
 
 .renv_cache_rename <- function(from, to) file.rename(from, to)
 
-.renv_install_cached_attempt <- function(pkg_names, library = NULL) {
+.renv_install_cached_attempt <- function(pkg_names, library = NULL, report = NULL) {
   if (is.null(library)) library <- .libPaths()[1L]
   old_libpaths <- .libPaths()
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
@@ -639,7 +676,7 @@
   }, add = TRUE)
 
   linked <- tryCatch(
-    do.call(
+    .provision_attempt(report, pkg_names, library, "renv-cache", "cache", do.call(
       renv::use,
       c(as.list(unname(pkg_names)), list(
         repos = NULL,
@@ -648,7 +685,7 @@
         sandbox = FALSE,
         attach = FALSE
       ))
-    ),
+    )),
     error = function(e) {
       cli::cli_alert_warning("Cache installation failed: {e$message}")
       NULL
@@ -735,10 +772,13 @@
   cached
 }
 
-.renv_install <- function(pkg, biocmanager_install, is_bioc, prompt = FALSE, args_install = list(), args_update = list()) {
+.renv_install <- function(pkg, biocmanager_install, is_bioc, prompt = FALSE,
+                          args_install = list(), args_update = list(),
+                          report = NULL) {
   .ensure_cli()
   library <- args_update$library
   if (is.null(library)) library <- args_install$library
+  .provision_ensure_library(report, library)
 
   if (is_bioc) {
     if (biocmanager_install) {
@@ -754,7 +794,8 @@
         call_args <- call_args[!duplicated(names(call_args))]
 
         tryCatch(
-          do.call(renv::install, call_args),
+          .provision_attempt(report, pkg, library, "renv", "install",
+                             do.call(renv::install, call_args)),
           error = function(e) {
             missing <- .get_missing_pkgs(pkg, library = library)
             if (length(missing) > 0L) {
@@ -770,7 +811,8 @@
         call_args <- list(pkgs = pkg, update = TRUE, ask = prompt)
         if (!is.null(library)) call_args$lib <- library
         tryCatch(
-          do.call(BiocManager::install, call_args),
+          .provision_attempt(report, pkg, library, "BiocManager", "install",
+                             do.call(BiocManager::install, call_args)),
           error = function(e) {
             missing <- .get_missing_pkgs(pkg, library = library)
             if (length(missing) > 0L) {
@@ -789,7 +831,8 @@
       call_args <- call_args[!duplicated(names(call_args))]
 
       tryCatch(
-        do.call(renv::install, call_args),
+        .provision_attempt(report, pkg, library, "renv", "install",
+                           do.call(renv::install, call_args)),
         error = function(e) {
           missing <- .get_missing_pkgs(pkg, library = library)
           if (length(missing) > 0L) {
@@ -806,7 +849,8 @@
     call_args <- call_args[!duplicated(names(call_args))]
 
     tryCatch(
-      do.call(renv::install, call_args),
+      .provision_attempt(report, pkg, library, "renv", "install",
+                         do.call(renv::install, call_args)),
       error = function(e) {
         missing <- .get_missing_pkgs(pkg, library = library)
         if (length(missing) > 0L) {
@@ -824,7 +868,8 @@
                                     lockfile_deps = list(),
                                     prompt = FALSE,
                                     args_install = list(),
-                                    args_update = list()) {
+                                    args_update = list(),
+                                    report = NULL) {
   .ensure_cli()
 
   library <- args_update$library
@@ -849,7 +894,8 @@
   )
   cli::cli_alert_info("Attempting to install remaining packages.")
 
-  .renv_install(pkg_remaining, biocmanager_install, is_bioc, prompt, args_install, args_update)
+  .renv_install(pkg_remaining, biocmanager_install, is_bioc, prompt,
+                args_install, args_update, report = report)
 
   pkg_still_missing <- .get_missing_pkgs(pkg_remaining, library = library)
   
@@ -904,7 +950,7 @@
       if (length(batch_pkgs) > 1L) {
         .renv_install(
           batch_pkgs, biocmanager_install, is_bioc, prompt,
-          args_install, args_update
+          args_install, args_update, report = report
         )
         installed_batch <- batch_pnames[
           !is.na(vapply(batch_pnames, .pkg_installed_version, character(1),
@@ -933,13 +979,15 @@
           failed_pkgs = failed_pkgs,
           installed_now = installed_now,
           skip_if_dep_unavailable = skip_if_dep_unavailable,
-          lockfile_deps = lockfile_deps
+          lockfile_deps = lockfile_deps,
+          report = report
         )) {
           failed_pkgs <- c(failed_pkgs, pname)
           next
         }
         .renv_install(
-          x, biocmanager_install, is_bioc, prompt, args_install, args_update
+          x, biocmanager_install, is_bioc, prompt, args_install, args_update,
+          report = report
         )
         if (!installed()) {
           failed_pkgs <- c(failed_pkgs, pname)
@@ -1324,11 +1372,20 @@
 }
 
 # Filter CRAN packages to only those missing or older than latest available
-.filter_outdated_cran_pkgs <- function(pkgs, avail = NULL, library = NULL) {
+.filter_outdated_cran_pkgs <- function(pkgs, avail = NULL, library = NULL,
+                                       report = NULL, args = list()) {
   if (length(pkgs) == 0L) return(character(0))
+  index_ok <- TRUE
   if (is.null(avail)) {
+    query <- args[intersect(c("repos", "type"), names(args))]
+    if (!is.null(report) && is.null(query$repos)) {
+      query$repos <- renv::config$repos.override()
+    }
     avail <- tryCatch(
-      utils::available.packages(),
+      withCallingHandlers(
+        do.call(utils::available.packages, query),
+        warning = function(w) index_ok <<- FALSE
+      ),
       error = function(e) NULL
     )
   }
@@ -1340,12 +1397,20 @@
   keep <- vapply(pkgs, function(p) {
     pname <- .extract_pkg_name(p)
     inst_ver <- .pkg_installed_version(pname, library)
+    if (!(pname %in% names(avail_versions))) {
+      if (index_ok && nrow(avail) > 0L) {
+        .provision_note(report, pname, "unavailable", TRUE)
+      }
+      return(TRUE)
+    }
+    .provision_note(report, pname, "candidate", avail_versions[[pname]])
     if (is.na(inst_ver)) return(TRUE)
-    if (!(pname %in% names(avail_versions))) return(TRUE)
-    tryCatch(
+    older <- tryCatch(
       utils::compareVersion(inst_ver, avail_versions[[pname]]) < 0L,
       error = function(e) TRUE
     )
+    if (!older) .provision_note(report, pname, "current", TRUE)
+    older
   }, logical(1))
 
   pkgs[keep]
@@ -1497,7 +1562,8 @@
                                        failed_pkgs,
                                        installed_now,
                                        skip_if_dep_unavailable,
-                                       lockfile_deps) {
+                                       lockfile_deps,
+                                       report = NULL) {
   if (skip_if_dep_unavailable && length(failed_pkgs) > 0L) {
     x_deps <- lockfile_deps[[pkg_name]]
     if (!is.null(x_deps) && length(x_deps) > 0L) {
@@ -1505,6 +1571,7 @@
         failed_pkgs %in% x_deps & !failed_pkgs %in% installed_now
       ]
       if (length(blocking) > 0L) {
+        .provision_note(report, pkg_name, "blocked", blocking)
         cli::cli_alert_warning(
           paste0(
             "Skipping {.pkg {pkg_name}}: dep ",

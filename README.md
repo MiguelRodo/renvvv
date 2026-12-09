@@ -140,6 +140,28 @@ engine, set `RENVVV_TEST_PAK_ENGINE` to its `tool_dir`, and run
 `testthat::test_local(filter = "provision")` with the current checkout
 installed in an isolated R library.
 
+### Machine-readable results
+
+For automation such as renv-cache, opt in with `details = TRUE` on any of
+the four provisioning functions. For example, with `jsonlite` installed:
+
+```r
+result <- renvvv::renvvv_restore(prefer_cache = TRUE, details = TRUE)
+writeLines(
+  jsonlite::toJSON(result, auto_unbox = TRUE, null = "null", na = "null"),
+  "provisioning-result.json"
+)
+```
+
+Use `result$status` to distinguish complete, partial and failed provisioning.
+Unknown dependency compatibility does not count as complete. Check each
+package's `lockfile_match` before treating a cache substitution as exact.
+With the serialization settings above, collections stay JSON arrays even
+with zero or one item. See `?renvvv::provisioning_results` for the schema.
+When calling `renvvv_provision(..., details = TRUE)`, this report is in
+`result`; the separate `engine` field records the launcher's selection
+and any backend fallback.
+
 ## License
 
 MIT
