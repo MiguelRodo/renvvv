@@ -29,9 +29,7 @@ test_that("renvvv can parse GitHub packages from lockfile", {
   expect_true("rladies/praise" %in% pkg_list$gh)
   expect_length(pkg_list$gh, 1)
 
-  # Should have no CRAN or Bioc packages in this fixture,
-  # except for renv
-  expect_length(pkg_list$regular, 1L)
+  expect_length(pkg_list$regular, 0L)
   expect_length(pkg_list$bioc, 0)
 })
 
@@ -538,7 +536,7 @@ test_that("mixed lockfile correctly classifies CRAN and GitHub packages", {
   expect_named(pkg_list, c("regular", "bioc", "gh"))
 
   # tinytest should be classified as regular (CRAN)
-  expect_true("tinytest" %in% pkg_list$regular)
+  expect_identical(pkg_list$regular, "tinytest")
 
   # praise should be classified as GitHub
   expect_true("rladies/praise" %in% pkg_list$gh)

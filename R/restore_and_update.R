@@ -40,6 +40,7 @@
 #'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
+#' @inheritParams renvvv_install
 #'
 #' @return Invisibly returns `TRUE` upon successful completion.
 #'
@@ -57,7 +58,24 @@ renvvv_restore_and_update <- function(github = TRUE,
                                       args_install = list(),
                                       prefer_binaries = TRUE,
                                       ncpus = NULL,
-                                      use_pak = FALSE) {
+                                      use_pak = FALSE,
+                                      prefer_cache = FALSE) {
+  if (isTRUE(prefer_cache)) {
+    .check_cache_options(
+      transactional = transactional,
+      args_restore = args_restore,
+      args_install = args_install,
+      args_update = args_update
+    )
+    update_library <- args_update$library
+    if (is.null(update_library)) update_library <- args_install$library
+    if (!is.null(update_library) && is.null(args_restore$library)) {
+      stop("Specify args_restore$library when setting an update library.")
+    }
+    if (is.null(args_install$library)) {
+      args_install$library <- args_restore$library
+    }
+  }
   renvvv_restore(
     github = github,
     non_github = non_github,
@@ -69,7 +87,8 @@ renvvv_restore_and_update <- function(github = TRUE,
     args_install = args_install,
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
-    use_pak = use_pak
+    use_pak = use_pak,
+    prefer_cache = prefer_cache
   )
   renvvv_update(
     github = github,
@@ -83,7 +102,8 @@ renvvv_restore_and_update <- function(github = TRUE,
     args_install = args_install,
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
-    use_pak = use_pak
+    use_pak = use_pak,
+    prefer_cache = prefer_cache
   )
   invisible(TRUE)
 }

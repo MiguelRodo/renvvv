@@ -10,10 +10,11 @@
                                          transactional = FALSE,
                                          args_restore = list(),
                                          args_install = list(),
-                                         args_update = list()) {
+                                         args_update = list(),
+                                         prefer_cache = FALSE) {
   lockfile_deps <- .renv_lockfile_deps_get(lockfile_list_pkg)
 
-  .renv_restore_or_update_actual_wrapper(
+  cached_regular <- .renv_restore_or_update_actual_wrapper(
     pkg = package_list[["regular"]],
     act = non_github,
     restore = restore,
@@ -27,10 +28,11 @@
     transactional = transactional,
     args_restore = args_restore,
     args_install = args_install,
-    args_update = args_update
+    args_update = args_update,
+    prefer_cache = prefer_cache
   )
 
-  .renv_restore_or_update_actual_wrapper(
+  cached_bioc <- .renv_restore_or_update_actual_wrapper(
     pkg = package_list[["bioc"]],
     act = non_github,
     restore = restore,
@@ -44,10 +46,11 @@
     transactional = transactional,
     args_restore = args_restore,
     args_install = args_install,
-    args_update = args_update
+    args_update = args_update,
+    prefer_cache = prefer_cache
   )
 
-  .renv_restore_or_update_actual_wrapper(
+  cached_github <- .renv_restore_or_update_actual_wrapper(
     pkg = package_list[["gh"]],
     act = github,
     restore = restore,
@@ -61,8 +64,25 @@
     transactional = transactional,
     args_restore = args_restore,
     args_install = args_install,
-    args_update = args_update
+    args_update = args_update,
+    prefer_cache = prefer_cache
   )
+  if (isTRUE(prefer_cache)) {
+    packages <- c(
+      if (non_github) package_list[["regular"]],
+      if (non_github) package_list[["bioc"]],
+      if (github) package_list[["gh"]]
+    )
+    names <- vapply(packages, .extract_pkg_name, character(1))
+    library <- if (restore) args_restore$library else args_update$library
+    if (is.null(library) && !restore) library <- args_install$library
+    .cache_substitution_summary(
+      c(cached_regular, cached_bioc, cached_github),
+      lockfile_packages = lockfile_list_pkg,
+      library = library
+    )
+    .check_cache_final(setdiff(names, skip), library = library)
+  }
   invisible(TRUE)
 }
 
@@ -79,7 +99,8 @@
                                                    transactional = FALSE,
                                                    args_restore = list(),
                                                    args_install = list(),
-                                                   args_update = list()) {
+                                                   args_update = list(),
+                                                   prefer_cache = FALSE) {
   pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
   
   idx_keep <- !pkg_names %in% skip
@@ -94,12 +115,28 @@
     )
   }
 
+  cached <- character(0)
   if (length(pkg_to_process) == 0L) {
     cli::cli_alert_info("No {source} packages to process.")
-    return(invisible(FALSE))
+    return(invisible(if (isTRUE(prefer_cache)) cached else FALSE))
   }
 
-  if (act) {
+  result <- if (act) {
+    if (isTRUE(prefer_cache)) {
+      library <- if (restore) args_restore$library else args_update$library
+      if (restore && is.null(library) && !is.null(args_restore$project)) {
+        library <- renv::paths$library(project = args_restore$project)
+      }
+      if (is.null(library) && !restore) library <- args_install$library
+      cached <- .renv_install_cached(
+        pkg_to_process, library = library, prompt = prompt
+      )
+      pkg_to_process <- pkg_to_process[
+        !vapply(pkg_to_process, .extract_pkg_name, character(1)) %in% cached
+      ]
+      if (length(pkg_to_process) == 0L) return(invisible(cached))
+    }
+
     action <- if (restore) "Restoring" else "Installing latest"
     cli::cli_alert_info("{action} {source} packages.")
     .renv_restore_update_actual(
@@ -120,6 +157,7 @@
     action <- if (restore) "restoring" else "installing"
     cli::cli_alert_info("Skipping {action} {source} packages.")
   }
+  invisible(if (isTRUE(prefer_cache)) cached else result)
 }
 
 .renv_restore_update_actual <- function(pkg, restore, biocmanager_install,
@@ -147,6 +185,8 @@
   }
 
   pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
+  library <- if (restore) args_restore$library else args_update$library
+  if (is.null(library) && !restore) library <- args_install$library
 
   valid_idx <- nzchar(pkg_names) & !is.na(pkg_names)
   if (!all(valid_idx)) {
@@ -183,7 +223,9 @@
     tryCatch(
       do.call(renv::restore, call_args),
       error = function(e) {
-        missing <- .get_missing_pkgs(pkg_names, lockfile_packages = lock_packages)
+        missing <- .get_missing_pkgs(
+          pkg_names, lockfile_packages = lock_packages, library = library
+        )
         if (length(missing) > 0L) {
           cli::cli_alert_danger("Failed to restore {pkg_type} packages: {.pkg {missing}}.")
           message("Error: ", e$message)
@@ -208,7 +250,7 @@
     }
   } else {
     if (pkg_type == "CRAN") {
-      pkg_to_install <- .filter_outdated_cran_pkgs(pkg)
+      pkg_to_install <- .filter_outdated_cran_pkgs(pkg, library = library)
       n_skipped <- length(pkg) - length(pkg_to_install)
       if (n_skipped > 0L) {
         cli::cli_alert_info(
@@ -261,7 +303,10 @@
   }
 
   pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
-  missing_pkgs <- .get_missing_pkgs(pkg, lockfile_packages = lock_packages)
+  library <- args_restore$library
+  missing_pkgs <- .get_missing_pkgs(
+    pkg, lockfile_packages = lock_packages, library = library
+  )
 
   idx_missing <- pkg %in% missing_pkgs
   pkg_remaining <- pkg[idx_missing]
@@ -284,7 +329,8 @@
 
   failed_pkgs <- character(0)
   installed_now <- pkg_names[
-    !is.na(vapply(pkg_names, .pkg_installed_version, character(1)))
+    !is.na(vapply(pkg_names, .pkg_installed_version, character(1),
+                  library = library))
   ]
 
   n_total <- length(pkg_remaining)
@@ -323,7 +369,9 @@
         )
         restored_batch <- batch_pnames[
           vapply(batch_pnames, function(pn) {
-            length(.get_missing_pkgs(pn, lockfile_packages = lock_packages)) == 0L
+            length(.get_missing_pkgs(
+              pn, lockfile_packages = lock_packages, library = library
+            )) == 0L
           }, logical(1))
         ]
         installed_now <- unique(c(installed_now, restored_batch))
@@ -339,7 +387,9 @@
         next
       }
 
-      if (length(.get_missing_pkgs(pname, lockfile_packages = lock_packages)) > 0L) {
+      if (length(.get_missing_pkgs(
+        pname, lockfile_packages = lock_packages, library = library
+      )) > 0L) {
         if (.is_blocked_by_failed_deps(
           pkg_name = pname,
           failed_pkgs = failed_pkgs,
@@ -363,7 +413,8 @@
           error = function(e) {
             missing_loop <- .get_missing_pkgs(
               pname,
-              lockfile_packages = lock_packages
+              lockfile_packages = lock_packages,
+              library = library
             )
             if (length(missing_loop) > 0L) {
               safe_x <- gsub("[{}]", "", x)
@@ -374,7 +425,9 @@
             }
           }
         )
-        if (length(.get_missing_pkgs(pname, lockfile_packages = lock_packages)) > 0L) {
+        if (length(.get_missing_pkgs(
+          pname, lockfile_packages = lock_packages, library = library
+        )) > 0L) {
           failed_pkgs <- c(failed_pkgs, pname)
         } else {
           installed_now <- c(installed_now, pname)
@@ -405,8 +458,287 @@
   call_args
 }
 
+.check_cache_options <- function(transactional = FALSE, args_restore = list(),
+                                 args_install = list(), args_update = list()) {
+  conflict <- vapply(list(args_restore, args_install, args_update), function(x) {
+    supplied <- !vapply(x, is.null, logical(1))
+    length(x) > 0L && (is.null(names(x)) ||
+      any(!names(x)[supplied] %in% "library"))
+  }, logical(1))
+  if (isTRUE(transactional) || any(conflict)) {
+    stop(paste(
+      "prefer_cache cannot be combined with transactional operations",
+      "or extra arguments other than library."
+    ))
+  }
+  libraries <- Filter(Negate(is.null), list(
+    args_restore$library, args_install$library, args_update$library
+  ))
+  if (length(unique(unlist(libraries))) > 1L) {
+    stop("prefer_cache requires the same target library for all operations.")
+  }
+}
+
+.cache_valid <- function(packages, libraries) {
+  if (length(packages) == 0L) return(logical())
+  installed <- utils::installed.packages(
+    lib.loc = unique(libraries), noCache = TRUE
+  )
+  deps <- tools::package_dependencies(packages, db = installed, recursive = TRUE)
+  vapply(packages, function(pkg) {
+    required <- unique(c(pkg, deps[[pkg]]))
+    if (!all(required %in% rownames(installed))) return(FALSE)
+    for (dep in required) {
+      desc <- file.path(installed[dep, "LibPath"], dep, "DESCRIPTION")
+      requirements <- renv::dependencies(
+        desc, quiet = TRUE, progress = FALSE, errors = "fatal"
+      )
+      requirements <- requirements[
+        requirements$Type %in% c("Depends", "Imports", "LinkingTo") &
+          nzchar(requirements$Require),
+      ]
+      for (i in seq_len(nrow(requirements))) {
+        cmp <- utils::compareVersion(
+          installed[requirements$Package[i], "Version"],
+          requirements$Version[i]
+        )
+        satisfied <- switch(
+          requirements$Require[i],
+          ">=" = cmp >= 0L, ">" = cmp > 0L,
+          "<=" = cmp <= 0L, "<" = cmp < 0L,
+          "==" = cmp == 0L, "!=" = cmp != 0L,
+          FALSE
+        )
+        if (!satisfied) return(FALSE)
+      }
+    }
+    TRUE
+  }, logical(1))
+}
+
+.cache_source_label <- function(record) {
+  remote_type <- record$RemoteType
+  username <- record$RemoteUsername
+  repo <- record$RemoteRepo
+  if (is.null(remote_type) && identical(tolower(record$Source), "github")) {
+    remote_type <- "github"
+  }
+  if (!is.null(remote_type) && !is.null(username) && !is.null(repo)) {
+    return(paste(tolower(remote_type), paste(username, repo, sep = "/")))
+  }
+  if (!is.null(record$Repository)) return(as.character(record$Repository))
+  if (!is.null(record$Source)) return(as.character(record$Source))
+  NULL
+}
+
+.cache_substitution_summary <- function(packages, lockfile_packages,
+                                        library = NULL) {
+  packages <- intersect(unique(packages), names(lockfile_packages))
+  if (!length(packages)) return(invisible(NULL))
+  if (is.null(library)) library <- .libPaths()[1L]
+  substitutions <- character(0)
+  for (package in packages) {
+    requested <- lockfile_packages[[package]]
+    installed <- tryCatch(
+      as.list(read.dcf(file.path(library, package, "DESCRIPTION"))[1L, ]),
+      error = function(e) NULL
+    )
+    if (is.null(installed)) next
+
+    requested_version <- requested$Version
+    installed_version <- installed$Version
+    requested_source <- .cache_source_label(requested)
+    installed_source <- .cache_source_label(installed)
+
+    changes <- character(0)
+    if (!is.null(requested_version) && !is.null(installed_version) &&
+        !identical(as.character(requested_version), installed_version)) {
+      changes <- c(
+        changes,
+        paste0("version ", requested_version, " -> ", installed_version)
+      )
+    }
+    if (!is.null(requested_source) && !is.null(installed_source) &&
+        !identical(tolower(requested_source), tolower(installed_source))) {
+      changes <- c(
+        changes,
+        paste0("source ", requested_source, " -> ", installed_source)
+      )
+    }
+    if (length(changes)) {
+      substitutions <- c(
+        substitutions,
+        paste0(package, ": ", paste(changes, collapse = "; "))
+      )
+    }
+  }
+
+  if (length(substitutions)) {
+    cli::cli_alert_warning(
+      paste0("Cached substitutions (requested -> installed); ",
+             "{.file renv.lock} was not changed:")
+    )
+    for (substitution in substitutions) {
+      cli::cli_alert_info("{substitution}")
+    }
+  }
+  invisible(substitutions)
+}
+
+.check_cache_final <- function(packages, library = NULL) {
+  packages <- unique(packages)
+  explicit <- !is.null(library)
+  if (!explicit) library <- .libPaths()[1L]
+  valid <- .cache_valid(packages, c(library, .libPaths()))
+  if (explicit) {
+    valid <- valid & !is.na(vapply(
+      packages, .pkg_installed_version, character(1), library = library
+    ))
+  }
+  if (any(!valid)) {
+    stop("Incompatible or missing packages after cache preference: ",
+         paste(names(valid)[!valid], collapse = ", "))
+  }
+  invisible(TRUE)
+}
+
+.renv_install_cached <- function(packages, library = NULL, prompt = FALSE) {
+  if (utils::packageVersion("renv") < "1.2.4") {
+    stop("prefer_cache = TRUE requires renv >= 1.2.4.")
+  }
+  if (length(packages) == 0L) return(character())
+
+  pkg_names <- unique(vapply(packages, .extract_pkg_name, character(1)))
+  pkg_names <- pkg_names[!is.na(pkg_names) & nzchar(pkg_names)]
+  if (isTRUE(prompt) && interactive()) {
+    cli::cli_alert_info("Prefer cached versions of {.pkg {pkg_names}}.")
+    if (!isTRUE(utils::askYesNo("Install from the cache?"))) {
+      stop("Cache installation cancelled.")
+    }
+  }
+  cached <- .renv_install_cached_attempt(pkg_names, library)
+  if (!is.null(cached)) return(cached)
+  if (length(pkg_names) < 2L) return(character())
+  unique(c(character(), unlist(lapply(pkg_names, function(pkg) {
+    .renv_install_cached_attempt(pkg, library)
+  }), use.names = FALSE)))
+}
+
+.renv_cache_rename <- function(from, to) file.rename(from, to)
+
+.renv_install_cached_attempt <- function(pkg_names, library = NULL) {
+  if (is.null(library)) library <- .libPaths()[1L]
+  old_libpaths <- .libPaths()
+  dir.create(library, recursive = TRUE, showWarnings = FALSE)
+  stage <- tempfile(".renvvv-stage-", tmpdir = library)
+  if (!dir.create(stage)) stop("Unable to create cache staging library.")
+  preserve_stage <- FALSE
+  on.exit({
+    .libPaths(old_libpaths)
+    if (!preserve_stage) unlink(stage, recursive = TRUE)
+  }, add = TRUE)
+
+  linked <- tryCatch(
+    do.call(
+      renv::use,
+      c(as.list(unname(pkg_names)), list(
+        repos = NULL,
+        library = stage,
+        isolate = FALSE,
+        sandbox = FALSE,
+        attach = FALSE
+      ))
+    ),
+    error = function(e) {
+      cli::cli_alert_warning("Cache installation failed: {e$message}")
+      NULL
+    }
+  )
+  if (is.null(linked)) return(NULL)
+
+  installed <- vapply(pkg_names, function(pkg) {
+    length(find.package(pkg, lib.loc = stage, quiet = TRUE)) > 0L
+  }, logical(1))
+  cached <- pkg_names[installed]
+  if (length(cached) == 0L) return(character())
+
+  valid <- tryCatch(
+    all(.cache_valid(cached, c(stage, library, old_libpaths))),
+    error = function(e) FALSE
+  )
+  if (!valid) {
+    cli::cli_alert_warning("Some cache dependencies are unavailable.")
+    return(NULL)
+  }
+
+  changes <- intersect(names(linked), list.files(stage))
+  existing <- rownames(utils::installed.packages(
+    lib.loc = library, noCache = TRUE
+  ))
+  valid <- tryCatch({
+    before <- .cache_valid(existing, c(library, old_libpaths))
+    after <- .cache_valid(existing[before], c(stage, library, old_libpaths))
+    all(after)
+  }, error = function(e) FALSE)
+  if (!valid) {
+    cli::cli_alert_warning("Cached packages would break the target library.")
+    return(NULL)
+  }
+  backup <- file.path(stage, ".backup")
+  dir.create(backup)
+  moved <- character()
+  replaced <- character()
+  committed <- FALSE
+  on.exit({
+    if (!committed) {
+      preserve_stage <- TRUE
+      failed <- character()
+      for (pkg in rev(moved)) {
+        target <- file.path(library, pkg)
+        removed <- tryCatch(
+          unlink(target, recursive = TRUE), error = function(e) 1L
+        )
+        if (removed != 0L) {
+          failed <- c(failed, target)
+        }
+      }
+      for (pkg in rev(replaced)) {
+        restored <- tryCatch(
+          .renv_cache_rename(file.path(backup, pkg), file.path(library, pkg)),
+          error = function(e) FALSE
+        )
+        if (!isTRUE(restored)) {
+          failed <- c(failed, file.path(backup, pkg))
+        }
+      }
+      if (length(failed)) {
+        stop("Cache rollback failed; recovery paths: ",
+             paste(failed, collapse = ", "), ". Staging directory: ", stage)
+      }
+      preserve_stage <- FALSE
+    }
+  }, add = TRUE, after = FALSE)
+  for (pkg in changes) {
+    target <- file.path(library, pkg)
+    if (file.exists(target) || dir.exists(target)) {
+      if (!.renv_cache_rename(target, file.path(backup, pkg))) {
+        stop("Unable to back up installed package: ", pkg)
+      }
+      replaced <- c(replaced, pkg)
+    }
+    if (!.renv_cache_rename(file.path(stage, pkg), target)) {
+      stop("Unable to install staged cache package: ", pkg)
+    }
+    moved <- c(moved, pkg)
+  }
+  committed <- TRUE
+  cached
+}
+
 .renv_install <- function(pkg, biocmanager_install, is_bioc, prompt = FALSE, args_install = list(), args_update = list()) {
   .ensure_cli()
+  library <- args_update$library
+  if (is.null(library)) library <- args_install$library
 
   if (is_bioc) {
     if (biocmanager_install) {
@@ -424,7 +756,7 @@
         tryCatch(
           do.call(renv::install, call_args),
           error = function(e) {
-            missing <- .get_missing_pkgs(pkg)
+            missing <- .get_missing_pkgs(pkg, library = library)
             if (length(missing) > 0L) {
               cli::cli_alert_danger("Failed to install Bioconductor packages using BiocManager fallback: {.pkg {missing}}.")
               message("Error: ", e$message)
@@ -435,10 +767,12 @@
         cli::cli_alert_info(
           "Installing Bioconductor packages using BiocManager: {.pkg {pkg}}"
         )
+        call_args <- list(pkgs = pkg, update = TRUE, ask = prompt)
+        if (!is.null(library)) call_args$lib <- library
         tryCatch(
-          BiocManager::install(pkg, update = TRUE, ask = prompt),
+          do.call(BiocManager::install, call_args),
           error = function(e) {
-            missing <- .get_missing_pkgs(pkg)
+            missing <- .get_missing_pkgs(pkg, library = library)
             if (length(missing) > 0L) {
               cli::cli_alert_danger("Failed to install Bioconductor packages using BiocManager: {.pkg {missing}}.")
               message("Error: ", e$message)
@@ -457,7 +791,7 @@
       tryCatch(
         do.call(renv::install, call_args),
         error = function(e) {
-          missing <- .get_missing_pkgs(pkg)
+          missing <- .get_missing_pkgs(pkg, library = library)
           if (length(missing) > 0L) {
             cli::cli_alert_danger("Failed to install Bioconductor packages via renv: {.pkg {missing}}.")
             message("Error: ", e$message)
@@ -474,7 +808,7 @@
     tryCatch(
       do.call(renv::install, call_args),
       error = function(e) {
-        missing <- .get_missing_pkgs(pkg)
+        missing <- .get_missing_pkgs(pkg, library = library)
         if (length(missing) > 0L) {
           safe_pkg <- gsub("[{}]", "", missing)
           cli::cli_alert_danger("Failed to install packages: {.pkg {safe_pkg}}.")
@@ -493,9 +827,12 @@
                                     args_update = list()) {
   .ensure_cli()
 
+  library <- args_update$library
+  if (is.null(library)) library <- args_install$library
   pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
   installed_pkgs <- pkg_names[
-    !is.na(vapply(pkg_names, .pkg_installed_version, character(1)))
+    !is.na(vapply(pkg_names, .pkg_installed_version, character(1),
+                  library = library))
   ]
 
   idx_missing <- !pkg_names %in% installed_pkgs
@@ -514,7 +851,7 @@
 
   .renv_install(pkg_remaining, biocmanager_install, is_bioc, prompt, args_install, args_update)
 
-  pkg_still_missing <- .get_missing_pkgs(pkg_remaining)
+  pkg_still_missing <- .get_missing_pkgs(pkg_remaining, library = library)
   
   idx_still_missing <- pkg_remaining %in% pkg_still_missing
   pkg_still_missing_final <- pkg_remaining[idx_still_missing]
@@ -537,7 +874,8 @@
 
   failed_pkgs <- character(0)
   installed_now <- pkg_names_remaining[
-    !is.na(vapply(pkg_names_remaining, .pkg_installed_version, character(1)))
+    !is.na(vapply(pkg_names_remaining, .pkg_installed_version, character(1),
+                  library = library))
   ]
 
   n_total <- length(pkg_still_missing_final)
@@ -569,7 +907,8 @@
           args_install, args_update
         )
         installed_batch <- batch_pnames[
-          !is.na(vapply(batch_pnames, .pkg_installed_version, character(1)))
+          !is.na(vapply(batch_pnames, .pkg_installed_version, character(1),
+                        library = library))
         ]
         installed_now <- unique(c(installed_now, installed_batch))
       }
@@ -584,7 +923,11 @@
         next
       }
 
-      if (!requireNamespace(pname, quietly = TRUE)) {
+      installed <- function() {
+        if (is.null(library)) requireNamespace(pname, quietly = TRUE) else
+          !is.na(.pkg_installed_version(pname, library))
+      }
+      if (!installed()) {
         if (.is_blocked_by_failed_deps(
           pkg_name = pname,
           failed_pkgs = failed_pkgs,
@@ -598,7 +941,7 @@
         .renv_install(
           x, biocmanager_install, is_bioc, prompt, args_install, args_update
         )
-        if (!requireNamespace(pname, quietly = TRUE)) {
+        if (!installed()) {
           failed_pkgs <- c(failed_pkgs, pname)
         } else {
           installed_now <- c(installed_now, pname)
@@ -607,7 +950,9 @@
     }
   }
 
-  pkg_final_missing <- .get_missing_pkgs(pkg_still_missing_final)
+  pkg_final_missing <- .get_missing_pkgs(
+    pkg_still_missing_final, library = library
+  )
 
   if (length(pkg_final_missing) == 0L) {
     cli::cli_alert_success(
@@ -712,6 +1057,7 @@
 # Robust package name extraction
 .extract_pkg_name <- function(x) {
   if (!is.character(x) || length(x) == 0 || is.na(x)) return("")
+  x <- sub("^[[:alnum:]]+::", "", x)
   # Remove trailing slashes and branches
   x <- sub("/+$", "", x)
   x <- sub("[@#].*$", "", x)
@@ -721,11 +1067,11 @@
 }
 
 # Fast O(1) installed package version lookup without scanning the whole library
-.pkg_installed_version <- function(pkg) {
+.pkg_installed_version <- function(pkg, library = NULL) {
   if (!is.character(pkg) || length(pkg) != 1L || is.na(pkg) || !nzchar(pkg)) {
     return(NA_character_)
   }
-  pkg_path <- find.package(pkg, quiet = TRUE)
+  pkg_path <- find.package(pkg, lib.loc = library, quiet = TRUE)
   if (length(pkg_path) == 0L) {
     return(NA_character_)
   }
@@ -741,7 +1087,7 @@
 }
 
 # Check for missing packages
-.get_missing_pkgs <- function(pkgs, lockfile_packages = NULL) {
+.get_missing_pkgs <- function(pkgs, lockfile_packages = NULL, library = NULL) {
   if (length(pkgs) == 0L) return(character(0))
   pkg_names <- vapply(pkgs, .extract_pkg_name, character(1))
 
@@ -751,7 +1097,7 @@
       return(TRUE)
     }
 
-    actual <- .pkg_installed_version(p)
+    actual <- .pkg_installed_version(p, library)
     if (is.na(actual)) {
       return(TRUE)
     }
@@ -975,7 +1321,7 @@
 }
 
 # Filter CRAN packages to only those missing or older than latest available
-.filter_outdated_cran_pkgs <- function(pkgs, avail = NULL) {
+.filter_outdated_cran_pkgs <- function(pkgs, avail = NULL, library = NULL) {
   if (length(pkgs) == 0L) return(character(0))
   if (is.null(avail)) {
     avail <- tryCatch(
@@ -990,7 +1336,7 @@
   avail_versions <- avail[, "Version"]
   keep <- vapply(pkgs, function(p) {
     pname <- .extract_pkg_name(p)
-    inst_ver <- .pkg_installed_version(pname)
+    inst_ver <- .pkg_installed_version(pname, library)
     if (is.na(inst_ver)) return(TRUE)
     if (!(pname %in% names(avail_versions))) return(TRUE)
     tryCatch(

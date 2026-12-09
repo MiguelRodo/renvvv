@@ -23,6 +23,23 @@
 #'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
+#' @param prefer_cache Logical. If `TRUE`, first install the newest version
+#'   available in the global renv cache by package name, even if it differs
+#'   from the requested version or source. Cache misses use the normal
+#'   installation path. A cached candidate replaces an installed version,
+#'   even if it is older; without a cached candidate, normal installation
+#'   is attempted. If the newest cached candidate has incompatible
+#'   dependencies, older cached versions are not tried.
+#'   This is not reproducible and can leave the library out of sync with the
+#'   lockfile, which is not changed automatically. Missing or incompatible
+#'   dependencies after fallback cause an error. It cannot be combined with
+#'   transactional installation or different target libraries. With this
+#'   option, the only supported `args_install`, `args_restore`, and
+#'   `args_update` entry is `library`; other arguments such as `rebuild`,
+#'   `lock`, `project`, and `clean` are rejected. If specifying a fallback or
+#'   update library for a restore, also supply it in `args_restore$library`.
+#'   Requires renv >= 1.2.4.
+#'   Default is `FALSE`.
 #'
 #' @return Invisibly returns `TRUE` upon completion.
 #'
@@ -33,6 +50,9 @@
 #'
 #' # Pass arbitrary parameters down to renv::install
 #' renvvv_install(c("dplyr"), args_install = list(rebuild = TRUE))
+#'
+#' # Prefer a cached version, downloading only on a cache miss
+#' renvvv_install("dplyr", prefer_cache = TRUE)
 #' }
 #'
 #' @export
@@ -42,19 +62,36 @@ renvvv_install <- function(packages,
                            args_install = list(),
                            prefer_binaries = TRUE,
                            ncpus = NULL,
-                           use_pak = FALSE) {
+                           use_pak = FALSE,
+                           prefer_cache = FALSE) {
+  if (isTRUE(prefer_cache)) {
+    .check_cache_options(args_install = args_install)
+  }
   # Sanitize to prevent overriding core arguments
   args_install[c("packages", "prompt")] <- NULL
 
   .check_renv()
   .ensure_cli()
 
+  if (isTRUE(prefer_cache)) {
+    requested <- vapply(packages, .extract_pkg_name, character(1))
+    cached <- .renv_install_cached(
+      packages, library = args_install$library, prompt = prompt
+    )
+    packages <- packages[
+      !vapply(packages, .extract_pkg_name, character(1)) %in% cached
+    ]
+  }
+
   if (length(packages) == 0L) {
+    if (isTRUE(prefer_cache)) {
+      .check_cache_final(requested, library = args_install$library)
+    }
     cli::cli_alert_info("No packages specified for installation.")
     return(invisible(TRUE))
   }
 
-  .with_fast_options(
+  result <- .with_fast_options(
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
     use_pak = use_pak,
@@ -64,6 +101,10 @@ renvvv_install <- function(packages,
       args_install = args_install
     )
   )
+  if (isTRUE(prefer_cache)) {
+    .check_cache_final(requested, library = args_install$library)
+  }
+  invisible(result)
 }
 
 .renv_install_robust_impl <- function(packages, prompt, args_install) {
@@ -73,7 +114,9 @@ renvvv_install <- function(packages,
   pkg_names <- vapply(packages, .extract_pkg_name, character(1))
 
   # Record installed versions for requested packages before installation
-  old_versions <- vapply(pkg_names, .pkg_installed_version, character(1))
+  old_versions <- vapply(
+    pkg_names, .pkg_installed_version, character(1), library = args_install$library
+  )
   names(old_versions) <- pkg_names
 
   cli::cli_alert_info("Attempting vectorized installation of {length(packages)} package(s).")
@@ -99,7 +142,9 @@ renvvv_install <- function(packages,
 
   cli::cli_alert_info("Checking package installation states for fallback...")
 
-  new_versions <- vapply(pkg_names, .pkg_installed_version, character(1))
+  new_versions <- vapply(
+    pkg_names, .pkg_installed_version, character(1), library = args_install$library
+  )
   names(new_versions) <- pkg_names
 
   pkgs_to_retry <- character(0)
@@ -154,7 +199,7 @@ renvvv_install <- function(packages,
         do.call(renv::install, single_call_args)
         
         # Validate successful installation natively without loading namespaces
-        if (is.na(.pkg_installed_version(nm))) {
+        if (is.na(.pkg_installed_version(nm, args_install$library))) {
           failed_final <- c(failed_final, nm)
           cli::cli_alert_danger("Failed to install {.pkg {nm}}.")
         } else {
@@ -163,7 +208,7 @@ renvvv_install <- function(packages,
       },
       error = function(e) {
         # Trust but verify on JSON errors
-        if (is.na(.pkg_installed_version(nm))) {
+        if (is.na(.pkg_installed_version(nm, args_install$library))) {
           cli::cli_alert_danger("Error installing {.pkg {nm}}.")
           message("Error: ", e$message)
           failed_final <<- c(failed_final, nm)
