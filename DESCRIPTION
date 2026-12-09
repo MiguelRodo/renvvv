@@ -21,6 +21,8 @@ Imports:
     tools,
     utils
 Suggests:
+    callr,
+    jsonlite,
     mockery,
     BiocManager,
     knitr,
