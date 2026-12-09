@@ -49,17 +49,36 @@
 #'   call only (option `renv.config.pak.enabled` and environment variable
 #'   `RENV_CONFIG_PAK_ENABLED`, restored on exit); startup files and project
 #'   settings are never changed, so pak need not be enabled anywhere.
-#'   `"native"` disables pak. `"pak"` uses an installed pak, or native renv
-#'   with a message if pak is not installed. `"auto"` uses pak only if pak
-#'   0.11.2 or later is installed, the loaded renv's pak backend preserves the renv
-#'   installed-package cache (rstudio/renv#2518, currently only on renv's
-#'   development branch), and pak has not been disabled explicitly through
-#'   that option or environment variable; otherwise native renv, with the
-#'   reason reported. A lockfile that pins pak always restores with native
-#'   renv, so the project pin never replaces the provisioning tool. With
-#'   `details = TRUE`, the result records `requested_backend`,
-#'   `selected_backend` and `backend_reason`; `effective_backends` lists the
-#'   backends actually invoked. Supply `backend` or `use_pak`, not both.
+#'
+#'   Pak is used only with pak 0.11.2 or later and a renv whose pak backend
+#'   keeps the renv installed-package cache (rstudio/renv#2518, currently only
+#'   on renv's development branch), so neither `"auto"` nor `"pak"` bypasses
+#'   the cache.
+#'
+#'   * `"native"` disables pak.
+#'   * `"auto"` uses pak when both requirements hold in this session and pak
+#'     has not been disabled through that option or environment variable;
+#'     otherwise native renv, with the reason reported. It works with
+#'     released dependencies and never installs anything extra.
+#'   * `"pak"` requires the same capability and is an error without it. When
+#'     only the loaded renv lacks the integration, the operation can instead
+#'     run in a separate R process (see [renvvv_provision()]) with a verified
+#'     cache-aware renv (`renv` commit pinned by renvvv) in the tool directory
+#'     (`options(renvvv.tool_dir)`, `RENVVV_TOOL_DIR`, or
+#'     `tools::R_user_dir("renvvv", "cache")`). An installed engine is reused
+#'     offline. Installing one from GitHub is an experimental, deliberate
+#'     opt-in: `options(renvvv.provision_renv = TRUE)` (or
+#'     `RENVVV_PROVISION_RENV=true`), or, for `"pak"` in an interactive
+#'     session, answering yes when asked. The same opt-in lets `"auto"` use
+#'     the isolated engine. The session's renv, the project's renv pin and the
+#'     lockfile are never changed.
+#'
+#'   A lockfile that pins pak always restores with native renv, so the
+#'   project pin never replaces the provisioning tool. With `details = TRUE`,
+#'   the result records `requested_backend`, `selected_backend` and
+#'   `backend_reason` (and `provisioner` when an isolated engine ran);
+#'   `effective_backends` lists the backends actually invoked. Supply
+#'   `backend` or `use_pak`, not both.
 #'
 #'   With an explicit backend, a failed batch is retried as bounded halves
 #'   with pak (see `split_depth`), then package by package with native renv.
@@ -112,8 +131,10 @@ renvvv_install <- function(packages,
     .backend_select(backend, vapply(packages, .extract_pkg_name, character(1)))
   }
 
+  # Resolve the target the same way with or without details, so version
+  # checks and fallbacks use the library renv installs into.
+  args_install <- .provision_target_args(args_install)
   report <- if (isTRUE(details)) {
-    args_install <- .provision_target_args(args_install)
     .provision_begin("install", packages, library = args_install$library,
                      fallback = args_install$library, use_pak = use_pak)
   }

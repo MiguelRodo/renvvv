@@ -1373,7 +1373,8 @@
 
 # Filter CRAN packages to only those missing or older than latest available
 .filter_outdated_cran_pkgs <- function(pkgs, avail = NULL, library = NULL,
-                                       report = NULL, args = list()) {
+                                       report = NULL, args = list(),
+                                       with_candidates = FALSE) {
   if (length(pkgs) == 0L) return(character(0))
   index_ok <- TRUE
   if (is.null(avail)) {
@@ -1390,10 +1391,18 @@
     )
   }
   if (is.null(avail) || !("Version" %in% colnames(avail))) {
-    return(pkgs)
+    if (!with_candidates) return(pkgs)
+    return(structure(pkgs, candidates = stats::setNames(
+      rep(NA_character_, length(pkgs)), vapply(pkgs, .extract_pkg_name, character(1))
+    )))
   }
 
   avail_versions <- avail[, "Version"]
+  if (anyDuplicated(names(avail_versions))) {
+    avail_versions <- vapply(split(avail_versions, names(avail_versions)), function(v) {
+      v[order(numeric_version(v, strict = FALSE), decreasing = TRUE)][[1L]]
+    }, character(1))
+  }
   keep <- vapply(pkgs, function(p) {
     pname <- .extract_pkg_name(p)
     inst_ver <- .pkg_installed_version(pname, library)
@@ -1413,7 +1422,9 @@
     older
   }, logical(1))
 
-  pkgs[keep]
+  if (!with_candidates) return(pkgs[keep])
+  names <- vapply(pkgs, .extract_pkg_name, character(1))
+  structure(pkgs[keep], candidates = stats::setNames(unname(avail_versions[names]), names))
 }
 
 .parse_dep_field <- function(field_val) {

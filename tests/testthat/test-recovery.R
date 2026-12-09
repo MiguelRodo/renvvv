@@ -72,24 +72,59 @@ test_that("broken, missing and blocked packages do not stop independent ones", {
   }
 })
 
-test_that("recovery retains a working dependency instead of replacing it", {
+test_that("a replacement that would break a working package is rolled back", {
   .recovery_skip()
   fx <- .recovery_fixture()
-  sb <- .recovery_sandbox()
-  .recovery_restore_public(sb, fx$cases$left, backend = "native")
-  expect_identical(.recovery_run_fixture(sb$library, "dcLeft"), "1.0.0")
+  # retain_installed = TRUE never stages a replacement; the default stages one,
+  # then rolls it back because dcLeft (dcDep == 1.0.0) would stop loading.
+  for (retain in c(TRUE, FALSE)) {
+    sb <- .recovery_sandbox()
+    .recovery_restore_public(sb, fx$cases$left, backend = "native")
+    expect_identical(.recovery_run_fixture(sb$library, "dcLeft"), "1.0.0")
 
-  result <- .recovery_restore_public(sb, fx$cases$incompatible, backend = "native",
-                                     split_depth = 0L)
-  rows <- .recovery_rows(result)
-  expect_identical(result$status, "partial")
-  expect_identical(rows$dcDep$recovery$publication, "retained")
-  expect_identical(rows$dcDep$recovery$state, "different@1.0.0")
-  expect_identical(rows$dcDep$outcome, "failed_retained")
-  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
-  expect_identical(.recovery_run_fixture(sb$library, "dcLeft"), "1.0.0")
-  expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
-  expect_false(file.exists(file.path(sb$library, "dcRight")))
+    output <- testthat::capture_messages(result <- renvvv_restore(
+      args_restore = list(lockfile = fx$cases$incompatible, library = sb$library,
+                          project = sb$project),
+      details = TRUE, backend = "native", split_depth = 0L, retain_installed = retain
+    ))
+    rows <- .recovery_rows(result)
+    expect_identical(result$status, "partial", info = as.character(retain))
+    expect_identical(rows$dcDep$recovery$publication, "retained", info = as.character(retain))
+    expect_identical(rows$dcDep$recovery$state, "different@1.0.0", info = as.character(retain))
+    expect_identical(rows$dcDep$outcome, "failed_retained", info = as.character(retain))
+    expect_identical(any(grepl("Rolled back replacement of dcDep: would break dcLeft", cli::ansi_strip(output))),
+                     !retain, info = as.character(retain))
+    expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
+    expect_identical(.recovery_run_fixture(sb$library, "dcLeft"), "1.0.0")
+    expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+    expect_false(file.exists(file.path(sb$library, "dcRight")))
+    expect_false(dir.exists(file.path(sb$library, ".renvvv-recovery")))
+  }
+})
+
+test_that("an exact restore replaces a wrong installed version unless retained", {
+  .recovery_skip()
+  fx <- .recovery_fixture()
+  for (retain in c(FALSE, TRUE)) {
+    sb <- .recovery_sandbox()
+    .recovery_restore_public(sb, fx$cases$left, backend = "native")
+    unlink(file.path(sb$library, "dcLeft"), recursive = TRUE)
+    result <- .recovery_restore_public(sb, fx$cases$right, backend = "native",
+                                       retain_installed = retain)
+    rows <- .recovery_rows(result)
+    if (retain) {
+      expect_identical(rows$dcDep$outcome, "failed_retained")
+      expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
+      expect_false(file.exists(file.path(sb$library, "dcRight")))
+    } else {
+      expect_identical(result$status, "complete")
+      expect_identical(rows$dcDep$recovery$publication, "replaced")
+      expect_identical(rows$dcDep$outcome, "installed")
+      expect_identical(result$recovery$publication$replaced, 1L)
+      expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
+      expect_identical(.recovery_run_fixture(sb$library, "dcRight"), "1.0.0")
+    }
+  }
 })
 
 test_that("a matching version from another repository is never exact", {
@@ -275,9 +310,9 @@ test_that("skip_incompatible changes publication only, offline over a shared cac
   expect_identical(skip$dcLeftUser$recovery$publication, "skipped")
   expect_identical(skip$dcLeftUser$outcome, "skipped_incompatible")
   expect_identical(results$permissive$recovery$publication,
-                   list(installed = 5L, retained = 3L, skipped = 1L, missing = 1L))
+                   list(installed = 5L, replaced = 0L, retained = 3L, skipped = 1L, missing = 1L))
   expect_identical(results$skip$recovery$publication,
-                   list(installed = 3L, retained = 3L, skipped = 3L, missing = 1L))
+                   list(installed = 3L, replaced = 0L, retained = 3L, skipped = 3L, missing = 1L))
 })
 
 test_that("each record's origin is its own named repository", {
@@ -317,15 +352,23 @@ test_that("each record's origin is its own named repository", {
   engine[[1L]]
 }
 
-# Run the public API in a fresh process whose renv is the cache-aware engine.
+# Run the public API in a fresh process whose renv is the cache-aware engine:
+# the source tree in development, the installed package under R CMD check.
 .recovery_with_engine <- function(engine, fun, args) {
-  callr::r(function(engine, package, fun, args) {
+  callr::r(function(engine, package, helper, fun, args) {
     .libPaths(c(engine, .libPaths()))
-    pkgload::load_all(package, quiet = TRUE, export_all = TRUE, helpers = FALSE)
-    source(file.path(package, "tests", "testthat", "helper-recovery-fixture.R"))
+    if (file.exists(file.path(package, "DESCRIPTION"))) {
+      pkgload::load_all(package, quiet = TRUE, export_all = TRUE, helpers = FALSE)
+    } else {
+      attach(asNamespace("renvvv"), name = "renvvv-internals")
+    }
+    source(helper)
     suppressMessages(do.call(fun, args))
-  }, list(engine, normalizePath(testthat::test_path("..", "..")), fun, args),
-  env = c(callr::rcmd_safe_env(), RENV_CONFIG_PAK_ENABLED = NA_character_))
+  }, list(engine, normalizePath(testthat::test_path("..", "..")),
+          normalizePath(testthat::test_path("helper-recovery-fixture.R")), fun, args),
+  env = c(callr::rcmd_safe_env(), RENV_CONFIG_PAK_ENABLED = NA_character_),
+  # A leaked tests/testthat/.Rprofile must not activate another renv.
+  user_profile = FALSE)
 }
 
 test_that("pak recovery partitions by repository metadata, then falls back to native", {
@@ -366,8 +409,14 @@ test_that("pak recovery partitions by repository metadata, then falls back to na
   })
   suppressMessages(renvvv_update(
     args_update = list(project = sb$project, library = sb$library),
-    details = TRUE, prefer_binaries = FALSE, ...
+    prefer_binaries = FALSE, skip = "dcSkipped", ...
   ))
+}
+
+.recovery_installed <- function(library) {
+  packages <- list.files(library)
+  packages <- packages[file.exists(file.path(library, packages, "DESCRIPTION"))]
+  vapply(stats::setNames(packages, packages), .pkg_installed_version, "", library = library)
 }
 
 .recovery_check_update <- function(result, sb, lock_md5) {
@@ -390,6 +439,17 @@ test_that("pak recovery partitions by repository metadata, then falls back to na
   expect_false(any(c("dcStay", "dcNew", "renv") %in% requested))
   expect_identical(rows$renv$outcome, "skipped")
   expect_false(file.exists(file.path(sb$library, "renv")))
+  # A successful upgrade that would break a working consumer is held back.
+  expect_identical(rows$dcBase$outcome, "held_back")
+  expect_match(rows$dcBase$reason, "would break dcConsumer")
+  expect_identical(.recovery_run_fixture(sb$library, "dcConsumer"), "1.0.0")
+  expect_identical(.recovery_run_fixture(sb$library, "dcBase"), "1.0.0")
+  # Skipping a package also protects it from transitive upgrades.
+  expect_identical(rows$dcSkipped$outcome, "skipped")
+  expect_identical(.recovery_run_fixture(sb$library, "dcSkipped"), "1.0.0")
+  expect_identical(rows$dcWant$outcome, "held_back")
+  expect_identical(.recovery_run_fixture(sb$library, "dcWant"), "1.0.0")
+  expect_false(dir.exists(file.path(sb$library, ".renvvv-recovery")))
   expect_identical(unname(tools::md5sum(file.path(sb$project, "renv.lock"))), lock_md5)
 }
 
@@ -399,7 +459,7 @@ test_that("native update recovery keeps failed upgrades and installs absent iden
   sb <- .recovery_sandbox()
   lock_md5 <- unname(tools::md5sum(.recovery_update_project(sb, fx)))
   old_snapshot <- getOption("renv.config.auto.snapshot")
-  result <- .recovery_update_public(sb, fx, backend = "native")
+  result <- .recovery_update_public(sb, fx, backend = "native", details = TRUE)
   .recovery_check_update(result, sb, lock_md5)
   expect_identical(result$selected_backend, "native")
   expect_identical(as.character(result$effective_backends), "renv")
@@ -408,10 +468,26 @@ test_that("native update recovery keeps failed upgrades and installs absent iden
   expect_true("native_fallback" %in% strategies)
   expect_identical(getOption("renv.config.auto.snapshot"), old_snapshot)
 
-  # Repeating the update re-requests only the still-failing upgrade.
-  again <- .recovery_update_public(sb, fx, backend = "native")
+  # Repeating the update re-requests only upgrades that are still outstanding.
+  again <- .recovery_update_public(sb, fx, backend = "native", details = TRUE)
   requested <- unique(unlist(lapply(again$attempt_log, `[[`, "packages")))
-  expect_identical(requested, "dcFail")
+  expect_setequal(requested, c("dcFail", "dcBase", "dcWant"))
+})
+
+test_that("update decisions and results do not depend on details", {
+  .recovery_skip()
+  fx <- .recovery_update_fixture()
+  installed <- list()
+  for (details in c(TRUE, FALSE)) {
+    sb <- .recovery_sandbox()
+    .recovery_update_project(sb, fx)
+    result <- .recovery_update_public(sb, fx, backend = "native", details = details)
+    if (!details) expect_true(result)
+    installed[[as.character(details)]] <- .recovery_installed(sb$library)
+  }
+  expect_identical(installed[["TRUE"]], installed[["FALSE"]])
+  expect_identical(unname(installed[["TRUE"]][c("dcUp", "dcBase", "dcAbsent")]),
+                   c("2.0.0", "1.0.0", "1.0.0"))
 })
 
 test_that("pak update recovery bisects, falls back to native and keeps failures", {
@@ -425,17 +501,19 @@ test_that("pak update recovery bisects, falls back to native and keeps failures"
     on.exit(setwd(old), add = TRUE)
     options(repos = c(CRAN = fx$new))
     result <- renvvv_update(args_update = list(project = sb$project, library = sb$library),
-                            details = TRUE, prefer_binaries = FALSE, backend = "auto")
+                            details = TRUE, prefer_binaries = FALSE, backend = "auto",
+                            skip = "dcSkipped")
     list(result = result, sb = sb, lock_md5 = lock_md5,
          lock_now = unname(tools::md5sum(file.path(sb$project, "renv.lock"))),
-         run = vapply(c("dcUp", "dcFail", "dcAbsent", "dcNew"), function(p) {
+         run = vapply(c("dcUp", "dcFail", "dcAbsent", "dcNew", "dcConsumer", "dcSkipped"), function(p) {
            .recovery_run_fixture(sb$library, p)
          }, ""))
   }, list(fx))
   result <- out$result
   rows <- .recovery_rows(result)
   expect_identical(result$selected_backend, "pak")
-  expect_identical(unname(out$run), c("2.0.0", "1.0.0", "1.0.0", "3.0.0"))
+  expect_identical(unname(out$run), c("2.0.0", "1.0.0", "1.0.0", "3.0.0", "1.0.0", "1.0.0"))
+  expect_identical(rows$dcBase$outcome, "held_back")
   expect_identical(rows$dcUp$outcome, "updated")
   expect_identical(rows$dcFail$outcome, "failed_retained")
   expect_identical(rows$dcStay$outcome, "already_current")
@@ -471,4 +549,47 @@ test_that("restore_and_update forwards the backend and continues after a partial
   expect_identical(rows$dcRight$outcome, "already_current")
   # The update phase still retried the identity the exact restore could not provide.
   expect_true("dcLeft" %in% unlist(lapply(result$phases$update$attempt_log, `[[`, "packages")))
+})
+
+test_that("update recovery updates an installed git remote at the same version", {
+  .recovery_skip()
+  sb <- .recovery_sandbox()
+  remote <- .recovery_git_fixture()
+  suppressMessages(renv::install(paste0("git::", remote$url),
+                                 library = sb$library, project = sb$project, prompt = FALSE))
+  expect_identical(.recovery_run_fixture(sb$library, "dcRemote"), "A")
+  second <- remote$advance()
+  lock <- list(
+    R = list(Version = as.character(getRversion()),
+             Repositories = list(CRAN = "file:///nonexistent-renvvv-repo")),
+    Packages = list(dcRemote = list(
+      Package = "dcRemote", Version = "1.0.0", Source = "git", RemoteType = "git",
+      RemoteUrl = remote$url, RemoteSha = remote$first
+    ))
+  )
+  path <- file.path(sb$project, "renv.lock")
+  lock_md5 <- .recovery_write_lock(lock, path)
+  for (details in c(TRUE, FALSE)) {
+    result <- .recovery_update_public(sb, NULL, backend = "native", details = details)
+  }
+  expect_identical(.recovery_run_fixture(sb$library, "dcRemote"), "B")
+  desc <- read.dcf(file.path(sb$library, "dcRemote", "DESCRIPTION"))[1L, ]
+  expect_identical(unname(desc[["RemoteSha"]]), second)
+  expect_identical(unname(desc[["RemoteUrl"]]), remote$url)
+  expect_identical(unname(tools::md5sum(path)), lock_md5)
+
+  # Absent remotes are installed from the recorded remote, not by name.
+  unlink(file.path(sb$library, "dcRemote"), recursive = TRUE)
+  result <- .recovery_update_public(sb, NULL, backend = "native", details = TRUE)
+  rows <- .recovery_rows(result)
+  expect_identical(rows$dcRemote$outcome, "installed")
+  desc <- read.dcf(file.path(sb$library, "dcRemote", "DESCRIPTION"))[1L, ]
+  expect_identical(unname(desc[["RemoteUrl"]]), remote$url)
+  expect_identical(.recovery_update_reference(lock$Packages$dcRemote, "dcRemote"),
+                   paste0("git::", remote$url))
+  expect_identical(
+    .recovery_update_reference(list(RemoteUsername = "org", RemoteRepo = "mono",
+                                    RemoteSubdir = "pkg", RemoteRef = "v1"), "pkg"),
+    "org/mono/pkg@v1"
+  )
 })

@@ -41,6 +41,8 @@
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
 #' @inheritParams renvvv_install
+#' @param retain_installed Logical. With `backend`, passed to the restore
+#'   phase; see [renvvv_restore()]. Default is `FALSE`.
 #'
 #' @return Invisibly returns `TRUE` by default, even after recoverable package
 #'   failures. With `details = TRUE`, returns a [provisioning result][provisioning_results]
@@ -64,7 +66,8 @@ renvvv_restore_and_update <- function(github = TRUE,
                                       prefer_cache = FALSE,
                                       details = FALSE,
                                       backend = NULL,
-                                      split_depth = 3L) {
+                                      split_depth = 3L,
+                                      retain_installed = FALSE) {
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   if (!is.null(backend)) {
     delegated <- .backend_delegate("restore_and_update", backend, environment())
@@ -104,7 +107,7 @@ renvvv_restore_and_update <- function(github = TRUE,
     ncpus = ncpus,
     prefer_cache = prefer_cache,
     details = details
-  ), selector))
+  ), selector, if (!is.null(backend)) list(retain_installed = retain_installed)))
   result <- do.call(renvvv_update, c(list(
     github = github,
     non_github = non_github,

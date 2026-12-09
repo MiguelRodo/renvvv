@@ -69,7 +69,8 @@
 # origin, even when a version conflict is also present. Never load-probe a
 # package unless the result is TRUE and verified.
 .recovery_deps_ok <- function(pkg, lib, allowed, base, seen = new.env(parent = emptyenv()),
-                              problem = NULL, path = file.path(lib, pkg), origin = NULL) {
+                              problem = NULL, path = file.path(lib, pkg), origin = NULL,
+                              extra = character()) {
   verified <- function(x) structure(x, verified = is.null(seen$.unverified))
   if (exists(pkg, seen, inherits = FALSE)) return(verified(seen[[pkg]]))
   seen[[pkg]] <- TRUE
@@ -93,7 +94,7 @@
     if (dep == "R") {
       actual <- as.character(getRversion())
     } else {
-      where <- file.path(if (dep %in% base) c(lib, .Library) else lib, dep)
+      where <- file.path(c(lib, extra, if (dep %in% base) .Library), dep)
       where <- where[file.exists(file.path(where, "DESCRIPTION"))][1L]
       dep_desc <- if (!is.na(where)) read.dcf(file.path(where, "DESCRIPTION"))[1L, ]
       actual <- if (is.na(where)) NA_character_ else unname(dep_desc["Version"])
@@ -112,7 +113,7 @@
              if (is.na(actual)) "missing" else "version")
     }
     nested <- if (in_lib && trusted) {
-      .recovery_deps_ok(dep, lib, allowed, base, seen, problem, origin = origin)
+      .recovery_deps_ok(dep, lib, allowed, base, seen, problem, origin = origin, extra = extra)
     } else {
       TRUE
     }
@@ -371,25 +372,145 @@
 }
 
 # Publish all or nothing: on failure, remove what this call added.
-.recovery_publish <- function(source, destination, move) {
-  added <- character()
+# Publish staged entries. With `backup`, existing destinations are moved there
+# first; a failed move or a FALSE `verify()` removes what was added and puts
+# the backups back. Returns TRUE when committed.
+.recovery_publish <- function(source, destination, move, backup = NULL, verify = NULL) {
+  added <- saved <- character()
   committed <- FALSE
-  on.exit({
-    if (!committed && length(added) && unlink(rev(added), recursive = TRUE) != 0L) {
-      stop("Recovery publication failed and rollback could not remove all newly added packages.",
+  on.exit(if (!committed) {
+    ok <- all(vapply(rev(added), .recovery_remove, TRUE))
+    for (path in rev(saved)) ok <- file.rename(file.path(backup, basename(path)), path) && ok
+    if (!ok) {
+      stop("Recovery publication failed and rollback was incomplete; backups: ", backup,
            call. = FALSE)
     }
   })
   for (i in seq_along(source)) {
-    if (!move(source[[i]], destination[[i]])) {
-      stop("Could not publish staged package: ", basename(destination[[i]]), call. = FALSE)
+    to <- destination[[i]]
+    if (!is.null(backup) && !.recovery_absent(to)) {
+      if (!file.rename(to, file.path(backup, basename(to)))) {
+        stop("Could not back up installed package: ", basename(to), call. = FALSE)
+      }
+      saved <- c(saved, to)
     }
-    added <- c(added, destination[[i]])
+    if (!move(source[[i]], to)) {
+      stop("Could not publish staged package: ", basename(to), call. = FALSE)
+    }
+    added <- c(added, to)
   }
+  if (!is.null(verify) && !isTRUE(verify())) return(FALSE)
   committed <- TRUE
+  TRUE
 }
 
-.recovery_check_args <- function(split_depth, mode, skip_incompatible) {
+# Remove one library entry; a link is removed without following it.
+.recovery_remove <- function(path) {
+  if (!is.null(.recovery_link_target(path)) || (!file.exists(path) && !.recovery_absent(path))) {
+    return(.recovery_unlink_link(path))
+  }
+  .recovery_cleanup(path)
+  !file.exists(path)
+}
+
+# Remove links (symlinks or junctions) below `dir` without following them,
+# then the directory itself. Never deletes a link's target.
+.recovery_cleanup <- function(dir) {
+  walk <- function(d) {
+    for (entry in list.files(d, full.names = TRUE, all.files = TRUE, no.. = TRUE)) {
+      if (!is.null(.recovery_link_target(entry)) || !file.exists(entry)) {
+        .recovery_unlink_link(entry)
+      } else if (dir.exists(entry)) {
+        walk(entry)
+      }
+    }
+  }
+  if (dir.exists(dir)) walk(dir)
+  unlink(dir, recursive = TRUE)
+}
+
+.recovery_unlink_link <- function(path) {
+  if (.Platform$OS.type == "windows") {
+    # rmdir removes a junction itself; it never recurses into the target.
+    system2(Sys.getenv("COMSPEC", "cmd.exe"),
+            c("/c", "rmdir", shQuote(normalizePath(path, mustWork = FALSE), type = "cmd")),
+            stdout = FALSE, stderr = FALSE)
+    if (file.exists(path)) unlink(path)
+  } else {
+    unlink(path)
+  }
+  .recovery_absent(path)
+}
+
+# Hard dependency names of an installed package.
+.recovery_dep_names <- function(path) {
+  description <- file.path(path, "DESCRIPTION")
+  if (!file.exists(description)) return(character())
+  fields <- read.dcf(description, fields = c("Depends", "Imports", "LinkingTo"))
+  setdiff(stats::na.omit(.recovery_hard_deps(fields[1L, ])$package), "R")
+}
+
+# Usable = hard dependencies compatible and the namespace loads in a fresh
+# process, looking in `lib` first and then `extra` libraries.
+.recovery_usable <- function(pkg, lib, extra, probe, base = .recovery_base_packages()) {
+  ok <- .recovery_deps_ok(pkg, lib, NULL, base, extra = extra)
+  isTRUE(as.vector(ok)) &&
+    .recovery_loadable(pkg, paste(c(lib, extra), collapse = .Platform$path.sep), probe)
+}
+
+# Packages in `lib` whose hard-dependency closure includes one of `changed`.
+.recovery_dependents <- function(lib, changed) {
+  packages <- list.files(lib)
+  packages <- packages[file.exists(file.path(lib, packages, "DESCRIPTION"))]
+  deps <- lapply(stats::setNames(packages, packages), function(p) .recovery_dep_names(file.path(lib, p)))
+  affected <- changed
+  repeat {
+    more <- names(Filter(function(d) any(d %in% affected), deps))
+    if (all(more %in% affected)) return(setdiff(affected, changed))
+    affected <- union(affected, more)
+  }
+}
+
+# Move `names` from `from` into `to`, backing up existing entries. If a move
+# fails, or `verify()` returns FALSE, everything is put back.
+.recovery_swap <- function(names, from, to, backup, verify = function() TRUE) {
+  dir.create(backup, showWarnings = FALSE)
+  moved <- replaced <- character()
+  committed <- FALSE
+  on.exit(if (!committed) {
+    failed <- character()
+    for (p in rev(moved)) {
+      if (!file.rename(file.path(to, p), file.path(from, p))) failed <- c(failed, file.path(to, p))
+    }
+    for (p in rev(replaced)) {
+      if (!file.rename(file.path(backup, p), file.path(to, p))) failed <- c(failed, file.path(backup, p))
+    }
+    if (length(failed)) {
+      stop("Rollback failed; recovery paths: ", paste(failed, collapse = ", "), call. = FALSE)
+    }
+  })
+  for (p in names) {
+    destination <- file.path(to, p)
+    if (!.recovery_absent(destination)) {
+      if (!file.rename(destination, file.path(backup, p))) {
+        stop("Cannot back up installed package: ", p, call. = FALSE)
+      }
+      replaced <- c(replaced, p)
+    }
+    if (!file.rename(file.path(from, p), destination)) {
+      stop("Cannot publish staged package: ", p, call. = FALSE)
+    }
+    moved <- c(moved, p)
+  }
+  if (!isTRUE(verify())) return(FALSE)
+  committed <- TRUE
+  TRUE
+}
+
+.recovery_check_args <- function(split_depth, mode, skip_incompatible, replace = FALSE) {
+  if (replace && mode != "exact") {
+    stop("Replacing installed packages applies only to an exact restore.", call. = FALSE)
+  }
   if (length(split_depth) != 1L || !is.numeric(split_depth) || !split_depth %in% 0:3) {
     stop("split_depth must be an integer from 0 to 3.", call. = FALSE)
   }
@@ -398,6 +519,11 @@
   }
 }
 
+# With `replace`, an exact restore also replaces installed packages that are
+# not exact (wrong version or origin, incompatible or unloadable): replacements
+# are staged and verified, the old entries backed up, and each publication is
+# rolled back if a published package, or a previously usable dependent, is not
+# usable afterwards.
 # Run the engine. `mode` is "exact" (locked records only), "relaxed" (also
 # same-origin alternatives, never replacing existing packages) or "prewarm"
 # (disposable libraries; success means verified cache entries). Returns states
@@ -406,13 +532,13 @@
 .recovery_run <- function(lock, library = NULL, mode = c("exact", "relaxed", "prewarm"),
                           backend = c("native", "pak"), split_depth = 3L,
                           skip_incompatible = FALSE, skip = character(),
-                          project = NULL, report = NULL) {
+                          project = NULL, report = NULL, replace = FALSE) {
   mode <- match.arg(mode)
   backend <- match.arg(backend)
   prewarm <- mode == "prewarm"
   relaxed <- mode == "relaxed"
   use_pak <- backend == "pak"
-  .recovery_check_args(split_depth, mode, skip_incompatible)
+  .recovery_check_args(split_depth, mode, skip_incompatible, replace)
   repositories <- .recovery_scope(lock, required = TRUE)
   if (use_pak && !requireNamespace("pak", quietly = TRUE)) {
     stop("The pak backend requires the pak package.", call. = FALSE)
@@ -459,9 +585,11 @@
   if (!dir.create(guard, mode = "0700", showWarnings = FALSE)) {
     stop("Cannot lock the target library for recovery: ", guard, call. = FALSE)
   }
-  on.exit(unlink(guard, recursive = TRUE), add = TRUE)
+  on.exit(.recovery_cleanup(guard), add = TRUE)
   guard <- normalizePath(guard, winslash = "/", mustWork = TRUE)
   probe <- .recovery_probe_script(guard)
+  # Installed entries an exact restore may still replace, and those replaced.
+  replaceable <- replaced <- character()
   if (is.null(project)) {
     project <- file.path(guard, "project")
     dir.create(project)
@@ -620,10 +748,11 @@
       return(conflicts)
     }
     live <- state(roots)
+    open <- stats::setNames(live == "missing" | names(live) %in% replaceable, names(live))
     candidates <- Filter(function(pkg) {
       deps <- closure(pkg)
-      all(staged[deps] == "exact") && all(live[deps] %in% c("exact", "missing"))
-    }, names(staged)[staged == "exact" & live == "missing"])
+      all(staged[deps] == "exact") && all(live[deps] == "exact" | open[deps])
+    }, names(staged)[staged == "exact" & open])
     ordered <- character()
     ready <- names(live)[live == "exact"]
     while (length(candidates)) {
@@ -638,20 +767,43 @@
       candidates <- setdiff(candidates, next_packages)
     }
     if (length(ordered)) {
-      .recovery_publish(file.path(stage, ordered), file.path(library, ordered), function(from, to) {
-        if (!.recovery_absent(to)) return(FALSE)
-        if (is.null(.recovery_link_target(from))) return(file.rename(from, to))
-        target <- cache_target(from)
-        !is.null(target) && .recovery_link(target, to)
-      })
-      cli::cli_alert_success("Published after {label}: {.pkg {ordered}}")
+      replacing <- intersect(ordered, replaceable)
+      backup <- verify <- NULL
+      if (length(replacing)) {
+        backup <- tempfile("backup-", tmpdir = guard)
+        stopifnot(dir.create(backup))
+        dependents <- setdiff(.recovery_dependents(library, replacing), ordered)
+        usable <- Filter(function(p) .recovery_usable(p, library, character(), probe), dependents)
+        verify <- function() {
+          broken <- Filter(function(p) !.recovery_usable(p, library, character(), probe), usable)
+          if (all(state(ordered) == "exact") && !length(broken)) return(TRUE)
+          why <- if (length(broken)) paste("would break", paste(broken, collapse = ", ")) else
+            "not verified in the target library"
+          cli::cli_alert_warning("Rolled back replacement of {.pkg {replacing}}: {why}")
+          FALSE
+        }
+      }
+      published <- .recovery_publish(
+        file.path(stage, ordered), file.path(library, ordered), function(from, to) {
+          if (!.recovery_absent(to)) return(FALSE)
+          if (is.null(.recovery_link_target(from))) return(file.rename(from, to))
+          target <- cache_target(from)
+          !is.null(target) && .recovery_link(target, to)
+        }, backup = backup, verify = verify
+      )
+      # A rolled-back replacement is not retried; the installed entry stays.
+      replaceable <<- setdiff(replaceable, ordered)
+      if (published) {
+        replaced <<- union(replaced, replacing)
+        cli::cli_alert_success("Published after {label}: {.pkg {ordered}}")
+      }
     }
     conflicts
   }
   missing <- function(roots) {
     if (!length(roots)) return(character())
     if (prewarm) return(roots[observed[roots] != "exact"])
-    roots[.recovery_absent(file.path(library, roots))]
+    roots[.recovery_absent(file.path(library, roots)) | roots %in% replaceable]
   }
   split_pak <- function(roots, remaining, conflicts) {
     if (remaining == 0L) return(invisible())
@@ -719,6 +871,13 @@
   }
 
   preexisting <- if (!prewarm) packages[!.recovery_absent(file.path(library, packages))]
+  if (replace && length(preexisting)) {
+    current <- state(preexisting)
+    replaceable <- names(current)[current != "exact"]
+    if (length(replaceable)) {
+      cli::cli_alert_info("Installed but not exact; staging replacements: {.pkg {replaceable}}")
+    }
+  }
   if (relaxed) publish_cached(FALSE)
   pending <- missing(packages)
   if (use_pak && "pak" %in% packages) {
@@ -793,7 +952,8 @@
   }
   states <- if (prewarm) observed else state(packages)
   rows <- if (!prewarm) {
-    .recovery_target_report(records, library, repo_of, preexisting, skipped, states, probe)
+    .recovery_target_report(records, library, repo_of, preexisting, skipped, states, probe,
+                            replaced)
   }
   unresolved <- states[states != "exact"]
   if (length(unresolved)) {
@@ -826,7 +986,7 @@
 # dependency compatibility, dependency provenance and namespace loadability are
 # measured separately. `known` reuses load probes already run by the engine.
 .recovery_target_report <- function(records, lib, repo_of, preexisting, skipped,
-                                    known = character(), probe) {
+                                    known = character(), probe, replaced = character()) {
   base <- .recovery_base_packages()
   origin <- function(desc, pkg) .recovery_same_origin(desc, pkg, unname(repo_of[pkg]))
   packages <- names(known)
@@ -872,7 +1032,7 @@
       "unloadable"
     }
     publication <- if (present) {
-      if (pkg %in% preexisting) "retained" else "installed"
+      if (pkg %in% replaced) "replaced" else if (pkg %in% preexisting) "retained" else "installed"
     } else if (assessed) "skipped" else "missing"
     row <- list(
       package = pkg, requested = records[[pkg]]$Version, state = known[[pkg]],
@@ -963,7 +1123,8 @@
       total = length(evidence)
     ),
     publication = as.list(table(factor(vapply(evidence, `[[`, "", "publication"),
-                                       c("installed", "retained", "skipped", "missing")))),
+                                       c("installed", "replaced", "retained", "skipped",
+                                         "missing")))),
     loadability = as.list(table(factor(vapply(evidence, `[[`, "", "loadability"),
                                        c("loadable", "unloadable", "unverified", "not-installed"))))
   )
@@ -983,9 +1144,13 @@
 # The engine route for renvvv_restore(). NULL means "use the standard restore".
 .recovery_restore <- function(selection, relaxed, skip_incompatible, split_depth, skip,
                               non_github, prefer_cache, transactional, args_restore,
-                              ncpus, details) {
+                              ncpus, details, retain_installed = FALSE) {
   mode <- if (isTRUE(relaxed)) "relaxed" else "exact"
-  .recovery_check_args(split_depth, mode, skip_incompatible)
+  if (!is.logical(retain_installed) || length(retain_installed) != 1L || is.na(retain_installed)) {
+    stop("retain_installed must be TRUE or FALSE.", call. = FALSE)
+  }
+  replace <- mode == "exact" && !retain_installed
+  .recovery_check_args(split_depth, mode, skip_incompatible, replace)
   lock <- .recovery_lock(args_restore)
   blocker <- if (isTRUE(prefer_cache)) {
     "prefer_cache uses its own cache installer"
@@ -1020,7 +1185,8 @@
     prefer_binaries = FALSE, ncpus = ncpus,
     code = .with_backend(selection$selected, .recovery_run(
       lock, library, mode, selection$selected, split_depth = split_depth,
-      skip_incompatible = skip_incompatible, skip = skip, project = project, report = report
+      skip_incompatible = skip_incompatible, skip = skip, project = project, report = report,
+      replace = replace
     ))
   )
   cli::cli_h1("Staged {mode} restore completed")
@@ -1044,9 +1210,10 @@
 #'
 #' @param lockfile Path to a lockfile, or a lockfile list. Defaults to the
 #'   active project's lockfile.
-#' @param backend `"auto"` (default), `"pak"` or `"native"`. See
-#'   [renvvv_restore()]. Pak prewarming requires a renv whose pak backend
-#'   links into the renv cache; `"auto"` uses native renv otherwise.
+#' @param backend `"auto"` (default), `"pak"` or `"native"`, with the
+#'   capability rules and isolated engine described in [renvvv_install()]. In
+#'   the isolated engine, prewarming uses the project's lockfile, so supply
+#'   `project` rather than `lockfile`.
 #' @param split_depth Integer from 0 to 3: how many times a failed pak batch
 #'   may be partitioned or bisected per branch before native fallback.
 #' @param project Project whose renv settings apply. Defaults to the active
@@ -1065,13 +1232,12 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
   .check_renv()
   .ensure_cli()
   backend <- .backend_args(backend, FALSE, FALSE)
+  delegated <- .backend_delegate("prewarm", backend, environment())
+  if (!is.null(delegated)) return(invisible(delegated))
   lock <- .recovery_lock(list(lockfile = lockfile, project = project))
   .recovery_scope(lock, required = TRUE)
   .recovery_check_args(split_depth, "prewarm", FALSE)
   selection <- .backend_select(backend, names(lock$Packages))
-  if (selection$selected == "pak" && !is.null(.backend_pak_problem(automatic = TRUE))) {
-    stop("Pak prewarming requires ", .backend_pak_problem(automatic = TRUE), ".", call. = FALSE)
-  }
   if (is.null(project)) project <- renv::project()
   references <- setdiff(names(lock$Packages), "renv")
   report <- .provision_begin("prewarm", references, lock$Packages, library = tempdir(),
@@ -1116,101 +1282,197 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
   }
 }
 
-# Update recovery: upstream renv::update() first, then bounded pak splitting,
-# native update, and a targeted native install for absent identities. Each
-# step only retries outstanding requests: absent packages, or repository
-# packages older than the queried repository's candidate. Already-current or
-# newer packages are never requested, so nothing is downgraded; a failed
-# upgrade leaves the previous installation in place (renv and pak replace a
-# package only after a successful build). The lockfile is never written.
+# Update recovery. The update runs in a staging library holding links to every
+# installed package, so the target is untouched until the end:
+#   1. renv::update() for outstanding requests with the selected backend;
+#   2. with pak, bounded bisection of what is still outstanding;
+#   3. native renv::update() for the rest, batch then per package;
+#   4. native renv::install() of absent identities by their recorded reference.
+# Outstanding: absent; a repository package older than the repository's
+# candidate; or an installed GitHub/Bioconductor/remote package that no
+# completed update call has confirmed (renv checks its remote, including
+# same-version commits). Remote packages are updated natively: pak would
+# resolve a bare name from the repositories instead of the recorded remote.
+# Before publication every changed package, and every previously usable
+# package that depends on one, must still be usable (compatible hard
+# dependencies and a loadable namespace); changes that break them are held
+# back. Skipped packages and the renv pin are never changed, even
+# transitively. Publication swaps entries in with backup and rollback.
 .recovery_update <- function(references, selection, split_depth, library, args,
-                             report, lockfile_packages) {
+                             report, lockfile_packages, skip = character()) {
   .recovery_check_args(split_depth, "exact", FALSE)
-  names <- vapply(references, .extract_pkg_name, "")
+  # Named references (package names) keep remote specs unambiguous.
+  names <- names(references)
+  if (is.null(names)) names <- vapply(references, .extract_pkg_name, "")
   keep <- nzchar(names) & names != "renv"
   references <- references[keep]
   names <- names[keep]
-  if (!length(references)) return(invisible(TRUE))
-  record <- function(name) lockfile_packages[[name]]
+  if (!length(references)) return(invisible(character()))
+  library <- .provision_library(library)
+  dir.create(library, recursive = TRUE, showWarnings = FALSE)
+  guard <- file.path(library, ".renvvv-recovery")
+  if (!dir.create(guard, mode = "0700", showWarnings = FALSE)) {
+    stop("Cannot lock the target library for update recovery: ", guard, call. = FALSE)
+  }
+  on.exit(.recovery_cleanup(guard), add = TRUE)
+  guard <- normalizePath(guard, winslash = "/", mustWork = TRUE)
+  stage <- file.path(guard, "stage")
+  dir.create(stage)
+  probe <- .recovery_probe_script(guard)
+  installed <- list.files(library)
+  installed <- installed[file.exists(file.path(library, installed, "DESCRIPTION"))]
+  if (length(installed) &&
+      !all(.recovery_link(file.path(library, installed), file.path(stage, installed)))) {
+    stop("Cannot stage links to the installed packages.", call. = FALSE)
+  }
+  others <- setdiff(vapply(.libPaths(), .provision_library, ""), library)
   repository <- vapply(names, function(name) {
-    rec <- record(name)
+    rec <- lockfile_packages[[name]]
     is.null(rec) || (identical(rec$Source, "Repository") && is.null(rec$RemoteUsername))
   }, logical(1))
-  installed <- function(name) !is.na(.pkg_installed_version(name, library))
-  candidates <- stats::setNames(rep(NA_character_, length(names)), names)
-  query <- .filter_outdated_cran_pkgs(names[repository], library = library, report = report,
-                                      args = args)
-  if (!is.null(report)) {
-    for (name in names[repository]) {
-      candidate <- report$notes[[name]]$candidate
-      if (!is.null(candidate)) candidates[[name]] <- candidate
-    }
-  } else if (length(query) < sum(repository)) {
-    cli::cli_alert_info("Skipping already-current packages: {.pkg {setdiff(names[repository], query)}}")
+  candidates <- attr(.filter_outdated_cran_pkgs(
+    names[repository], library = library, report = report, args = args,
+    with_candidates = TRUE
+  ), "candidates")
+  confirmed <- character()
+  present <- function(name) !is.na(.pkg_installed_version(name, stage))
+  commit <- function(name) {
+    path <- file.path(stage, name, "DESCRIPTION")
+    if (!file.exists(path)) return(NA_character_)
+    desc <- read.dcf(path)[1L, ]
+    if ("RemoteSha" %in% names(desc)) unname(desc[["RemoteSha"]]) else NA_character_
   }
   outstanding <- function(batch) {
     batch[vapply(batch, function(name) {
-      version <- .pkg_installed_version(name, library)
+      version <- .pkg_installed_version(name, stage)
       if (is.na(version)) return(TRUE)
-      if (!repository[[name]]) return(FALSE)
-      if (is.null(report)) return(name %in% query)
-      !is.na(candidates[[name]]) && utils::compareVersion(version, candidates[[name]]) < 0L
+      if (!repository[[name]]) return(!name %in% confirmed)
+      candidate <- candidates[name]
+      !is.na(candidate) && utils::compareVersion(version, candidate) < 0L
     }, logical(1))]
   }
-  # Absent non-repository identities keep their recorded source/ref: renv::update()
-  # would resolve them from the repositories instead.
-  updatable <- function(batch) batch[repository[batch] | vapply(batch, installed, FALSE)]
   call <- function(fun, batch, backend, kind, strategy, packages = batch) {
+    if (!length(batch)) return(invisible())
     call_args <- c(list(packages = packages, prompt = FALSE), args)
+    call_args$library <- stage
     if (identical(fun, renv::update)) call_args$check <- FALSE
     call_args <- call_args[!duplicated(names(call_args))]
     call_args <- call_args[names(call_args) %in% names(formals(fun))]
-    tryCatch(
+    before <- vapply(batch, commit, "")
+    completed <- tryCatch({
       .with_backend(backend, .provision_attempt(
         report, packages, library, if (backend == "pak") "pak" else "renv", kind,
         strategy = strategy, do.call(fun, call_args)
-      )),
-      error = function(e) {
-        if (.recovery_fatal(e)) stop(e)
-        cli::cli_alert_warning("Update attempt failed for {.pkg {batch}}: {conditionMessage(e)}")
-      }
-    )
+      ))
+      TRUE
+    }, error = function(e) {
+      if (.recovery_fatal(e)) stop(e)
+      cli::cli_alert_warning("Update attempt failed for {.pkg {batch}}: {conditionMessage(e)}")
+      FALSE
+    })
+    remote <- batch[!repository[batch]]
+    changed <- remote[!mapply(identical, vapply(remote, commit, ""), before[remote])]
+    confirmed <<- union(confirmed, if (completed) remote[vapply(remote, present, FALSE)] else changed)
+  }
+  remote_installed <- function(batch) batch[!repository[batch] & vapply(batch, present, FALSE)]
+  # Absent remote identities keep their recorded reference; renv::update()
+  # would resolve them from the repositories instead.
+  updatable <- function(batch) batch[repository[batch] | vapply(batch, present, FALSE)]
+
+  pending <- updatable(outstanding(names))
+  if (selection$selected == "pak") {
+    call(renv::update, intersect(pending, names[repository]), "pak", "update", "batch")
+    .recovery_bisect(intersect(updatable(outstanding(names)), names[repository]), split_depth,
+                     function(batch) call(renv::update, batch, "pak", "update", "bisection"),
+                     function(batch) intersect(updatable(outstanding(batch)), names[repository]))
   }
   pending <- updatable(outstanding(names))
   if (length(pending)) {
-    cli::cli_alert_info("Updating with {selection$selected}: {.pkg {pending}}")
-    call(renv::update, pending, selection$selected, "update", "batch")
+    strategy <- if (selection$selected == "pak") "native_fallback" else "batch"
+    cli::cli_alert_info("Updating with native renv: {.pkg {pending}}")
+    call(renv::update, pending, "native", "update", strategy)
   }
-  if (selection$selected == "pak") {
-    .recovery_bisect(updatable(outstanding(names)), split_depth, function(batch) {
-      call(renv::update, batch, "pak", "update", "bisection")
-    }, function(batch) updatable(outstanding(batch)))
+  if (length(pending) > 1L) {
+    for (name in updatable(outstanding(names))) {
+      call(renv::update, name, "native", "update", "native_fallback")
+    }
   }
-  pending <- updatable(outstanding(names))
-  if (length(pending) && (selection$selected == "pak" || length(pending) > 1L)) {
-    call(renv::update, pending, "native", "update",
-         if (selection$selected == "pak") "native_fallback" else "batch")
-  }
-  for (name in updatable(outstanding(names))) {
-    if (selection$selected == "native" && length(pending) == 1L) break
-    call(renv::update, name, "native", "update", "native_fallback")
-  }
-  # Final residual: targeted native installation of still-absent identities,
-  # by their recorded reference. Present packages that failed to upgrade have
-  # already been retried individually; repeating that request would not change it.
-  absent <- outstanding(names)
-  absent <- absent[!vapply(absent, installed, FALSE)]
-  for (i in which(names %in% absent)) {
+  for (i in which(names %in% outstanding(names) & !vapply(names, present, FALSE))) {
     call(renv::install, names[[i]], "native", "install", "native_fallback",
          packages = references[[i]])
   }
+
+  # Verify, hold back what breaks previously usable packages, then publish.
+  same <- function(p) {
+    !.recovery_absent(file.path(library, p)) && file.exists(file.path(stage, p)) &&
+      identical(normalizePath(file.path(stage, p), winslash = "/"),
+                normalizePath(file.path(library, p), winslash = "/"))
+  }
+  changes <- function() {
+    entries <- list.files(stage)
+    entries[!vapply(entries, same, FALSE)]
+  }
+  held <- character()
+  revert <- function(packages, reason) {
+    for (p in packages) {
+      .recovery_cleanup(file.path(stage, p))
+      if (!.recovery_absent(file.path(library, p))) {
+        .recovery_link(file.path(library, p), file.path(stage, p))
+      }
+      held[[p]] <<- reason
+    }
+    if (length(packages)) cli::cli_alert_warning("Held back: {.pkg {packages}} ({reason})")
+  }
+  revert(intersect(changes(), c(skip, "renv")), "skipped packages and the renv pin are not changed")
+  before <- list()
+  usable_before <- function(p) {
+    if (is.null(before[[p]])) {
+      before[[p]] <<- p %in% installed && .recovery_usable(p, library, others, probe)
+    }
+    before[[p]]
+  }
+  repeat {
+    changed <- changes()
+    if (!length(changed)) break
+    broken <- Filter(function(p) !.recovery_usable(p, stage, others, probe), changed)
+    dependents <- intersect(.recovery_dependents(stage, changed), installed)
+    broken_dependents <- Filter(function(p) {
+      usable_before(p) && !.recovery_usable(p, stage, others, probe)
+    }, setdiff(dependents, changed))
+    if (!length(broken) && !length(broken_dependents)) break
+    revert(broken, "not usable after the update")
+    for (p in broken_dependents) {
+      closure <- c(p, .recovery_dependents_of(stage, p))
+      culprits <- intersect(setdiff(closure, p), changes())
+      revert(culprits, paste0("would break ", p))
+    }
+  }
+  changed <- changes()
+  if (length(changed)) {
+    .recovery_swap(changed, stage, library, file.path(guard, "backup"))
+    cli::cli_alert_success("Published updates: {.pkg {changed}}")
+  }
+  for (p in names(held)) .provision_note(report, p, "held_back", held[[p]])
   remaining <- outstanding(names)
   if (length(remaining)) {
     cli::cli_alert_danger("Not updated: {.pkg {remaining}}")
   } else {
     cli::cli_alert_success("All requested packages are installed and current.")
   }
-  invisible(TRUE)
+  invisible(remaining)
+}
+
+# The hard-dependency closure of `pkg` among packages installed in `lib`.
+.recovery_dependents_of <- function(lib, pkg) {
+  closure <- character()
+  queue <- pkg
+  while (length(queue)) {
+    deps <- unique(unlist(lapply(queue, function(p) .recovery_dep_names(file.path(lib, p)))))
+    deps <- setdiff(deps[file.exists(file.path(lib, deps, "DESCRIPTION"))], c(closure, pkg))
+    closure <- c(closure, deps)
+    queue <- deps
+  }
+  closure
 }
 
 # Namespace loadability of installed rows, in a fresh R process per package.

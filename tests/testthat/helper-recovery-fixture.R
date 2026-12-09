@@ -212,7 +212,14 @@
     stopifnot(file.rename(tarball, file.path(contrib, tarball)))
     file.path(contrib, tarball)
   }
-  for (pkg in c("dcUp", "dcFail", "dcStay", "dcNew")) build("old", pkg, "1.0.0")
+  for (pkg in c("dcUp", "dcFail", "dcStay", "dcNew", "dcBase", "dcWant", "dcSkipped")) {
+    build("old", pkg, "1.0.0")
+  }
+  # A working consumer pinned to the old dependency, in both repositories.
+  for (repo in c("old", "new")) build(repo, "dcConsumer", "1.0.0", imports = "dcBase (== 1.0.0)")
+  build("new", "dcBase", "2.0.0")
+  build("new", "dcSkipped", "2.0.0")
+  build("new", "dcWant", "2.0.0", imports = "dcSkipped (>= 2.0.0)")
   build("new", "dcUp", "2.0.0")
   build("new", "dcFail", "2.0.0", broken = TRUE)
   build("new", "dcStay", "1.0.0")
@@ -228,10 +235,12 @@
   value
 }
 
-# A library holding dcUp, dcFail, dcStay at 1.0.0 and dcNew 3.0.0, and a lockfile
-# requesting those plus an absent dcAbsent and the project's renv pin.
+# A library at 1.0.0 (dcNew at 3.0.0), and a lockfile requesting it plus an
+# absent dcAbsent and the project's renv pin. Updating dcBase would break
+# dcConsumer; updating dcWant needs dcSkipped, which callers skip.
 .recovery_update_project <- function(sb, fx) {
-  utils::install.packages(c("dcUp", "dcFail", "dcStay"), lib = sb$library,
+  utils::install.packages(c("dcUp", "dcFail", "dcStay", "dcBase", "dcConsumer", "dcWant",
+                            "dcSkipped"), lib = sb$library,
                           repos = c(CRAN = fx$old), type = "source", quiet = TRUE)
   utils::install.packages(fx$newer, lib = sb$library, repos = NULL, type = "source", quiet = TRUE)
   record <- function(pkg, version) {
@@ -241,9 +250,60 @@
     R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$new)),
     Packages = list(dcUp = record("dcUp", "1.0.0"), dcFail = record("dcFail", "1.0.0"),
                     dcStay = record("dcStay", "1.0.0"), dcNew = record("dcNew", "3.0.0"),
-                    dcAbsent = record("dcAbsent", "1.0.0"), renv = record("renv", "1.0.0"))
+                    dcAbsent = record("dcAbsent", "1.0.0"), renv = record("renv", "1.0.0"),
+                    dcBase = record("dcBase", "1.0.0"), dcConsumer = record("dcConsumer", "1.0.0"),
+                    dcWant = record("dcWant", "1.0.0"), dcSkipped = record("dcSkipped", "1.0.0"))
   )
   path <- file.path(sb$project, "renv.lock")
   renv::lockfile_write(lock, path)
   path
+}
+
+# A git remote served from a local bare repository through a URL rewrite
+# (https://fixture.invalid/org/ -> file://...). dcRemote 1.0.0 starts at
+# commit `first` (fixture() returns "A"); `advance()` pushes a second commit
+# at the same version (returning "B") and returns its SHA.
+.recovery_git_fixture <- function(env = parent.frame()) {
+  if (!nzchar(Sys.which("git"))) testthat::skip("git is required for the remote fixture")
+  workspace <- normalizePath(tempfile("renvvv-git-"), winslash = "/", mustWork = FALSE)
+  src <- file.path(workspace, "src")
+  dir.create(file.path(src, "R"), recursive = TRUE)
+  writeLines(c("Package: dcRemote", "Version: 1.0.0", "Title: Remote Fixture",
+               "Description: Synthetic remote fixture.", "Author: Fixture Author",
+               "Maintainer: Fixture Author <fixture@example.invalid>", "License: CC0"),
+             file.path(src, "DESCRIPTION"))
+  writeLines("export(fixture)", file.path(src, "NAMESPACE"))
+  git <- function(...) {
+    out <- system2("git", c("-C", shQuote(src), "-c", "user.email=f@example.invalid",
+                            "-c", "user.name=fixture", ...), stdout = TRUE, stderr = TRUE)
+    stopifnot(is.null(attr(out, "status")))
+    out
+  }
+  commit <- function(value) {
+    writeLines(sprintf('fixture <- function() "%s"', value), file.path(src, "R", "f.R"))
+    git("add", "-A")
+    git("commit", "-q", "-m", value)
+    git("rev-parse", "HEAD")
+  }
+  git("init", "-q", "-b", "main")
+  first <- commit("A")
+  bare <- file.path(workspace, "dcRemote.git")
+  stopifnot(system2("git", c("clone", "-q", "--bare", shQuote(src), shQuote(bare))) == 0L)
+  advance <- function() {
+    second <- commit("B")
+    git("push", "-q", shQuote(bare), "main")
+    second
+  }
+  vars <- c("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")
+  old <- Sys.getenv(vars, unset = NA)
+  Sys.setenv(GIT_CONFIG_COUNT = "1",
+             GIT_CONFIG_KEY_0 = paste0("url.file://", workspace, "/.insteadOf"),
+             GIT_CONFIG_VALUE_0 = "https://fixture.invalid/org/")
+  cleanup <- function() {
+    Sys.unsetenv(names(old)[is.na(old)])
+    if (any(!is.na(old))) do.call(Sys.setenv, as.list(old[!is.na(old)]))
+    unlink(workspace, recursive = TRUE)
+  }
+  do.call(on.exit, list(as.call(list(cleanup)), add = TRUE, after = FALSE), envir = env)
+  list(url = "https://fixture.invalid/org/dcRemote.git", first = first, advance = advance)
 }

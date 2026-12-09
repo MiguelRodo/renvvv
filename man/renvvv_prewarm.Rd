@@ -15,9 +15,10 @@ renvvv_prewarm(
 \item{lockfile}{Path to a lockfile, or a lockfile list. Defaults to the
 active project's lockfile.}
 
-\item{backend}{\code{"auto"} (default), \code{"pak"} or \code{"native"}. See
-\code{\link[=renvvv_restore]{renvvv_restore()}}. Pak prewarming requires a renv whose pak backend
-links into the renv cache; \code{"auto"} uses native renv otherwise.}
+\item{backend}{\code{"auto"} (default), \code{"pak"} or \code{"native"}, with the
+capability rules and isolated engine described in \code{\link[=renvvv_install]{renvvv_install()}}. In
+the isolated engine, prewarming uses the project's lockfile, so supply
+\code{project} rather than \code{lockfile}.}
 
 \item{split_depth}{Integer from 0 to 3: how many times a failed pak batch
 may be partitioned or bisected per branch before native fallback.}

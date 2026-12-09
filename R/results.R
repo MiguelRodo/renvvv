@@ -91,6 +91,10 @@
 #' and `unverified`. A relaxed staged restore reports a published usable
 #' alternative version as `substituted` and a cached candidate withheld by
 #' `skip_incompatible` as `skipped_incompatible`; neither counts as complete.
+#' Update recovery reports `held_back` when a successful upgrade was not
+#' published because it would break a previously usable package (or a
+#' skipped package or the renv pin would have changed); the previous
+#' installation is kept.
 #'
 #' `cache_hit_exact`, `cache_hit_alternative` and `cache_hit_unverified`
 #' describe confirmed reuse by `prefer_cache`, compared with the known
@@ -395,6 +399,9 @@ NULL
     outcome <- if (!is.null(note$skipped)) {
       reason <- note$skipped
       "skipped"
+    } else if (!is.null(note$held_back)) {
+      reason <- paste("Update held back:", note$held_back)
+      "held_back"
     } else if (dependency_status == "incompatible") {
       reason <- "Missing or incompatible dependencies in the target library."
       "dependency_blocked"

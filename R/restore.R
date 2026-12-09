@@ -49,6 +49,12 @@
 #'   absent cached package whose hard dependencies are incompatible in the
 #'   final library. This changes publication only, not what is built or
 #'   cached, and never removes existing packages. Default is `FALSE`.
+#' @param retain_installed Logical. Staged exact restore only. If `FALSE`
+#'   (default), installed packages that are not exact (wrong version or
+#'   repository, incompatible dependencies or not loadable) are replaced
+#'   through staging, verification and rollback. If `TRUE`, they are kept and
+#'   reported, as in a best-effort development environment. A relaxed restore
+#'   always keeps installed packages.
 #' @param split_depth Integer from 0 to 3. How many times a failed pak batch
 #'   may be partitioned (using repository metadata) or bisected per branch
 #'   before native fallback. Default is `3`.
@@ -65,13 +71,17 @@
 #'   repository metadata does not contradict a locked dependency, otherwise it
 #'   bisects, at most `split_depth` times per branch), then falls back to
 #'   native renv per remaining package;
-#' * publishes only absent packages whose staged closure is at the locked
+#' * publishes packages whose staged closure is at the locked
 #'   versions, from the locked repository, dependency-compatible and loadable
 #'   in a fresh R process, dependencies first, rolling back on failure;
-#' * never replaces existing packages, never installs unpinned fallback
-#'   versions in exact mode, and never writes the lockfile;
+#' * in exact mode (unless `retain_installed = TRUE`) also replaces installed
+#'   packages that are not exact: the old entry is backed up, and the
+#'   publication is rolled back unless the replaced packages, and every
+#'   previously usable package depending on them, are usable afterwards;
+#' * otherwise never replaces existing packages; never installs unpinned
+#'   fallback versions in exact mode, and never writes the lockfile;
 #' * with `details = TRUE`, reports per package the final `recovery$state`,
-#'   `publication` (`installed`, `retained`, `skipped`, `missing`), `origin`,
+#'   `publication` (`installed`, `replaced`, `retained`, `skipped`, `missing`), `origin`,
 #'   cached versions, and `usability` with separate dependency compatibility,
 #'   dependency provenance, namespace loadability and named issues.
 #'
@@ -114,7 +124,8 @@ renvvv_restore <- function(github = TRUE,
                            backend = NULL,
                            relaxed = FALSE,
                            skip_incompatible = FALSE,
-                           split_depth = 3L) {
+                           split_depth = 3L,
+                           retain_installed = FALSE) {
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   if (isTRUE(relaxed) && is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
   if (!is.null(backend)) {
@@ -145,14 +156,15 @@ renvvv_restore <- function(github = TRUE,
 
   selection <- NULL
   if (!is.null(backend)) {
-    if (isTRUE(details)) args_restore <- .provision_target_args(args_restore)
+    args_restore <- .provision_target_args(args_restore)
     lock_packages <- names(.recovery_lock(args_restore)$Packages)
     selection <- .backend_select(backend, lock_packages)
     staged <- .recovery_restore(
       selection, relaxed = relaxed, skip_incompatible = skip_incompatible,
       split_depth = split_depth, skip = skip, non_github = non_github,
       prefer_cache = prefer_cache, transactional = transactional,
-      args_restore = args_restore, ncpus = ncpus, details = details
+      args_restore = args_restore, ncpus = ncpus, details = details,
+      retain_installed = retain_installed
     )
     if (!is.null(staged)) return(invisible(staged))
     if (selection$selected == "pak" && "pak" %in% lock_packages) {
@@ -162,14 +174,13 @@ renvvv_restore <- function(github = TRUE,
     }
   }
 
-  if (isTRUE(details)) {
-    args_restore <- .provision_target_args(args_restore)
-    if (is.null(args_install$library) && is.null(args_install$project)) {
-      args_install$library <- args_restore$library
-      args_install$project <- args_restore$project
-    }
-    args_install <- .provision_target_args(args_install)
+  # Resolve targets the same way with or without details.
+  args_restore <- .provision_target_args(args_restore)
+  if (is.null(args_install$library) && is.null(args_install$project)) {
+    args_install$library <- args_restore$library
+    args_install$project <- args_restore$project
   }
+  args_install <- .provision_target_args(args_install)
 
   result <- .with_backend(selection$selected, .with_fast_options(
     prefer_binaries = prefer_binaries,

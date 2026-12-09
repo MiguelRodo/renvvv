@@ -100,6 +100,10 @@ Other outcomes include \code{skipped}, \code{dependency_blocked}, \code{missing}
 and \code{unverified}. A relaxed staged restore reports a published usable
 alternative version as \code{substituted} and a cached candidate withheld by
 \code{skip_incompatible} as \code{skipped_incompatible}; neither counts as complete.
+Update recovery reports \code{held_back} when a successful upgrade was not
+published because it would break a previously usable package (or a
+skipped package or the renv pin would have changed); the previous
+installation is kept.
 
 \code{cache_hit_exact}, \code{cache_hit_alternative} and \code{cache_hit_unverified}
 describe confirmed reuse by \code{prefer_cache}, compared with the known

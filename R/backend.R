@@ -14,13 +14,14 @@
   backend
 }
 
-# Why pak should not be used, or NULL. Automatic selection also requires the
-# tested pak release and a renv whose pak backend keeps the installed-package
-# cache (rstudio/renv#2518; on renv's GitHub main, not yet released).
-.backend_pak_problem <- function(automatic) {
-  if (!requireNamespace("pak", quietly = TRUE)) return("pak is not installed")
-  if (!automatic) return(NULL)
-  if (utils::packageVersion("pak") < "0.11.2") {
+# Why pak cannot be used in this session, or NULL. Both "auto" and "pak" need
+# the tested pak release and a renv whose pak backend keeps the renv
+# installed-package cache (rstudio/renv#2518; on renv's GitHub main, not yet
+# released), so neither silently bypasses the cache. `renv_only` reports only
+# the renv capability.
+.backend_pak_problem <- function(renv_only = FALSE) {
+  if (!renv_only && !requireNamespace("pak", quietly = TRUE)) return("pak is not installed")
+  if (!renv_only && utils::packageVersion("pak") < "0.11.2") {
     return("the installed pak is older than the tested 0.11.2")
   }
   if (!exists("renv_pak_cache_synchronize", envir = asNamespace("renv"), inherits = FALSE)) {
@@ -45,7 +46,12 @@
   } else if (backend == "auto" && .backend_opted_out()) {
     "pak is disabled by renv.config.pak.enabled or RENV_CONFIG_PAK_ENABLED"
   } else {
-    .backend_pak_problem(automatic = backend == "auto")
+    .backend_pak_problem()
+  }
+  if (backend == "pak" && !is.null(reason)) {
+    stop("backend = \"pak\" is unavailable: ", reason, ". Use backend = \"auto\" or ",
+         "\"native\", or set options(renvvv.provision_renv = TRUE) to run with an ",
+         "isolated cache-aware renv.", call. = FALSE)
   }
   selected <- if (backend == "native" || !is.null(reason)) "native" else "pak"
   if (!is.null(reason)) {
@@ -89,17 +95,23 @@
   dir
 }
 
-# TRUE only with consent: an explicit option or environment variable, or an
-# interactive answer. Non-interactive sessions never install without opt-in.
-.backend_consent <- function(ref, tool_dir) {
+# Whether the experimental cache-aware renv may be used (and installed):
+# options(renvvv.provision_renv) or RENVVV_PROVISION_RENV; NA when unset.
+.backend_opt_in <- function() {
   flag <- function(x) {
     x <- tolower(as.character(x))
     if (x %in% c("true", "t", "1", "yes")) TRUE else if (x %in% c("false", "f", "0", "no")) FALSE else NA
   }
   setting <- getOption("renvvv.provision_renv")
-  setting <- if (is.null(setting)) flag(Sys.getenv("RENVVV_PROVISION_RENV")) else flag(setting)
+  if (is.null(setting)) flag(Sys.getenv("RENVVV_PROVISION_RENV")) else flag(setting)
+}
+
+# TRUE only with consent: the explicit opt-in, or, for an explicit pak request
+# in an interactive session, an answer. Nothing is installed otherwise.
+.backend_consent <- function(ref, tool_dir, ask = FALSE) {
+  setting <- .backend_opt_in()
   if (!is.na(setting)) return(setting)
-  if (!interactive()) return(FALSE)
+  if (!ask || !interactive()) return(FALSE)
   cli::cli_alert_info(paste0(
     "The loaded renv's pak backend does not use the renv cache. renvvv can install ",
     "renv {.val {ref}} from GitHub into {.path {tool_dir}} and run this operation ",
@@ -108,9 +120,9 @@
   isTRUE(utils::askYesNo("Install it now?", default = FALSE))
 }
 
-# A verified cache-aware engine, reusing an installed one first; otherwise a
-# list with only a `reason`.
-.backend_engine <- function() {
+# A verified cache-aware engine, reusing an installed one first (offline);
+# otherwise a list with only a `reason`.
+.backend_engine <- function(ask = FALSE) {
   for (package in c("callr", "fs", "jsonlite")) {
     if (!requireNamespace(package, quietly = TRUE)) {
       return(list(reason = paste0("isolated provisioning requires '", package, "'")))
@@ -128,7 +140,7 @@
   }
   engine <- if (dir.exists(tool_dir)) select(offline = TRUE)
   if (!is.null(engine$library)) return(engine)
-  if (!.backend_consent(ref, tool_dir)) {
+  if (!.backend_consent(ref, tool_dir, ask)) {
     return(list(reason = paste0(
       "installing the cache-aware renv was not approved (set ",
       "options(renvvv.provision_renv = TRUE) to allow it)"
@@ -140,12 +152,30 @@
 # Run the operation in the isolated worker with a cache-aware renv when the
 # loaded renv cannot preserve the renv cache under pak. NULL means "continue
 # in this session". `env` is the calling operation's frame.
+#
+# auto delegates only after the explicit opt-in (renvvv.provision_renv), so
+# by default it works with released dependencies and selects native renv.
+# An explicit pak request delegates whenever the loaded renv lacks the
+# integration and errors if no isolated engine can be used: it never falls
+# back to an uncached pak or silently to native renv.
 .backend_delegate <- function(operation, backend, env) {
-  if (backend == "native" || (backend == "auto" && .backend_opted_out()) ||
-      !requireNamespace("pak", quietly = TRUE) ||
-      is.null(.backend_pak_problem(automatic = TRUE)) ||
-      isTRUE(getOption("renvvv.provision.keep_repos"))) {
+  if (backend == "native" || isTRUE(getOption("renvvv.provision.keep_repos")) ||
+      is.null(.backend_pak_problem(renv_only = TRUE))) {
     return(NULL)
+  }
+  if (backend == "auto" &&
+      (.backend_opted_out() || !isTRUE(.backend_opt_in()) ||
+       !requireNamespace("pak", quietly = TRUE))) {
+    return(NULL)
+  }
+  explicit <- backend == "pak"
+  give_up <- function(reason) {
+    if (explicit) {
+      stop("backend = \"pak\" is unavailable: ", reason, ". Use backend = \"auto\" or ",
+           "\"native\".", call. = FALSE)
+    }
+    cli::cli_alert_info("Not using an isolated cache-aware renv: {reason}.")
+    NULL
   }
   fun <- get(paste0("renvvv_", operation))
   args <- mget(setdiff(names(formals(fun)), "..."), envir = env)
@@ -154,9 +184,11 @@
     values <- unique(unlist(lapply(args[routes], `[[`, field)))
     if (length(values) > 1L) NA_character_ else if (length(values)) values else NULL
   }
-  project <- target("project")
+  project <- if (operation == "prewarm") args$project else target("project")
   library <- target("library")
-  blocker <- if (identical(project, NA_character_) || identical(library, NA_character_)) {
+  blocker <- if (operation == "prewarm" && !is.null(args$lockfile)) {
+    "prewarming in the worker uses the project's lockfile, not a supplied one"
+  } else if (identical(project, NA_character_) || identical(library, NA_character_)) {
     "the operation targets more than one project or library"
   } else if (any(vapply(args[routes], function(x) {
     length(setdiff(names(x), c("library", "project")))
@@ -167,20 +199,18 @@
   }
   if (is.null(project)) project <- renv::project()
   if (is.null(blocker) && is.null(project)) blocker <- "no renv project is active or supplied"
-  if (!is.null(blocker)) {
-    cli::cli_alert_info("Not using an isolated cache-aware renv: {blocker}.")
-    return(NULL)
-  }
-  engine <- .backend_engine()
+  if (!is.null(blocker)) return(give_up(blocker))
+  engine <- .backend_engine(ask = explicit)
   if (is.null(engine$library) || !identical(engine$backend, "pak")) {
     reason <- engine$reason
     if (is.null(reason)) reason <- "the provisioner did not select a verified pak backend"
-    cli::cli_alert_info("Not using an isolated cache-aware renv: {reason}.")
-    return(NULL)
+    return(give_up(reason))
   }
-  if (is.null(library)) library <- renv::paths$library(project = project)
+  if (is.null(library) && operation != "prewarm") {
+    library <- renv::paths$library(project = project)
+  }
   for (route in routes) args[[route]][c("library", "project")] <- NULL
-  args[c("backend", "use_pak", "prompt", "biocmanager_install")] <- NULL
+  args[c("backend", "use_pak", "prompt", "biocmanager_install", "lockfile", "project")] <- NULL
   cli::cli_alert_info("Using isolated renv {engine$version} ({engine$commit}) with pak.")
   run <- do.call(renvvv_provision, c(
     list(engine = engine, operation = operation, project = project, library = library,

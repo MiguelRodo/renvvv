@@ -22,7 +22,8 @@ renvvv_restore_and_update(
   prefer_cache = FALSE,
   details = FALSE,
   backend = NULL,
-  split_depth = 3L
+  split_depth = 3L,
+  retain_installed = FALSE
 )
 }
 \arguments{
@@ -98,17 +99,37 @@ applies unless \code{use_pak = TRUE}. Otherwise the backend is set for this
 call only (option \code{renv.config.pak.enabled} and environment variable
 \code{RENV_CONFIG_PAK_ENABLED}, restored on exit); startup files and project
 settings are never changed, so pak need not be enabled anywhere.
-\code{"native"} disables pak. \code{"pak"} uses an installed pak, or native renv
-with a message if pak is not installed. \code{"auto"} uses pak only if pak
-0.11.2 or later is installed, the loaded renv's pak backend preserves the renv
-installed-package cache (rstudio/renv#2518, currently only on renv's
-development branch), and pak has not been disabled explicitly through
-that option or environment variable; otherwise native renv, with the
-reason reported. A lockfile that pins pak always restores with native
-renv, so the project pin never replaces the provisioning tool. With
-\code{details = TRUE}, the result records \code{requested_backend},
-\code{selected_backend} and \code{backend_reason}; \code{effective_backends} lists the
-backends actually invoked. Supply \code{backend} or \code{use_pak}, not both.
+
+Pak is used only with pak 0.11.2 or later and a renv whose pak backend
+keeps the renv installed-package cache (rstudio/renv#2518, currently only
+on renv's development branch), so neither \code{"auto"} nor \code{"pak"} bypasses
+the cache.
+\itemize{
+\item \code{"native"} disables pak.
+\item \code{"auto"} uses pak when both requirements hold in this session and pak
+has not been disabled through that option or environment variable;
+otherwise native renv, with the reason reported. It works with
+released dependencies and never installs anything extra.
+\item \code{"pak"} requires the same capability and is an error without it. When
+only the loaded renv lacks the integration, the operation can instead
+run in a separate R process (see \code{\link[=renvvv_provision]{renvvv_provision()}}) with a verified
+cache-aware renv (\code{renv} commit pinned by renvvv) in the tool directory
+(\code{options(renvvv.tool_dir)}, \code{RENVVV_TOOL_DIR}, or
+\code{tools::R_user_dir("renvvv", "cache")}). An installed engine is reused
+offline. Installing one from GitHub is an experimental, deliberate
+opt-in: \code{options(renvvv.provision_renv = TRUE)} (or
+\code{RENVVV_PROVISION_RENV=true}), or, for \code{"pak"} in an interactive
+session, answering yes when asked. The same opt-in lets \code{"auto"} use
+the isolated engine. The session's renv, the project's renv pin and the
+lockfile are never changed.
+}
+
+A lockfile that pins pak always restores with native renv, so the
+project pin never replaces the provisioning tool. With \code{details = TRUE},
+the result records \code{requested_backend}, \code{selected_backend} and
+\code{backend_reason} (and \code{provisioner} when an isolated engine ran);
+\code{effective_backends} lists the backends actually invoked. Supply
+\code{backend} or \code{use_pak}, not both.
 
 With an explicit backend, a failed batch is retried as bounded halves
 with pak (see \code{split_depth}), then package by package with native renv.}
@@ -116,6 +137,9 @@ with pak (see \code{split_depth}), then package by package with native renv.}
 \item{split_depth}{Integer from 0 to 3. With \code{backend}, how many times a
 failed pak batch may be bisected per branch before native fallback.
 Default is \code{3}.}
+
+\item{retain_installed}{Logical. With \code{backend}, passed to the restore
+phase; see \code{\link[=renvvv_restore]{renvvv_restore()}}. Default is \code{FALSE}.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package
