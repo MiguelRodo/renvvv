@@ -23,3 +23,5 @@
 ^articles$
 ^_site$
 ^_freeze$
+^\.agents$
+^\.git$

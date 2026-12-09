@@ -13,7 +13,9 @@ renvvv_install(
   ncpus = NULL,
   use_pak = FALSE,
   prefer_cache = FALSE,
-  details = FALSE
+  details = FALSE,
+  backend = NULL,
+  split_depth = 3L
 )
 }
 \arguments{
@@ -59,6 +61,31 @@ Default is \code{FALSE}.}
 
 \item{details}{Logical. If \code{TRUE}, return a machine-readable
 \link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}
+
+\item{backend}{\code{NULL} (default), \code{"auto"}, \code{"pak"} or \code{"native"}.
+\code{NULL} keeps the legacy behaviour: the session's renv configuration
+applies unless \code{use_pak = TRUE}. Otherwise the backend is set for this
+call only (option \code{renv.config.pak.enabled} and environment variable
+\code{RENV_CONFIG_PAK_ENABLED}, restored on exit); startup files and project
+settings are never changed, so pak need not be enabled anywhere.
+\code{"native"} disables pak. \code{"pak"} uses an installed pak, or native renv
+with a message if pak is not installed. \code{"auto"} uses pak only if pak
+0.11.2 or later is installed, the loaded renv's pak backend preserves the renv
+installed-package cache (rstudio/renv#2518, currently only on renv's
+development branch), and pak has not been disabled explicitly through
+that option or environment variable; otherwise native renv, with the
+reason reported. A lockfile that pins pak always restores with native
+renv, so the project pin never replaces the provisioning tool. With
+\code{details = TRUE}, the result records \code{requested_backend},
+\code{selected_backend} and \code{backend_reason}; \code{effective_backends} lists the
+backends actually invoked. Supply \code{backend} or \code{use_pak}, not both.
+
+With an explicit backend, a failed batch is retried as bounded halves
+with pak (see \code{split_depth}), then package by package with native renv.}
+
+\item{split_depth}{Integer from 0 to 3. With \code{backend}, how many times a
+failed pak batch may be bisected per branch before native fallback.
+Default is \code{3}.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package

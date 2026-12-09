@@ -26,6 +26,10 @@
 #' @param backend Backend for this attempt. Defaults to the engine's selected
 #'   backend. Use `"native"` to retry a subset without pak, without changing
 #'   the selected renv. `"pak"` requires an engine selected with pak available.
+#' @param staged Logical. If `TRUE`, pass the engine's backend to the
+#'   operation as `backend`, selecting renvvv's recovery behaviour (staged
+#'   restore and update recovery) instead of the legacy `use_pak` path.
+#'   Default is `FALSE`.
 #' @param ... Named arguments for the corresponding renvvv function. Library,
 #'   project, lockfile, and backend are controlled by the launcher. Interactive
 #'   prompts, forced rebuilds, library cleaning, snapshotting, and BiocManager's direct installer
@@ -36,7 +40,7 @@
 #' @export
 renvvv_provision <- function(engine, operation, project, library, ...,
                               cache = NULL, profile = NULL, repos = NULL,
-                              backend = engine$backend) {
+                              backend = engine$backend, staged = FALSE) {
   .provision_require("callr")
   .provision_require("fs")
   operation <- match.arg(operation, c("install", "restore", "update", "restore_and_update"))
@@ -84,6 +88,7 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   .provision_check_args(operation, args)
   probe <- .provision_probe
   environment(probe) <- baseenv()
+  args$.staged <- isTRUE(staged)
   invisible(.provision_r(function(engine, operation, project, library, cache, profile, repos,
                                   args, installed, version, probe, protected) {
     probe(engine)
@@ -130,7 +135,7 @@ renvvv_provision <- function(engine, operation, project, library, ...,
                       !all(names(args) %in% allowed))) {
     stop("Use unique, named arguments for the selected renvvv operation.")
   }
-  if (!is.null(args$use_pak) || isTRUE(args$prompt) || isTRUE(args$biocmanager_install)) {
+  if (!is.null(args$use_pak) || !is.null(args$backend) || isTRUE(args$prompt) || isTRUE(args$biocmanager_install)) {
     stop("The worker controls the backend and does not use interactive or direct BiocManager installation.")
   }
   reserved <- c("library", "project", "lockfile", "lock", "clean", "repos", "rebuild")
@@ -268,7 +273,13 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   engine <- .provision_activate_backend(engine, library, lock)
   message("Worker: renv ", engine$version, " (", engine$commit, "); ", engine$backend,
           "; project library ", library)
-  args$use_pak <- identical(engine$backend, "pak")
+  staged <- isTRUE(args$.staged)
+  args$.staged <- NULL
+  if (staged) {
+    args$backend <- engine$backend
+  } else {
+    args$use_pak <- identical(engine$backend, "pak")
+  }
   result <- .provision_keep_renv(library, pin, {
     fun <- get(paste0("renvvv_", operation))
     do.call(fun, args)

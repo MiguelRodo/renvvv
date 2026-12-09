@@ -33,9 +33,25 @@ recorded metadata, not package contents or hashes.
 \code{usability}, \code{attempts}, \code{attempt_ids} and \code{backends}. The dependency
 check reports \code{compatible}, \code{incompatible}, \code{missing} or \code{unverified}.
 \code{usability$reason} contains a dependency-inspection error when available.
-Namespace loadability is \code{unverified}; reporting does not load the
-installed packages. Compatibility uses the libraries visible to the
-target and does not verify binaries or system dependencies.
+Namespace loadability is \code{unverified} unless a staged restore or an
+update with an explicit \code{backend} loaded the namespace in a fresh R
+process (\code{loadable}, \code{unloadable} or \code{not-installed}). Compatibility uses
+the libraries visible to the target and does not verify binaries or
+system dependencies.
+\item Staged restores (see \code{\link[=renvvv_restore]{renvvv_restore()}}) evaluate the final target
+library itself. \code{usability} also has \code{dependency_origins} (\code{verified},
+\code{unverified} or \code{n/a}) and \code{issues}, one per dependency problem, with the
+\code{dependency}, \code{operator}, \code{required_version}, \code{actual_version}, \code{reason}
+(\code{missing}, \code{version} or \code{origin}) and \code{matching_cached_versions}. A known
+version conflict never masks an unverified origin, and a namespace is only
+loaded when the package and every resolved dependency come from their
+locked repositories. Each row has \code{recovery}: the final \code{state} (\code{exact},
+\verb{different@<version>}, \code{dependency-mismatch}, \code{unverified}, \code{unusable} or
+\code{missing}), \code{publication} (\code{installed}, \code{retained}, \code{skipped} or
+\code{missing}), \code{origin}, \code{cached_versions} (same-origin cache entries; not
+verified builds) and a skipped \code{candidate} path. The result has
+\code{recovery} totals for cache coverage, publication and loadability, and
+\code{status} is \code{complete} only when every requested record is exact.
 \item \code{attempt_log}: ordered backend calls, counted by \code{attempts}. Each entry
 has an \code{id} referenced by affected package rows, \code{phase}, \code{kind},
 \code{strategy}, \code{packages}, \code{references}, \code{backend}, \code{library}, \code{state},
@@ -46,10 +62,14 @@ backend supplies reliable evidence. Consumers should allow new categories
 and strategies, such as solver conflicts, compatible subsets and native
 fallback, without having to parse console text.
 \item \code{requested_backend}, \code{effective_backends}, \code{versions} and \code{elapsed}:
-the backend requested by \code{use_pak}, observed backend routes, the loaded
+the backend requested by \code{use_pak} or \code{backend}, observed backend routes, the loaded
 renv and (if known) pak versions, and elapsed seconds. A \code{pak} route
 means renv was configured to delegate to pak, not that it necessarily
 reached the solver. Internal renv/pak actions are not separate attempts.
+With an explicit \code{backend}, \code{selected_backend} and \code{backend_reason}
+record the policy's decision and why it fell back to native renv.
+Recovery attempt strategies include \code{batch}, \code{partition}, \code{bisection},
+\code{native_fallback}, \code{relaxed} and \code{project_pak}.
 \item \code{phases} is present for \code{restore_and_update}, with full \code{restore} and
 \code{update} results. The top-level \code{packages} and \code{status} reflect the
 final update targets. The top-level log and counts cover both phases.
@@ -77,7 +97,9 @@ when the backend fails. \code{failed_retained} means an operation failed
 without an observed change to the previous installed
 version/source. Check \code{usability} before relying on the retained package.
 Other outcomes include \code{skipped}, \code{dependency_blocked}, \code{missing}, \code{failed}
-and \code{unverified}.
+and \code{unverified}. A relaxed staged restore reports a published usable
+alternative version as \code{substituted} and a cached candidate withheld by
+\code{skip_incompatible} as \code{skipped_incompatible}; neither counts as complete.
 
 \code{cache_hit_exact}, \code{cache_hit_alternative} and \code{cache_hit_unverified}
 describe confirmed reuse by \code{prefer_cache}, compared with the known

@@ -19,7 +19,9 @@ renvvv_update(
   ncpus = NULL,
   use_pak = FALSE,
   prefer_cache = FALSE,
-  details = FALSE
+  details = FALSE,
+  backend = NULL,
+  split_depth = 3L
 )
 }
 \arguments{
@@ -85,6 +87,31 @@ Default is \code{FALSE}.}
 
 \item{details}{Logical. If \code{TRUE}, return a machine-readable
 \link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}
+
+\item{backend}{\code{NULL} (default), \code{"auto"}, \code{"pak"} or \code{"native"}.
+\code{NULL} keeps the legacy behaviour: the session's renv configuration
+applies unless \code{use_pak = TRUE}. Otherwise the backend is set for this
+call only (option \code{renv.config.pak.enabled} and environment variable
+\code{RENV_CONFIG_PAK_ENABLED}, restored on exit); startup files and project
+settings are never changed, so pak need not be enabled anywhere.
+\code{"native"} disables pak. \code{"pak"} uses an installed pak, or native renv
+with a message if pak is not installed. \code{"auto"} uses pak only if pak
+0.11.2 or later is installed, the loaded renv's pak backend preserves the renv
+installed-package cache (rstudio/renv#2518, currently only on renv's
+development branch), and pak has not been disabled explicitly through
+that option or environment variable; otherwise native renv, with the
+reason reported. A lockfile that pins pak always restores with native
+renv, so the project pin never replaces the provisioning tool. With
+\code{details = TRUE}, the result records \code{requested_backend},
+\code{selected_backend} and \code{backend_reason}; \code{effective_backends} lists the
+backends actually invoked. Supply \code{backend} or \code{use_pak}, not both.
+
+With an explicit backend, a failed batch is retried as bounded halves
+with pak (see \code{split_depth}), then package by package with native renv.}
+
+\item{split_depth}{Integer from 0 to 3. With \code{backend}, how many times a
+failed pak batch may be bisected per branch before native fallback.
+Default is \code{3}.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package
@@ -100,3 +127,30 @@ active, the function will activate it. In interactive sessions, the user
 will be prompted for confirmation before activation. In non-interactive
 sessions, activation occurs automatically.
 }
+\section{Update recovery}{
+
+With an explicit \code{backend} (and without \code{prefer_cache} or
+\code{biocmanager_install}), every lockfile identity is a request, including
+packages absent from the target library, and:
+\enumerate{
+\item \code{renv::update()} runs once for outstanding requests with the selected
+backend. Outstanding means absent, or a repository package older than
+the candidate advertised by the queried repositories. Already-current or
+newer packages are never requested, so nothing is downgraded.
+\item With pak, still-outstanding requests are retried as bounded halves
+(\code{split_depth}), keeping each successful update.
+\item Native \code{renv::update()} retries what remains, then package by package.
+\item Absent identities are installed with native \code{renv::install()} from their
+recorded reference, so GitHub and Bioconductor records keep their
+source. A failed upgrade of a present package is not repeated.
+}
+
+renv and pak replace a package only after a successful build, so a failed
+upgrade retains the previous installation (reported as \code{failed_retained}).
+The project's renv pin is never updated, a lockfile pinning pak uses native
+renv, the lockfile is not written (\code{lock = FALSE} unless supplied in
+\code{args_update}) and no automatic snapshot is taken. With \code{details = TRUE},
+installed packages also have their namespace loadability checked in a
+fresh R process.
+}
+

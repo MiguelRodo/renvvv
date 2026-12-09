@@ -62,7 +62,19 @@ renvvv_restore_and_update <- function(github = TRUE,
                                       ncpus = NULL,
                                       use_pak = FALSE,
                                       prefer_cache = FALSE,
-                                      details = FALSE) {
+                                      details = FALSE,
+                                      backend = NULL,
+                                      split_depth = 3L) {
+  backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  if (!is.null(backend)) {
+    delegated <- .backend_delegate("restore_and_update", backend, environment())
+    if (!is.null(delegated)) return(invisible(delegated))
+  }
+  selector <- if (is.null(backend)) {
+    list(use_pak = use_pak)
+  } else {
+    list(backend = backend, split_depth = split_depth)
+  }
   if (isTRUE(prefer_cache)) {
     .check_cache_options(
       transactional = transactional,
@@ -79,7 +91,7 @@ renvvv_restore_and_update <- function(github = TRUE,
       args_install$library <- args_restore$library
     }
   }
-  restored <- renvvv_restore(
+  restored <- do.call(renvvv_restore, c(list(
     github = github,
     non_github = non_github,
     biocmanager_install = biocmanager_install,
@@ -90,11 +102,10 @@ renvvv_restore_and_update <- function(github = TRUE,
     args_install = args_install,
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
-    use_pak = use_pak,
     prefer_cache = prefer_cache,
     details = details
-  )
-  result <- renvvv_update(
+  ), selector))
+  result <- do.call(renvvv_update, c(list(
     github = github,
     non_github = non_github,
     biocmanager_install = biocmanager_install,
@@ -106,10 +117,9 @@ renvvv_restore_and_update <- function(github = TRUE,
     args_install = args_install,
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
-    use_pak = use_pak,
     prefer_cache = prefer_cache,
     details = details
-  )
+  ), selector))
   if (!isTRUE(details)) return(invisible(TRUE))
   phases <- list(restore = restored, update = result)
   result$operation <- "restore_and_update"

@@ -27,9 +27,25 @@
 #'   `usability`, `attempts`, `attempt_ids` and `backends`. The dependency
 #'   check reports `compatible`, `incompatible`, `missing` or `unverified`.
 #'   `usability$reason` contains a dependency-inspection error when available.
-#'   Namespace loadability is `unverified`; reporting does not load the
-#'   installed packages. Compatibility uses the libraries visible to the
-#'   target and does not verify binaries or system dependencies.
+#'   Namespace loadability is `unverified` unless a staged restore or an
+#'   update with an explicit `backend` loaded the namespace in a fresh R
+#'   process (`loadable`, `unloadable` or `not-installed`). Compatibility uses
+#'   the libraries visible to the target and does not verify binaries or
+#'   system dependencies.
+#' - Staged restores (see [renvvv_restore()]) evaluate the final target
+#'   library itself. `usability` also has `dependency_origins` (`verified`,
+#'   `unverified` or `n/a`) and `issues`, one per dependency problem, with the
+#'   `dependency`, `operator`, `required_version`, `actual_version`, `reason`
+#'   (`missing`, `version` or `origin`) and `matching_cached_versions`. A known
+#'   version conflict never masks an unverified origin, and a namespace is only
+#'   loaded when the package and every resolved dependency come from their
+#'   locked repositories. Each row has `recovery`: the final `state` (`exact`,
+#'   `different@<version>`, `dependency-mismatch`, `unverified`, `unusable` or
+#'   `missing`), `publication` (`installed`, `retained`, `skipped` or
+#'   `missing`), `origin`, `cached_versions` (same-origin cache entries; not
+#'   verified builds) and a skipped `candidate` path. The result has
+#'   `recovery` totals for cache coverage, publication and loadability, and
+#'   `status` is `complete` only when every requested record is exact.
 #' - `attempt_log`: ordered backend calls, counted by `attempts`. Each entry
 #'   has an `id` referenced by affected package rows, `phase`, `kind`,
 #'   `strategy`, `packages`, `references`, `backend`, `library`, `state`,
@@ -40,10 +56,14 @@
 #'   and strategies, such as solver conflicts, compatible subsets and native
 #'   fallback, without having to parse console text.
 #' - `requested_backend`, `effective_backends`, `versions` and `elapsed`:
-#'   the backend requested by `use_pak`, observed backend routes, the loaded
+#'   the backend requested by `use_pak` or `backend`, observed backend routes, the loaded
 #'   renv and (if known) pak versions, and elapsed seconds. A `pak` route
 #'   means renv was configured to delegate to pak, not that it necessarily
 #'   reached the solver. Internal renv/pak actions are not separate attempts.
+#'   With an explicit `backend`, `selected_backend` and `backend_reason`
+#'   record the policy's decision and why it fell back to native renv.
+#'   Recovery attempt strategies include `batch`, `partition`, `bisection`,
+#'   `native_fallback`, `relaxed` and `project_pak`.
 #' - `phases` is present for `restore_and_update`, with full `restore` and
 #'   `update` results. The top-level `packages` and `status` reflect the
 #'   final update targets. The top-level log and counts cover both phases.
@@ -68,7 +88,9 @@
 #' without an observed change to the previous installed
 #' version/source. Check `usability` before relying on the retained package.
 #' Other outcomes include `skipped`, `dependency_blocked`, `missing`, `failed`
-#' and `unverified`.
+#' and `unverified`. A relaxed staged restore reports a published usable
+#' alternative version as `substituted` and a cached candidate withheld by
+#' `skip_incompatible` as `skipped_incompatible`; neither counts as complete.
 #'
 #' `cache_hit_exact`, `cache_hit_alternative` and `cache_hit_unverified`
 #' describe confirmed reuse by `prefer_cache`, compared with the known

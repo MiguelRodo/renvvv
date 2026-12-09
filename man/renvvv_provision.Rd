@@ -13,7 +13,8 @@ renvvv_provision(
   cache = NULL,
   profile = NULL,
   repos = NULL,
-  backend = engine$backend
+  backend = engine$backend,
+  staged = FALSE
 )
 }
 \arguments{
@@ -46,6 +47,11 @@ overrides and binary preferences never replace the selected URLs.}
 \item{backend}{Backend for this attempt. Defaults to the engine's selected
 backend. Use \code{"native"} to retry a subset without pak, without changing
 the selected renv. \code{"pak"} requires an engine selected with pak available.}
+
+\item{staged}{Logical. If \code{TRUE}, pass the engine's backend to the
+operation as \code{backend}, selecting renvvv's recovery behaviour (staged
+restore and update recovery) instead of the legacy \code{use_pak} path.
+Default is \code{FALSE}.}
 }
 \value{
 Invisibly, a list with the effective \code{engine} and the operation's

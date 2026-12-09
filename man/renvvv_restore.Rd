@@ -18,7 +18,11 @@ renvvv_restore(
   ncpus = NULL,
   use_pak = FALSE,
   prefer_cache = FALSE,
-  details = FALSE
+  details = FALSE,
+  backend = NULL,
+  relaxed = FALSE,
+  skip_incompatible = FALSE,
+  split_depth = 3L
 )
 }
 \arguments{
@@ -58,7 +62,8 @@ otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 \code{PBS_NP}, \code{NSLOTS}, \code{MC_CORES}) or caps at \code{min(4L, cores - 1L)}.}
 
 \item{use_pak}{Logical. If \code{TRUE} and the \code{pak} package is installed,
-temporarily enables \code{renv.config.pak.enabled}. Default is \code{FALSE}.}
+temporarily enables \code{renv.config.pak.enabled}. Default is \code{FALSE}.
+Superseded by \code{backend}; supply one or the other.}
 
 \item{prefer_cache}{Logical. If \code{TRUE}, first install the newest version
 available in the global renv cache by package name, even if it differs
@@ -81,6 +86,44 @@ Default is \code{FALSE}.}
 
 \item{details}{Logical. If \code{TRUE}, return a machine-readable
 \link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}
+
+\item{backend}{\code{NULL} (default), \code{"auto"}, \code{"pak"} or \code{"native"}.
+\code{NULL} keeps the legacy behaviour: the session's renv configuration
+applies unless \code{use_pak = TRUE}. Otherwise the backend is set for this
+call only (option \code{renv.config.pak.enabled} and environment variable
+\code{RENV_CONFIG_PAK_ENABLED}, restored on exit); startup files and project
+settings are never changed, so pak need not be enabled anywhere.
+\code{"native"} disables pak. \code{"pak"} uses an installed pak, or native renv
+with a message if pak is not installed. \code{"auto"} uses pak only if pak
+0.11.2 or later is installed, the loaded renv's pak backend preserves the renv
+installed-package cache (rstudio/renv#2518, currently only on renv's
+development branch), and pak has not been disabled explicitly through
+that option or environment variable; otherwise native renv, with the
+reason reported. A lockfile that pins pak always restores with native
+renv, so the project pin never replaces the provisioning tool. With
+\code{details = TRUE}, the result records \code{requested_backend},
+\code{selected_backend} and \code{backend_reason}; \code{effective_backends} lists the
+backends actually invoked. Supply \code{backend} or \code{use_pak}, not both.
+
+With an explicit backend, a failed batch is retried as bounded halves
+with pak (see \code{split_depth}), then package by package with native renv.}
+
+\item{relaxed}{Logical. If \code{TRUE}, run the staged restore in relaxed mode:
+also accept usable same-repository alternatives (cached or built in a
+disposable library) for records that cannot be restored exactly. Existing
+packages are never replaced. Substitutions and installed but incompatible
+packages are reported and the result is never \code{complete} unless every
+record is exact. Requires a lockfile in the staged restore's scope (see
+Details). Default is \code{FALSE}.}
+
+\item{skip_incompatible}{Logical. With \code{relaxed = TRUE}, do not link an
+absent cached package whose hard dependencies are incompatible in the
+final library. This changes publication only, not what is built or
+cached, and never removes existing packages. Default is \code{FALSE}.}
+
+\item{split_depth}{Integer from 0 to 3. How many times a failed pak batch
+may be partitioned (using repository metadata) or bisected per branch
+before native fallback. Default is \code{3}.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package
@@ -96,6 +139,33 @@ active, the function will activate it. In interactive sessions, the user
 will be prompted for confirmation before activation. In non-interactive
 sessions, activation occurs automatically.
 }
+\section{Staged restore}{
+
+Supplying \code{backend} (or \code{relaxed = TRUE}) selects the staged restore when
+every lockfile record is a repository package from a repository named in the
+lockfile, with its locked dependencies also locked. Otherwise the standard
+restore runs with the selected backend. The staged restore:
+\itemize{
+\item restores the locked records into a staging library (with pak, the whole
+request first; after a pak solver failure it retries the requests whose
+repository metadata does not contradict a locked dependency, otherwise it
+bisects, at most \code{split_depth} times per branch), then falls back to
+native renv per remaining package;
+\item publishes only absent packages whose staged closure is at the locked
+versions, from the locked repository, dependency-compatible and loadable
+in a fresh R process, dependencies first, rolling back on failure;
+\item never replaces existing packages, never installs unpinned fallback
+versions in exact mode, and never writes the lockfile;
+\item with \code{details = TRUE}, reports per package the final \code{recovery$state},
+\code{publication} (\code{installed}, \code{retained}, \code{skipped}, \code{missing}), \code{origin},
+cached versions, and \code{usability} with separate dependency compatibility,
+dependency provenance, namespace loadability and named issues.
+}
+
+The lockfile's repositories are used for every attempt; binary
+preferences do not replace them, so the installed origin can be verified.
+}
+
 \examples{
 \dontrun{
 # Restore all packages
