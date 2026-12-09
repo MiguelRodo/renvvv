@@ -25,11 +25,16 @@
              file.path(source, "R", "fixture.R"))
   contrib <- file.path(repo, "src", "contrib")
   dir.create(contrib, recursive = TRUE, showWarnings = FALSE)
-  old <- setwd(repo)
-  on.exit(setwd(old))
+  source <- normalizePath(source, winslash = "/", mustWork = TRUE)
   archive <- file.path(contrib, paste0(package, "_", version, ".tar.gz"))
-  utils::tar(archive, package, compression = "gzip", tar = "internal")
-  tools::write_PACKAGES(contrib, latestOnly = TRUE)
+  old <- setwd(contrib)
+  on.exit(setwd(old))
+  r <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "R.exe" else "R")
+  output <- system2(r, c("CMD", "build", "--no-build-vignettes", shQuote(source)),
+                    stdout = TRUE, stderr = TRUE)
+  if (!is.null(attr(output, "status"))) stop(paste(output, collapse = "\n"))
+  tools::write_PACKAGES(contrib, type = "source", latestOnly = TRUE)
+  if (!file.exists(file.path(contrib, "PACKAGES"))) stop("Could not index the fixture repository.")
   invisible(archive)
 }
 
@@ -210,7 +215,7 @@ test_that("the worker provisions all four modes without sourcing project startup
   old_env <- Sys.getenv(names(env), unset = NA)
   on.exit({
     Sys.unsetenv(names(old_env)[is.na(old_env)])
-    do.call(Sys.setenv, as.list(old_env[!is.na(old_env)]))
+    if (any(!is.na(old_env))) do.call(Sys.setenv, as.list(old_env[!is.na(old_env)]))
   }, add = TRUE)
   Sys.unsetenv(names(env)[is.na(env)])
   do.call(Sys.setenv, as.list(env[!is.na(env)]))
@@ -414,7 +419,7 @@ test_that("upstream pak and native link the same exact cache entry", {
   old <- Sys.getenv(vars, unset = NA)
   on.exit({
     Sys.unsetenv(names(old)[is.na(old)])
-    do.call(Sys.setenv, as.list(old[!is.na(old)]))
+    if (any(!is.na(old))) do.call(Sys.setenv, as.list(old[!is.na(old)]))
   }, add = TRUE)
   Sys.setenv(R_PKG_CACHE_DIR = ambient, PKG_CACHE_DIR = ambient,
              PKG_METADATA_CACHE_DIR = ambient, PKG_PACKAGE_CACHE_DIR = ambient,

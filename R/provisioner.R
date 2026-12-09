@@ -53,7 +53,7 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
   cached <- lapply(list.files(store, "^engine-", full.names = TRUE), function(path) {
     stamp <- tryCatch(readRDS(file.path(path, "engine.rds")), error = function(e) NULL)
     if (is.null(stamp) || !identical(stamp$ref, ref)) return(NULL)
-    stamp$library <- path
+    stamp$library <- normalizePath(path, winslash = "/", mustWork = TRUE)
     stamp
   })
   cached <- Filter(Negate(is.null), cached)
@@ -296,5 +296,5 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
   saveRDS(stamp, file.path(library, "engine.rds"))
   published <- tempfile("engine-", tmpdir = normalizePath(store, mustWork = TRUE))
   if (!file.rename(library, published)) stop("Could not publish the verified provisioner.")
-  published
+  normalizePath(published, winslash = "/", mustWork = TRUE)
 }
