@@ -501,6 +501,12 @@
     args_restore
   )
   call_args <- call_args[!duplicated(names(call_args))]
+  # Only the old isolated worker needs this read-only inventory. Keep the
+  # project library first and leave verification scoped to args_restore.
+  inventory <- getOption("renvvv.provision.base_inventory")
+  if (length(call_args$library) && length(inventory)) {
+    call_args$library <- unique(c(call_args$library, inventory))
+  }
   if (!("transactional" %in% names(formals(restore_fn)))) {
     call_args$transactional <- NULL
   }

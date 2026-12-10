@@ -102,14 +102,24 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
 }
 
 .provision_require <- function(package) {
-  if (!requireNamespace(package, quietly = TRUE)) {
+  # A loaded renv project can hide site tools from .libPaths(). These paths
+  # are used only to load the named provisioning tool.
+  site <- strsplit(Sys.getenv("R_LIBS_SITE"), .Platform$path.sep, fixed = TRUE)[[1L]]
+  if (!requireNamespace(package, quietly = TRUE, lib.loc = c(.libPaths(), site))) {
     stop("Isolated provisioning requires the '", package, "' package.")
   }
+  invisible(getNamespaceInfo(asNamespace(package), "path"))
 }
 
-.provision_r <- function(fun, args = list(), show = FALSE, repos = getOption("repos")) {
+.provision_r <- function(fun, args = list(), show = FALSE, repos = getOption("repos"),
+                         isolate_site = FALSE) {
   environment(fun) <- baseenv()
-  result <- callr::r(function(fun, args) {
+  env <- callr::rcmd_safe_env()
+  if (isolate_site) {
+    # R 4.0's .libPaths() cannot exclude .Library.site after startup.
+    env[["R_LIBS_SITE"]] <- tempfile("renvvv-empty-site-")
+  }
+  result <- callr::r(function(fun, args, isolate_site) {
     scratch <- tempfile("renvvv-worker-")
     if (!dir.create(scratch, mode = "0700")) stop("Unable to create a worker directory.")
     wd <- setwd(scratch)
@@ -124,7 +134,8 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
               "RENV_CONFIG_CACHE_SYMLINKS", "RENV_CONFIG_CACHE_ENABLED",
               "RENV_CONFIG_CONNECT_TIMEOUT", "RENV_CONFIG_CONNECT_RETRY",
               "RENV_CONFIG_INSTALL_VERBOSE")
-    Sys.unsetenv(c(setdiff(paths, keep), "RENV_PROJECT", "R_LIBS", "R_LIBS_SITE",
+    Sys.unsetenv(c(setdiff(paths, keep), "RENV_PROJECT", "R_LIBS",
+                   if (!isolate_site) "R_LIBS_SITE",
                    "R_BIOC_VERSION", "RENV_PPM_ENABLED", "RENV_RSPM_ENABLED",
                    "RENV_CACHE_ACLS", "RENV_CACHE_USER", "RENV_CACHE_MODE",
                    "RENV_CACHE_VERSION", "RENV_LOG_FILE", "RENV_EXT_ENABLED"))
@@ -133,8 +144,8 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
     options(renv.config.sandbox.enabled = FALSE, renvvv.provision.original_root = root)
     tryCatch(list(value = do.call(fun, args)),
              error = function(e) list(error = conditionMessage(e)))
-  }, list(fun, args), cmdargs = c("--vanilla", "--slave"), user_profile = FALSE,
-  repos = repos, show = show)
+  }, list(fun, args, isolate_site), cmdargs = c("--vanilla", "--slave"), user_profile = FALSE,
+  repos = repos, show = show, env = env)
   if (!is.null(result$error)) stop(result$error, call. = FALSE)
   result$value
 }
