@@ -73,8 +73,40 @@ test_that("snapshot paths cannot replace an input through an alias", {
                "aliases an input")
   expect_error(renvvv_unify(input, lockfile = new, update_lockfile = file.path(alias, "input.lock")),
                "aliases an input")
+  expect_error(renvvv_unify(input, lockfile = new, update_lockfile = new),
+               "distinct snapshot paths")
   expect_false(file.exists(new))
+  writeLines("existing snapshot", new)
+  expect_error(renvvv_unify(input, lockfile = new), "already exists")
+  expect_identical(readLines(new), "existing snapshot")
   expect_identical(tools::md5sum(input), checksum)
+})
+
+test_that("inputs with incompatible package environments leave snapshot paths untouched", {
+  sb <- .recovery_sandbox()
+  a <- .unify_test_lock(file.path(sb$project, "a.lock"), "file:///unused", c(dcDep = "1.0.0"))
+  b <- file.path(sb$project, "b.lock")
+  output <- file.path(sb$root, "unified.lock")
+  lock <- renv::lockfile_read(a)
+  lock$R$Version <- "3.6.3"
+  lock$Bioconductor <- list(Version = "3.10")
+  renv::lockfile_write(lock, a)
+  lock$R$Version <- as.character(getRversion())
+  lock$Bioconductor$Version <- "3.20"
+  renv::lockfile_write(lock, b)
+  inputs <- tools::md5sum(c(a, b))
+
+  expect_warning(
+    expect_error(renvvv_unify(c(a, b), lockfile = output), "different Bioconductor versions"),
+    "while inputs record R 3.6.3"
+  )
+  expect_identical(tools::md5sum(c(a, b)), inputs)
+  expect_false(file.exists(output))
+
+  lock$Python <- list(Version = "3.11.0", Type = "virtualenv", Name = "python")
+  renv::lockfile_write(lock, b)
+  expect_error(renvvv_unify(b, lockfile = output), "Cannot unify a Python environment")
+  expect_false(file.exists(output))
 })
 
 test_that("both policies preserve usable choices and report missing packages", {
@@ -194,12 +226,13 @@ test_that("unified update covers packages from both locks, unresolved identities
   inputs <- lapply(c(a, b), read_bytes)
   outdated <- c("dcUp", "dcBase", "dcNew")
 
-  # Observe the published restore snapshot just before running the real update.
-  update <- renvvv_update
-  restore_path <- restore_bytes <- NULL
-  testthat::local_mocked_bindings(renvvv_update = function(...) {
-    restore_bytes <<- read_bytes(restore_path)
-    update(...)
+  # Observe the real restore output before any update work begins.
+  snapshot <- .unify_snapshot
+  restore_bytes <- NULL
+  testthat::local_mocked_bindings(.unify_snapshot = function(project, library, repos, destination, phase) {
+    result <- snapshot(project, library, repos, destination, phase)
+    if (identical(phase, "restore")) restore_bytes <<- read_bytes(result$lockfile)
+    result
   })
 
   for (strategy in c("last-lockfile-wins", "latest-package-version-wins")) {
@@ -224,4 +257,24 @@ test_that("unified update covers packages from both locks, unresolved identities
     expect_identical(lapply(c(a, b), read_bytes), inputs)
     expect_identical(read_bytes(result$restore$lockfile), restore_bytes)
   }
+})
+
+test_that("an extras-only environment retries missing references during update", {
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  result <- renvvv_unify(packages = c("dcUp", "dcUnlisted"),
+                         lockfile = file.path(sb$root, "restore.lock"),
+                         update_lockfile = file.path(sb$root, "update.lock"),
+                         repos = fx$new, backend = "native")
+
+  expect_identical(result$status, "partial")
+  expect_identical(result$restore$status, "partial")
+  expect_identical(result$update$status, "partial")
+  expect_identical(result$restore$packages$dcUnlisted$status, "missing")
+  retry <- result$update$extra_retry$attempt_log
+  expect_setequal(unlist(lapply(retry, `[[`, "packages"), use.names = FALSE), "dcUnlisted")
+  expect_identical(names(renv::lockfile_read(result$restore$lockfile)$Packages), "dcUp")
+  updated <- renv::lockfile_read(result$update$lockfile)$Packages
+  expect_identical(names(updated), "dcUp")
+  expect_identical(updated$dcUp$Version, "2.0.0")
 })
