@@ -1,5 +1,71 @@
 # renvvv (development version)
 
+* Add `renvvv_init()` to set up an renv project without downloading renv
+  (`renv::init(bare = TRUE)` copies the loaded renv; an existing project and
+  its renv pin are used as they are), install the packages it uses into the
+  project library preferring cached versions, and snapshot. Dependencies
+  that the calling session finds only in its own libraries are also installed
+  into the project library. If the lockfile cannot be written, the run is not
+  complete: an error by default, or `status` `"partial"`/`"failed"` with
+  `snapshot = FALSE` and `snapshot_error` when `details = TRUE`. It replaces the generic part of DevContainerFeatures'
+  `renv-cache-init`.
+* Add `renvvv_cache_list()` to list the package versions in the renv cache,
+  and `renvvv_cache_purge()` to remove cache entries whose package version is
+  not recorded in a set of lockfiles (with `keep` and `dry_run`). Nothing is
+  removed if a lockfile is missing, unreadable, empty or has a malformed
+  record, or if every cache entry would be removed (nothing kept, or nothing
+  in the cache matching the lockfiles or `keep`), unless `allow_empty = TRUE`. These replace DevContainerFeatures'
+  cache scanning and `purgePostUnification` purge code.
+* Behaviour change: `renvvv_restore(prefer_cache = TRUE)` (and the restore
+  phase of `renvvv_restore_and_update()`) now restores a locked version that
+  is already in the renv cache, with its locked hash, instead of the newest
+  cached version; the newest cached version is used only for packages whose
+  locked version is not cached. This avoids needless deviations from the
+  lockfile and matches DevContainerFeatures' `--force-cache-version`.
+  `renvvv_install()` and `renvvv_update()` are unchanged.
+* `prefer_cache = TRUE` no longer requires renv >= 1.2.4 or `renv::use()`: the
+  newest cached version of each package and of its cached hard dependencies
+  is installed with `renv::install("<package>@<version>")`, which renv links
+  from the cache without querying repositories. Afterwards hard dependencies
+  must be present and compatible in the target library and packages
+  published from the cache must load in a fresh R process; otherwise this is
+  an error, or with `details = TRUE` they are reported as `dependency_blocked`
+  (not complete).
+* `renvvv_restore()` uses an explicitly supplied `args_restore$project` or
+  `args_restore$lockfile` with `details = FALSE` too, rather than the lockfile
+  of the working directory's project, and does not activate that project.
+* `renvvv_prewarm()` accepts any lockfile: outside the staged engine's scope
+  (for example GitHub or Bioconductor records, or unlocked dependencies) it
+  prewarms with the standard best-effort restore in a disposable library. The
+  result reports `strategy` (`"staged"` or `"standard"`) and
+  `strategy_reason`.
+* Staged restores and prewarming use the standard restore when the loaded
+  renv's `restore()` lacks `strict` and `retry`, instead of failing.
+* With the pak backend, the standard restore and standard prewarming into an
+  explicit library also expose the session's pak to renv's pak subprocess, so
+  pak installed only in a separate tool library still loads there.
+* Package failure messages include the causes of chained errors (such as
+  "error in pak subprocess"), not only the outermost message.
+* Behaviour change (`details = TRUE`): an update whose installed package
+  reaches the candidate version but records a different repository label
+  than the lockfile (for example `CRAN` in the lockfile and `RSPM`, P3M or a
+  mirror on the installed package) is now `updated`, not `failed` with
+  "Installed source differs from the update request". A version below the
+  candidate still fails, and a switch to a non-repository source (such as
+  GitHub) is still a different source.
+* Behaviour change (`details = TRUE`): `update_unavailable` (the repository
+  index was read but has no candidate for the package, which is left
+  unchanged) now counts as success, so it no longer makes an update
+  `partial` or `failed`. If the index could not be read (for example the
+  repositories are unreachable), the package is not `update_unavailable` and
+  the status is still reduced.
+* Fix `prefer_cache = TRUE` and `renvvv_init()` failing on R <= 4.4 with
+  "'list' object cannot be coerced to type 'double'" when several versions of
+  a package are cached.
+* Fix `prefer_cache = TRUE` restores and updates of lockfiles without GitHub
+  packages failing with "Incompatible or missing packages after cache
+  preference" when `details = FALSE` (an empty GitHub group became `"/"`).
+
 * Add `backend = "auto"`, `"pak"` or `"native"` to `renvvv_install()`,
   `renvvv_restore()`, `renvvv_update()`, `renvvv_restore_and_update()` and
   `renvvv_prewarm()`. The backend is set for the call only; pak need not be

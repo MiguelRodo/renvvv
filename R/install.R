@@ -31,15 +31,22 @@
 #'   is attempted. If the newest cached candidate has incompatible
 #'   dependencies, older cached versions are not tried.
 #'   This is not reproducible and can leave the library out of sync with the
-#'   lockfile, which is not changed automatically. Missing or incompatible
-#'   dependencies after fallback cause an error unless `details = TRUE`.
+#'   lockfile, which is not changed automatically. Afterwards, hard
+#'   dependencies must be present and compatible in the target library (or,
+#'   without an explicit library, the session's libraries), and packages
+#'   published from the cache must load in a fresh R process. Otherwise this
+#'   is an error, or with `details = TRUE` the packages are reported as not
+#'   complete.
 #'   It cannot be combined with
 #'   transactional installation or different target libraries. With this
 #'   option, the only supported `args_install`, `args_restore`, and
 #'   `args_update` entry is `library`; other arguments such as `rebuild`,
 #'   `lock`, `project`, and `clean` are rejected. If specifying a fallback or
 #'   update library for a restore, also supply it in `args_restore$library`.
-#'   Requires renv >= 1.2.4.
+#'   The newest cached version of each package and of its cached hard
+#'   dependencies is requested explicitly from renv, which installs them from
+#'   the cache without querying repositories; this works with older renv
+#'   versions too.
 #'   Default is `FALSE`.
 #' @param details Logical. If `TRUE`, return a machine-readable
 #'   [provisioning result][provisioning_results] instead of `TRUE`.
@@ -150,7 +157,8 @@ renvvv_install <- function(packages,
 
   if (length(packages) == 0L) {
     if (isTRUE(prefer_cache)) {
-      .check_cache_final(requested, library = args_install$library, report = report)
+      .check_cache_final(requested, library = args_install$library, report = report,
+                         cached = cached)
     }
     cli::cli_alert_info("No packages specified for installation.")
     return(invisible(if (is.null(report)) TRUE else
@@ -172,7 +180,8 @@ renvvv_install <- function(packages,
     )
   ))
   if (isTRUE(prefer_cache)) {
-    .check_cache_final(requested, library = args_install$library, report = report)
+    .check_cache_final(requested, library = args_install$library, report = report,
+                         cached = cached)
   }
   invisible(if (is.null(report)) result else
     .backend_record(.provision_result(report), selection))
@@ -202,7 +211,7 @@ renvvv_install <- function(packages,
                        do.call(renv::install, call_args)),
     error = function(e) {
       cli::cli_alert_danger("Vectorized installation encountered an error.")
-      message("Error: ", e$message)
+      message("Error: ", .condition_message(e))
       install_failed <<- TRUE
     }
   )
@@ -318,7 +327,7 @@ renvvv_install <- function(packages,
         # Trust but verify on JSON errors
         if (is.na(.pkg_installed_version(nm, args_install$library))) {
           cli::cli_alert_danger("Error installing {.pkg {nm}}.")
-          message("Error: ", e$message)
+          message("Error: ", .condition_message(e))
           failed_final <<- c(failed_final, nm)
         } else {
           cli::cli_alert_warning("renv reported an error, but {.pkg {nm}} is installed.")

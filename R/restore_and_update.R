@@ -40,6 +40,10 @@
 #'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
+#' @param prefer_cache Logical. If `TRUE`, the restore phase prefers cached
+#'   versions as described in [renvvv_restore()] and the update phase the
+#'   newest cached versions, as described in [renvvv_install()]. Default is
+#'   `FALSE`.
 #' @inheritParams renvvv_install
 #' @param retain_installed Logical. With `backend`, passed to the restore
 #'   phase; see [renvvv_restore()]. Default is `FALSE`.

@@ -224,3 +224,39 @@
   }
   result
 }
+
+# Libraries for an explicit target when renv's pak backend is used. renv runs
+# pak in a subprocess that sees only the target libraries, so pak installed in
+# a separate tool library would not load there. Expose the session's pak (only)
+# through a link in `dir`, as the staged engine does with its tool library.
+.backend_pak_libraries <- function(library, pak, dir) {
+  if (!isTRUE(pak) || is.null(library) ||
+      length(find.package("pak", lib.loc = library, quiet = TRUE))) {
+    return(library)
+  }
+  path <- if (isNamespaceLoaded("pak")) getNamespaceInfo("pak", "path") else
+    find.package("pak", quiet = TRUE)
+  if (!length(path)) return(library)
+  tools <- file.path(dir, "pak-tools")
+  if (!dir.exists(tools) && !dir.create(tools, recursive = TRUE)) {
+    stop("Cannot create the pak tool library: ", tools, call. = FALSE)
+  }
+  link <- file.path(tools, "pak")
+  if (!file.exists(link) && !.recovery_link(path[1L], link)) {
+    stop("Cannot expose pak to the target library: ", link, call. = FALSE)
+  }
+  c(library, tools)
+}
+
+# A condition's message followed by those of its parents (rlang-style chains,
+# such as pak subprocess errors whose cause is only in the parent).
+.condition_message <- function(e) {
+  messages <- character()
+  while (inherits(e, "condition") && length(messages) < 10L) {
+    # The raw header: methods such as rlang's already append the parents.
+    message <- if (is.character(e$message)) e$message else conditionMessage(e)
+    messages <- c(messages, paste(message, collapse = "\n"))
+    e <- e$parent
+  }
+  paste(unique(messages[nzchar(messages)]), collapse = "\nCaused by: ")
+}

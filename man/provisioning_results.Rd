@@ -35,7 +35,10 @@ check reports \code{compatible}, \code{incompatible}, \code{missing} or \code{un
 \code{usability$reason} contains a dependency-inspection error when available.
 Namespace loadability is \code{unverified} unless a staged restore or an
 update with an explicit \code{backend} loaded the namespace in a fresh R
-process (\code{loadable}, \code{unloadable} or \code{not-installed}). Compatibility uses
+process (\code{loadable}, \code{unloadable} or \code{not-installed}). A package published
+from the cache by \code{prefer_cache} is also loaded in a fresh R process from
+the target libraries; if it does not load, its outcome is
+\code{dependency_blocked} and it does not count as complete. Compatibility uses
 the libraries visible to the target and does not verify binaries or
 system dependencies.
 \item Staged restores (see \code{\link[=renvvv_restore]{renvvv_restore()}}) evaluate the final target
@@ -90,8 +93,13 @@ cache hit explicitly allowed by \code{prefer_cache = TRUE}, which is reported
 as \code{cache_hit_alternative} rather than an ordinary update success.
 
 \code{update_unavailable} means the queried
-repository index did not advertise a candidate and no installation
-failure was observed on the last attempt. \code{repository_candidate} reports
+repository index was read successfully but did not advertise a candidate,
+and no installation failure was observed on the last attempt; the package
+is unchanged and this counts as success. When the index could not be read,
+the outcome is not \code{update_unavailable} and the status is reduced. For
+updates, a different repository label (for example \code{CRAN} in the lockfile
+and \code{RSPM} or a mirror on the installed package) is not a source change;
+the installed version must still reach the candidate. \code{repository_candidate} reports
 \code{available}, \code{unavailable} or \code{unverified} separately for updates, even
 when the backend fails. \code{failed_retained} means an operation failed
 without an observed change to the previous installed

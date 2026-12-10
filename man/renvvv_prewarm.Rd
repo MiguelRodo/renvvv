@@ -27,7 +27,8 @@ may be partitioned or bisected per branch before native fallback.}
 project, or a disposable directory.}
 }
 \value{
-Invisibly, a list with \code{operation = "prewarm"}, \code{status}
+Invisibly, a list with \code{operation = "prewarm"}, \code{strategy}
+(\code{"staged"}, or \code{"standard"} with the reason in \code{strategy_reason}), \code{status}
 (\code{complete} if every locked identity is cached at its locked version,
 \code{partial} if some identity is cached, otherwise \code{failed}), \code{packages}
 (rows with \code{package}, \code{requested} and \code{state}: \code{exact},
@@ -44,8 +45,12 @@ a same-repository alternative version. No project library is changed and
 the lockfile is never written.
 }
 \details{
-A package counts as cached only after it was built, loaded in a fresh R
-process from a disposable library, and linked to the configured cache.
-Packages must be repository records from named repositories in the
-lockfile; other lockfiles are rejected before anything is installed.
+For lockfiles of repository records from named repositories in the
+lockfile (whose locked dependencies are also locked), a package counts as
+cached only after it was built, loaded in a fresh R process from a
+disposable library, and linked to the configured cache. Other lockfiles
+(for example with GitHub or Bioconductor records), or a renv whose
+\code{restore()} lacks \code{strict} and \code{retry}, use the standard best-effort
+restore of \code{\link[=renvvv_restore]{renvvv_restore()}} into a disposable library instead; there a
+package counts as cached when its installed version is in the renv cache.
 }

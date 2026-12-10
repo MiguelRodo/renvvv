@@ -89,7 +89,8 @@
       lockfile_packages = lockfile_list_pkg,
       library = library
     )
-    .check_cache_final(setdiff(names, skip), library = library, report = report)
+    .check_cache_final(setdiff(names, skip), library = library, report = report,
+                       cached = c(cached_regular, cached_bioc, cached_github))
   }
   invisible(TRUE)
 }
@@ -142,9 +143,18 @@
         library <- renv::paths$library(project = args_restore$project)
       }
       if (is.null(library) && !restore) library <- args_install$library
-      cached <- .renv_install_cached(
-        pkg_to_process, library = library, prompt = prompt, report = report
-      )
+      candidates <- pkg_to_process
+      if (restore) {
+        # Locked versions already in the cache are linked by the ordinary restore.
+        names_to_process <- vapply(pkg_to_process, .extract_pkg_name, character(1))
+        hits <- .cache_locked_hits(
+          lockfile_packages[intersect(names_to_process, names(lockfile_packages))]
+        )
+        candidates <- pkg_to_process[!names_to_process %in% hits]
+      }
+      cached <- if (length(candidates)) .renv_install_cached(
+        candidates, library = library, prompt = prompt, report = report
+      ) else character()
       pkg_to_process <- pkg_to_process[
         !vapply(pkg_to_process, .extract_pkg_name, character(1)) %in% cached
       ]
@@ -247,7 +257,7 @@
         )
         if (length(missing) > 0L) {
           cli::cli_alert_danger("Failed to restore {pkg_type} packages: {.pkg {missing}}.")
-          message("Error: ", e$message)
+          message("Error: ", .condition_message(e))
         } else {
           cli::cli_alert_warning("renv reported an error, but packages were successfully restored.")
         }
@@ -460,7 +470,7 @@
               cli::cli_alert_danger(
                 "Failed to restore package: {.pkg {safe_x}}."
               )
-              message("Error: ", e$message)
+              message("Error: ", .condition_message(e))
             }
           }
         )
@@ -633,17 +643,22 @@
   invisible(substitutions)
 }
 
-.check_cache_final <- function(packages, library = NULL, report = NULL) {
+.check_cache_final <- function(packages, library = NULL, report = NULL,
+                               cached = character()) {
   if (!is.null(report)) return(invisible(NULL))
   packages <- unique(packages)
   explicit <- !is.null(library)
+  # Dependencies must be satisfied in the target library itself.
+  libraries <- if (explicit) c(library, .Library) else .libPaths()
   if (!explicit) library <- .libPaths()[1L]
-  valid <- .cache_valid(packages, c(library, .libPaths()))
+  valid <- .cache_valid(packages, libraries)
   if (explicit) {
     valid <- valid & !is.na(vapply(
       packages, .pkg_installed_version, character(1), library = library
     ))
   }
+  probe <- intersect(intersect(cached, packages), names(valid)[valid])
+  if (length(probe)) valid[probe] <- .cache_usable(probe, libraries)[probe]
   if (any(!valid)) {
     stop("Incompatible or missing packages after cache preference: ",
          paste(names(valid)[!valid], collapse = ", "))
@@ -651,11 +666,26 @@
   invisible(TRUE)
 }
 
+# Compatible hard dependencies (present, satisfying version constraints) in
+# `libraries`, and a namespace that loads from them in a fresh R process.
+.cache_usable <- function(packages, libraries) {
+  packages <- unique(packages)
+  if (!length(packages)) return(logical())
+  usable <- .cache_valid(packages, libraries, on_error = function(pkg, e) FALSE)
+  if (!any(usable)) return(usable)
+  dir <- tempfile("renvvv-probe-")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  script <- .recovery_probe_script(dir)
+  path <- paste(unique(libraries), collapse = .Platform$path.sep)
+  usable[usable] <- vapply(names(usable)[usable], function(pkg) {
+    tryCatch(.recovery_loadable(pkg, path, script), error = function(e) FALSE)
+  }, logical(1))
+  usable
+}
+
 .renv_install_cached <- function(packages, library = NULL, prompt = FALSE,
                                  report = NULL) {
-  if (utils::packageVersion("renv") < "1.2.4") {
-    stop("prefer_cache = TRUE requires renv >= 1.2.4.")
-  }
   if (length(packages) == 0L) return(character())
 
   pkg_names <- unique(vapply(packages, .extract_pkg_name, character(1)))
@@ -680,6 +710,7 @@
 
 .renv_cache_rename <- function(from, to) file.rename(from, to)
 
+
 .renv_install_cached_attempt <- function(pkg_names, library = NULL, report = NULL) {
   if (is.null(library)) library <- .libPaths()[1L]
   old_libpaths <- .libPaths()
@@ -692,19 +723,24 @@
     if (!preserve_stage) unlink(stage, recursive = TRUE)
   }, add = TRUE)
 
+  # The newest cached version of each package and of its cached hard
+  # dependencies, requested explicitly so renv installs them from the cache
+  # without querying repositories (works with any renv version).
+  versions <- .cache_closure(pkg_names)
+  if (!length(versions)) return(character())
   linked <- tryCatch(
-    .provision_attempt(report, pkg_names, library, "renv-cache", "cache", do.call(
-      renv::use,
-      c(as.list(unname(pkg_names)), list(
-        repos = NULL,
-        library = stage,
-        isolate = FALSE,
-        sandbox = FALSE,
-        attach = FALSE
-      ))
-    )),
+    .provision_attempt(report, pkg_names, library, "renv-cache", "cache", {
+      # Link rather than copy, as for a project library.
+      old_options <- options(renv.cache.linkable = TRUE)
+      tryCatch(
+        renv::install(paste0(names(versions), "@", versions), library = stage,
+                      prompt = FALSE),
+        finally = options(old_options)
+      )
+      stats::setNames(as.list(versions), names(versions))
+    }),
     error = function(e) {
-      cli::cli_alert_warning("Cache installation failed: {e$message}")
+      cli::cli_alert_warning("Cache installation failed: {(.condition_message(e))}")
       NULL
     }
   )
@@ -817,7 +853,7 @@
             missing <- .get_missing_pkgs(pkg, library = library)
             if (length(missing) > 0L) {
               cli::cli_alert_danger("Failed to install Bioconductor packages using BiocManager fallback: {.pkg {missing}}.")
-              message("Error: ", e$message)
+              message("Error: ", .condition_message(e))
             }
           }
         )
@@ -834,7 +870,7 @@
             missing <- .get_missing_pkgs(pkg, library = library)
             if (length(missing) > 0L) {
               cli::cli_alert_danger("Failed to install Bioconductor packages using BiocManager: {.pkg {missing}}.")
-              message("Error: ", e$message)
+              message("Error: ", .condition_message(e))
             }
           }
         )
@@ -854,7 +890,7 @@
           missing <- .get_missing_pkgs(pkg, library = library)
           if (length(missing) > 0L) {
             cli::cli_alert_danger("Failed to install Bioconductor packages via renv: {.pkg {missing}}.")
-            message("Error: ", e$message)
+            message("Error: ", .condition_message(e))
           }
         }
       )
@@ -873,7 +909,7 @@
         if (length(missing) > 0L) {
           safe_pkg <- gsub("[{}]", "", missing)
           cli::cli_alert_danger("Failed to install packages: {.pkg {safe_pkg}}.")
-          message("Error: ", e$message)
+          message("Error: ", .condition_message(e))
         }
       }
     )
@@ -1581,7 +1617,7 @@
   list(
     regular = pkg_names[is_regular],
     bioc = pkg_names[is_bioc],
-    gh = paste0(remote_usernames[is_gh], "/", pkg_names[is_gh])
+    gh = if (any(is_gh)) paste0(remote_usernames[is_gh], "/", pkg_names[is_gh]) else character()
   )
 }
 

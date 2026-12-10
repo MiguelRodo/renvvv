@@ -29,7 +29,10 @@
 #'   `usability$reason` contains a dependency-inspection error when available.
 #'   Namespace loadability is `unverified` unless a staged restore or an
 #'   update with an explicit `backend` loaded the namespace in a fresh R
-#'   process (`loadable`, `unloadable` or `not-installed`). Compatibility uses
+#'   process (`loadable`, `unloadable` or `not-installed`). A package published
+#'   from the cache by `prefer_cache` is also loaded in a fresh R process from
+#'   the target libraries; if it does not load, its outcome is
+#'   `dependency_blocked` and it does not count as complete. Compatibility uses
 #'   the libraries visible to the target and does not verify binaries or
 #'   system dependencies.
 #' - Staged restores (see [renvvv_restore()]) evaluate the final target
@@ -81,8 +84,13 @@
 #' as `cache_hit_alternative` rather than an ordinary update success.
 #'
 #' `update_unavailable` means the queried
-#' repository index did not advertise a candidate and no installation
-#' failure was observed on the last attempt. `repository_candidate` reports
+#' repository index was read successfully but did not advertise a candidate,
+#' and no installation failure was observed on the last attempt; the package
+#' is unchanged and this counts as success. When the index could not be read,
+#' the outcome is not `update_unavailable` and the status is reduced. For
+#' updates, a different repository label (for example `CRAN` in the lockfile
+#' and `RSPM` or a mirror on the installed package) is not a source change;
+#' the installed version must still reach the candidate. `repository_candidate` reports
 #' `available`, `unavailable` or `unverified` separately for updates, even
 #' when the backend fails. `failed_retained` means an operation failed
 #' without an observed change to the previous installed
@@ -305,7 +313,7 @@ NULL
     error = function(e) {
       event$state <<- "error"
       event$error <<- list(category = "unclassified", classes = I(class(e)),
-                           message = conditionMessage(e))
+                           message = .condition_message(e))
     },
     warning = function(w) event$warnings <<- c(event$warnings, conditionMessage(w))
   )
@@ -318,6 +326,17 @@ NULL
   }
 }
 
+# TRUE for a source label naming a package repository rather than a remote
+# (GitHub and other VCS, URL, local) or Bioconductor.
+.provision_repository_source <- function(source) {
+  if (is.null(source) || length(source) != 1L || is.na(source) || !nzchar(source)) {
+    return(FALSE)
+  }
+  source <- tolower(source)
+  remote <- c("github", "gitlab", "bitbucket", "git", "git2r", "xgit", "url", "local",
+              "svn", "bioc", "bioconductor")
+  !source %in% remote && !sub(" .*", "", source) %in% remote
+}
 .provision_compare <- function(expected, actual) {
   expected <- tolower(unlist(expected, use.names = FALSE))
   actual <- tolower(unlist(actual, use.names = FALSE))
@@ -384,13 +403,28 @@ NULL
         "unavailable"
       } else "unverified"
     }
-    match <- .provision_compare(row$requested, after)
+    # Repository labels (CRAN, a mirror, RSPM/P3M, r-universe) are one source
+    # for an update: a different label on the installed record is not a
+    # different source. The version check against the candidate still applies.
+    compared <- row$requested
+    if (report$operation == "update" && !is.null(after) &&
+        .provision_repository_source(compared$source) &&
+        .provision_repository_source(after$source)) {
+      compared$source <- NA_character_
+    }
+    match <- .provision_compare(compared, after)
     if (report$operation != "restore" && match == "match" &&
         is.na(row$requested$version) && is.na(row$requested$commit)) {
       match <- "unverified"
     }
-    changed <- !is.null(row$before) &&
-      .provision_compare(row$before, after) == "different"
+    before <- row$before
+    if (report$operation == "update" && !is.null(before) && !is.null(after) &&
+        .provision_repository_source(before$source) &&
+        .provision_repository_source(after$source)) {
+      # A reinstall under another repository label is not an update.
+      before$source <- after$source
+    }
+    changed <- !is.null(before) && .provision_compare(before, after) == "different"
     retained <- !is.null(row$before) && !is.null(after) && !changed
     cache <- if (!is.null(note$cached) && identical(note$cached, after)) {
       switch(match, match = "cache_hit_exact", different = "cache_hit_alternative",
@@ -428,7 +462,7 @@ NULL
       reason <- paste("Unavailable dependencies:", paste(note$blocked, collapse = ", "))
       "dependency_blocked"
     } else if (report$operation == "update" &&
-               .provision_compare(row$requested["source"], after["source"]) == "different") {
+               .provision_compare(compared["source"], after["source"]) == "different") {
       reason <- "Installed source differs from the update request."
       if (retained && !is.null(error)) "failed_retained" else "failed"
     } else if (!is.null(note$candidate) && !is.null(after) && !is.na(after$version) &&
@@ -487,9 +521,12 @@ NULL
          attempt_ids = I(vapply(events, `[[`, character(1), "id")),
          backends = I(unique(vapply(events, `[[`, character(1), "backend"))))
   })
+  rows <- .provision_probe_cached(rows, report$libraries)
   outcomes <- vapply(rows, `[[`, character(1), "outcome")
+  # update_unavailable is only recorded when the repository index was read
+  # successfully and has no candidate: the package is unchanged, not failed.
   success <- outcomes %in% c("installed", "updated", "already_satisfied",
-                             "already_current", "cache_hit_exact",
+                             "already_current", "update_unavailable", "cache_hit_exact",
                              "cache_hit_alternative", "cache_hit_unverified")
   success <- success & vapply(rows, function(row) {
     row$usability$dependencies == "compatible"
@@ -512,4 +549,23 @@ NULL
     attempts = length(report$events), attempt_log = report$events,
     elapsed = proc.time()[["elapsed"]] - report$started
   )
+}
+
+# Packages published from the cache by prefer_cache must load from the target
+# libraries (dependencies are checked above); otherwise they are not complete.
+.provision_probe_cached <- function(rows, libraries) {
+  hits <- which(vapply(rows, function(row) {
+    startsWith(row$cache, "cache_hit_") && identical(row$usability$dependencies, "compatible")
+  }, logical(1)))
+  if (!length(hits)) return(rows)
+  usable <- .cache_usable(vapply(rows[hits], `[[`, "", "package"), libraries)
+  for (i in hits) {
+    loadable <- isTRUE(usable[[rows[[i]]$package]])
+    rows[[i]]$usability$loadability <- if (loadable) "loadable" else "unloadable"
+    if (!loadable) {
+      rows[[i]]$outcome <- "dependency_blocked"
+      rows[[i]]$reason <- "The cached package does not load from the target library."
+    }
+  }
+  rows
 }

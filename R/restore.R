@@ -58,6 +58,14 @@
 #' @param split_depth Integer from 0 to 3. How many times a failed pak batch
 #'   may be partitioned (using repository metadata) or bisected per branch
 #'   before native fallback. Default is `3`.
+#' @param prefer_cache Logical. If `TRUE`, avoid downloads by using the renv
+#'   cache: a locked version that is in the cache (with the locked hash, when
+#'   recorded) is restored as usual, linked from the cache; for a package
+#'   whose locked version is not cached, the newest cached version is
+#'   installed instead, as described in [renvvv_install()]; packages with no
+#'   cached version are restored as usual. The lockfile is not changed and
+#'   substitutions are reported. The restrictions in [renvvv_install()]
+#'   apply. Default is `FALSE`.
 #' @inheritParams renvvv_install
 #'
 #' @section Staged restore:
@@ -109,7 +117,7 @@
 #' # Pass clean = FALSE to renv::restore
 #' renvvv_restore(args_restore = list(clean = FALSE))
 #'
-#' # Accept cached versions instead of requiring the lockfile versions
+#' # Avoid downloads: use cached versions, the locked ones where available
 #' renvvv_restore(prefer_cache = TRUE)
 #' }
 #'
@@ -159,7 +167,10 @@ renvvv_restore <- function(github = TRUE,
 
   .check_renv()
   .ensure_cli()
-  .check_renv_activation()
+  # An explicitly supplied project or lockfile is used as given, not the
+  # project in the working directory.
+  explicit <- !is.null(args_restore$project) || !is.null(args_restore$lockfile)
+  if (!explicit) .check_renv_activation()
 
   selection <- NULL
   if (!is.null(backend)) {
@@ -188,6 +199,12 @@ renvvv_restore <- function(github = TRUE,
     args_install$project <- args_restore$project
   }
   args_install <- .provision_target_args(args_install)
+  if (identical(selection$selected, "pak") && !isTRUE(prefer_cache)) {
+    tools <- tempfile("renvvv-tools-")
+    on.exit(.recovery_cleanup(tools), add = TRUE)
+    args_restore$library <- .backend_pak_libraries(args_restore$library, TRUE, tools)
+    args_install$library <- .backend_pak_libraries(args_install$library, TRUE, tools)
+  }
 
   result <- .with_backend(selection$selected, .with_fast_options(
     prefer_binaries = prefer_binaries,
@@ -196,7 +213,7 @@ renvvv_restore <- function(github = TRUE,
     {
       cli::cli_h1("Starting renv environment restoration")
 
-      lockfile_list_pkg <- if (isTRUE(details)) {
+      lockfile_list_pkg <- if (isTRUE(details) || explicit) {
         .provision_lockfile(args_restore)
       } else {
         .renv_lockfile_read_pkgs()

@@ -166,3 +166,77 @@ test_that("an opted-in engine is installed once, used, then reused offline", {
   expect_true(all(c("dcDep", "dcRight") %in% list.files(Sys.glob(file.path(cache, "*", "*", "*", "*")))))
   expect_identical(Sys.glob(file.path(tool_dir, "*", "engine-*")), engines)
 })
+
+test_that("the standard pak path exposes pak from a separate tool library", {
+  skip_if_not_installed("pak")
+  skip_if_not_installed("callr")
+  root <- tempfile("renvvv-paktools-")
+  dir.create(root)
+  on.exit(.recovery_cleanup(root), add = TRUE)
+  # renv's pak subprocess only sees the target libraries (here: an empty one).
+  loads_pak <- function(libraries) {
+    callr::r(function(libs) {
+      .libPaths(libs)
+      requireNamespace("pak", quietly = TRUE)
+    }, list(libs = libraries), libpath = libraries, user_profile = FALSE,
+    env = c(callr::rcmd_safe_env(), R_LIBS = "", R_LIBS_USER = tempfile(),
+            R_LIBS_SITE = tempfile()))
+  }
+  target <- file.path(root, "library")
+  dir.create(target)
+  skip_if(loads_pak(target), "pak is in the system library")
+  expect_identical(.backend_pak_libraries(target, FALSE, root), target)
+  libraries <- .backend_pak_libraries(target, TRUE, root)
+  expect_identical(libraries[1L], target)
+  expect_length(libraries, 2L)
+  expect_true(loads_pak(libraries))
+  expect_identical(list.files(target), character())
+
+  # A lockfile outside the staged scope prewarms through the standard restore
+  # with pak, passing the tool library to renv.
+  seen <- list()
+  testthat::local_mocked_bindings(
+    restore = function(...) {
+      seen$restore <<- list(...)$library
+      stop(structure(class = c("rlang_error", "error", "condition"), list(
+        message = "error in pak subprocess", call = NULL,
+        parent = simpleError("there is no package called 'pak'")
+      )))
+    },
+    install = function(...) {
+      seen$install <<- list(...)$library
+      invisible(list())
+    },
+    .package = "renv"
+  )
+  testthat::local_mocked_bindings(.backend_pak_problem = function(renv_only = FALSE) NULL)
+  lock <- list(
+    R = list(Version = as.character(getRversion()),
+             Repositories = list(CRAN = "https://cloud.r-project.org")),
+    Packages = list(remoteOnly = list(Package = "remoteOnly", Version = "1.0.0",
+                                      Source = "GitHub", RemoteType = "github",
+                                      RemoteUsername = "owner", RemoteRepo = "remoteOnly",
+                                      RemoteSha = "abc"))
+  )
+  old <- Sys.getenv("RENV_PATHS_CACHE", unset = NA)
+  Sys.setenv(RENV_PATHS_CACHE = file.path(root, "cache"))
+  on.exit(if (is.na(old)) Sys.unsetenv("RENV_PATHS_CACHE") else
+    Sys.setenv(RENV_PATHS_CACHE = old), add = TRUE)
+  output <- capture.output(result <- renvvv_prewarm(lock, backend = "pak",
+                                                    project = file.path(root)),
+                           type = "message")
+  expect_identical(result$strategy, "standard")
+  expect_identical(result$selected_backend, "pak")
+  expect_length(seen$restore, 2L)
+  expect_identical(basename(seen$restore[2L]), "pak-tools")
+  expect_identical(seen$install, seen$restore)
+  expect_true(any(grepl("Caused by: there is no package called 'pak'", output, fixed = TRUE)))
+})
+
+test_that("condition messages include their parents", {
+  parent <- simpleError("root cause")
+  child <- structure(class = c("rlang_error", "error", "condition"),
+                     list(message = "outer", call = NULL, parent = parent))
+  expect_identical(.condition_message(child), "outer\nCaused by: root cause")
+  expect_identical(.condition_message(parent), "root cause")
+})
