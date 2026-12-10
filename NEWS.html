@@ -46,7 +46,7 @@ ul.task-list li input[type="checkbox"] {
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-eda6d349c1577040fd99b649042f7ccb.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -150,7 +150,6 @@ ul.task-list li input[type="checkbox"] {
 <section id="renvvv-development" class="level1">
 <h1>renvvv (development)</h1>
 <ul>
-<li><code>renvvv_restore()</code> and <code>renvvv_update()</code> can read a lockfile selected by <code>RENV_PATHS_LOCKFILE</code> without creating startup files in an unrelated working directory.</li>
 <li><code>renvvv_provision()</code> runs on R 4.0 with renv 1.0.0. An activated caller can use worker tools installed in a site library while the worker resolves project packages with that site library excluded.</li>
 <li>Add <code>renvvv_unify()</code> to produce a usable lockfile from several ordered inputs and optional extra packages. It supports last-lockfile precedence and highest requested package versions, reports conflicts and retained versions, and can write a separate updated snapshot that covers every input and extra package.</li>
 </ul>
