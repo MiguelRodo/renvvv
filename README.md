@@ -51,6 +51,24 @@ All three functions handle CRAN, Bioconductor, and GitHub packages. Use
 the `github` and `non_github` arguments to control which sources to
 process.
 
+### Combine lockfiles for a new environment
+
+```r
+unified <- renvvv_unify(
+  c("analysis-a/renv.lock", "analysis-b/renv.lock"),
+  lockfile = "combined.lock",
+  update_lockfile = "combined-updated.lock"
+)
+unified$restore$packages
+```
+
+Unification builds a disposable library and snapshots the packages that
+can be used together. By default, later lockfiles take precedence. Use
+`strategy = "latest-package-version-wins"` to prefer the highest version
+requested in the inputs. If a preferred record cannot be restored safely,
+the package report shows the retained version or the missing package. Both
+snapshots describe the actual packages installed in their respective phases.
+
 ### Use a separate renv for provisioning
 
 For image builds, HPC, or older pinned projects, opt in to a separate
