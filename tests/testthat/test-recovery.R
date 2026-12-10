@@ -685,3 +685,47 @@ test_that("an update that cannot hold a change back stops without publishing", {
   expect_identical(.recovery_run_fixture(sb$library, "dcPull"), "1.0.0")
   expect_false(dir.exists(file.path(sb$library, ".renvvv-recovery")))
 })
+
+test_that("a backend restore through the standard path is exact", {
+  .recovery_skip()
+  fx <- .recovery_update_fixture()
+  sb <- .recovery_sandbox()
+  record <- function(pkg) {
+    list(Package = pkg, Version = "1.0.0", Source = "Repository", Repository = "CRAN")
+  }
+  # The repository has dcStay 1.0.0 but only dcUp 2.0.0, not the locked 1.0.0.
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$new)),
+               Packages = list(dcUp = record("dcUp"), dcStay = record("dcStay")))
+  renv::lockfile_write(lock, file.path(sb$project, "renv.lock"))
+  old <- setwd(sb$root)
+  old_repos <- options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new)
+  on.exit({
+    setwd(old)
+    options(old_repos)
+  }, add = TRUE)
+  # transactional = TRUE routes to the standard restore.
+  result <- suppressMessages(renvvv_restore(
+    args_restore = list(project = sb$project, library = sb$library), transactional = TRUE,
+    prefer_binaries = FALSE, backend = "native", details = TRUE
+  ))
+  rows <- .recovery_rows(result)
+  expect_identical(.recovery_run_fixture(sb$library, "dcStay"), "1.0.0")
+  expect_identical(rows$dcStay$after$version, "1.0.0")
+  # The unpinned 2.0.0 is not installed by name, and the restore is not complete.
+  expect_false(file.exists(file.path(sb$library, "dcUp")))
+  expect_identical(rows$dcUp$lockfile_match, "missing")
+  expect_false(identical(result$status, "complete"))
+  requested <- unlist(lapply(result$attempt_log, `[[`, "kind"))
+  expect_false("install" %in% requested)
+
+  # The status rule itself: a different version or commit is not complete.
+  row <- function(version, commit = NA_character_, outcome = "installed") {
+    list(outcome = outcome, lockfile = list(version = "1.0.0", source = NA, commit = "abc"),
+         after = list(version = version, source = "CRAN", commit = commit))
+  }
+  status <- function(...) .provision_exact_status(list(status = "complete", packages = list(...)))$status
+  expect_identical(status(row("1.0.0", "ABC")), "complete")
+  expect_identical(status(row("1.0.0", "def")), "partial")
+  expect_identical(status(row("2.0.0", "abc")), "partial")
+  expect_identical(status(row("2.0.0", "abc", outcome = "skipped")), "complete")
+})

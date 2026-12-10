@@ -328,6 +328,22 @@ NULL
   "match"
 }
 
+# A restore with a backend is exact: it is complete only if every non-skipped
+# locked record is installed at its locked version (and commit, where one is
+# locked). Repository labels are not compared, because the same build is
+# recorded as "CRAN" or "RSPM" depending on the mirror.
+.provision_exact_status <- function(result) {
+  exact <- vapply(result$packages, function(row) {
+    lock <- row$lockfile
+    if (identical(row$outcome, "skipped") || is.null(lock)) return(TRUE)
+    after <- row$after
+    !is.null(after) && !is.na(lock$version) && identical(after$version, lock$version) &&
+      (is.na(lock$commit) || identical(tolower(after$commit), tolower(lock$commit)))
+  }, logical(1))
+  if (identical(result$status, "complete") && !all(exact)) result$status <- "partial"
+  result
+}
+
 .provision_result <- function(report) {
   packages <- unique(vapply(report$packages, `[[`, character(1), "package"))
   present <- packages[vapply(packages, function(package) {

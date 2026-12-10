@@ -64,7 +64,14 @@
 #' Supplying `backend` (or `relaxed = TRUE`) selects the staged restore when
 #' every lockfile record is a repository package from a repository named in the
 #' lockfile, with its locked dependencies also locked. Otherwise the standard
-#' restore runs with the selected backend. The staged restore:
+#' restore runs with the selected backend. Supplying a backend makes that
+#' standard restore exact as well: packages renv could not restore are not
+#' installed by name (which would give an unpinned version), and with
+#' `details = TRUE` the status is `complete` only if every non-skipped locked
+#' record is installed at its locked version and, where locked, commit.
+#' Repository labels are not compared (the same build may be recorded as
+#' `CRAN` or `RSPM`). Without a backend the legacy best-effort behaviour is
+#' unchanged. The staged restore:
 #'
 #' * restores the locked records into a staging library (with pak, the whole
 #'   request first; after a pak solver failure it retries the requests whose
@@ -217,10 +224,17 @@ renvvv_restore <- function(github = TRUE,
         args_install = args_install,
         args_update = list(),
         prefer_cache = prefer_cache,
-        report = report
+        report = report,
+        exact = !is.null(selection)
       )
       cli::cli_h1("renv environment restoration completed")
-      if (is.null(report)) TRUE else .provision_result(report)
+      if (is.null(report)) {
+        TRUE
+      } else if (is.null(selection)) {
+        .provision_result(report)
+      } else {
+        .provision_exact_status(.provision_result(report))
+      }
     }
   ))
   invisible(.backend_record(result, selection))

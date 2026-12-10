@@ -12,7 +12,8 @@
                                          args_install = list(),
                                          args_update = list(),
                                          prefer_cache = FALSE,
-                                         report = NULL) {
+                                         report = NULL,
+                                         exact = FALSE) {
   lockfile_deps <- .renv_lockfile_deps_get(lockfile_list_pkg)
 
   cached_regular <- .renv_restore_or_update_actual_wrapper(
@@ -31,7 +32,8 @@
     args_install = args_install,
     args_update = args_update,
     prefer_cache = prefer_cache,
-    report = report
+    report = report,
+    exact = exact
   )
 
   cached_bioc <- .renv_restore_or_update_actual_wrapper(
@@ -50,7 +52,8 @@
     args_install = args_install,
     args_update = args_update,
     prefer_cache = prefer_cache,
-    report = report
+    report = report,
+    exact = exact
   )
 
   cached_github <- .renv_restore_or_update_actual_wrapper(
@@ -69,7 +72,8 @@
     args_install = args_install,
     args_update = args_update,
     prefer_cache = prefer_cache,
-    report = report
+    report = report,
+    exact = exact
   )
   if (isTRUE(prefer_cache)) {
     packages <- c(
@@ -105,7 +109,8 @@
                                                    args_install = list(),
                                                    args_update = list(),
                                                    prefer_cache = FALSE,
-                                                   report = NULL) {
+                                                   report = NULL,
+                                                   exact = FALSE) {
   pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
   
   idx_keep <- !pkg_names %in% skip
@@ -161,7 +166,8 @@
       args_restore = args_restore,
       args_install = args_install,
       args_update = args_update,
-      report = report
+      report = report,
+      exact = exact
     )
   } else {
     action <- if (restore) "restoring" else "installing"
@@ -180,7 +186,8 @@
                                         args_restore = list(),
                                         args_install = list(),
                                         args_update = list(),
-                                        report = NULL) {
+                                        report = NULL,
+                                        exact = FALSE) {
   if (length(pkg) == 0L) {
     return(invisible(FALSE))
   }
@@ -259,6 +266,16 @@
       report = report
     )
     if (!isTRUE(restore_incomplete)) {
+      return(invisible(TRUE))
+    }
+    if (isTRUE(exact)) {
+      # An exact restore never installs an unpinned version into the target
+      # library; what renv could not restore stays missing and is reported.
+      still_missing <- .get_missing_pkgs(pkg, lockfile_packages = lock_packages,
+                                         library = args_restore$library)
+      cli::cli_alert_danger(
+        "Not installing unpinned versions in an exact restore; not restored: {.pkg {still_missing}}"
+      )
       return(invisible(TRUE))
     }
   } else {

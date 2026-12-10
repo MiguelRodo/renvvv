@@ -48,6 +48,11 @@
   rollback; if a rollback itself fails, its backups are moved beside the
   library and named in the error rather than cleaned up. Failed upgrades keep
   the previous installation and the lockfile is not written (#65).
+* With `backend`, a restore that cannot use the staged engine runs the
+  standard restore exactly: it no longer falls back to installing missing
+  packages by name (an unpinned version), and with `details = TRUE` its
+  status is `complete` only when every non-skipped locked record is installed
+  at its locked version (and commit, where locked) (#65).
 * Target libraries are resolved the same way with or without `details`, so
   `details = TRUE` and `FALSE` make the same decisions (#65).
 * Declare the `stats` import already used for result reporting.

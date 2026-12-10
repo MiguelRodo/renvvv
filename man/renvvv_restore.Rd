@@ -172,7 +172,14 @@ sessions, activation occurs automatically.
 Supplying \code{backend} (or \code{relaxed = TRUE}) selects the staged restore when
 every lockfile record is a repository package from a repository named in the
 lockfile, with its locked dependencies also locked. Otherwise the standard
-restore runs with the selected backend. The staged restore:
+restore runs with the selected backend. Supplying a backend makes that
+standard restore exact as well: packages renv could not restore are not
+installed by name (which would give an unpinned version), and with
+\code{details = TRUE} the status is \code{complete} only if every non-skipped locked
+record is installed at its locked version and, where locked, commit.
+Repository labels are not compared (the same build may be recorded as
+\code{CRAN} or \code{RSPM}). Without a backend the legacy best-effort behaviour is
+unchanged. The staged restore:
 \itemize{
 \item restores the locked records into a staging library (with pak, the whole
 request first; after a pak solver failure it retries the requests whose
