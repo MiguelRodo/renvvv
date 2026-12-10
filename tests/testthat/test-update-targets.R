@@ -89,6 +89,19 @@ test_that("install and update with pak see pak from a tool library on .libPaths(
   pak_attempts <- function(result) {
     Filter(function(e) identical(e$backend, "pak"), result$attempt_log)
   }
+  # Inspect renv's library argument before the real call starts. Pak may reuse
+  # its subprocess, which can hide a missing tool library on later attempts.
+  install <- renv::install
+  tool_libraries <- character()
+  observe_install <- function(library = NULL, ...) {
+    if (isTRUE(renv::config$pak.enabled())) {
+      tools <- library[file.exists(file.path(library, "pak", "DESCRIPTION"))]
+      tool_libraries <<- c(tool_libraries, as.character(tools)[1L])
+    }
+    do.call(install, as.list(match.call())[-1L], envir = parent.frame())
+  }
+  formals(observe_install) <- formals(install)
+  testthat::local_mocked_bindings(install = observe_install, .package = "renv")
 
   library <- file.path(sb$root, "target")
   dir.create(library)
@@ -106,6 +119,7 @@ test_that("install and update with pak see pak from a tool library on .libPaths(
 
   # A missing package fails the whole pak request before either independent
   # package is installed. Bisected attempts still need the tool library.
+  tool_libraries <- character()
   library <- file.path(sb$root, "target-bisect")
   result <- suppressMessages(renvvv_install(
     c("dcABefore", "dcMissing", "dcZAfter"), args_install = list(library = library),
@@ -115,6 +129,8 @@ test_that("install and update with pak see pak from a tool library on .libPaths(
   expect_identical(attempts[[1]]$state, "error")
   recovered <- Filter(function(e) e$strategy == "bisection" && e$state == "completed", attempts)
   expect_setequal(unlist(lapply(recovered, `[[`, "packages")), c("dcABefore", "dcZAfter"))
+  expect_length(tool_libraries, length(attempts))
+  expect_false(anyNA(tool_libraries))
   expect_identical(.recovery_run_fixture(library, "dcABefore"), "1.0.0")
   expect_identical(.recovery_run_fixture(library, "dcZAfter"), "1.0.0")
   expect_true(is.na(.pkg_installed_version("pak", library)))
@@ -133,6 +149,7 @@ test_that("install and update with pak see pak from a tool library on .libPaths(
       lib = library, repos = NULL, type = "source", quiet = TRUE
     )
     renv::lockfile_write(lock, file.path(project, "renv.lock"))
+    tool_libraries <- character()
     result <- suppressMessages(renvvv_update(
       args_update = list(project = project), backend = "pak", details = TRUE,
       biocmanager_install = biocmanager_install, prefer_binaries = FALSE
@@ -143,5 +160,10 @@ test_that("install and update with pak see pak from a tool library on .libPaths(
     expect_identical(attempts[[1]]$state, "completed")
     expect_identical(.pkg_installed_version("dcDep", library), "2.0.0")
     expect_true(is.na(.pkg_installed_version("pak", library)))
+    if (biocmanager_install) {
+      expect_length(tool_libraries, length(attempts))
+      expect_false(anyNA(tool_libraries))
+      expect_false(any(dir.exists(tool_libraries)))
+    }
   }
 })
