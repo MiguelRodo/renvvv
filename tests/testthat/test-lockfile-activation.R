@@ -29,7 +29,10 @@ test_that("an external lockfile activates only a local project", {
         Sys.unsetenv("RENV_PROJECT")
         Sys.setenv(RENV_PROFILE = profile, RENV_PATHS_LOCKFILE = lockfile,
                    RENV_PATHS_ROOT = tempfile(tmpdir = dirname(workspace)),
-                   RENV_PATHS_CACHE = tempfile(tmpdir = dirname(workspace)))
+                   RENV_PATHS_CACHE = tempfile(tmpdir = dirname(workspace)),
+                   RENV_PATHS_LIBRARY = tempfile(tmpdir = dirname(workspace)),
+                   RENV_PATHS_SANDBOX = tempfile(tmpdir = dirname(workspace)),
+                   RENV_PATHS_RENV = "renv")
         provision <- getExportedValue("renvvv", paste0("renvvv_", operation))
         report <- provision(github = FALSE, non_github = FALSE, details = TRUE,
                             prefer_binaries = FALSE)
