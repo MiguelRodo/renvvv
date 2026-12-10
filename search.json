@@ -35,76 +35,6 @@
     "text": "MIT License\nCopyright (c) 2023 renvvv authors\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:\nThe above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.\nTHE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
   },
   {
-    "objectID": "vignettes/renvvv.html",
-    "href": "vignettes/renvvv.html",
-    "title": "Getting Started with renvvv",
-    "section": "",
-    "text": "Standard renv::restore() stops at the first package failure, leaving your environment partially restored. renvvv continues past failures, retries them individually, and reports what couldn’t be installed—so you don’t lose progress on packages that can be restored."
-  },
-  {
-    "objectID": "vignettes/renvvv.html#installation",
-    "href": "vignettes/renvvv.html#installation",
-    "title": "Getting Started with renvvv",
-    "section": "Installation",
-    "text": "Installation\n\n# install.packages(\"devtools\")\ndevtools::install_github(\"MiguelRodo/renvvv\")"
-  },
-  {
-    "objectID": "vignettes/renvvv.html#core-functions",
-    "href": "vignettes/renvvv.html#core-functions",
-    "title": "Getting Started with renvvv",
-    "section": "Core Functions",
-    "text": "Core Functions\n\nlibrary(renvvv)\n\n# Restore lockfile versions — continues past individual failures\nrenvvv_restore()\n\n# Update all packages to their latest available versions\nrenvvv_update()\n\n# Restore lockfile versions, then update to latest\nrenvvv_restore_and_update()\n\nAll three functions accept the same filtering arguments:\n\n# Skip CRAN/Bioconductor packages (process only GitHub)\nrenvvv_restore(non_github = FALSE)\n\n# Skip GitHub packages (process only CRAN/Bioconductor)\nrenvvv_restore(github = FALSE)\n\n# Skip specific packages by name\nrenvvv_restore(skip = c(\"problematic_pkg\"))"
-  },
-  {
-    "objectID": "vignettes/renvvv.html#bioconductor-packages",
-    "href": "vignettes/renvvv.html#bioconductor-packages",
-    "title": "Getting Started with renvvv",
-    "section": "Bioconductor Packages",
-    "text": "Bioconductor Packages\nBy default, Bioconductor packages are installed via renv::install(\"bioc::package\"). To use BiocManager::install() instead, pass biocmanager_install = TRUE to any of the three functions."
-  },
-  {
-    "objectID": "vignettes/renvvv.html#automatic-project-activation",
-    "href": "vignettes/renvvv.html#automatic-project-activation",
-    "title": "Getting Started with renvvv",
-    "section": "Automatic Project Activation",
-    "text": "Automatic Project Activation\nIf you’re in a directory with renv.lock but the project isn’t active:\n\nInteractive session: you will be prompted to activate.\nNon-interactive session: the project activates automatically."
-  },
-  {
-    "objectID": "vignettes/renvvv.html#comparison-with-base-renv",
-    "href": "vignettes/renvvv.html#comparison-with-base-renv",
-    "title": "Getting Started with renvvv",
-    "section": "Comparison with Base renv",
-    "text": "Comparison with Base renv\n\n\n\nFeature\nrenv\nrenvvv\n\n\n\n\nStops on first restore error\nYes\nNo — continues and retries\n\n\nReports all failures at once\nNo\nYes\n\n\nFilter packages by source\nNo\nYes (github / non_github)\n\n\nSkip individual packages\nNo\nYes (skip)\n\n\nBatch update to latest versions\nNo\nYes (renvvv_update())"
-  },
-  {
-    "objectID": "cran-comments.html",
-    "href": "cran-comments.html",
-    "title": "renvvv",
-    "section": "",
-    "text": "0 errors | 0 warnings | 0 notes"
-  },
-  {
-    "objectID": "cran-comments.html#r-cmd-check-results",
-    "href": "cran-comments.html#r-cmd-check-results",
-    "title": "renvvv",
-    "section": "",
-    "text": "0 errors | 0 warnings | 0 notes"
-  },
-  {
-    "objectID": "cran-comments.html#test-environments",
-    "href": "cran-comments.html#test-environments",
-    "title": "renvvv",
-    "section": "Test environments",
-    "text": "Test environments\n\nlocal Ubuntu 24.04, R 4.5.2\nGitHub Actions: macOS (release), Windows (release), Ubuntu (devel, release, oldrel-1)"
-  },
-  {
-    "objectID": "cran-comments.html#downstream-dependencies",
-    "href": "cran-comments.html#downstream-dependencies",
-    "title": "renvvv",
-    "section": "Downstream dependencies",
-    "text": "Downstream dependencies\nThere are currently no downstream dependencies for this package."
-  },
-  {
     "objectID": "articles/getting-started.html",
     "href": "articles/getting-started.html",
     "title": "Getting Started with renvvv",
@@ -147,10 +77,108 @@
     "text": "Comparison with Base renv\n\n\n\nFeature\nrenv\nrenvvv\n\n\n\n\nStops on first restore error\nYes\nNo — continues and retries\n\n\nReports all failures at once\nNo\nYes\n\n\nFilter packages by source\nNo\nYes (github / non_github)\n\n\nSkip individual packages\nNo\nYes (skip)\n\n\nBatch update to latest versions\nNo\nYes (renvvv_update())"
   },
   {
+    "objectID": "cran-comments.html",
+    "href": "cran-comments.html",
+    "title": "renvvv",
+    "section": "",
+    "text": "0 errors | 0 warnings | 0 notes"
+  },
+  {
+    "objectID": "cran-comments.html#r-cmd-check-results",
+    "href": "cran-comments.html#r-cmd-check-results",
+    "title": "renvvv",
+    "section": "",
+    "text": "0 errors | 0 warnings | 0 notes"
+  },
+  {
+    "objectID": "cran-comments.html#test-environments",
+    "href": "cran-comments.html#test-environments",
+    "title": "renvvv",
+    "section": "Test environments",
+    "text": "Test environments\n\nlocal Ubuntu 24.04, R 4.5.2\nGitHub Actions: macOS (release), Windows (release), Ubuntu (devel, release, oldrel-1)"
+  },
+  {
+    "objectID": "cran-comments.html#downstream-dependencies",
+    "href": "cran-comments.html#downstream-dependencies",
+    "title": "renvvv",
+    "section": "Downstream dependencies",
+    "text": "Downstream dependencies\nThere are currently no downstream dependencies for this package."
+  },
+  {
+    "objectID": "vignettes/renvvv.html",
+    "href": "vignettes/renvvv.html",
+    "title": "Getting Started with renvvv",
+    "section": "",
+    "text": "Standard renv::restore() stops at the first package failure, leaving your environment partially restored. renvvv continues past failures, retries them individually, and reports what couldn’t be installed—so you don’t lose progress on packages that can be restored."
+  },
+  {
+    "objectID": "vignettes/renvvv.html#installation",
+    "href": "vignettes/renvvv.html#installation",
+    "title": "Getting Started with renvvv",
+    "section": "Installation",
+    "text": "Installation\n\n# install.packages(\"devtools\")\ndevtools::install_github(\"MiguelRodo/renvvv\")"
+  },
+  {
+    "objectID": "vignettes/renvvv.html#core-functions",
+    "href": "vignettes/renvvv.html#core-functions",
+    "title": "Getting Started with renvvv",
+    "section": "Core Functions",
+    "text": "Core Functions\n\nlibrary(renvvv)\n\n# Restore lockfile versions — continues past individual failures\nrenvvv_restore()\n\n# Update all packages to their latest available versions\nrenvvv_update()\n\n# Restore lockfile versions, then update to latest\nrenvvv_restore_and_update()\n\nAll three functions accept the same filtering arguments:\n\n# Skip CRAN/Bioconductor packages (process only GitHub)\nrenvvv_restore(non_github = FALSE)\n\n# Skip GitHub packages (process only CRAN/Bioconductor)\nrenvvv_restore(github = FALSE)\n\n# Skip specific packages by name\nrenvvv_restore(skip = c(\"problematic_pkg\"))"
+  },
+  {
+    "objectID": "vignettes/renvvv.html#bioconductor-packages",
+    "href": "vignettes/renvvv.html#bioconductor-packages",
+    "title": "Getting Started with renvvv",
+    "section": "Bioconductor Packages",
+    "text": "Bioconductor Packages\nBy default, Bioconductor packages are installed via renv::install(\"bioc::package\"). To use BiocManager::install() instead, pass biocmanager_install = TRUE to any of the three functions."
+  },
+  {
+    "objectID": "vignettes/renvvv.html#automatic-project-activation",
+    "href": "vignettes/renvvv.html#automatic-project-activation",
+    "title": "Getting Started with renvvv",
+    "section": "Automatic Project Activation",
+    "text": "Automatic Project Activation\nIf you’re in a directory with renv.lock but the project isn’t active:\n\nInteractive session: you will be prompted to activate.\nNon-interactive session: the project activates automatically."
+  },
+  {
+    "objectID": "vignettes/renvvv.html#comparison-with-base-renv",
+    "href": "vignettes/renvvv.html#comparison-with-base-renv",
+    "title": "Getting Started with renvvv",
+    "section": "Comparison with Base renv",
+    "text": "Comparison with Base renv\n\n\n\nFeature\nrenv\nrenvvv\n\n\n\n\nStops on first restore error\nYes\nNo — continues and retries\n\n\nReports all failures at once\nNo\nYes\n\n\nFilter packages by source\nNo\nYes (github / non_github)\n\n\nSkip individual packages\nNo\nYes (skip)\n\n\nBatch update to latest versions\nNo\nYes (renvvv_update())"
+  },
+  {
+    "objectID": "articles/compatibility.html",
+    "href": "articles/compatibility.html",
+    "title": "Provisioning compatibility",
+    "section": "",
+    "text": "Native renv is the baseline for provisioning with released dependencies. The compatibility results are tied to the package commit and the installed versions. They cover the runtime R package. DevContainerFeatures separately checks image builds, startup, mounts, permissions and pinned project activation."
+  },
+  {
+    "objectID": "articles/compatibility.html#measured-combinations",
+    "href": "articles/compatibility.html#measured-combinations",
+    "title": "Provisioning compatibility",
+    "section": "Measured combinations",
+    "text": "Measured combinations\n\n\n\n\n\n\n\n\n\nPlatform\nR\nrenv\nEvidence\n\n\n\n\nLinux\n4.0.0\n1.0.0\nOffline native compatibility fixture and pinned workspace container checks\n\n\nLinux\n4.4.3\n1.1.2\nOffline native compatibility fixture\n\n\nLinux\n4.5.3, 4.6.2, 4.7.0 development\n1.3.1\nRelease package checks\n\n\nmacOS arm64, native Windows x64\n4.6.2\n1.3.1\nRelease package checks including native recovery and filesystem rollback\n\n\n\nThe package checks refer to release 0.8.0, commit 127bda6. The Windows run reported 958 passing assertions, six skips and 11 test warnings. The release matrix used pak 0.11.2, with the separately verified cache-aware renv on Linux. The released pak alone does not provide renv’s installed-package cache integration. Release package checks\nThe legacy native fixture checks a cold source install, an exact cache restore, a compatible update alongside an intentional compilation failure, a repeat update, and combined restore and update. It verifies versions and loadability in the intended library and checks that the lockfile and caller settings survive. The broader suite also checks same-version Git commits, dependency-blocked updates and rollback. Older renv combinations on Windows and macOS, and HPC filesystems other than those exercised by the fixtures, remain untested."
+  },
+  {
+    "objectID": "articles/compatibility.html#isolated-worker-limitations-in-0.8.0",
+    "href": "articles/compatibility.html#isolated-worker-limitations-in-0.8.0",
+    "title": "Provisioning compatibility",
+    "section": "Isolated worker limitations in 0.8.0",
+    "text": "Isolated worker limitations in 0.8.0\n\nA verified native worker on R 4.0.0 and renv 1.0.0 reaches .libPaths(..., include.site = FALSE) and fails because that argument is unavailable. This was reproduced through renvvv_provision() with a local source fixture. The direct native API on the same R and renv remains available.\nThe all-operations worker regression on the Rocker Dev Container R 4.4 image fails while loading cli when it is installed only in the site library. Ordinary GitHub jobs install the dependencies in a separate library. To reproduce with an installed package in the container, run testthat::test_check(\"renvvv\", filter = \"^provision$\") from tests/ with the image’s site-only dependencies and a separate R_LIBS for renvvv.\nrenv 1.0.0 can abort a native restore to an explicit alternate library if its internal snapshot discovers R’s recommended packages in the session and cannot see them in the supplied library. The legacy fixture deliberately exercises the loaded project’s library, the route used by the runtime container restore.\n\nAn isolated worker experiment started callr with an empty site library at R startup and used the ordinary .libPaths() setter. This allowed the R 4.0.0 worker to install a fixture without network access. A production change needs to verify that required tools load from their intended locations without making site packages available to the target restore."
+  },
+  {
+    "objectID": "articles/compatibility.html#reproduce",
+    "href": "articles/compatibility.html#reproduce",
+    "title": "Provisioning compatibility",
+    "section": "Reproduce",
+    "text": "Reproduce\nInstall renvvv and the intended released renv and cli into an isolated R_LIBS, then run the fixture.\ncd tests\nRscript --vanilla native-compat.R\nThe legacy Actions workflow runs R 4.0.0 and 4.4.3 in Docker. It fetches released dependencies first, then disables container networking for installation and tests. Dispatch it from Actions → Legacy native compatibility to exercise both combinations. The fixture prints elapsed seconds for cold installation, warm restore and update retry. Compare timings on the same runner under the same R and renv versions. Timing variation does not fail the test."
+  },
+  {
     "objectID": "NEWS.html",
     "href": "NEWS.html",
     "title": "renvvv (development)",
     "section": "",
-    "text": "renvvv (development)\n\nrenvvv_provision() runs on R 4.0 with renv 1.0.0. An activated caller can use worker tools installed in a site library while the worker resolves project packages with that site library excluded.\nAdd renvvv_unify() to produce a usable lockfile from several ordered inputs and optional extra packages. It supports last-lockfile precedence and highest requested package versions, reports conflicts and retained versions, and can write a separate updated snapshot that covers every input and extra package.\n\n\n\nrenvvv 0.8.1\n\nrenvvv_update() honours an explicit project or lockfile with details = FALSE and does not activate the working directory’s project.\nrenvvv_install() and renvvv_update() expose pak from a tool library to renv’s pak subprocess when provisioning an explicit target library.\n\n\n\nrenvvv 0.8.0\n\nAdd renvvv_init() to set up an renv project without downloading renv (renv::init(bare = TRUE) copies the loaded renv; an existing project and its renv pin are used as they are), install the packages it uses into the project library preferring cached versions, and snapshot. Dependencies that the calling session finds only in its own libraries are also installed into the project library. If the lockfile cannot be written, the run is not complete: an error by default, or status \"partial\"/\"failed\" with snapshot = FALSE and snapshot_error when details = TRUE. It replaces the generic part of DevContainerFeatures’ renv-cache-init.\nAdd renvvv_cache_list() to list the package versions in the renv cache, and renvvv_cache_purge() to remove cache entries whose package version is not recorded in a set of lockfiles (with keep and dry_run). Nothing is removed if a lockfile is missing, unreadable, empty or has a malformed record, or if every cache entry would be removed (nothing kept, or nothing in the cache matching the lockfiles or keep), unless allow_empty = TRUE. These replace DevContainerFeatures’ cache scanning and purgePostUnification purge code.\nBehaviour change: renvvv_restore(prefer_cache = TRUE) (and the restore phase of renvvv_restore_and_update()) now restores a locked version that is already in the renv cache, with its locked hash, instead of the newest cached version; the newest cached version is used only for packages whose locked version is not cached. This avoids needless deviations from the lockfile and matches DevContainerFeatures’ --force-cache-version. renvvv_install() and renvvv_update() are unchanged.\nprefer_cache = TRUE no longer requires renv &gt;= 1.2.4 or renv::use(): the newest cached version of each package and of its cached hard dependencies is installed with renv::install(\"&lt;package&gt;@&lt;version&gt;\"), which renv links from the cache without querying repositories. Afterwards hard dependencies must be present and compatible in the target library and packages published from the cache must load in a fresh R process; otherwise this is an error, or with details = TRUE they are reported as dependency_blocked (not complete).\nrenvvv_restore() uses an explicitly supplied args_restore$project or args_restore$lockfile with details = FALSE too, rather than the lockfile of the working directory’s project, and does not activate that project.\nrenvvv_prewarm() accepts any lockfile: outside the staged engine’s scope (for example GitHub or Bioconductor records, or unlocked dependencies) it prewarms with the standard best-effort restore in a disposable library. The result reports strategy (\"staged\" or \"standard\") and strategy_reason.\nStaged restores and prewarming use the standard restore when the loaded renv’s restore() lacks strict and retry, instead of failing.\nWith the pak backend, the standard restore and standard prewarming into an explicit library also expose the session’s pak to renv’s pak subprocess, so pak installed only in a separate tool library still loads there.\nPackage failure messages include the causes of chained errors (such as “error in pak subprocess”), not only the outermost message.\nBehaviour change (details = TRUE): an update whose installed package reaches the candidate version but records a different repository label than the lockfile (for example CRAN in the lockfile and RSPM, P3M or a mirror on the installed package) is now updated, not failed with “Installed source differs from the update request”. A version below the candidate still fails, and a switch to a non-repository source (such as GitHub) is still a different source.\nBehaviour change (details = TRUE): update_unavailable (the repository index was read but has no candidate for the package, which is left unchanged) now counts as success, so it no longer makes an update partial or failed. If the index could not be read (for example the repositories are unreachable), the package is not update_unavailable and the status is still reduced.\nFix prefer_cache = TRUE and renvvv_init() failing on R &lt;= 4.4 with “‘list’ object cannot be coerced to type ‘double’” when several versions of a package are cached.\nFix prefer_cache = TRUE restores and updates of lockfiles without GitHub packages failing with “Incompatible or missing packages after cache preference” when details = FALSE (an empty GitHub group became \"/\").\nAdd backend = \"auto\", \"pak\" or \"native\" to renvvv_install(), renvvv_restore(), renvvv_update(), renvvv_restore_and_update() and renvvv_prewarm(). The backend is set for the call only; pak need not be enabled in .Renviron, .Rprofile or project settings. Both \"auto\" and \"pak\" require pak &gt;= 0.11.2 and a renv whose pak backend keeps the installed-package cache (rstudio/renv#2518, currently renv’s development branch): \"auto\" otherwise uses native renv and \"pak\" is an error, so neither bypasses the cache. The default (backend = NULL) and use_pak are unchanged (#65).\nExperimental, opt-in isolated engine: with options(renvvv.provision_renv = TRUE) (or RENVVV_PROVISION_RENV=true, or an interactive yes for backend = \"pak\"), an operation whose session renv lacks the integration runs in a separate R process with a verified cache-aware renv installed once into the tool directory and reused offline afterwards. The session renv, project pin and lockfile are untouched. renvvv_provision() gains staged and the \"prewarm\" operation (#65).\nWith backend, renvvv_restore() uses a staged restore consolidated from MiguelRodo/DevContainerFeatures#333 for lockfiles of repository records: whole pak batch, conflict-informed partitioning from repository metadata and bounded bisection (split_depth), native fallback, verified publication with rollback, and independent checks of version, per-record repository origin, dependency compatibility and provenance, and namespace loadability. An exact restore replaces installed packages that are not exact through staging, verification and rollback (a replacement that would break a previously usable package is rolled back); retain_installed = TRUE keeps them instead. relaxed = TRUE accepts reported same-repository alternatives and never replaces packages; skip_incompatible = TRUE limits relaxed publication without reducing cache coverage (#65).\nAdd renvvv_prewarm() to build and verify lockfile packages into the renv cache in disposable libraries, including conflicting dependency variants (#65).\nWith backend, renvvv_update() stages updates in a library linked to the installed packages: renv::update() first, then bounded pak splitting, native update and a native install of absent identities from their recorded source and ref. Installed GitHub, git and Bioconductor packages are updated from their remotes, including same-version commit changes. Before publication, changed packages and every previously usable dependent must still be usable; changes that would break them are held back (held_back). Skipped packages and the renv pin are never changed, even transitively. Every final change, requested or transitive, is also checked against the installed package it replaces: one that would downgrade it or change its source (a GitHub, git or Bioconductor package replaced from a repository, for example) is held back. Ordinary repositories (CRAN, mirrors, RSPM, r-universe) count as one source, since installs record them inconsistently. Publication swaps entries with backup and rollback; if a rollback itself fails, its backups are moved beside the library and named in the error rather than cleaned up. Failed upgrades keep the previous installation and the lockfile is not written (#65).\nWith backend, a restore that cannot use the staged engine runs the standard restore exactly: it no longer falls back to installing missing packages by name (an unpinned version), and with details = TRUE its status is complete only when every non-skipped locked record is installed at its locked version (and commit, where locked) (#65).\nTarget libraries are resolved the same way with or without details, so details = TRUE and FALSE make the same decisions (#65).\nDeclare the stats import already used for result reporting.\n\n\n\nrenvvv 0.7.0\n\n\nrenvvv 0.6.0\n\n\nrenvvv 0.5.1\n\nFix stray lockfile_packages argument passed to .renv_install_remaining() during renvvv_update() and fallback installs.\n\n\n\nrenvvv 0.5.0\n\nFix compatibility with older renv versions (e.g. renv 1.0.3) that do not accept the transactional argument in renv::restore().\nAdd scoped speed options (prefer_binaries, ncpus, use_pak) across renvvv_restore(), renvvv_update(), renvvv_restore_and_update(), and renvvv_install() to prefer Posit Package Manager binaries on Linux, enable HPC-safe parallel source compilation, and optionally use pak.\nReplace full-library utils::installed.packages() scans and namespace loading loops with O(1) find.package()/DESCRIPTION lookups, reuse parsed lockfile data, skip redundant install passes after complete restores, and skip already-up-to-date CRAN packages during updates.\nAdd topological dependency-level batching for fallback restores/installs and fix individual GitHub package restoration to pass package names to renv::restore().\n\n\n\nrenvvv 0.1.1\n\nInitial CRAN submission.\nrenvvv_restore(): Restores packages from the lockfile, continuing past individual failures and retrying them individually.\nrenvvv_update(): Updates packages to their latest available versions, continuing past individual failures.\nrenvvv_restore_and_update(): Combines restore and update in sequence."
+    "text": "renvvv (development)\n\nrenvvv_restore() and renvvv_update() can read a lockfile selected by RENV_PATHS_LOCKFILE without creating startup files in an unrelated working directory.\nrenvvv_provision() runs on R 4.0 with renv 1.0.0. An activated caller can use worker tools installed in a site library while the worker resolves project packages with that site library excluded.\nAdd renvvv_unify() to produce a usable lockfile from several ordered inputs and optional extra packages. It supports last-lockfile precedence and highest requested package versions, reports conflicts and retained versions, and can write a separate updated snapshot that covers every input and extra package.\n\n\n\nrenvvv 0.8.1\n\nrenvvv_update() honours an explicit project or lockfile with details = FALSE and does not activate the working directory’s project.\nrenvvv_install() and renvvv_update() expose pak from a tool library to renv’s pak subprocess when provisioning an explicit target library.\n\n\n\nrenvvv 0.8.0\n\nAdd renvvv_init() to set up an renv project without downloading renv (renv::init(bare = TRUE) copies the loaded renv; an existing project and its renv pin are used as they are), install the packages it uses into the project library preferring cached versions, and snapshot. Dependencies that the calling session finds only in its own libraries are also installed into the project library. If the lockfile cannot be written, the run is not complete: an error by default, or status \"partial\"/\"failed\" with snapshot = FALSE and snapshot_error when details = TRUE. It replaces the generic part of DevContainerFeatures’ renv-cache-init.\nAdd renvvv_cache_list() to list the package versions in the renv cache, and renvvv_cache_purge() to remove cache entries whose package version is not recorded in a set of lockfiles (with keep and dry_run). Nothing is removed if a lockfile is missing, unreadable, empty or has a malformed record, or if every cache entry would be removed (nothing kept, or nothing in the cache matching the lockfiles or keep), unless allow_empty = TRUE. These replace DevContainerFeatures’ cache scanning and purgePostUnification purge code.\nBehaviour change: renvvv_restore(prefer_cache = TRUE) (and the restore phase of renvvv_restore_and_update()) now restores a locked version that is already in the renv cache, with its locked hash, instead of the newest cached version; the newest cached version is used only for packages whose locked version is not cached. This avoids needless deviations from the lockfile and matches DevContainerFeatures’ --force-cache-version. renvvv_install() and renvvv_update() are unchanged.\nprefer_cache = TRUE no longer requires renv &gt;= 1.2.4 or renv::use(): the newest cached version of each package and of its cached hard dependencies is installed with renv::install(\"&lt;package&gt;@&lt;version&gt;\"), which renv links from the cache without querying repositories. Afterwards hard dependencies must be present and compatible in the target library and packages published from the cache must load in a fresh R process; otherwise this is an error, or with details = TRUE they are reported as dependency_blocked (not complete).\nrenvvv_restore() uses an explicitly supplied args_restore$project or args_restore$lockfile with details = FALSE too, rather than the lockfile of the working directory’s project, and does not activate that project.\nrenvvv_prewarm() accepts any lockfile: outside the staged engine’s scope (for example GitHub or Bioconductor records, or unlocked dependencies) it prewarms with the standard best-effort restore in a disposable library. The result reports strategy (\"staged\" or \"standard\") and strategy_reason.\nStaged restores and prewarming use the standard restore when the loaded renv’s restore() lacks strict and retry, instead of failing.\nWith the pak backend, the standard restore and standard prewarming into an explicit library also expose the session’s pak to renv’s pak subprocess, so pak installed only in a separate tool library still loads there.\nPackage failure messages include the causes of chained errors (such as “error in pak subprocess”), not only the outermost message.\nBehaviour change (details = TRUE): an update whose installed package reaches the candidate version but records a different repository label than the lockfile (for example CRAN in the lockfile and RSPM, P3M or a mirror on the installed package) is now updated, not failed with “Installed source differs from the update request”. A version below the candidate still fails, and a switch to a non-repository source (such as GitHub) is still a different source.\nBehaviour change (details = TRUE): update_unavailable (the repository index was read but has no candidate for the package, which is left unchanged) now counts as success, so it no longer makes an update partial or failed. If the index could not be read (for example the repositories are unreachable), the package is not update_unavailable and the status is still reduced.\nFix prefer_cache = TRUE and renvvv_init() failing on R &lt;= 4.4 with “‘list’ object cannot be coerced to type ‘double’” when several versions of a package are cached.\nFix prefer_cache = TRUE restores and updates of lockfiles without GitHub packages failing with “Incompatible or missing packages after cache preference” when details = FALSE (an empty GitHub group became \"/\").\nAdd backend = \"auto\", \"pak\" or \"native\" to renvvv_install(), renvvv_restore(), renvvv_update(), renvvv_restore_and_update() and renvvv_prewarm(). The backend is set for the call only; pak need not be enabled in .Renviron, .Rprofile or project settings. Both \"auto\" and \"pak\" require pak &gt;= 0.11.2 and a renv whose pak backend keeps the installed-package cache (rstudio/renv#2518, currently renv’s development branch): \"auto\" otherwise uses native renv and \"pak\" is an error, so neither bypasses the cache. The default (backend = NULL) and use_pak are unchanged (#65).\nExperimental, opt-in isolated engine: with options(renvvv.provision_renv = TRUE) (or RENVVV_PROVISION_RENV=true, or an interactive yes for backend = \"pak\"), an operation whose session renv lacks the integration runs in a separate R process with a verified cache-aware renv installed once into the tool directory and reused offline afterwards. The session renv, project pin and lockfile are untouched. renvvv_provision() gains staged and the \"prewarm\" operation (#65).\nWith backend, renvvv_restore() uses a staged restore consolidated from MiguelRodo/DevContainerFeatures#333 for lockfiles of repository records: whole pak batch, conflict-informed partitioning from repository metadata and bounded bisection (split_depth), native fallback, verified publication with rollback, and independent checks of version, per-record repository origin, dependency compatibility and provenance, and namespace loadability. An exact restore replaces installed packages that are not exact through staging, verification and rollback (a replacement that would break a previously usable package is rolled back); retain_installed = TRUE keeps them instead. relaxed = TRUE accepts reported same-repository alternatives and never replaces packages; skip_incompatible = TRUE limits relaxed publication without reducing cache coverage (#65).\nAdd renvvv_prewarm() to build and verify lockfile packages into the renv cache in disposable libraries, including conflicting dependency variants (#65).\nWith backend, renvvv_update() stages updates in a library linked to the installed packages: renv::update() first, then bounded pak splitting, native update and a native install of absent identities from their recorded source and ref. Installed GitHub, git and Bioconductor packages are updated from their remotes, including same-version commit changes. Before publication, changed packages and every previously usable dependent must still be usable; changes that would break them are held back (held_back). Skipped packages and the renv pin are never changed, even transitively. Every final change, requested or transitive, is also checked against the installed package it replaces: one that would downgrade it or change its source (a GitHub, git or Bioconductor package replaced from a repository, for example) is held back. Ordinary repositories (CRAN, mirrors, RSPM, r-universe) count as one source, since installs record them inconsistently. Publication swaps entries with backup and rollback; if a rollback itself fails, its backups are moved beside the library and named in the error rather than cleaned up. Failed upgrades keep the previous installation and the lockfile is not written (#65).\nWith backend, a restore that cannot use the staged engine runs the standard restore exactly: it no longer falls back to installing missing packages by name (an unpinned version), and with details = TRUE its status is complete only when every non-skipped locked record is installed at its locked version (and commit, where locked) (#65).\nTarget libraries are resolved the same way with or without details, so details = TRUE and FALSE make the same decisions (#65).\nDeclare the stats import already used for result reporting.\n\n\n\nrenvvv 0.7.0\n\n\nrenvvv 0.6.0\n\n\nrenvvv 0.5.1\n\nFix stray lockfile_packages argument passed to .renv_install_remaining() during renvvv_update() and fallback installs.\n\n\n\nrenvvv 0.5.0\n\nFix compatibility with older renv versions (e.g. renv 1.0.3) that do not accept the transactional argument in renv::restore().\nAdd scoped speed options (prefer_binaries, ncpus, use_pak) across renvvv_restore(), renvvv_update(), renvvv_restore_and_update(), and renvvv_install() to prefer Posit Package Manager binaries on Linux, enable HPC-safe parallel source compilation, and optionally use pak.\nReplace full-library utils::installed.packages() scans and namespace loading loops with O(1) find.package()/DESCRIPTION lookups, reuse parsed lockfile data, skip redundant install passes after complete restores, and skip already-up-to-date CRAN packages during updates.\nAdd topological dependency-level batching for fallback restores/installs and fix individual GitHub package restoration to pass package names to renv::restore().\n\n\n\nrenvvv 0.1.1\n\nInitial CRAN submission.\nrenvvv_restore(): Restores packages from the lockfile, continuing past individual failures and retrying them individually.\nrenvvv_update(): Updates packages to their latest available versions, continuing past individual failures.\nrenvvv_restore_and_update(): Combines restore and update in sequence."
   }
 ]
