@@ -104,25 +104,44 @@ test_that("install and update with pak see pak from a tool library on .libPaths(
   expect_identical(.pkg_installed_version("dcZAfter", library), "1.0.0")
   expect_true(is.na(.pkg_installed_version("pak", library)))
 
-  project <- file.path(sb$root, "project-pak")
-  dir.create(project)
-  library <- renv::paths$library(project = project)
-  dir.create(library, recursive = TRUE)
-  utils::install.packages(
-    file.path(fx$workspace, "repo", "src", "contrib", "Archive", "dcDep", "dcDep_1.0.0.tar.gz"),
-    lib = library, repos = NULL, type = "source", quiet = TRUE
-  )
+  # A missing package fails the whole pak request before either independent
+  # package is installed. Bisected attempts still need the tool library.
+  library <- file.path(sb$root, "target-bisect")
+  result <- suppressMessages(renvvv_install(
+    c("dcABefore", "dcMissing", "dcZAfter"), args_install = list(library = library),
+    backend = "pak", details = TRUE, prefer_binaries = FALSE
+  ))
+  attempts <- pak_attempts(result)
+  expect_identical(attempts[[1]]$state, "error")
+  recovered <- Filter(function(e) e$strategy == "bisection" && e$state == "completed", attempts)
+  expect_setequal(unlist(lapply(recovered, `[[`, "packages")), c("dcABefore", "dcZAfter"))
+  expect_identical(.recovery_run_fixture(library, "dcABefore"), "1.0.0")
+  expect_identical(.recovery_run_fixture(library, "dcZAfter"), "1.0.0")
+  expect_true(is.na(.pkg_installed_version("pak", library)))
+
   lock <- fx$cases$left
   lock$Packages$dcLeft <- NULL
-  renv::lockfile_write(lock, file.path(project, "renv.lock"))
-  result <- suppressMessages(renvvv_update(
-    args_update = list(project = project), backend = "pak", details = TRUE,
-    prefer_binaries = FALSE
-  ))
-  expect_identical(result$selected_backend, "pak")
-  attempts <- pak_attempts(result)
-  expect_gte(length(attempts), 1L)
-  expect_identical(attempts[[1]]$state, "completed")
-  expect_identical(.pkg_installed_version("dcDep", library), "2.0.0")
-  expect_true(is.na(.pkg_installed_version("pak", library)))
+  # The BiocManager option selects the standard path. Repository packages
+  # in that path still use renv and need the same tool-library access.
+  for (biocmanager_install in c(FALSE, TRUE)) {
+    project <- file.path(sb$root, paste0("project-pak-", biocmanager_install))
+    dir.create(project)
+    library <- renv::paths$library(project = project)
+    dir.create(library, recursive = TRUE)
+    utils::install.packages(
+      file.path(fx$workspace, "repo", "src", "contrib", "Archive", "dcDep", "dcDep_1.0.0.tar.gz"),
+      lib = library, repos = NULL, type = "source", quiet = TRUE
+    )
+    renv::lockfile_write(lock, file.path(project, "renv.lock"))
+    result <- suppressMessages(renvvv_update(
+      args_update = list(project = project), backend = "pak", details = TRUE,
+      biocmanager_install = biocmanager_install, prefer_binaries = FALSE
+    ))
+    expect_identical(result$selected_backend, "pak")
+    attempts <- pak_attempts(result)
+    expect_gte(length(attempts), 1L)
+    expect_identical(attempts[[1]]$state, "completed")
+    expect_identical(.pkg_installed_version("dcDep", library), "2.0.0")
+    expect_true(is.na(.pkg_installed_version("pak", library)))
+  }
 })
