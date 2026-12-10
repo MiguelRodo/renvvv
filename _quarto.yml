@@ -12,6 +12,8 @@ website:
         text: Home
       - href: articles/getting-started.qmd
         text: Get Started
+      - href: articles/compatibility.qmd
+        text: Compatibility
     right:
       - icon: github
         href: https://github.com/MiguelRodo/renvvv
