@@ -29,8 +29,23 @@ jobs:
 
       - uses: r-lib/actions/setup-r-dependencies@465b7d8e732ca3921382b1674c59bada9cbf3399 # v2
         with:
-          extra-packages: any::covr, any::xml2
+          extra-packages: |
+            any::covr
+            any::xml2
+            pak@0.11.2
           needs: coverage
+
+      # Run the pak and isolated-engine regressions too, so their code is covered.
+      - name: Prepare the verified engine for the cold-pak regression
+        shell: Rscript {0}
+        run: |
+          source("R/provisioner.R")
+          store <- file.path(Sys.getenv("RUNNER_TEMP"), "renvvv-pak-engine")
+          renvvv_provisioner(
+            store, ref = "f7cc5022e8d17558d9f4fa4840365e8339a11964", backend = "pak"
+          )
+          cat("RENVVV_TEST_PAK_ENGINE=", store, "\n", "RENVVV_TEST_ENGINE_INSTALL=true\n",
+              sep = "", file = Sys.getenv("GITHUB_ENV"), append = TRUE)
 
       - name: Test coverage
         run: |
