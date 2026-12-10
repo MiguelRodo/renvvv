@@ -510,6 +510,21 @@ test_that(".renv_restore_args omits transactional for older renv::restore", {
   expect_false(new_args$transactional)
 })
 
+test_that("an old isolated worker supplies system inventory after the restore destination", {
+  args_restore <- list(library = tempfile("target-library-"))
+  old_restore <- function(packages = NULL, prompt = TRUE, ...) NULL
+
+  old <- options(renvvv.provision.base_inventory = NULL)
+  on.exit(options(old), add = TRUE)
+  ordinary <- .renv_restore_args("pkgA", FALSE, FALSE, args_restore, old_restore)
+  expect_identical(ordinary$library, args_restore$library)
+
+  options(renvvv.provision.base_inventory = .Library)
+  worker <- .renv_restore_args("pkgA", FALSE, FALSE, args_restore, old_restore)
+  expect_identical(worker$library, c(ordinary$library, .Library))
+  expect_length(args_restore$library, 1L)
+})
+
 # Test .pkg_installed_version and .get_missing_pkgs
 test_that(".pkg_installed_version finds base packages and handles missing", {
   ver <- .pkg_installed_version("base")

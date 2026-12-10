@@ -44,8 +44,8 @@
 renvvv_provision <- function(engine, operation, project, library, ...,
                               cache = NULL, profile = NULL, repos = NULL,
                               backend = engine$backend, staged = FALSE) {
-  .provision_require("callr")
-  .provision_require("fs")
+  tool_paths <- c(callr = .provision_require("callr"),
+                  fs = .provision_require("fs"), cli = .provision_require("cli"))
   operation <- match.arg(operation, c("install", "restore", "update", "restore_and_update",
                                       "prewarm"))
   if (operation == "prewarm") {
@@ -80,13 +80,15 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   external_libraries <- c(.provision_paths(Sys.getenv(c(
     "R_LIBS", "R_LIBS_SITE", "RENV_CONFIG_EXTERNAL_LIBRARIES"
   ))), renv::config$external.libraries())
+  tool_libraries <- dirname(tool_paths)
   if (identical(renv::project(), project) &&
       identical(.provision_path(.libPaths()[1L]), library)) {
     user_libraries <- setdiff(user_libraries, library)
     ambient_libraries <- setdiff(ambient_libraries, library)
+    tool_libraries <- setdiff(tool_libraries, library)
   }
   protected <- unique(c(ambient_libraries, external_libraries, .Library, .Library.site, dirname(engine$library),
-                        dirname(installed), user_libraries,
+                        dirname(installed), tool_libraries, user_libraries,
                         if (!is.null(engine$pak_path)) dirname(engine$pak_path)))
   protected <- vapply(protected[nzchar(protected)], .provision_path, "")
   if (.provision_overlaps(library, protected) ||
@@ -100,20 +102,21 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   environment(probe) <- baseenv()
   args$.staged <- isTRUE(staged)
   invisible(.provision_r(function(engine, operation, project, library, cache, profile, repos,
-                                  args, installed, version, probe, protected) {
+                                  args, installed, tools, version, probe, protected) {
     probe(engine)
+    for (package in names(tools)) {
+      loadNamespace(package, lib.loc = dirname(tools[[package]]))
+    }
     ns <- loadNamespace("renvvv", lib.loc = dirname(installed))
     if (!identical(as.character(getNamespaceVersion(ns)), version)) {
       stop("The worker requires the same installed version of renvvv as the caller.")
     }
-    loadNamespace("cli")
-    loadNamespace("fs")
     get(".provision_execute", ns)(engine, operation, project, library, cache, profile,
                                   repos, args, protected, getwd(),
                                   getOption("renvvv.provision.original_root"))
   }, list(engine, operation, project, library, cache, profile, repos, args, installed[1L],
-          as.character(getNamespaceVersion("renvvv")), probe, protected),
-  show = TRUE))
+          tool_paths[c("cli", "fs")], as.character(getNamespaceVersion("renvvv")), probe, protected),
+  show = TRUE, isolate_site = TRUE))
 }
 
 .provision_path <- function(path) {
@@ -278,10 +281,13 @@ renvvv_provision <- function(engine, operation, project, library, ...,
 
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
   if (!dir.exists(library)) stop("Cannot create target library: ", library)
-  .libPaths(c(library, engine$library), include.site = FALSE)
+  .libPaths(c(library, engine$library))
   Sys.setenv(R_LIBS_USER = library)
   # The explicit target is the project library, not the scratch project's path.
-  options(renv.cache.linkable = TRUE)
+  # renv 1.0.0 does not include the R library when given an explicit restore
+  # destination. Its internal snapshot still inventories recommended packages.
+  base_inventory <- if (utils::compareVersion(engine$version, "1.0.0") <= 0L) .Library
+  options(renv.cache.linkable = TRUE, renvvv.provision.base_inventory = base_inventory)
   engine <- .provision_activate_backend(engine, library, lock)
   message("Worker: renv ", engine$version, " (", engine$commit, "); ", engine$backend,
           "; project library ", library)

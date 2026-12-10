@@ -1,3 +1,9 @@
+# renvvv (development)
+
+* `renvvv_provision()` runs on R 4.0 with renv 1.0.0. An activated caller
+  can use worker tools installed in a site library while the worker resolves
+  project packages with that site library excluded.
+
 # renvvv 0.8.1
 
 * `renvvv_update()` honours an explicit project or lockfile with

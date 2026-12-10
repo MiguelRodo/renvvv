@@ -456,3 +456,73 @@ test_that("upstream pak and native link the same exact cache entry", {
   }
   expect_identical(list.files(ambient, all.files = TRUE, no.. = TRUE), "sentinel")
 })
+
+test_that("site-only tools can provision without exposing ambient packages", {
+  skip_if_not_installed("callr")
+  skip_if_not_installed("fs")
+  installed_renvvv <- find.package("renvvv", lib.loc = .libPaths(), quiet = TRUE)
+  if (!length(installed_renvvv)) skip("The worker requires an installed copy of renvvv")
+  root <- tempfile("renvvv-site-tools-")
+  dir.create(root)
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  tool_lib <- file.path(root, "tools")
+  site <- file.path(root, "site")
+  dir.create(tool_lib)
+  dir.create(site)
+  site_packages <- c("cli", "fs")
+  packages <- c("renvvv", "renv", "callr", site_packages)
+  # The callr child also runs covr's startup hook during coverage runs.
+  if (identical(Sys.getenv("R_COVR"), "true")) packages <- c(packages, "covr")
+  installed <- utils::installed.packages()
+  deps <- tools::package_dependencies(
+    packages, installed, which = c("Depends", "Imports"), recursive = TRUE
+  )
+  packages <- intersect(unique(c(packages, unlist(deps))), rownames(installed))
+  packages <- setdiff(packages, rownames(utils::installed.packages(priority = "base")))
+  tool_packages <- setdiff(packages, site_packages)
+  expect_true(all(file.copy(find.package(tool_packages, lib.loc = .libPaths()),
+                            tool_lib, recursive = TRUE)))
+  expect_true(all(file.copy(find.package(site_packages, lib.loc = .libPaths()),
+                            site, recursive = TRUE)))
+
+  ambient <- .provision_test_package(file.path(root, "ambient"), "9.0.0", "ProvisionAmbient")
+  utils::install.packages(ambient, repos = NULL, lib = site, type = "source", quiet = TRUE)
+  repo <- file.path(root, "repo")
+  .provision_test_package(repo, "1.0.0", "ProvisionSiteTarget")
+  engines <- file.path(root, "engines")
+  .provision_test_engine(engines)
+  site_env <- c(callr::rcmd_safe_env(), R_LIBS_SITE = site)
+  result <- callr::r(function(root, repo, engines, tool_lib, site) {
+    packages <- c("cli", "fs", "ProvisionAmbient")
+    stopifnot(all(dirname(find.package(packages)) == site))
+
+    engine <- renvvv::renvvv_provisioner(engines, offline = TRUE)
+    dir.create(caller <- file.path(root, "caller"))
+    dir.create(project <- file.path(root, "project"))
+    target <- file.path(project, "library")
+    cache <- file.path(root, "cache")
+    writeLines("stop('must not source the target startup')", file.path(project, ".Rprofile"))
+    startup <- tools::md5sum(file.path(project, ".Rprofile"))
+    options(renv.config.sandbox.enabled = FALSE, renv.config.user.profile = FALSE,
+            renv.config.user.environ = FALSE)
+    renv::load(project = caller, quiet = TRUE)
+    .libPaths(c(tool_lib, .libPaths()))
+    stopifnot(!site %in% .libPaths(), !length(.Library.site))
+
+    repos <- c(CRAN = paste0("file://", if (.Platform$OS.type == "windows") "/", repo))
+    run <- function(pkg) renvvv::renvvv_provision(
+      engine, "install", project, target, packages = pkg, repos = repos,
+      cache = cache, staged = TRUE, details = TRUE, prefer_binaries = FALSE
+    )$result$status
+    kept <- run("ProvisionSiteTarget")
+    denied <- run("ProvisionAmbient")
+    target_ns <- loadNamespace("ProvisionSiteTarget", lib.loc = target)
+    stopifnot(identical(tools::md5sum(file.path(project, ".Rprofile")), startup),
+              !length(find.package("ProvisionAmbient", lib.loc = target, quiet = TRUE)))
+    c(target = kept, ambient = denied,
+      version = getExportedValue(getNamespaceName(target_ns), "fixture_version")())
+  }, list(normalizePath(root, winslash = "/"), normalizePath(repo, winslash = "/"),
+          engines, tool_lib, normalizePath(site, winslash = "/")),
+  libpath = tool_lib, env = site_env, user_profile = FALSE, cmdargs = "--vanilla")
+  expect_identical(result, c(target = "complete", ambient = "failed", version = "1.0.0"))
+})
