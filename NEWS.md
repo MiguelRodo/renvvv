@@ -1,4 +1,4 @@
-# renvvv (development version)
+# renvvv 0.8.0
 
 * Add `renvvv_init()` to set up an renv project without downloading renv
   (`renv::init(bare = TRUE)` copies the loaded renv; an existing project and
