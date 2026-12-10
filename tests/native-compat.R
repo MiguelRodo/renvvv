@@ -6,7 +6,12 @@ local({
   sb <- .recovery_sandbox()
   old <- c(CRAN = fx$old)
   new <- c(CRAN = fx$new)
-  options(repos = old, renv.config.repos.override = old, pkgType = "source")
+  options(repos = old, renv.config.repos.override = old, pkgType = "source", Ncpus = 2L)
+  # The fixture describes a CRAN-only project even when BiocManager is installed
+  # in the runner library. Avoid carrying the runner's Bioconductor setting.
+  if (is.function(renv::settings$bioconductor.enabled)) {
+    renv::settings$bioconductor.enabled(FALSE, project = sb$project)
+  }
   pkgs <- c("dcUp", "dcFail", "dcStay")
   version <- function(package) .recovery_run_fixture(sb$library, package)
   record <- function(package) {
@@ -42,6 +47,7 @@ local({
   ))
   stopifnot(cold$status == "complete", version("dcUp") == "1.0.0")
   lock <- renv::lockfile_read(lockfile)
+  lock$Bioconductor <- NULL
   cached <- renvvv_cache_list(pkgs)
   for (pkg in pkgs) {
     lock$Packages[[pkg]]$Hash <- cached$hash[match(pkg, cached$package)]
