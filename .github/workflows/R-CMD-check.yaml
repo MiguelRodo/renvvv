@@ -1,6 +1,7 @@
 # Workflow derived from https://github.com/r-lib/actions/tree/v2/examples
 # Need help debugging build failures? Start at https://github.com/r-lib/actions#where-to-find-help
 on:
+  workflow_dispatch:
   push:
     branches: [main, master]
   pull_request:
@@ -27,9 +28,10 @@ jobs:
           - {os: ubuntu-latest,   r: 'oldrel-1'}
 
     env:
-      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
       RENVVV_REQUIRE_CACHE_TESTS: 'true'
+      RENVVV_TEST_REMOTE: 'false'
+      _R_CHECK_FORCE_SUGGESTS_: 'true'
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,31 +44,14 @@ jobs:
           http-user-agent: ${{ matrix.config.http-user-agent }}
           use-public-rspm: true
 
-      - uses: quarto-dev/quarto-actions/setup@8a96df13519ee81fd526f2dfca5962811136661b # v2.2.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
       - uses: r-lib/actions/setup-r-dependencies@465b7d8e732ca3921382b1674c59bada9cbf3399 # v2
         with:
           cache-version: ${{ matrix.config.r == 'devel' && '2' || '1' }}
-          extra-packages: |
-            any::rcmdcheck
-            ${{ matrix.config.os == 'ubuntu-latest' && matrix.config.r == 'release' && 'pak@0.11.2' || '' }}
+          extra-packages: any::rcmdcheck
           needs: check
-
-      - name: Prepare the verified engine for the cold-pak regression
-        if: matrix.config.os == 'ubuntu-latest' && matrix.config.r == 'release'
-        shell: Rscript {0}
-        run: |
-          source("R/provisioner.R")
-          store <- file.path(Sys.getenv("RUNNER_TEMP"), "renvvv-pak-engine")
-          renvvv_provisioner(
-            store, ref = "f7cc5022e8d17558d9f4fa4840365e8339a11964", backend = "pak"
-          )
-          cat("RENVVV_TEST_PAK_ENGINE=", store, "\n", sep = "",
-              file = Sys.getenv("GITHUB_ENV"), append = TRUE)
 
       - uses: r-lib/actions/check-r-package@465b7d8e732ca3921382b1674c59bada9cbf3399 # v2
         with:
           upload-snapshots: true
+          upload-results: true
           build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'

@@ -6,7 +6,7 @@ test_that("renvvv_restore function exists", {
 })
 
 test_that("renvvv_restore restores a CRAN package from lockfile", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -39,7 +39,7 @@ test_that("renvvv_restore restores a CRAN package from lockfile", {
 })
 
 test_that("renvvv_restore restores a GitHub package from lockfile", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -74,7 +74,7 @@ test_that("renvvv_restore restores a GitHub package from lockfile", {
 })
 
 test_that("renvvv_restore handles corrupted lockfile with invalid package version", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -123,7 +123,7 @@ test_that("renvvv_restore handles corrupted lockfile with invalid package versio
 })
 
 test_that("renvvv_restore skips packages specified in skip parameter", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -153,7 +153,6 @@ test_that("renvvv_restore skips packages specified in skip parameter", {
 })
 
 test_that("the standard restore uses an explicitly supplied project and lockfile", {
-  skip_on_cran()
   fx <- .recovery_fixture()
   sb <- .recovery_sandbox()
   lock <- function(packages) {

@@ -2,7 +2,6 @@
 # (test/_global/renv-cache-recovery.sh) onto deterministic local repositories.
 
 .recovery_skip <- function() {
-  skip_on_cran()
   skip_if_not_installed("pkgload")
 }
 

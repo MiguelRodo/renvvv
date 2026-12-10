@@ -237,10 +237,10 @@ test_that("the worker provisions all four modes without sourcing project startup
     renvvv_provision(engine, operation, project, target, ..., cache = cache)
   }
   check <- function(target, version) {
-    actual <- callr::r(function(lib) {
-      library("ProvisionFixture", lib.loc = lib)
-      ProvisionFixture::fixture_version()
-    }, list(target))
+    actual <- callr::r(function(lib, package) {
+      loadNamespace(package, lib.loc = lib)
+      getExportedValue(package, "fixture_version")()
+    }, list(target, "ProvisionFixture"))
     expect_identical(actual, version)
   }
 
@@ -449,10 +449,10 @@ test_that("upstream pak and native link the same exact cache entry", {
     expect_identical(result$engine$commit, ref)
     path <- file.path(target, "ProvisionFixture")
     expect_identical(fs::path_real(path), warmed)
-    expect_identical(callr::r(function(lib) {
-      library("ProvisionFixture", lib.loc = lib)
-      ProvisionFixture::fixture_version()
-    }, list(target)), "1.0.0")
+    expect_identical(callr::r(function(lib, package) {
+      loadNamespace(package, lib.loc = lib)
+      getExportedValue(package, "fixture_version")()
+    }, list(target, "ProvisionFixture")), "1.0.0")
   }
   expect_identical(list.files(ambient, all.files = TRUE, no.. = TRUE), "sentinel")
 })

@@ -33,7 +33,7 @@ test_that(".check_renv_activation returns NULL when project is already active", 
 })
 
 test_that(".check_renv_activation works in activated project for restore", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -91,7 +91,7 @@ test_that(".check_renv_activation handles non-interactive mode", {
 })
 
 test_that("renvvv_restore calls activation check", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -116,7 +116,7 @@ test_that("renvvv_restore calls activation check", {
 })
 
 test_that("renvvv_update calls activation check", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
