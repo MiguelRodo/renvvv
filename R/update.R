@@ -5,10 +5,9 @@
 #' versions. When individual packages fail, continues with the remaining
 #' packages and retries failures individually.
 #'
-#' If an renv project is detected (via `renv.lock` file) but not currently
-#' active, the function will activate it. In interactive sessions, the user
-#' will be prompted for confirmation before activation. In non-interactive
-#' sessions, activation occurs automatically.
+#' Unless a project or lockfile is supplied, the function activates an
+#' inactive renv project detected in the working directory. Interactive
+#' sessions prompt for confirmation before activation.
 #'
 #' @param github Logical. Whether to process GitHub packages. Default is `TRUE`.
 #' @param non_github Logical. Whether to process non-GitHub packages
@@ -27,7 +26,9 @@
 #'   operations. Default is `FALSE`.
 #' @param transactional Logical. Whether to use transactional package
 #'   restoration. Default is `FALSE`.
-#' @param args_update List. Arbitrary arguments to pass down for update operations.
+#' @param args_update List. Arguments for the update operation. Use `project`
+#'   to target another project and `lockfile` to select packages from an
+#'   explicit lockfile path or a lockfile read with [renv::lockfile_read()].
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
 #' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
 #'   binary package repositories (Posit Package Manager on supported Linux
@@ -119,16 +120,27 @@ renvvv_update <- function(github = TRUE,
   # Sanitize to prevent overriding core arguments
   args_update[c("packages", "prompt", "transactional")] <- NULL
   args_install[c("packages", "prompt")] <- NULL
+  if (is.null(args_update$project)) args_update$project <- args_install$project
+  if (is.null(args_update$library)) args_update$library <- args_install$library
+  # The lockfile specifies which packages to update.
+  lock_args <- list(project = args_update$project, lockfile = args_update$lockfile)
+  args_update$lockfile <- NULL
 
   .check_renv()
   .ensure_cli()
-  .check_renv_activation()
+  # An explicitly supplied project or lockfile is used as given, not the
+  # project in the working directory.
+  explicit <- !is.null(lock_args$project) || !is.null(lock_args$lockfile)
+  if (!explicit) .check_renv_activation()
+  lock_packages <- if (!is.null(backend) || isTRUE(details) || explicit) {
+    .provision_lockfile(lock_args)
+  } else {
+    .renv_lockfile_read_pkgs()
+  }
 
   selection <- NULL
   if (!is.null(backend)) {
     .recovery_check_args(split_depth, "exact", FALSE)
-    lock_args <- list(project = if (is.null(args_update$project)) args_install$project else args_update$project)
-    lock_packages <- .provision_lockfile(lock_args)
     selection <- .backend_select(backend, names(lock_packages))
     if (selection$selected == "pak" && "pak" %in% names(lock_packages)) {
       selection$selected <- "native"
@@ -145,10 +157,11 @@ renvvv_update <- function(github = TRUE,
     }
   }
 
-  if (isTRUE(details)) {
-    if (is.null(args_update$project)) args_update$project <- args_install$project
-    if (is.null(args_update$library)) args_update$library <- args_install$library
-    args_update <- .provision_target_args(args_update)
+  args_update <- .provision_target_args(args_update)
+  if (identical(selection$selected, "pak") && !isTRUE(prefer_cache)) {
+    tools <- tempfile("renvvv-tools-")
+    on.exit(.recovery_cleanup(tools), add = TRUE)
+    args_update$library <- .backend_pak_libraries(args_update$library, TRUE, tools)
   }
 
   result <- .with_backend(selection$selected, .with_fast_options(
@@ -158,17 +171,11 @@ renvvv_update <- function(github = TRUE,
     {
       cli::cli_h1("Starting renv environment update")
 
-      update_args <- c(args_update, args_install)
-      lockfile_list_pkg <- if (isTRUE(details)) {
-        .provision_lockfile(list(project = update_args$project))
-      } else {
-        .renv_lockfile_read_pkgs()
-      }
-      package_list <- .renv_lockfile_pkg_get(lockfile_list_pkg)
+      package_list <- .renv_lockfile_pkg_get(lock_packages)
       report <- if (isTRUE(details)) {
         .provision_begin(
-          "update", unlist(package_list, use.names = FALSE), lockfile_list_pkg,
-          library = update_args$library, fallback = update_args$library,
+          "update", unlist(package_list, use.names = FALSE), lock_packages,
+          library = args_update$library, fallback = args_update$library,
           use_pak = use_pak
         )
       }
@@ -180,7 +187,7 @@ renvvv_update <- function(github = TRUE,
         biocmanager_install = biocmanager_install,
         skip = skip,
         skip_if_dep_unavailable = skip_if_dep_unavailable,
-        lockfile_list_pkg = lockfile_list_pkg,
+        lockfile_list_pkg = lock_packages,
         prompt = prompt,
         transactional = transactional,
         args_restore = list(),

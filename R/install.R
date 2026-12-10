@@ -204,6 +204,12 @@ renvvv_install <- function(packages,
 
   call_args <- c(list(packages = packages, prompt = prompt), args_install)
   call_args <- call_args[!duplicated(names(call_args))]
+  # renv's pak subprocess needs access to pak when run with an explicit library.
+  if (identical(selection$selected, "pak") && !"pak" %in% pkg_names) {
+    tools <- tempfile("renvvv-tools-")
+    on.exit(.recovery_cleanup(tools), add = TRUE)
+    call_args$library <- .backend_pak_libraries(call_args$library, TRUE, tools)
+  }
 
   install_failed <- FALSE
   tryCatch(
@@ -269,8 +275,7 @@ renvvv_install <- function(packages,
       }, logical(1))]
     }
     .recovery_bisect(pkgs_to_retry, split_depth, function(batch) {
-      call_args <- c(list(packages = batch, prompt = prompt), args_install)
-      call_args <- call_args[!duplicated(names(call_args))]
+      call_args$packages <- batch
       tryCatch(
         .provision_attempt(report, batch, args_install$library, "pak", "install",
                            strategy = "bisection", do.call(renv::install, call_args)),
