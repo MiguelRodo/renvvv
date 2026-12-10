@@ -326,7 +326,8 @@ test_that("renvvv_init installs dependencies found only in the caller's librarie
   old_libpaths <- .libPaths()
   on.exit(.libPaths(old_libpaths), add = TRUE)
   .libPaths(c(caller, old_libpaths))
-  old_repos <- options(repos = c(CRAN = fx$repo))
+  # renv redirects repositories to its own test repository under R CMD check.
+  old_repos <- options(repos = c(CRAN = fx$repo), renv.config.repos.override = fx$repo)
   on.exit(options(old_repos), add = TRUE)
   project <- sb$project
   writeLines("library(initcachedUser)", file.path(project, "analysis.R"))
@@ -413,4 +414,15 @@ test_that("renvvv_cache_purge needs allow_empty to remove every actual cache ent
   result <- suppressMessages(renvvv_cache_purge(other, prompt = FALSE, allow_empty = TRUE))
   expect_equal(result$status, c("purged", "purged"))
   expect_equal(nrow(renvvv_cache_list()), 0L)
+})
+
+test_that("the newest cached version is chosen among several (order, not which.max)", {
+  .local_fake_cache(data.frame(
+    package = c("multiA", "multiA", "multiA", "multiDep", "multiDep"),
+    version = c("1.9.0", "1.10.0", "1.2", "2.0", "10.0"),
+    hash = c("h1", "h2", "h3", "h4", "h5")
+  ))
+  .fake_cache_entry("multiA", "1.11.0", "h6", imports = "multiDep")
+  expect_identical(.cache_closure("multiA"), c(multiA = "1.11.0", multiDep = "10.0"))
+  expect_identical(.cache_closure("multiAbsent"), character())
 })

@@ -237,6 +237,9 @@ test_that("prewarming falls back to the standard restore outside the staged scop
   sb <- .recovery_sandbox()
   old <- setwd(sb$root)
   on.exit(setwd(old), add = TRUE)
+  # renv redirects repositories to its own test repository under R CMD check.
+  old_repos <- options(repos = c(CRAN = fx$repo), renv.config.repos.override = fx$repo)
+  on.exit(options(old_repos), add = TRUE)
   # dcRight requires dcDep, which is not locked: outside the staged engine's scope.
   lock <- fx$cases$consistent
   lock$Packages$dcDep <- NULL

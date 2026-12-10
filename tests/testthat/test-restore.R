@@ -172,6 +172,9 @@ test_that("the standard restore uses an explicitly supplied project and lockfile
   on.exit(if (!is.na(old_lockfile)) Sys.setenv(RENV_PATHS_LOCKFILE = old_lockfile), add = TRUE)
   old_libpaths <- .libPaths()
   on.exit(.libPaths(old_libpaths), add = TRUE)
+  # renv redirects repositories to its own test repository under R CMD check.
+  old_repos <- options(repos = c(CRAN = fx$repo), renv.config.repos.override = fx$repo)
+  on.exit(options(old_repos), add = TRUE)
 
   for (details in c(FALSE, TRUE)) {
     project <- file.path(sb$root, paste0("project-", details))

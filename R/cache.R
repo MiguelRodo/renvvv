@@ -196,7 +196,8 @@ renvvv_cache_purge <- function(lockfiles, keep = character(), dry_run = FALSE,
     queue <- queue[-1L]
     rows <- entries[entries$package == pkg, , drop = FALSE]
     if (pkg %in% c(names(versions), base) || !nrow(rows)) next
-    newest <- rows[which.max(numeric_version(rows$version, strict = FALSE)), ]
+    # order(): which.max() does not accept numeric_version on older R (<= 4.4).
+    newest <- rows[order(numeric_version(rows$version, strict = FALSE), decreasing = TRUE)[1L], ]
     if (!length(newest$version) || is.na(newest$version)) next
     versions[[pkg]] <- newest$version
     queue <- c(queue, setdiff(.recovery_dep_names(newest$path), c(names(versions), base)))

@@ -46,6 +46,22 @@
   pak installed only in a separate tool library still loads there.
 * Package failure messages include the causes of chained errors (such as
   "error in pak subprocess"), not only the outermost message.
+* Behaviour change (`details = TRUE`): an update whose installed package
+  reaches the candidate version but records a different repository label
+  than the lockfile (for example `CRAN` in the lockfile and `RSPM`, P3M or a
+  mirror on the installed package) is now `updated`, not `failed` with
+  "Installed source differs from the update request". A version below the
+  candidate still fails, and a switch to a non-repository source (such as
+  GitHub) is still a different source.
+* Behaviour change (`details = TRUE`): `update_unavailable` (the repository
+  index was read but has no candidate for the package, which is left
+  unchanged) now counts as success, so it no longer makes an update
+  `partial` or `failed`. If the index could not be read (for example the
+  repositories are unreachable), the package is not `update_unavailable` and
+  the status is still reduced.
+* Fix `prefer_cache = TRUE` and `renvvv_init()` failing on R <= 4.4 with
+  "'list' object cannot be coerced to type 'double'" when several versions of
+  a package are cached.
 * Fix `prefer_cache = TRUE` restores and updates of lockfiles without GitHub
   packages failing with "Incompatible or missing packages after cache
   preference" when `details = FALSE` (an empty GitHub group became `"/"`).

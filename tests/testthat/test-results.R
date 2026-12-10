@@ -261,8 +261,14 @@ test_that("a current or newer version from the wrong source cannot complete an u
     Repository = "CRAN", Requirements = character()
   ))
   renv::lockfile_write(list(Packages = records), file = file.path(project, "renv.lock"))
-  .result_fixture(target, "resultcurrent", "2.0", Repository = "other")
-  .result_fixture(target, "resultnewer", "3.0", Repository = "other")
+  # A repository label difference alone is not a different source (see below).
+  github <- function(library, package, version) {
+    .result_fixture(library, package, version, RemoteType = "github",
+                    RemoteUsername = "other", RemoteRepo = package,
+                    RemoteSha = paste(rep("d", 40), collapse = ""))
+  }
+  github(target, "resultcurrent", "2.0")
+  github(target, "resultnewer", "3.0")
   .result_fixture(target, "resultupgraded", "1.0", Repository = "CRAN")
   .result_fixture(target, "resultcorrect", "3.0", Repository = "CRAN")
 
@@ -276,7 +282,7 @@ test_that("a current or newer version from the wrong source cannot complete an u
   testthat::local_mocked_bindings(
     install = function(packages, library, ...) {
       expect_identical(unname(packages), "resultupgraded")
-      .result_fixture(library, "resultupgraded", "2.0", Repository = "other")
+      github(library, "resultupgraded", "2.0")
     },
     .package = "renv"
   )
@@ -360,4 +366,129 @@ test_that("the documented JSON encoding preserves arrays and null values", {
   expect_identical(parsed$attempt_log[[1L]]$warnings, list("fixture warning"))
   expect_match(encode(one), '"before":null', fixed = TRUE)
   expect_match(encode(one), '"commit":null', fixed = TRUE)
+})
+
+test_that("updates ignore repository labels but still require the candidate version", {
+  skip_if_not_installed("testthat", "3.1.7")
+  project <- .result_tempdir()
+  target <- .result_tempdir()
+  lock <- file.path(project, "renv.lock")
+  old_lockfile <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA_character_)
+  on.exit({
+    if (is.na(old_lockfile)) Sys.unsetenv("RENV_PATHS_LOCKFILE") else
+      Sys.setenv(RENV_PATHS_LOCKFILE = old_lockfile)
+    unlink(c(project, target), recursive = TRUE)
+  }, add = TRUE)
+  Sys.setenv(RENV_PATHS_LOCKFILE = lock)
+  packages <- c("labelmoved", "labelstuck", "labelgithub", "labelgone")
+  records <- lapply(setNames(packages, packages), function(pkg) list(
+    Package = pkg, Version = "1.0", Source = "Repository", Repository = "CRAN"
+  ))
+  renv::lockfile_write(list(Packages = records), file = lock)
+  for (pkg in packages) .result_fixture(target, pkg, "1.0", Repository = "CRAN")
+  # labelstuck was reinstalled from a mirror at the same version.
+  .result_fixture(target, "labelstuck", "1.0", Repository = "RSPM")
+  testthat::local_mocked_bindings(.check_renv_activation = function() NULL)
+  testthat::local_mocked_bindings(
+    available.packages = function(...) matrix(
+      c("2.0", "2.0", "2.0"), ncol = 1,
+      dimnames = list(c("labelmoved", "labelstuck", "labelgithub"), "Version")
+    ),
+    .package = "utils"
+  )
+  testthat::local_mocked_bindings(
+    install = function(packages, library, ...) {
+      for (pkg in vapply(packages, .extract_pkg_name, "")) {
+        if (pkg == "labelmoved") {
+          .result_fixture(library, pkg, "2.0", Repository = "RSPM")
+        } else if (pkg == "labelgithub") {
+          .result_fixture(library, pkg, "2.0", RemoteType = "github",
+                          RemoteUsername = "example", RemoteRepo = pkg,
+                          RemoteSha = paste(rep("c", 40), collapse = ""))
+        }
+        # labelstuck: the backend never attempts the candidate.
+      }
+      invisible(NULL)
+    },
+    .package = "renv"
+  )
+  update <- function(skip) suppressMessages(renvvv_update(
+    args_update = list(library = target), skip = skip,
+    prefer_binaries = FALSE, details = TRUE
+  ))
+
+  # The requested version installed under another repository label, and a
+  # package without a candidate in a readable index: both succeed.
+  ok <- update(c("labelstuck", "labelgithub"))
+  rows <- .result_rows(ok)
+  expect_identical(rows$labelmoved$outcome, "updated")
+  expect_identical(rows$labelmoved$after$version, "2.0")
+  expect_identical(rows$labelgone$outcome, "update_unavailable")
+  expect_identical(rows$labelgone$reason, "No candidate in the queried repository index.")
+  expect_identical(ok$status, "complete")
+
+  # Same version under another label is not an update; another source fails.
+  bad <- update(c("labelmoved", "labelgone"))
+  rows <- .result_rows(bad)
+  expect_identical(rows$labelstuck$outcome, "failed")
+  expect_identical(rows$labelstuck$reason,
+                   "Installed version is older than the update candidate.")
+  expect_identical(rows$labelgithub$outcome, "failed")
+  expect_identical(rows$labelgithub$reason, "Installed source differs from the update request.")
+  expect_identical(bad$status, "failed")
+
+  # Without a known candidate, a same-version relabel is still not an update.
+  testthat::local_mocked_bindings(
+    available.packages = function(...) {
+      warning("unable to access index for repository")
+      matrix(character(), ncol = 1, dimnames = list(NULL, "Version"))
+    },
+    .package = "utils"
+  )
+  .result_fixture(target, "labelstuck", "1.0", Repository = "CRAN")
+  testthat::local_mocked_bindings(
+    install = function(packages, library, ...) {
+      .result_fixture(library, "labelstuck", "1.0", Repository = "RSPM")
+    },
+    .package = "renv"
+  )
+  relabelled <- suppressWarnings(update(setdiff(packages, "labelstuck")))
+  row <- .result_rows(relabelled)$labelstuck
+  expect_identical(row$after$source, "RSPM")
+  expect_false(row$outcome %in% c("updated", "failed"))
+  expect_false(identical(relabelled$status, "complete"))
+})
+
+test_that("an unreadable repository index does not count as no candidate", {
+  skip_if_not_installed("testthat", "3.1.7")
+  project <- .result_tempdir()
+  target <- .result_tempdir()
+  lock <- file.path(project, "renv.lock")
+  old_lockfile <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA_character_)
+  on.exit({
+    if (is.na(old_lockfile)) Sys.unsetenv("RENV_PATHS_LOCKFILE") else
+      Sys.setenv(RENV_PATHS_LOCKFILE = old_lockfile)
+    unlink(c(project, target), recursive = TRUE)
+  }, add = TRUE)
+  Sys.setenv(RENV_PATHS_LOCKFILE = lock)
+  renv::lockfile_write(list(Packages = list(indexdown = list(
+    Package = "indexdown", Version = "1.0", Source = "Repository", Repository = "CRAN"
+  ))), file = lock)
+  .result_fixture(target, "indexdown", "1.0", Repository = "CRAN")
+  testthat::local_mocked_bindings(.check_renv_activation = function() NULL)
+  testthat::local_mocked_bindings(
+    available.packages = function(...) {
+      warning("unable to access index for repository")
+      matrix(character(), ncol = 1, dimnames = list(NULL, "Version"))
+    },
+    .package = "utils"
+  )
+  testthat::local_mocked_bindings(install = function(...) invisible(NULL), .package = "renv")
+  result <- suppressWarnings(suppressMessages(renvvv_update(
+    args_update = list(library = target), prefer_binaries = FALSE, details = TRUE
+  )))
+  row <- .result_rows(result)$indexdown
+  expect_identical(row$repository_candidate, "unverified")
+  expect_false(identical(row$outcome, "update_unavailable"))
+  expect_false(identical(result$status, "complete"))
 })

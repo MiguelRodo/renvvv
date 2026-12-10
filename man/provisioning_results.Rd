@@ -93,8 +93,13 @@ cache hit explicitly allowed by \code{prefer_cache = TRUE}, which is reported
 as \code{cache_hit_alternative} rather than an ordinary update success.
 
 \code{update_unavailable} means the queried
-repository index did not advertise a candidate and no installation
-failure was observed on the last attempt. \code{repository_candidate} reports
+repository index was read successfully but did not advertise a candidate,
+and no installation failure was observed on the last attempt; the package
+is unchanged and this counts as success. When the index could not be read,
+the outcome is not \code{update_unavailable} and the status is reduced. For
+updates, a different repository label (for example \code{CRAN} in the lockfile
+and \code{RSPM} or a mirror on the installed package) is not a source change;
+the installed version must still reach the candidate. \code{repository_candidate} reports
 \code{available}, \code{unavailable} or \code{unverified} separately for updates, even
 when the backend fails. \code{failed_retained} means an operation failed
 without an observed change to the previous installed
