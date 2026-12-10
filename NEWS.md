@@ -1,4 +1,4 @@
-# renvvv (development)
+# renvvv 0.9.0
 
 * `renvvv_restore()` and `renvvv_update()` can read a lockfile selected by
   `RENV_PATHS_LOCKFILE` without creating startup files in an unrelated
