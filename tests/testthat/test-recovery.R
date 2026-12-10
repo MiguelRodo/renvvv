@@ -1,7 +1,10 @@
 # Staged recovery regressions, ported from MiguelRodo/DevContainerFeatures#333
 # (test/_global/renv-cache-recovery.sh) onto deterministic local repositories.
 
-.recovery_skip <- function() {
+.recovery_skip <- function(extended = TRUE) {
+  # The extended regression matrix builds and installs many local packages.
+  # Keep representative native failure and update tests in CRAN checks.
+  if (extended) skip_on_cran()
   skip_if_not_installed("pkgload")
 }
 
@@ -57,7 +60,7 @@ test_that("exact native recovery installs independent packages around a conflict
 })
 
 test_that("broken, missing and blocked packages do not stop independent ones", {
-  .recovery_skip()
+  .recovery_skip(extended = FALSE)
   fx <- .recovery_fixture()
   sb <- .recovery_sandbox()
   result <- .recovery_restore_public(sb, fx$cases$failures, backend = "native")
@@ -483,7 +486,7 @@ test_that("pak recovery partitions by repository metadata, then falls back to na
 }
 
 test_that("native update recovery keeps failed upgrades and installs absent identities", {
-  .recovery_skip()
+  .recovery_skip(extended = FALSE)
   fx <- .recovery_update_fixture()
   sb <- .recovery_sandbox()
   lock_md5 <- unname(tools::md5sum(.recovery_update_project(sb, fx)))
@@ -555,7 +558,7 @@ test_that("pak update recovery bisects, falls back to native and keeps failures"
 })
 
 test_that("restore_and_update forwards the backend and continues after a partial restore", {
-  .recovery_skip()
+  .recovery_skip(extended = FALSE)
   fx <- .recovery_fixture()
   sb <- .recovery_sandbox()
   renv::lockfile_write(fx$cases$incompatible, file.path(sb$project, "renv.lock"))

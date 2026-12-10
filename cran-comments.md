@@ -4,11 +4,22 @@ The public CRAN package, archive and check-result pages returned HTTP 404 on
 2026-12-10. The earlier repository issues concern preparation. They do not
 contain public CRAN feedback.
 
-This branch checks the R source tarball with released dependencies on Linux,
-macOS and native Windows. The ordinary check uses local fixtures. The
-experimental cache-aware renv and cold-pak regression run in the coverage
-workflow. Live CRAN and GitHub tests use the optional **Exercise the live CRAN
-and GitHub repositories** input on that workflow.
+The source archive built with its vignette. A Linux R 4.6.2 check of the
+initial CRAN preparation revision, using released renv 1.3.1 and blocked
+external networking, completed with zero errors, zero warnings and one NOTE.
+The NOTE came from renv's repository index lookups during dependency
+inspection. The full regression suite passed 895 assertions and took about
+14 minutes on that host. The default CRAN check runs representative native
+failure, update and combined-operation fixtures and leaves the extended
+recovery matrix to repository CI.
+
+The first revision passed GitHub Actions package checks on Linux R 4.5.3,
+4.6.2 and R-devel, and macOS R 4.6.2. The optional live-repository and
+development-engine coverage run passed 1,002 assertions. The experimental
+cache-aware renv and cold-pak regression run in the coverage workflow. Live
+CRAN and GitHub tests use its **Exercise the live CRAN and GitHub repositories**
+input. [Package checks](https://github.com/MiguelRodo/renvvv/actions/runs/48564027580)
+[Integration checks](https://github.com/MiguelRodo/renvvv/actions/runs/48564260080)
 
 The package can be installed and loaded with only renv and cli in addition to
 R's standard packages. Loading the package has no provisioning hook. Native
