@@ -155,3 +155,16 @@ test_that("a failed publication rollback keeps its backups after recovery cleanu
   expect_identical(readLines(file.path(kept, lib$pkg, "content")), "old")
   expect_false(dir.exists(lib$guard))
 })
+
+test_that("backups are kept even when the keep marker cannot be written", {
+  lib <- .safety_library()
+  on.exit(unlink(lib$library, recursive = TRUE), add = TRUE)
+  # Fault injection: the recovery directory has gone, so neither the move
+  # nor the marker file can succeed; the session record still keeps it.
+  guard <- file.path(lib$library, "gone")
+  backup <- file.path(guard, "backup")
+  expect_identical(.recovery_preserve(backup, near = file.path(lib$library, "missing")), backup)
+  expect_false(file.exists(file.path(guard, ".renvvv-keep")))
+  local_mocked_bindings(.recovery_cleanup = function(dir) stop("must not clean up"))
+  expect_false(suppressMessages(.recovery_release(guard)))
+})

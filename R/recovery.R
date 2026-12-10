@@ -463,13 +463,22 @@
   guard <- dirname(backup)
   kept <- tempfile(".renvvv-rollback-", tmpdir = near)
   if (suppressWarnings(file.rename(backup, kept))) return(kept)
-  file.create(file.path(guard, ".renvvv-keep"))
+  # Recorded in this session first, so keeping it does not depend on the
+  # marker file; the marker also tells later sessions.
+  .recovery_kept$guards <- union(.recovery_kept$guards, .recovery_key(guard))
+  suppressWarnings(file.create(file.path(guard, ".renvvv-keep")))
   backup
 }
 
+# Recovery directories holding backups from a failed rollback, this session.
+.recovery_kept <- new.env(parent = emptyenv())
+
+.recovery_key <- function(path) normalizePath(path, winslash = "/", mustWork = FALSE)
+
 # Clean up a recovery directory unless a failed rollback marked it to keep.
 .recovery_release <- function(guard) {
-  if (file.exists(file.path(guard, ".renvvv-keep"))) {
+  if (.recovery_key(guard) %in% .recovery_kept$guards ||
+      file.exists(file.path(guard, ".renvvv-keep"))) {
     cli::cli_alert_danger("Kept {.path {guard}}: it holds backups from a failed rollback.")
     return(invisible(FALSE))
   }
@@ -1464,11 +1473,17 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
     entries <- list.files(stage)
     entries[!vapply(entries, same, FALSE)]
   }
+  # Put the installed entry back in the stage. If that fails, stop before
+  # anything is published: the target library has not been changed.
   revert <- function(packages, reason) {
     for (p in packages) {
-      .recovery_cleanup(file.path(stage, p))
-      if (!.recovery_absent(file.path(library, p))) {
-        .recovery_link(file.path(library, p), file.path(stage, p))
+      ok <- .recovery_cleanup(file.path(stage, p))
+      if (ok && !.recovery_absent(file.path(library, p))) {
+        ok <- .recovery_link(file.path(library, p), file.path(stage, p))
+      }
+      if (!isTRUE(ok) || p %in% changes()) {
+        stop("Cannot hold back ", p, " in the staging library; nothing was published.",
+             call. = FALSE)
       }
       held[[p]] <<- reason
     }
@@ -1528,7 +1543,11 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
 
 # Where an installed package came from: its remote identity (type, host,
 # owner, repository, subdirectory or URL), "bioconductor", or "repository".
-# Versions and commits are not part of it.
+# Versions and commits are not part of it. Ordinary repositories (CRAN, a
+# mirror, RSPM, r-universe, a local repository) are deliberately not told
+# apart: installs record their repository inconsistently (install.packages()
+# records none, renv and pak record the URL), so a URL comparison would hold
+# back legitimate updates.
 .recovery_origin <- function(path) {
   file <- file.path(path, "DESCRIPTION")
   if (!file.exists(file)) return(NA_character_)

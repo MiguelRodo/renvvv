@@ -648,3 +648,40 @@ test_that("final update changes never downgrade or change the source of installe
   expect_false(dir.exists(file.path(sb$library, ".renvvv-recovery")))
   expect_identical(unname(tools::md5sum(file.path(sb$project, "renv.lock"))), lock_md5)
 })
+
+test_that("an update that cannot hold a change back stops without publishing", {
+  .recovery_skip()
+  fx <- .recovery_update_fixture()
+  sb <- .recovery_sandbox()
+  utils::install.packages(c("dcUp", "dcPull"), lib = sb$library,
+                          repos = c(CRAN = fx$old), type = "source", quiet = TRUE)
+  utils::install.packages(fx$newer, lib = sb$library, repos = NULL, type = "source", quiet = TRUE)
+  record <- function(pkg) {
+    list(Package = pkg, Version = "1.0.0", Source = "Repository", Repository = "CRAN")
+  }
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$new)),
+               Packages = list(dcUp = record("dcUp"), dcPull = record("dcPull")))
+  .recovery_write_lock(lock, file.path(sb$project, "renv.lock"))
+  old <- setwd(sb$root)
+  old_repos <- options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new)
+  on.exit({
+    setwd(old)
+    options(old_repos)
+  }, add = TRUE)
+  # Fault injection: staging links (several at once) work; relinking one
+  # held-back package does not.
+  link <- .recovery_link
+  local_mocked_bindings(.recovery_link = function(target, path) {
+    if (length(target) > 1L) link(target, path) else FALSE
+  })
+  expect_error(
+    suppressMessages(renvvv_update(args_update = list(project = sb$project, library = sb$library),
+                                   prefer_binaries = FALSE, backend = "native")),
+    "Cannot hold back dcNew"
+  )
+  # Nothing was published: the successful dcUp upgrade was not applied either.
+  expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "1.0.0")
+  expect_identical(.recovery_run_fixture(sb$library, "dcNew"), "3.0.0")
+  expect_identical(.recovery_run_fixture(sb$library, "dcPull"), "1.0.0")
+  expect_false(dir.exists(file.path(sb$library, ".renvvv-recovery")))
+})

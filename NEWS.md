@@ -42,7 +42,9 @@
   Every final change, requested or transitive, is also checked against the
   installed package it replaces: one that would downgrade it or change its
   source (a GitHub, git or Bioconductor package replaced from a repository,
-  for example) is held back. Publication swaps entries with backup and
+  for example) is held back. Ordinary repositories (CRAN, mirrors, RSPM,
+  r-universe) count as one source, since installs record them inconsistently.
+  Publication swaps entries with backup and
   rollback; if a rollback itself fails, its backups are moved beside the
   library and named in the error rather than cleaned up. Failed upgrades keep
   the previous installation and the lockfile is not written (#65).

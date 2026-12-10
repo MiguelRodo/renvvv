@@ -173,7 +173,10 @@ changes that would break them are held back (outcome \code{held_back}). Skipped
 packages and the renv pin are never changed, even as dependencies. Every
 final change, requested or transitive, that would downgrade an installed
 package or change its source (remote identity, Bioconductor or repository)
-is held back too.
+is held back too. Ordinary package repositories (CRAN, mirrors, RSPM,
+r-universe, local repositories) count as one source: a package may move
+between them, because installs do not record their repository
+consistently.
 Publication replaces entries with backup and rollback; if the rollback
 itself fails, the backups are moved beside the library and named in the
 error. A failed upgrade
