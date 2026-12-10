@@ -231,6 +231,32 @@ test_that("prewarming caches both sides of a conflict without a project library"
   expect_true(cached("dcLeft", "1.0.0"))
 })
 
+test_that("prewarming falls back to the standard restore outside the staged scope", {
+  .recovery_skip()
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  old <- setwd(sb$root)
+  on.exit(setwd(old), add = TRUE)
+  # dcRight requires dcDep, which is not locked: outside the staged engine's scope.
+  lock <- fx$cases$consistent
+  lock$Packages$dcDep <- NULL
+  result <- suppressMessages(renvvv_prewarm(lock, backend = "native", project = sb$project))
+  states <- vapply(result$packages, `[[`, "", "state")
+  names(states) <- vapply(result$packages, `[[`, "", "package")
+  expect_identical(result$strategy, "standard")
+  expect_match(result$strategy_reason, "locked dependencies")
+  expect_identical(result$status, "complete")
+  expect_identical(unname(states[c("dcABefore", "dcRight", "dcZAfter")]), rep("exact", 3L))
+  expect_identical(list.files(sb$library), character())
+  expect_true(length(Sys.glob(file.path(renv::paths$cache(), "dcRight", "1.0.0", "*",
+                                        "dcRight"))) > 0L)
+
+  staged <- suppressMessages(renvvv_prewarm(fx$cases$right, backend = "native",
+                                            project = sb$project))
+  expect_identical(staged$strategy, "staged")
+  expect_null(staged$strategy_reason)
+})
+
 test_that("skip_incompatible changes publication only, offline over a shared cache", {
   .recovery_skip()
   fx <- .recovery_fixture()

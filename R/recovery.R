@@ -1199,6 +1199,18 @@
   renv::lockfile_read(lockfile)
 }
 
+# Why a lockfile cannot use the staged engine in this session, or NULL.
+.recovery_blocker <- function(lock) {
+  if (!all(c("strict", "retry") %in% names(formals(renv::restore)))) {
+    return(paste0("renv ", utils::packageVersion("renv"),
+                  " lacks restore(strict, retry), which the staged engine needs"))
+  }
+  tryCatch({
+    .recovery_scope(lock, required = TRUE)
+    NULL
+  }, error = function(e) conditionMessage(e))
+}
+
 # The engine route for renvvv_restore(). NULL means "use the standard restore".
 .recovery_restore <- function(selection, relaxed, skip_incompatible, split_depth, skip,
                               non_github, prefer_cache, transactional, args_restore,
@@ -1219,10 +1231,7 @@
   } else if (length(setdiff(names(args_restore), c("library", "project", "lockfile")))) {
     "args_restore has entries other than library, project or lockfile"
   } else {
-    tryCatch({
-      .recovery_scope(lock, required = TRUE)
-      NULL
-    }, error = function(e) conditionMessage(e))
+    .recovery_blocker(lock)
   }
   if (!is.null(blocker)) {
     if (mode == "relaxed") stop("A relaxed restore is unavailable: ", blocker, call. = FALSE)
@@ -1261,10 +1270,14 @@
 #' a same-repository alternative version. No project library is changed and
 #' the lockfile is never written.
 #'
-#' A package counts as cached only after it was built, loaded in a fresh R
-#' process from a disposable library, and linked to the configured cache.
-#' Packages must be repository records from named repositories in the
-#' lockfile; other lockfiles are rejected before anything is installed.
+#' For lockfiles of repository records from named repositories in the
+#' lockfile (whose locked dependencies are also locked), a package counts as
+#' cached only after it was built, loaded in a fresh R process from a
+#' disposable library, and linked to the configured cache. Other lockfiles
+#' (for example with GitHub or Bioconductor records), or a renv whose
+#' `restore()` lacks `strict` and `retry`, use the standard best-effort
+#' restore of [renvvv_restore()] into a disposable library instead; there a
+#' package counts as cached when its installed version is in the renv cache.
 #'
 #' @param lockfile Path to a lockfile, or a lockfile list. Defaults to the
 #'   active project's lockfile.
@@ -1277,7 +1290,8 @@
 #' @param project Project whose renv settings apply. Defaults to the active
 #'   project, or a disposable directory.
 #'
-#' @return Invisibly, a list with `operation = "prewarm"`, `status`
+#' @return Invisibly, a list with `operation = "prewarm"`, `strategy`
+#'   (`"staged"`, or `"standard"` with the reason in `strategy_reason`), `status`
 #'   (`complete` if every locked identity is cached at its locked version,
 #'   `partial` if some identity is cached, otherwise `failed`), `packages`
 #'   (rows with `package`, `requested` and `state`: `exact`,
@@ -1293,24 +1307,30 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
   delegated <- .backend_delegate("prewarm", backend, environment())
   if (!is.null(delegated)) return(invisible(delegated))
   lock <- .recovery_lock(list(lockfile = lockfile, project = project))
-  .recovery_scope(lock, required = TRUE)
+  blocker <- .recovery_blocker(lock)
   .recovery_check_args(split_depth, "prewarm", FALSE)
   selection <- .backend_select(backend, names(lock$Packages))
   if (is.null(project)) project <- renv::project()
   references <- setdiff(names(lock$Packages), "renv")
   report <- .provision_begin("prewarm", references, lock$Packages, library = tempdir(),
                              use_pak = selection$selected == "pak")
-  run <- .with_backend(selection$selected, .recovery_run(
-    lock, mode = "prewarm", backend = selection$selected, split_depth = split_depth,
-    project = project, report = report
-  ))
+  run <- if (is.null(blocker)) {
+    .with_backend(selection$selected, .recovery_run(
+      lock, mode = "prewarm", backend = selection$selected, split_depth = split_depth,
+      project = project, report = report
+    ))
+  } else {
+    cli::cli_alert_info("Prewarming with the standard restore: {blocker}")
+    .with_backend(selection$selected, .prewarm_standard(lock, references, project, report))
+  }
   states <- run$states
   locked <- paste(names(states), vapply(lock$Packages[names(states)], `[[`, "", "Version"), sep = "@")
   status <- if (length(states) && all(states == "exact")) "complete" else
     if (any(states != "missing")) "partial" else "failed"
   if (!length(states)) status <- "complete"
   result <- list(
-    operation = "prewarm", status = status,
+    operation = "prewarm", strategy = if (is.null(blocker)) "staged" else "standard",
+    strategy_reason = blocker, status = status,
     packages = lapply(names(states), function(pkg) {
       list(package = pkg, requested = lock$Packages[[pkg]]$Version, state = states[[pkg]])
     }),
@@ -1322,6 +1342,42 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
     elapsed = proc.time()[["elapsed"]] - report$started
   )
   invisible(.backend_record(result, selection))
+}
+
+# Best-effort standard restore of a lockfile into a disposable library, for
+# lockfiles or renv versions outside the staged engine. A package counts as
+# cached when its installed version is in the renv cache.
+.prewarm_standard <- function(lock, references, project, report) {
+  dir <- tempfile("renvvv-prewarm-")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  library <- file.path(dir, "library")
+  dir.create(library)
+  lockfile <- file.path(dir, "renv.lock")
+  renv::lockfile_write(lock, file = lockfile)
+  if (is.null(project)) {
+    project <- file.path(dir, "project")
+    dir.create(project)
+  }
+  records <- lock$Packages[references]
+  args <- list(lockfile = lockfile, library = library, project = project)
+  .renv_restore_or_update_impl(
+    package_list = .renv_lockfile_pkg_get(records), github = TRUE, non_github = TRUE,
+    restore = TRUE, biocmanager_install = FALSE, lockfile_list_pkg = records,
+    args_restore = args, args_install = args[c("library", "project")], report = report
+  )
+  cached <- renvvv_cache_list(references)
+  states <- vapply(references, function(pkg) {
+    version <- .pkg_installed_version(pkg, library)
+    if (is.na(version) || !any(cached$package == pkg & cached$version == version)) {
+      "missing"
+    } else if (identical(version, records[[pkg]]$Version)) {
+      "exact"
+    } else {
+      paste0("substituted@", version)
+    }
+  }, "")
+  list(states = states, variants = character())
 }
 
 # Bounded bisection shared by install and update recovery: retry halves of the

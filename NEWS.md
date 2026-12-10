@@ -17,6 +17,13 @@
   locked version is not cached. This avoids needless deviations from the
   lockfile and matches DevContainerFeatures' `--force-cache-version`.
   `renvvv_install()` and `renvvv_update()` are unchanged.
+* `renvvv_prewarm()` accepts any lockfile: outside the staged engine's scope
+  (for example GitHub or Bioconductor records, or unlocked dependencies) it
+  prewarms with the standard best-effort restore in a disposable library. The
+  result reports `strategy` (`"staged"` or `"standard"`) and
+  `strategy_reason`.
+* Staged restores and prewarming use the standard restore when the loaded
+  renv's `restore()` lacks `strict` and `retry`, instead of failing.
 * Fix `prefer_cache = TRUE` restores and updates of lockfiles without GitHub
   packages failing with "Incompatible or missing packages after cache
   preference" when `details = FALSE` (an empty GitHub group became `"/"`).
