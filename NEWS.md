@@ -3,6 +3,11 @@
 * `renvvv_provision()` runs on R 4.0 with renv 1.0.0. An activated caller
   can use worker tools installed in a site library while the worker resolves
   project packages with that site library excluded.
+* Add `renvvv_unify()` to produce a usable lockfile from several ordered
+  inputs and optional extra packages. It supports last-lockfile precedence
+  and highest requested package versions, reports conflicts and retained
+  versions, and can write a separate updated snapshot that covers every
+  input and extra package.
 
 # renvvv 0.8.1
 
