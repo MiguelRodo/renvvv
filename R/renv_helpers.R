@@ -1151,8 +1151,8 @@
     project <- getwd()
   }
 
-  profile <- Sys.getenv("RENV_PROFILE", unset = NA)
-  if (!is.na(profile) && profile != "") {
+  profile <- Sys.getenv("RENV_PROFILE", unset = "")
+  if (!profile %in% c("", "default")) {
     lockfile_path <- file.path(
       project, "renv", "profiles", profile, "renv.lock"
     )

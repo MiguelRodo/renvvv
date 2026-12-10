@@ -1,5 +1,8 @@
 # renvvv (development)
 
+* `renvvv_restore()` and `renvvv_update()` can read a lockfile selected by
+  `RENV_PATHS_LOCKFILE` without creating startup files in an unrelated
+  working directory.
 * `renvvv_provision()` runs on R 4.0 with renv 1.0.0. An activated caller
   can use worker tools installed in a site library while the worker resolves
   project packages with that site library excluded.
