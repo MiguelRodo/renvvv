@@ -1,0 +1,54 @@
+name: Legacy native compatibility
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-compat.yaml'
+      - 'tests/native-compat.R'
+      - 'tests/testthat/helper-recovery-fixture.R'
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - r: '4.0.0'
+            renv: '1.0.0'
+          - r: '4.4.3'
+            renv: '1.1.2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch released dependencies
+        env:
+          RENV_VERSION: ${{ matrix.renv }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/compat/sources" "$RUNNER_TEMP/compat/library"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://cran.r-project.org/src/contrib/Archive/cli/cli_3.6.5.tar.gz \
+            -o "$RUNNER_TEMP/compat/sources/cli.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://cran.r-project.org/src/contrib/Archive/renv/renv_${RENV_VERSION}.tar.gz" \
+            -o "$RUNNER_TEMP/compat/sources/renv.tar.gz"
+      - name: Install and exercise the package offline
+        env:
+          R_VERSION: ${{ matrix.r }}
+        run: |
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --env HOME=/compat --env R_LIBS=/compat/library \
+            --volume "$RUNNER_TEMP/compat:/compat" \
+            --volume "$GITHUB_WORKSPACE:/source:ro" --workdir /source/tests \
+            "rocker/r-ver:$R_VERSION" bash -euc '
+              R CMD INSTALL -l "$R_LIBS" /compat/sources/cli.tar.gz /compat/sources/renv.tar.gz
+              R CMD INSTALL -l "$R_LIBS" /source
+              Rscript --vanilla native-compat.R
+            '

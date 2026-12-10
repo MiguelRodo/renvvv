@@ -1,0 +1,72 @@
+---
+title: "Provisioning compatibility"
+---
+
+Native renv is the baseline for provisioning with released dependencies. The
+compatibility results are tied to the package commit and the installed versions.
+They cover the runtime R package. DevContainerFeatures separately checks image
+builds, startup, mounts, permissions and pinned project activation.
+
+## Measured combinations
+
+| Platform | R | renv | Evidence |
+|---|---|---|---|
+| Linux | 4.0.0 | 1.0.0 | Offline native compatibility fixture and pinned workspace container checks |
+| Linux | 4.4.3 | 1.1.2 | Offline native compatibility fixture |
+| Linux | 4.5.3, 4.6.2, 4.7.0 development | 1.3.1 | Release package checks |
+| macOS arm64, native Windows x64 | 4.6.2 | 1.3.1 | Release package checks including native recovery and filesystem rollback |
+
+The package checks refer to release 0.8.0, commit `127bda6`. The Windows run
+reported 958 passing assertions, six skips and 11 test warnings. The release
+matrix used pak 0.11.2, with the separately verified cache-aware renv on Linux.
+The released pak alone does not provide renv's installed-package cache
+integration. [Release package checks](https://github.com/MiguelRodo/renvvv/actions/runs/48551703982)
+
+The legacy native fixture checks a cold source install, an exact cache restore,
+a compatible update alongside an intentional compilation failure, a repeat
+update, and combined restore and update. It verifies versions and loadability in
+the intended library and checks that the lockfile and caller settings survive.
+The broader suite also checks same-version Git commits, dependency-blocked
+updates and rollback. Older renv combinations on Windows and macOS, and HPC
+filesystems other than those exercised by the fixtures, remain untested.
+
+## Isolated worker limitations in 0.8.0
+
+- A verified native worker on R 4.0.0 and renv 1.0.0 reaches
+  `.libPaths(..., include.site = FALSE)` and fails because that argument is
+  unavailable. This was reproduced through `renvvv_provision()` with a local
+  source fixture. The direct native API on the same R and renv remains available.
+- The all-operations worker regression on the Rocker Dev Container R 4.4 image
+  fails while loading `cli` when it is installed only in the site library.
+  Ordinary GitHub jobs install the dependencies in a separate library. To
+  reproduce with an installed package in the container, run
+  `testthat::test_check("renvvv", filter = "^provision$")` from `tests/`
+  with the image's site-only dependencies and a separate `R_LIBS` for renvvv.
+- renv 1.0.0 can abort a native restore to an explicit alternate library if its
+  internal snapshot discovers R's recommended packages in the session and
+  cannot see them in the supplied library. The legacy fixture deliberately
+  exercises the loaded project's library, the route used by the runtime
+  container restore.
+
+An isolated worker experiment started callr with an empty site library at R
+startup and used the ordinary `.libPaths()` setter. This allowed the R 4.0.0
+worker to install a fixture without network access. A production change needs
+to verify that required tools load from their intended locations without making
+site packages available to the target restore.
+
+## Reproduce
+
+Install renvvv and the intended released renv and cli into an isolated
+`R_LIBS`, then run the fixture.
+
+```bash
+cd tests
+Rscript --vanilla native-compat.R
+```
+
+The legacy Actions workflow runs R 4.0.0 and 4.4.3 in Docker. It fetches
+released dependencies first, then disables container networking for installation
+and tests. Dispatch it from **Actions → Legacy native compatibility** to exercise
+both combinations. The fixture prints elapsed seconds for cold installation,
+warm restore and update retry. Compare timings on the same runner under the
+same R and renv versions. Timing variation does not fail the test.

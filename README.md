@@ -150,9 +150,10 @@ Backend selection is separate from conflict recovery
 ([MiguelRodo/DevContainerFeatures#328](https://github.com/MiguelRodo/DevContainerFeatures/issues/328))
 and package-level result reporting ([#64](https://github.com/MiguelRodo/renvvv/issues/64)).
 The launcher's `engine` records selection and fallback; `result` is the
-underlying operation's result. Native renv 1.3.1 was tested on Linux R
-4.0.0 with archived `fs` 1.6.6; current helper releases may require a
-newer R. The experimental pak combination was tested on Linux R 4.6.2.
+underlying operation's result. The direct native API was tested on Linux R
+4.0.0 with renv 1.0.0. The isolated worker in 0.8.0 requires a newer R
+library-path API. The experimental pak combination was tested on Linux
+R 4.6.2.
 To reproduce its cache-switching test, select that exact pak-capable
 engine, set `RENVVV_TEST_PAK_ENGINE` to its `tool_dir`, and run
 `testthat::test_local(filter = "provision")` with the current checkout
