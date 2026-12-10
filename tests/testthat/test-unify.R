@@ -172,7 +172,7 @@ test_that("highest requested versions are numeric and equal versions retain sour
     tarball <- paste0("dcVersion_", version, ".tar.gz")
     expect_equal(status, 0L)
     expect_true(file.rename(tarball, file.path(contrib, tarball)))
-    tools::write_PACKAGES(contrib)
+    expect_equal(tools::write_PACKAGES(contrib, type = "source"), 1L)
     .recovery_file_url(root)
   }
   first <- version_repo("first", "1.10.0")
