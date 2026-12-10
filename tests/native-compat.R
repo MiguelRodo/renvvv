@@ -1,4 +1,7 @@
 library(renvvv)
+# R CMD check's startup file has already run. It is relative to tests/ and
+# cannot be read by child R processes building fixtures in temp directories.
+Sys.unsetenv("R_TESTS")
 source("testthat/helper-recovery-fixture.R")
 cat(R.version.string, "| renv", as.character(packageVersion("renv")), "\n")
 local({
@@ -58,7 +61,10 @@ local({
   renv::lockfile_write(lock, lockfile)
   lock_md5 <- tools::md5sum(lockfile)
   unlink(file.path(sb$library, pkgs), recursive = TRUE)
-  offline <- paste0(fx$old, "/missing")
+  file_scheme <- if (.Platform$OS.type == "windows") "^file:///" else "^file://"
+  old_path <- sub(file_scheme, "", fx$old)
+  stopifnot(file.rename(old_path, paste0(old_path, "-offline")))
+  offline <- fx$old
   options(repos = c(CRAN = offline), renv.config.repos.override = offline)
   warm <- elapsed("Warm restore:", renvvv_restore(
     backend = "native", details = TRUE, prefer_cache = TRUE,
