@@ -35,7 +35,10 @@ check reports \code{compatible}, \code{incompatible}, \code{missing} or \code{un
 \code{usability$reason} contains a dependency-inspection error when available.
 Namespace loadability is \code{unverified} unless a staged restore or an
 update with an explicit \code{backend} loaded the namespace in a fresh R
-process (\code{loadable}, \code{unloadable} or \code{not-installed}). Compatibility uses
+process (\code{loadable}, \code{unloadable} or \code{not-installed}). A package published
+from the cache by \code{prefer_cache} is also loaded in a fresh R process from
+the target libraries; if it does not load, its outcome is
+\code{dependency_blocked} and it does not count as complete. Compatibility uses
 the libraries visible to the target and does not verify binaries or
 system dependencies.
 \item Staged restores (see \code{\link[=renvvv_restore]{renvvv_restore()}}) evaluate the final target

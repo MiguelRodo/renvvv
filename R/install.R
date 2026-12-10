@@ -31,8 +31,12 @@
 #'   is attempted. If the newest cached candidate has incompatible
 #'   dependencies, older cached versions are not tried.
 #'   This is not reproducible and can leave the library out of sync with the
-#'   lockfile, which is not changed automatically. Missing or incompatible
-#'   dependencies after fallback cause an error unless `details = TRUE`.
+#'   lockfile, which is not changed automatically. Afterwards, hard
+#'   dependencies must be present and compatible in the target library (or,
+#'   without an explicit library, the session's libraries), and packages
+#'   published from the cache must load in a fresh R process. Otherwise this
+#'   is an error, or with `details = TRUE` the packages are reported as not
+#'   complete.
 #'   It cannot be combined with
 #'   transactional installation or different target libraries. With this
 #'   option, the only supported `args_install`, `args_restore`, and
@@ -153,7 +157,8 @@ renvvv_install <- function(packages,
 
   if (length(packages) == 0L) {
     if (isTRUE(prefer_cache)) {
-      .check_cache_final(requested, library = args_install$library, report = report)
+      .check_cache_final(requested, library = args_install$library, report = report,
+                         cached = cached)
     }
     cli::cli_alert_info("No packages specified for installation.")
     return(invisible(if (is.null(report)) TRUE else
@@ -175,7 +180,8 @@ renvvv_install <- function(packages,
     )
   ))
   if (isTRUE(prefer_cache)) {
-    .check_cache_final(requested, library = args_install$library, report = report)
+    .check_cache_final(requested, library = args_install$library, report = report,
+                         cached = cached)
   }
   invisible(if (is.null(report)) result else
     .backend_record(.provision_result(report), selection))

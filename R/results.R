@@ -29,7 +29,10 @@
 #'   `usability$reason` contains a dependency-inspection error when available.
 #'   Namespace loadability is `unverified` unless a staged restore or an
 #'   update with an explicit `backend` loaded the namespace in a fresh R
-#'   process (`loadable`, `unloadable` or `not-installed`). Compatibility uses
+#'   process (`loadable`, `unloadable` or `not-installed`). A package published
+#'   from the cache by `prefer_cache` is also loaded in a fresh R process from
+#'   the target libraries; if it does not load, its outcome is
+#'   `dependency_blocked` and it does not count as complete. Compatibility uses
 #'   the libraries visible to the target and does not verify binaries or
 #'   system dependencies.
 #' - Staged restores (see [renvvv_restore()]) evaluate the final target
@@ -487,6 +490,7 @@ NULL
          attempt_ids = I(vapply(events, `[[`, character(1), "id")),
          backends = I(unique(vapply(events, `[[`, character(1), "backend"))))
   })
+  rows <- .provision_probe_cached(rows, report$libraries)
   outcomes <- vapply(rows, `[[`, character(1), "outcome")
   success <- outcomes %in% c("installed", "updated", "already_satisfied",
                              "already_current", "cache_hit_exact",
@@ -512,4 +516,23 @@ NULL
     attempts = length(report$events), attempt_log = report$events,
     elapsed = proc.time()[["elapsed"]] - report$started
   )
+}
+
+# Packages published from the cache by prefer_cache must load from the target
+# libraries (dependencies are checked above); otherwise they are not complete.
+.provision_probe_cached <- function(rows, libraries) {
+  hits <- which(vapply(rows, function(row) {
+    startsWith(row$cache, "cache_hit_") && identical(row$usability$dependencies, "compatible")
+  }, logical(1)))
+  if (!length(hits)) return(rows)
+  usable <- .cache_usable(vapply(rows[hits], `[[`, "", "package"), libraries)
+  for (i in hits) {
+    loadable <- isTRUE(usable[[rows[[i]]$package]])
+    rows[[i]]$usability$loadability <- if (loadable) "loadable" else "unloadable"
+    if (!loadable) {
+      rows[[i]]$outcome <- "dependency_blocked"
+      rows[[i]]$reason <- "The cached package does not load from the target library."
+    }
+  }
+  rows
 }

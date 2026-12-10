@@ -13,7 +13,8 @@
   and `renvvv_cache_purge()` to remove cache entries whose package version is
   not recorded in a set of lockfiles (with `keep` and `dry_run`). Nothing is
   removed if a lockfile is missing, unreadable, empty or has a malformed
-  record, or if nothing would be kept, unless `allow_empty = TRUE`. These replace DevContainerFeatures'
+  record, or if every cache entry would be removed (nothing kept, or nothing
+  in the cache matching the lockfiles or `keep`), unless `allow_empty = TRUE`. These replace DevContainerFeatures'
   cache scanning and `purgePostUnification` purge code.
 * Behaviour change: `renvvv_restore(prefer_cache = TRUE)` (and the restore
   phase of `renvvv_restore_and_update()`) now restores a locked version that
@@ -25,7 +26,14 @@
 * `prefer_cache = TRUE` no longer requires renv >= 1.2.4 or `renv::use()`: the
   newest cached version of each package and of its cached hard dependencies
   is installed with `renv::install("<package>@<version>")`, which renv links
-  from the cache without querying repositories.
+  from the cache without querying repositories. Afterwards hard dependencies
+  must be present and compatible in the target library and packages
+  published from the cache must load in a fresh R process; otherwise this is
+  an error, or with `details = TRUE` they are reported as `dependency_blocked`
+  (not complete).
+* `renvvv_restore()` uses an explicitly supplied `args_restore$project` or
+  `args_restore$lockfile` with `details = FALSE` too, rather than the lockfile
+  of the working directory's project, and does not activate that project.
 * `renvvv_prewarm()` accepts any lockfile: outside the staged engine's scope
   (for example GitHub or Bioconductor records, or unlocked dependencies) it
   prewarms with the standard best-effort restore in a disposable library. The

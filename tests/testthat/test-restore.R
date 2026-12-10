@@ -151,3 +151,44 @@ test_that("renvvv_restore skips packages specified in skip parameter", {
     nzchar(system.file(package = "mime", lib.loc = .libPaths()[1]))
   )
 })
+
+test_that("the standard restore uses an explicitly supplied project and lockfile", {
+  skip_on_cran()
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  lock <- function(packages) {
+    value <- fx$cases$consistent
+    value$Packages <- value$Packages[packages]
+    value
+  }
+  # The working directory holds a different, inactive project.
+  other <- file.path(sb$root, "other")
+  dir.create(other)
+  renv::lockfile_write(lock("dcZAfter"), file.path(other, "renv.lock"))
+  old <- setwd(other)
+  on.exit(setwd(old), add = TRUE)
+  old_lockfile <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA)
+  Sys.unsetenv("RENV_PATHS_LOCKFILE")
+  on.exit(if (!is.na(old_lockfile)) Sys.setenv(RENV_PATHS_LOCKFILE = old_lockfile), add = TRUE)
+  old_libpaths <- .libPaths()
+  on.exit(.libPaths(old_libpaths), add = TRUE)
+
+  for (details in c(FALSE, TRUE)) {
+    project <- file.path(sb$root, paste0("project-", details))
+    dir.create(project)
+    lockfile <- file.path(project, "renv.lock")
+    renv::lockfile_write(lock("dcABefore"), lockfile)
+    library <- renv::paths$library(project = project)
+    result <- suppressMessages(renvvv_restore(
+      args_restore = list(project = project, lockfile = lockfile),
+      prefer_binaries = FALSE, details = details
+    ))
+    expect_identical(.pkg_installed_version("dcABefore", library), "1.0.0")
+    expect_true(is.na(.pkg_installed_version("dcZAfter", library)))
+    expect_false(file.exists(file.path(other, "renv", "activate.R")))
+    if (details) {
+      expect_identical(vapply(result$packages, `[[`, "", "package"), "dcABefore")
+      expect_identical(result$packages[[1]]$after$version, "1.0.0")
+    }
+  }
+})

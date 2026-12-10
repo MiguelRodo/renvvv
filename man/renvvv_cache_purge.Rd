@@ -25,8 +25,8 @@ removing anything. Default is \code{FALSE}.}
 \item{prompt}{Logical. Whether to ask for confirmation before removing
 entries. Default is \code{interactive()}.}
 
-\item{allow_empty}{Logical. Whether to proceed when nothing would be kept,
-removing every cache entry. Default is \code{FALSE}.}
+\item{allow_empty}{Logical. Whether to proceed when every cache entry would
+be removed. Default is \code{FALSE}.}
 }
 \value{
 Invisibly, the \code{renvvv_cache_list()} data frame with additional
@@ -45,7 +45,8 @@ A cache entry is kept when its package and version match a record in any
 lockfile (whatever its build hash), or its package is listed in \code{keep}.
 Nothing is removed if a lockfile is missing, cannot be read, records no
 packages or has a record without a \code{Package} or \code{Version}, or if nothing
-would be kept (no lockfile records and no \code{keep}) unless \code{allow_empty = TRUE}.
+would be kept (no lockfile records and no \code{keep}, or no cache entry
+matching them, so that every entry would be removed) unless \code{allow_empty = TRUE}. A dry run only reports.
 }
 \examples{
 \dontrun{

@@ -167,7 +167,10 @@ renvvv_restore <- function(github = TRUE,
 
   .check_renv()
   .ensure_cli()
-  .check_renv_activation()
+  # An explicitly supplied project or lockfile is used as given, not the
+  # project in the working directory.
+  explicit <- !is.null(args_restore$project) || !is.null(args_restore$lockfile)
+  if (!explicit) .check_renv_activation()
 
   selection <- NULL
   if (!is.null(backend)) {
@@ -210,7 +213,7 @@ renvvv_restore <- function(github = TRUE,
     {
       cli::cli_h1("Starting renv environment restoration")
 
-      lockfile_list_pkg <- if (isTRUE(details)) {
+      lockfile_list_pkg <- if (isTRUE(details) || explicit) {
         .provision_lockfile(args_restore)
       } else {
         .renv_lockfile_read_pkgs()

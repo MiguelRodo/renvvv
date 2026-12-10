@@ -23,6 +23,7 @@ testthat::skip_if_not_installed("testthat", "3.1.7")
             Built = paste0("R ", getRversion(), "; ; 2026-01-01; unix"))
   if (!is.null(imports)) desc <- c(desc, Imports = imports)
   write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
+  file.create(file.path(path, "NAMESPACE"))
   saveRDS(list(DESCRIPTION = desc, Built = list(R = getRversion())),
           file.path(path, "Meta", "package.rds"))
   path
@@ -246,6 +247,7 @@ test_that("cache preference works offline with a real older renv", {
     desc <- c(Package = "oldPkg", Version = "1.8.8", Repository = "CRAN",
               Built = paste0("R ", getRversion(), "; ; 2026-01-01; unix"))
     write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
+    file.create(file.path(path, "NAMESPACE"))
     saveRDS(list(DESCRIPTION = desc, Built = list(R = getRversion())),
             file.path(path, "Meta", "package.rds"))
     project <- tempfile("old-renv-init-")
@@ -361,4 +363,54 @@ test_that("renvvv_init does not report completion when the lockfile is not writt
                "did not complete: the lockfile was not written")
   expect_true(suppressMessages(renvvv_init(project, snapshot = FALSE,
                                            prefer_binaries = FALSE)))
+})
+
+test_that("cache preference does not report unloadable published packages as complete", {
+  .local_fake_cache(data.frame(package = "loadgood", version = "1.0.0", hash = "aaaa"))
+  broken <- .fake_cache_entry("loadbroken", "1.0.0", "bbbb")
+  # Valid DESCRIPTION metadata, but the namespace cannot load.
+  writeLines("import(renvvvNoSuchPackage)", file.path(broken, "NAMESPACE"))
+  library <- tempfile("renvvv-library-")
+  dir.create(library)
+  on.exit(unlink(library, recursive = TRUE), add = TRUE)
+  testthat::local_mocked_bindings(
+    .renv_install_robust_impl = function(...) stop("Unexpected download")
+  )
+  result <- suppressMessages(renvvv_install(
+    c("loadgood", "loadbroken"), prefer_cache = TRUE, details = TRUE,
+    args_install = list(library = library)
+  ))
+  rows <- stats::setNames(result$packages, vapply(result$packages, `[[`, "", "package"))
+  expect_identical(result$status, "partial")
+  expect_identical(rows$loadgood$usability$loadability, "loadable")
+  expect_identical(rows$loadbroken$usability$loadability, "unloadable")
+  expect_identical(rows$loadbroken$outcome, "dependency_blocked")
+
+  unlink(file.path(library, c("loadgood", "loadbroken")), recursive = TRUE)
+  expect_error(suppressMessages(renvvv_install(
+    c("loadgood", "loadbroken"), prefer_cache = TRUE, args_install = list(library = library)
+  )), "Incompatible or missing packages after cache preference: loadbroken")
+  expect_true(suppressMessages(renvvv_install(
+    "loadgood", prefer_cache = TRUE, args_install = list(library = library)
+  )))
+})
+
+test_that("renvvv_cache_purge needs allow_empty to remove every actual cache entry", {
+  .local_fake_cache(data.frame(
+    package = c("allA", "allB"), version = c("1.0", "1.0"), hash = c("h1", "h2")
+  ))
+  dir <- tempfile("renvvv-locks-")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  # A non-empty retention set that matches nothing in the cache.
+  other <- .write_lock(file.path(dir, "other.lock"), list(allA = .lock_record("allA", "9.0")))
+  expect_error(renvvv_cache_purge(other, keep = "notCached", prompt = FALSE),
+               "Every cache entry would be removed")
+  expect_equal(nrow(renvvv_cache_list()), 2L)
+  planned <- suppressMessages(renvvv_cache_purge(other, dry_run = TRUE))
+  expect_equal(planned$status, c("would_purge", "would_purge"))
+  expect_equal(nrow(renvvv_cache_list()), 2L)
+  result <- suppressMessages(renvvv_cache_purge(other, prompt = FALSE, allow_empty = TRUE))
+  expect_equal(result$status, c("purged", "purged"))
+  expect_equal(nrow(renvvv_cache_list()), 0L)
 })

@@ -74,8 +74,12 @@ even if it is older; without a cached candidate, normal installation
 is attempted. If the newest cached candidate has incompatible
 dependencies, older cached versions are not tried.
 This is not reproducible and can leave the library out of sync with the
-lockfile, which is not changed automatically. Missing or incompatible
-dependencies after fallback cause an error unless \code{details = TRUE}.
+lockfile, which is not changed automatically. Afterwards, hard
+dependencies must be present and compatible in the target library (or,
+without an explicit library, the session's libraries), and packages
+published from the cache must load in a fresh R process. Otherwise this
+is an error, or with \code{details = TRUE} the packages are reported as not
+complete.
 It cannot be combined with
 transactional installation or different target libraries. With this
 option, the only supported \code{args_install}, \code{args_restore}, and

@@ -3,6 +3,7 @@
   dir.create(file.path(path, "Meta"), recursive = TRUE, showWarnings = FALSE)
   desc <- c(Package = package, Version = version, ...)
   write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
+  file.create(file.path(path, "NAMESPACE"))
   saveRDS(
     list(DESCRIPTION = c(desc, Built = as.character(getRversion())),
          Built = list(R = getRversion())),

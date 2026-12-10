@@ -1,6 +1,8 @@
 testthat::skip_if_not_installed("testthat", "3.1.7")
 
+# A minimal installed package that also loads (an empty NAMESPACE).
 .write_cache_metadata <- function(path, desc) {
+  file.create(file.path(path, "NAMESPACE"))
   desc <- c(desc, Built = as.character(getRversion()))
   saveRDS(
     list(DESCRIPTION = desc, Built = list(R = getRversion())),

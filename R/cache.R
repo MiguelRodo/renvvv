@@ -75,8 +75,9 @@ renvvv_cache_list <- function(packages = NULL) {
 #' lockfile (whatever its build hash), or its package is listed in `keep`.
 #' Nothing is removed if a lockfile is missing, cannot be read, records no
 #' packages or has a record without a `Package` or `Version`, or if nothing
-#' would be kept (no lockfile records and no `keep`) unless `allow_empty =
-#' TRUE`.
+#' would be kept (no lockfile records and no `keep`, or no cache entry
+#' matching them, so that every entry would be removed) unless `allow_empty =
+#' TRUE`. A dry run only reports.
 #'
 #' @param lockfiles Character vector of paths to lockfiles whose recorded
 #'   package versions are kept.
@@ -86,8 +87,8 @@ renvvv_cache_list <- function(packages = NULL) {
 #'   removing anything. Default is `FALSE`.
 #' @param prompt Logical. Whether to ask for confirmation before removing
 #'   entries. Default is `interactive()`.
-#' @param allow_empty Logical. Whether to proceed when nothing would be kept,
-#'   removing every cache entry. Default is `FALSE`.
+#' @param allow_empty Logical. Whether to proceed when every cache entry would
+#'   be removed. Default is `FALSE`.
 #'
 #' @return Invisibly, the `renvvv_cache_list()` data frame with additional
 #'   columns `status` (`kept`, `purged`, `would_purge` or `failed`), `reason`
@@ -126,6 +127,10 @@ renvvv_cache_purge <- function(lockfiles, keep = character(), dry_run = FALSE,
     "{sum(!purge)} cache entr{?y/ies} kept, {sum(purge)} not used by the lockfiles."
   )
   if (!any(purge) || isTRUE(dry_run)) return(invisible(entries))
+  if (all(purge) && !isTRUE(allow_empty)) {
+    stop("Every cache entry would be removed: nothing in the cache matches the ",
+         "lockfiles or keep. Set allow_empty = TRUE to remove them all.", call. = FALSE)
+  }
   if (isTRUE(prompt) && interactive() &&
       !isTRUE(utils::askYesNo(sprintf("Remove %d cache entries?", sum(purge)),
                               default = FALSE))) {
