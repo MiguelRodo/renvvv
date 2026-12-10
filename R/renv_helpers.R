@@ -143,7 +143,14 @@
       }
       if (is.null(library) && !restore) library <- args_install$library
       candidates <- pkg_to_process
-      if (restore) {
+      if (restore && !.renv_cache_use_supported()) {
+        # Locked versions are still linked from the cache by the restore.
+        cli::cli_alert_info(paste(
+          "renv {utils::packageVersion('renv')} cannot install cached alternatives",
+          "(renv >= 1.2.4 is required); restoring the locked versions."
+        ))
+        candidates <- character()
+      } else if (restore) {
         # Locked versions already in the cache are linked by the ordinary restore.
         names_to_process <- vapply(pkg_to_process, .extract_pkg_name, character(1))
         hits <- .cache_locked_hits(
@@ -662,7 +669,7 @@
 
 .renv_install_cached <- function(packages, library = NULL, prompt = FALSE,
                                  report = NULL) {
-  if (utils::packageVersion("renv") < "1.2.4") {
+  if (!.renv_cache_use_supported()) {
     stop("prefer_cache = TRUE requires renv >= 1.2.4.")
   }
   if (length(packages) == 0L) return(character())
@@ -688,6 +695,8 @@
 }
 
 .renv_cache_rename <- function(from, to) file.rename(from, to)
+
+.renv_cache_use_supported <- function() utils::packageVersion("renv") >= "1.2.4"
 
 .renv_install_cached_attempt <- function(pkg_names, library = NULL, report = NULL) {
   if (is.null(library)) library <- .libPaths()[1L]

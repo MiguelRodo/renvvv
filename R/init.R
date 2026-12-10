@@ -11,7 +11,10 @@
 #' project library rather than downloading one. An existing project, including
 #' its lockfile and renv version, is used as it is. The current session's
 #' library paths and working directory are not changed and the project is not
-#' loaded.
+#' loaded. Dependencies that are installed only in the session's other
+#' libraries are also installed into the project library. If the lockfile
+#' cannot be written (for example because a package could not be installed),
+#' a warning is given and `snapshot` is `FALSE` in the result.
 #'
 #' @param project Project directory. Defaults to the current working directory.
 #' @param packages Character vector of packages to install, with the references
@@ -56,7 +59,7 @@ renvvv_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   if (is.null(project)) project <- getwd()
   if (!dir.exists(project)) stop("Project directory not found: ", project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
-  if (missing(prefer_cache) && utils::packageVersion("renv") < "1.2.4") {
+  if (missing(prefer_cache) && !.renv_cache_use_supported()) {
     cli::cli_alert_info("Not preferring cached versions: renv 1.2.4 or later is required.")
     prefer_cache <- FALSE
   }
@@ -80,22 +83,66 @@ renvvv_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   }
   args_install <- list(library = library)
   if (!isTRUE(prefer_cache)) args_install$project <- project
-  result <- if (length(packages)) {
-    cli::cli_alert_info("Installing project dependencies: {.pkg {packages}}")
+  install <- function(packages) {
     renvvv_install(packages, args_install = args_install, prefer_cache = prefer_cache,
                    details = details, ...)
+  }
+  result <- if (length(packages)) {
+    cli::cli_alert_info("Installing project dependencies: {.pkg {packages}}")
+    install(packages)
   } else {
     cli::cli_alert_info("No packages to install.")
     if (isTRUE(details)) .provision_result(.provision_begin("init", character(), library = library, use_pak = FALSE))
   }
+  # Dependencies satisfied only by the caller's libraries must also be in the
+  # project library, or the project cannot load them and the snapshot fails.
+  attempted <- character()
+  repeat {
+    missing <- setdiff(.init_missing_deps(library), attempted)
+    if (!length(missing)) break
+    attempted <- c(attempted, missing)
+    cli::cli_alert_info("Installing dependencies missing from the project library: {.pkg {missing}}")
+    result <- .init_merge(result, install(missing))
+  }
 
+  written <- FALSE
   if (isTRUE(snapshot)) {
-    renv::snapshot(project = project, library = library, prompt = FALSE)
+    written <- tryCatch({
+      renv::snapshot(project = project, library = library, prompt = FALSE)
+      TRUE
+    }, error = function(e) {
+      cli::cli_alert_warning("The lockfile was not written: {conditionMessage(e)}")
+      FALSE
+    })
   }
   if (!isTRUE(details)) return(invisible(TRUE))
   result$operation <- "init"
   result$project <- project
   result$lockfile <- lockfile
-  result$snapshot <- isTRUE(snapshot) && file.exists(lockfile)
+  result$snapshot <- written
   invisible(result)
+}
+
+# Hard dependencies of the packages in `library` that it does not contain,
+# other than base packages (recommended ones are installed, as renv does).
+.init_missing_deps <- function(library) {
+  installed <- list.files(library)
+  installed <- installed[file.exists(file.path(library, installed, "DESCRIPTION"))]
+  deps <- unique(unlist(lapply(file.path(library, installed), .recovery_dep_names)))
+  base <- rownames(utils::installed.packages(lib.loc = .Library, priority = "base"))
+  setdiff(deps, c(installed, base))
+}
+
+# Combine the results of successive installations into one.
+.init_merge <- function(result, extra) {
+  if (!is.list(result) || !is.list(extra)) return(result)
+  result$packages <- c(result$packages, extra$packages)
+  result$attempt_log <- c(result$attempt_log, extra$attempt_log)
+  result$attempts <- result$attempts + extra$attempts
+  result$effective_backends <- I(union(result$effective_backends, extra$effective_backends))
+  statuses <- c(result$status, extra$status)
+  result$status <- if (all(statuses == "complete")) "complete" else
+    if (all(statuses == "failed")) "failed" else "partial"
+  result$elapsed <- result$elapsed + extra$elapsed
+  result
 }

@@ -54,7 +54,10 @@ with \code{renv::init(bare = TRUE)}, which copies the loaded renv into the
 project library rather than downloading one. An existing project, including
 its lockfile and renv version, is used as it is. The current session's
 library paths and working directory are not changed and the project is not
-loaded.
+loaded. Dependencies that are installed only in the session's other
+libraries are also installed into the project library. If the lockfile
+cannot be written (for example because a package could not be installed),
+a warning is given and \code{snapshot} is \code{FALSE} in the result.
 }
 \examples{
 \dontrun{

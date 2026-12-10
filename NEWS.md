@@ -3,8 +3,11 @@
 * Add `renvvv_init()` to set up an renv project without downloading renv
   (`renv::init(bare = TRUE)` copies the loaded renv; an existing project and
   its renv pin are used as they are), install the packages it uses into the
-  project library preferring cached versions, and snapshot. It replaces the
-  generic part of DevContainerFeatures' `renv-cache-init`.
+  project library preferring cached versions, and snapshot. Dependencies
+  that the calling session finds only in its own libraries are also installed
+  into the project library; if the lockfile cannot be written, a warning is
+  given. It replaces the generic part of DevContainerFeatures'
+  `renv-cache-init`.
 * Add `renvvv_cache_list()` to list the package versions in the renv cache,
   and `renvvv_cache_purge()` to remove cache entries whose package version is
   not recorded in a set of lockfiles (with `keep` and `dry_run`). Nothing is
@@ -16,7 +19,9 @@
   cached version; the newest cached version is used only for packages whose
   locked version is not cached. This avoids needless deviations from the
   lockfile and matches DevContainerFeatures' `--force-cache-version`.
-  `renvvv_install()` and `renvvv_update()` are unchanged.
+  `renvvv_install()` and `renvvv_update()` are unchanged. With renv older
+  than 1.2.4, such a restore no longer errors: it restores the locked
+  versions without installing cached alternatives.
 * `renvvv_prewarm()` accepts any lockfile: outside the staged engine's scope
   (for example GitHub or Bioconductor records, or unlocked dependencies) it
   prewarms with the standard best-effort restore in a disposable library. The

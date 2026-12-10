@@ -194,7 +194,7 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   if (is.null(repos)) repos <- lock$R$Repositories
   if (!length(repos)) repos <- getOption("repos")
 
-  if (isTRUE(args$prefer_cache) &&
+  if (isTRUE(args$prefer_cache) && operation != "restore" &&
       (!"use" %in% getNamespaceExports("renv") || numeric_version(engine$version) < "1.2.4")) {
     stop("prefer_cache = TRUE requires renv >= 1.2.4.")
   }

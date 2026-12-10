@@ -64,8 +64,10 @@
 #'   whose locked version is not cached, the newest cached version is
 #'   installed instead, as described in [renvvv_install()]; packages with no
 #'   cached version are restored as usual. The lockfile is not changed and
-#'   substitutions are reported. The requirements and restrictions in
-#'   [renvvv_install()] apply. Default is `FALSE`.
+#'   substitutions are reported. The restrictions in [renvvv_install()]
+#'   apply. With renv older than 1.2.4, no alternatives are installed and the
+#'   locked versions are restored (from the cache where available). Default
+#'   is `FALSE`.
 #' @inheritParams renvvv_install
 #'
 #' @section Staged restore:

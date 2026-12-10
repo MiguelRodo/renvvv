@@ -164,6 +164,33 @@ test_that("prefer_cache restores cached locked versions and substitutes the rest
   expect_equal(as.character(utils::packageVersion("lockedA", lib.loc = library)), "2.0.0")
 })
 
+test_that("prefer_cache restores locked versions when renv cannot install alternatives", {
+  ctx <- .setup_renv_project()
+  on.exit(.teardown_renv_project(ctx), add = TRUE)
+  .local_fake_cache(data.frame(
+    package = c("oldA", "oldA", "oldB"), version = c("1.0.0", "2.0.0", "0.9.0"),
+    hash = c("aaaa", "bbbb", "cccc")
+  ))
+  .write_lock("renv.lock", list(
+    oldA = .lock_record("oldA", "1.0.0", "aaaa"),
+    oldB = .lock_record("oldB", "1.0.0", "dddd")
+  ))
+  library <- renv::paths$library(project = ctx$dir)
+  testthat::local_mocked_bindings(
+    .renv_cache_use_supported = function() FALSE,
+    .renv_install_cached = function(...) stop("Unexpected cache installation")
+  )
+  old_options <- options(repos = c(CRAN = .empty_repo()), renv.config.ppm.enabled = FALSE)
+  on.exit(options(old_options), add = TRUE)
+  result <- suppressMessages(suppressWarnings(renvvv_restore(
+    prefer_cache = TRUE, prefer_binaries = FALSE, details = TRUE,
+    args_restore = list(library = library)
+  )))
+  expect_equal(as.character(utils::packageVersion("oldA", lib.loc = library)), "1.0.0")
+  expect_false(dir.exists(file.path(library, "oldB")))
+  expect_equal(result$status, "partial")
+})
+
 test_that("renvvv_init sets up a bare project, installs from the cache and snapshots", {
   skip_if_not_installed("renv", "1.2.4")
   .local_fake_cache(data.frame(
@@ -211,4 +238,33 @@ test_that("renvvv_init can only set up the project", {
   expect_false(file.exists(file.path(project, "renv.lock")))
   expect_equal(result$status, "complete")
   expect_false(result$snapshot)
+})
+
+test_that("renvvv_init installs dependencies found only in the caller's libraries", {
+  skip_on_cran()
+  skip_if_not_installed("renv", "1.2.4")
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  # dcABefore is visible to the caller from another library, but not cached.
+  caller <- file.path(sb$root, "caller")
+  dir.create(caller)
+  utils::install.packages("dcABefore", lib = caller, repos = fx$repo, type = "source",
+                          quiet = TRUE)
+  .fake_cache_entry("initcachedUser", "1.0.0", "aaaa", imports = "dcABefore")
+  old_libpaths <- .libPaths()
+  on.exit(.libPaths(old_libpaths), add = TRUE)
+  .libPaths(c(caller, old_libpaths))
+  old_repos <- options(repos = c(CRAN = fx$repo))
+  on.exit(options(old_repos), add = TRUE)
+  project <- sb$project
+  writeLines("library(initcachedUser)", file.path(project, "analysis.R"))
+
+  result <- suppressMessages(renvvv_init(project, details = TRUE, prefer_binaries = FALSE))
+  library <- renv::paths$library(project = project)
+  expect_true(file.exists(file.path(library, "dcABefore", "DESCRIPTION")))
+  expect_true(result$snapshot)
+  expect_setequal(vapply(result$packages, `[[`, "", "package"),
+                  c("initcachedUser", "dcABefore"))
+  lock <- renv::lockfile_read(file.path(project, "renv.lock"))
+  expect_true(all(c("initcachedUser", "dcABefore") %in% names(lock$Packages)))
 })
