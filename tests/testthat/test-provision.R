@@ -471,6 +471,8 @@ test_that("site-only tools can provision without exposing ambient packages", {
   dir.create(site)
   site_packages <- c("cli", "fs")
   packages <- c("renvvv", "renv", "callr", site_packages)
+  # The callr child also runs covr's startup hook during coverage runs.
+  if (identical(Sys.getenv("R_COVR"), "true")) packages <- c(packages, "covr")
   installed <- utils::installed.packages()
   deps <- tools::package_dependencies(
     packages, installed, which = c("Depends", "Imports"), recursive = TRUE
