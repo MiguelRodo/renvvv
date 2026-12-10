@@ -1,3 +1,10 @@
+# renvvv (development version)
+
+* `renvvv_update()` honours an explicit project or lockfile with
+  `details = FALSE` and does not activate the working directory's project.
+* `renvvv_install()` and `renvvv_update()` expose pak from a tool library to
+  renv's pak subprocess when provisioning an explicit target library.
+
 # renvvv 0.8.0
 
 * Add `renvvv_init()` to set up an renv project without downloading renv

@@ -1473,7 +1473,7 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
   call <- function(fun, batch, backend, kind, strategy, packages = batch) {
     if (!length(batch)) return(invisible())
     call_args <- c(list(packages = packages, prompt = FALSE), args)
-    call_args$library <- stage
+    call_args$library <- .backend_pak_libraries(stage, backend == "pak", guard)
     if (identical(fun, renv::update)) call_args$check <- FALSE
     call_args <- call_args[!duplicated(names(call_args))]
     call_args <- call_args[names(call_args) %in% names(formals(fun))]

@@ -49,7 +49,9 @@ operations. Default is \code{FALSE}.}
 \item{transactional}{Logical. Whether to use transactional package
 restoration. Default is \code{FALSE}.}
 
-\item{args_update}{List. Arbitrary arguments to pass down for update operations.}
+\item{args_update}{List. Arguments for the update operation. Use \code{project}
+to target another project and \code{lockfile} to select packages from an
+explicit lockfile path or a lockfile read with \code{\link[renv:lockfile_read]{renv::lockfile_read()}}.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}.}
 
@@ -149,10 +151,9 @@ Updates packages to their latest available versions, ignoring the lockfile
 versions. When individual packages fail, continues with the remaining
 packages and retries failures individually.
 
-If an renv project is detected (via \code{renv.lock} file) but not currently
-active, the function will activate it. In interactive sessions, the user
-will be prompted for confirmation before activation. In non-interactive
-sessions, activation occurs automatically.
+Unless a project or lockfile is supplied, the function activates an
+inactive renv project detected in the working directory. Interactive
+sessions prompt for confirmation before activation.
 }
 \section{Update recovery}{
 
