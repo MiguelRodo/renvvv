@@ -305,7 +305,7 @@ NULL
     error = function(e) {
       event$state <<- "error"
       event$error <<- list(category = "unclassified", classes = I(class(e)),
-                           message = conditionMessage(e))
+                           message = .condition_message(e))
     },
     warning = function(w) event$warnings <<- c(event$warnings, conditionMessage(w))
   )

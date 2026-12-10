@@ -198,6 +198,12 @@ renvvv_restore <- function(github = TRUE,
     args_install$project <- args_restore$project
   }
   args_install <- .provision_target_args(args_install)
+  if (identical(selection$selected, "pak") && !isTRUE(prefer_cache)) {
+    tools <- tempfile("renvvv-tools-")
+    on.exit(.recovery_cleanup(tools), add = TRUE)
+    args_restore$library <- .backend_pak_libraries(args_restore$library, TRUE, tools)
+    args_install$library <- .backend_pak_libraries(args_install$library, TRUE, tools)
+  }
 
   result <- .with_backend(selection$selected, .with_fast_options(
     prefer_binaries = prefer_binaries,

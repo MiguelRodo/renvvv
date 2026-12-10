@@ -202,7 +202,7 @@ renvvv_install <- function(packages,
                        do.call(renv::install, call_args)),
     error = function(e) {
       cli::cli_alert_danger("Vectorized installation encountered an error.")
-      message("Error: ", e$message)
+      message("Error: ", .condition_message(e))
       install_failed <<- TRUE
     }
   )
@@ -318,7 +318,7 @@ renvvv_install <- function(packages,
         # Trust but verify on JSON errors
         if (is.na(.pkg_installed_version(nm, args_install$library))) {
           cli::cli_alert_danger("Error installing {.pkg {nm}}.")
-          message("Error: ", e$message)
+          message("Error: ", .condition_message(e))
           failed_final <<- c(failed_final, nm)
         } else {
           cli::cli_alert_warning("renv reported an error, but {.pkg {nm}} is installed.")

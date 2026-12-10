@@ -29,6 +29,11 @@
   `strategy_reason`.
 * Staged restores and prewarming use the standard restore when the loaded
   renv's `restore()` lacks `strict` and `retry`, instead of failing.
+* With the pak backend, the standard restore and standard prewarming into an
+  explicit library also expose the session's pak to renv's pak subprocess, so
+  pak installed only in a separate tool library still loads there.
+* Package failure messages include the causes of chained errors (such as
+  "error in pak subprocess"), not only the outermost message.
 * Fix `prefer_cache = TRUE` restores and updates of lockfiles without GitHub
   packages failing with "Incompatible or missing packages after cache
   preference" when `details = FALSE` (an empty GitHub group became `"/"`).

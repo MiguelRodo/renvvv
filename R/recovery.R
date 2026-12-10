@@ -1350,7 +1350,7 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
 .prewarm_standard <- function(lock, references, project, report) {
   dir <- tempfile("renvvv-prewarm-")
   dir.create(dir)
-  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  on.exit(.recovery_cleanup(dir), add = TRUE)
   library <- file.path(dir, "library")
   dir.create(library)
   lockfile <- file.path(dir, "renv.lock")
@@ -1360,7 +1360,9 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
     dir.create(project)
   }
   records <- lock$Packages[references]
-  args <- list(lockfile = lockfile, library = library, project = project)
+  pak <- isTRUE(getOption("renv.config.pak.enabled")) && !"pak" %in% references
+  args <- list(lockfile = lockfile, library = .backend_pak_libraries(library, pak, dir),
+               project = project)
   .renv_restore_or_update_impl(
     package_list = .renv_lockfile_pkg_get(records), github = TRUE, non_github = TRUE,
     restore = TRUE, biocmanager_install = FALSE, lockfile_list_pkg = records,

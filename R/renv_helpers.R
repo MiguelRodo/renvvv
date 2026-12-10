@@ -263,7 +263,7 @@
         )
         if (length(missing) > 0L) {
           cli::cli_alert_danger("Failed to restore {pkg_type} packages: {.pkg {missing}}.")
-          message("Error: ", e$message)
+          message("Error: ", .condition_message(e))
         } else {
           cli::cli_alert_warning("renv reported an error, but packages were successfully restored.")
         }
@@ -476,7 +476,7 @@
               cli::cli_alert_danger(
                 "Failed to restore package: {.pkg {safe_x}}."
               )
-              message("Error: ", e$message)
+              message("Error: ", .condition_message(e))
             }
           }
         )
@@ -722,7 +722,7 @@
       ))
     )),
     error = function(e) {
-      cli::cli_alert_warning("Cache installation failed: {e$message}")
+      cli::cli_alert_warning("Cache installation failed: {(.condition_message(e))}")
       NULL
     }
   )
@@ -835,7 +835,7 @@
             missing <- .get_missing_pkgs(pkg, library = library)
             if (length(missing) > 0L) {
               cli::cli_alert_danger("Failed to install Bioconductor packages using BiocManager fallback: {.pkg {missing}}.")
-              message("Error: ", e$message)
+              message("Error: ", .condition_message(e))
             }
           }
         )
@@ -852,7 +852,7 @@
             missing <- .get_missing_pkgs(pkg, library = library)
             if (length(missing) > 0L) {
               cli::cli_alert_danger("Failed to install Bioconductor packages using BiocManager: {.pkg {missing}}.")
-              message("Error: ", e$message)
+              message("Error: ", .condition_message(e))
             }
           }
         )
@@ -872,7 +872,7 @@
           missing <- .get_missing_pkgs(pkg, library = library)
           if (length(missing) > 0L) {
             cli::cli_alert_danger("Failed to install Bioconductor packages via renv: {.pkg {missing}}.")
-            message("Error: ", e$message)
+            message("Error: ", .condition_message(e))
           }
         }
       )
@@ -891,7 +891,7 @@
         if (length(missing) > 0L) {
           safe_pkg <- gsub("[{}]", "", missing)
           cli::cli_alert_danger("Failed to install packages: {.pkg {safe_pkg}}.")
-          message("Error: ", e$message)
+          message("Error: ", .condition_message(e))
         }
       }
     )
