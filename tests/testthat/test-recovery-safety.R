@@ -113,7 +113,8 @@ test_that("a failed swap rollback keeps its backups after recovery cleanup", {
   expect_match(conditionMessage(error), "Rollback failed for dcPkg")
   kept <- .safety_preserved(conditionMessage(error))
   expect_identical(readLines(file.path(kept, lib$pkg, "content")), "old")
-  expect_identical(dirname(kept), lib$library)
+  expect_identical(normalizePath(dirname(kept), winslash = "/"),
+                   normalizePath(lib$library, winslash = "/"))
   # The recovery directory itself is cleaned up; the backup survives outside it.
   expect_false(dir.exists(lib$guard))
 })
@@ -149,7 +150,8 @@ test_that("a failed publication rollback keeps its backups after recovery cleanu
   expect_s3_class(error, "error")
   expect_match(conditionMessage(error), "rollback was incomplete")
   kept <- .safety_preserved(conditionMessage(error))
-  expect_identical(dirname(kept), lib$library)
+  expect_identical(normalizePath(dirname(kept), winslash = "/"),
+                   normalizePath(lib$library, winslash = "/"))
   expect_identical(readLines(file.path(kept, lib$pkg, "content")), "old")
   expect_false(dir.exists(lib$guard))
 })
