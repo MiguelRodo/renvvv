@@ -1,4 +1,4 @@
-# renvvv (development version)
+# renvvv 0.8.1
 
 * `renvvv_update()` honours an explicit project or lockfile with
   `details = FALSE` and does not activate the working directory's project.
