@@ -203,8 +203,8 @@ test_that("cache preference does not need renv::use(), as with renv < 1.2.4", {
   ctx <- .setup_renv_project()
   on.exit(.teardown_renv_project(ctx), add = TRUE)
   .local_fake_cache(data.frame(
-    package = c("oldA", "oldA", "oldB", "oldDep"), version = c("1.0.0", "2.0.0", "0.9.0", "3.0"),
-    hash = c("aaaa", "bbbb", "cccc", "eeee")
+    package = c("oldA", "oldA", "oldDep"), version = c("1.0.0", "2.0.0", "3.0"),
+    hash = c("aaaa", "bbbb", "eeee")
   ))
   .fake_cache_entry("oldB", "0.9.0", "cccc", imports = "oldDep")
   .write_lock("renv.lock", list(
