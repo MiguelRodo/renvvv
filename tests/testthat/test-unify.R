@@ -9,9 +9,8 @@
   path
 }
 
-.unify_test_run <- function(sb, strategy, lockfiles, ..., update = FALSE) {
+.unify_test_run <- function(sb, strategy, lockfiles, ...) {
   renvvv_unify(lockfiles, lockfile = tempfile("restore-", tmpdir = sb$root),
-               update_lockfile = if (update) tempfile("update-", tmpdir = sb$root),
                backend = "native", strategy = strategy, ...)
 }
 
@@ -191,21 +190,38 @@ test_that("unified update covers packages from both locks, unresolved identities
   a <- .unify_test_lock(file.path(sb$project, "a.lock"), fx$old,
                        c(dcUp = "1.0.0", dcAbsent = "1.0.0"))
   b <- .unify_test_lock(file.path(sb$project, "b.lock"), fx$old, c(dcBase = "1.0.0"))
-  inputs <- tools::md5sum(c(a, b))
+  read_bytes <- function(path) readBin(path, what = "raw", n = file.size(path))
+  inputs <- lapply(c(a, b), read_bytes)
+  outdated <- c("dcUp", "dcBase", "dcNew")
+
+  # Observe the published restore snapshot just before running the real update.
+  update <- renvvv_update
+  restore_path <- restore_bytes <- NULL
+  testthat::local_mocked_bindings(renvvv_update = function(...) {
+    restore_bytes <<- read_bytes(restore_path)
+    update(...)
+  })
 
   for (strategy in c("last-lockfile-wins", "latest-package-version-wins")) {
-    result <- .unify_test_run(sb, strategy, c(a, b), packages = "dcNew@1.0.0",
-                              repos = c(CRAN = fx$new, old = fx$old), update = TRUE)
+    restore_path <- tempfile("restore-", tmpdir = sb$root)
+    updated_path <- tempfile("update-", tmpdir = sb$root)
+    restore_bytes <- NULL
+    result <- renvvv_unify(c(a, b), lockfile = restore_path, update_lockfile = updated_path,
+                           packages = "dcNew@1.0.0", repos = c(CRAN = fx$new, old = fx$old),
+                           strategy = strategy, backend = "native")
     before <- renv::lockfile_read(result$restore$lockfile)$Packages
     after <- renv::lockfile_read(result$update$lockfile)$Packages
+    attempts <- result$update$result$attempt_log
+    attempted <- unique(unlist(lapply(attempts, `[[`, "packages"), use.names = FALSE))
     expect_identical(result$restore$status, "partial")
     expect_identical(result$update$status, "complete")
-    expect_setequal(names(before), c("dcUp", "dcBase", "dcNew"))
+    expect_setequal(attempted, c(outdated, "dcAbsent"))
+    expect_setequal(names(before), outdated)
     expect_true(all(vapply(before, function(record) record$Version == "1.0.0", FALSE)))
-    expect_setequal(names(after), c("dcUp", "dcBase", "dcNew", "dcAbsent"))
-    expect_true(all(vapply(after[c("dcUp", "dcBase", "dcNew")],
-                           function(record) record$Version == "2.0.0", FALSE)))
+    expect_setequal(names(after), c(outdated, "dcAbsent"))
+    expect_true(all(vapply(after[outdated], function(record) record$Version == "2.0.0", FALSE)))
     expect_identical(after$dcAbsent$Version, "1.0.0")
-    expect_identical(tools::md5sum(c(a, b)), inputs)
+    expect_identical(lapply(c(a, b), read_bytes), inputs)
+    expect_identical(read_bytes(result$restore$lockfile), restore_bytes)
   }
 })
