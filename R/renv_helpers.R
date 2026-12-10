@@ -1089,7 +1089,9 @@
 # Helper function to check and activate renv project if needed
 .check_renv_activation <- function() {
   lockfile_path <- .renv_paths_lockfile()
-  if (!file.exists(lockfile_path)) {
+  # An override selects package records and can refer to another project.
+  project_lockfile <- .renv_paths_lockfile(override = NA_character_)
+  if (!all(utils::file_test("-f", c(project_lockfile, lockfile_path)))) {
     return(invisible(NULL))
   }
 
@@ -1135,8 +1137,8 @@
   invisible(NULL)
 }
 
-.renv_paths_lockfile <- function(project = NULL) {
-  override <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA)
+.renv_paths_lockfile <- function(project = NULL,
+                                override = Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA_character_)) {
   if (!is.na(override)) {
     last <- substr(override, nchar(override), nchar(override))
     if (last %in% c("/", "\\")) {
@@ -1149,8 +1151,8 @@
     project <- getwd()
   }
 
-  profile <- Sys.getenv("RENV_PROFILE", unset = NA)
-  if (!is.na(profile) && profile != "") {
+  profile <- Sys.getenv("RENV_PROFILE", unset = "")
+  if (!profile %in% c("", "default")) {
     lockfile_path <- file.path(
       project, "renv", "profiles", profile, "renv.lock"
     )
