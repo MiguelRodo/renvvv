@@ -594,3 +594,57 @@ test_that("update recovery updates an installed git remote at the same version",
     "org/mono/pkg@v1"
   )
 })
+
+test_that("final update changes never downgrade or change the source of installed packages", {
+  .recovery_skip()
+  fx <- .recovery_update_fixture()
+  sb <- .recovery_sandbox()
+  utils::install.packages(c("dcUp", "dcPull", "dcWant", "dcSkipped"), lib = sb$library,
+                          repos = c(CRAN = fx$old), type = "source", quiet = TRUE)
+  utils::install.packages(fx$newer, lib = sb$library, repos = NULL, type = "source", quiet = TRUE)
+  # dcSkipped came from GitHub; a repository build must not replace it.
+  path <- file.path(sb$library, "dcSkipped", "DESCRIPTION")
+  desc <- read.dcf(path)
+  write.dcf(cbind(desc, RemoteType = "github", RemoteHost = "api.github.com",
+                  RemoteUsername = "org", RemoteRepo = "dcSkipped", RemoteSha = "abc123"), path)
+  record <- function(pkg) {
+    list(Package = pkg, Version = "1.0.0", Source = "Repository", Repository = "CRAN")
+  }
+  # Only the roots are requested: dcNew and dcSkipped change only transitively.
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$new)),
+               Packages = list(dcUp = record("dcUp"), dcPull = record("dcPull"),
+                               dcWant = record("dcWant")))
+  lock_md5 <- .recovery_write_lock(lock, file.path(sb$project, "renv.lock"))
+  old <- setwd(sb$root)
+  old_repos <- options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new)
+  on.exit({
+    setwd(old)
+    options(old_repos)
+  }, add = TRUE)
+  messages <- cli::ansi_strip(testthat::capture_messages(
+    result <- renvvv_update(args_update = list(project = sb$project, library = sb$library),
+                            prefer_binaries = FALSE, backend = "native", details = TRUE)
+  ))
+  rows <- .recovery_rows(result)
+  expect_identical(rows$dcUp$outcome, "updated")
+  expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "2.0.0")
+  # dcPull 2.0.0 needs dcNew 2.0.0; the installed 3.0.0 is never downgraded.
+  expect_true(any(grepl("dcNew.*would downgrade 3.0.0 to 2.0.0", messages)))
+  expect_identical(.recovery_run_fixture(sb$library, "dcNew"), "3.0.0")
+  expect_identical(rows$dcPull$outcome, "held_back")
+  expect_identical(.recovery_run_fixture(sb$library, "dcPull"), "1.0.0")
+  # dcWant 2.0.0 needs dcSkipped 2.0.0, which exists only in the repository.
+  expect_true(any(grepl("dcSkipped.*would change its source from github", messages)))
+  desc <- read.dcf(file.path(sb$library, "dcSkipped", "DESCRIPTION"))[1L, ]
+  expect_identical(unname(desc[c("Version", "RemoteType")]), c("1.0.0", "github"))
+  expect_identical(rows$dcWant$outcome, "held_back")
+  expect_identical(.recovery_run_fixture(sb$library, "dcWant"), "1.0.0")
+  # Outstanding work is judged in the target library after publication.
+  not_updated <- grep("Not updated", messages, value = TRUE)
+  expect_length(not_updated, 1L)
+  expect_match(not_updated, "dcPull")
+  expect_match(not_updated, "dcWant")
+  expect_no_match(not_updated, "dcUp")
+  expect_false(dir.exists(file.path(sb$library, ".renvvv-recovery")))
+  expect_identical(unname(tools::md5sum(file.path(sb$project, "renv.lock"))), lock_md5)
+})

@@ -170,8 +170,13 @@ the target library is unchanged until publication. Before publication,
 every changed package and every previously usable package depending on
 one must still have compatible hard dependencies and a loadable namespace;
 changes that would break them are held back (outcome \code{held_back}). Skipped
-packages and the renv pin are never changed, even as dependencies.
-Publication replaces entries with backup and rollback. A failed upgrade
+packages and the renv pin are never changed, even as dependencies. Every
+final change, requested or transitive, that would downgrade an installed
+package or change its source (remote identity, Bioconductor or repository)
+is held back too.
+Publication replaces entries with backup and rollback; if the rollback
+itself fails, the backups are moved beside the library and named in the
+error. A failed upgrade
 retains the previous installation (\code{failed_retained}). Installed GitHub,
 Bioconductor and other remote packages are updated with native renv from
 their recorded remote (including same-version commit changes), because pak

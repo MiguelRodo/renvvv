@@ -212,12 +212,14 @@
     stopifnot(file.rename(tarball, file.path(contrib, tarball)))
     file.path(contrib, tarball)
   }
-  for (pkg in c("dcUp", "dcFail", "dcStay", "dcNew", "dcBase", "dcWant", "dcSkipped")) {
+  for (pkg in c("dcUp", "dcFail", "dcStay", "dcNew", "dcBase", "dcWant", "dcSkipped", "dcPull")) {
     build("old", pkg, "1.0.0")
   }
   # A working consumer pinned to the old dependency, in both repositories.
   for (repo in c("old", "new")) build(repo, "dcConsumer", "1.0.0", imports = "dcBase (== 1.0.0)")
   build("new", "dcBase", "2.0.0")
+  # Upgrading dcPull would pull an older dcNew than the 3.0.0 installed.
+  build("new", "dcPull", "2.0.0", imports = "dcNew (== 2.0.0)")
   build("new", "dcSkipped", "2.0.0")
   build("new", "dcWant", "2.0.0", imports = "dcSkipped (>= 2.0.0)")
   build("new", "dcUp", "2.0.0")

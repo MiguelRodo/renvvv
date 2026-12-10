@@ -38,10 +38,14 @@
   from their remotes, including same-version commit changes. Before
   publication, changed packages and every previously usable dependent must
   still be usable; changes that would break them are held back (`held_back`).
-  Skipped packages and the renv pin are never changed, even transitively;
-  publication swaps entries with backup and rollback; failed upgrades keep the
-  previous installation; nothing is downgraded and the lockfile is not
-  written (#65).
+  Skipped packages and the renv pin are never changed, even transitively.
+  Every final change, requested or transitive, is also checked against the
+  installed package it replaces: one that would downgrade it or change its
+  source (a GitHub, git or Bioconductor package replaced from a repository,
+  for example) is held back. Publication swaps entries with backup and
+  rollback; if a rollback itself fails, its backups are moved beside the
+  library and named in the error rather than cleaned up. Failed upgrades keep
+  the previous installation and the lockfile is not written (#65).
 * Target libraries are resolved the same way with or without `details`, so
   `details = TRUE` and `FALSE` make the same decisions (#65).
 * Declare the `stats` import already used for result reporting.

@@ -224,7 +224,15 @@
   if (!file.exists(path)) return(NULL)
   real <- normalizePath(path, winslash = "/", mustWork = TRUE)
   own <- file.path(normalizePath(dirname(path), winslash = "/", mustWork = TRUE), basename(path))
-  if (identical(real, own)) NULL else real
+  same <- if (.Platform$OS.type == "windows") identical(tolower(real), tolower(own)) else
+    identical(real, own)
+  if (same) NULL else real
+}
+
+# TRUE for a symbolic link or junction, dangling or not.
+.recovery_is_link <- function(path) {
+  link <- Sys.readlink(path)
+  (!is.na(link) && nzchar(link)) || !is.null(.recovery_link_target(path))
 }
 
 .recovery_absent <- function(path) {
@@ -389,10 +397,12 @@
   committed <- FALSE
   on.exit(if (!committed) {
     ok <- all(vapply(rev(added), .recovery_remove, TRUE))
-    for (path in rev(saved)) ok <- file.rename(file.path(backup, basename(path)), path) && ok
+    for (path in rev(saved)) {
+      ok <- suppressWarnings(file.rename(file.path(backup, basename(path)), path)) && ok
+    }
     if (!ok) {
-      stop("Recovery publication failed and rollback was incomplete; backups: ", backup,
-           call. = FALSE)
+      stop("Recovery publication failed and rollback was incomplete; backups preserved at ",
+           .recovery_preserve(backup), call. = FALSE)
     }
   })
   for (i in seq_along(source)) {
@@ -415,34 +425,63 @@
 
 # Remove one library entry; a link is removed without following it.
 .recovery_remove <- function(path) {
-  if (!is.null(.recovery_link_target(path)) || (!file.exists(path) && !.recovery_absent(path))) {
-    return(.recovery_unlink_link(path))
-  }
   .recovery_cleanup(path)
-  !file.exists(path)
+  .recovery_absent(path)
 }
 
-# Remove links (symlinks or junctions) below `dir` without following them,
-# then the directory itself. Never deletes a link's target.
+# Remove `dir`. A link (symlink or junction) is removed without following
+# it, whether it is `dir` itself or below it; a link's referent is never
+# traversed or deleted. If a link cannot be removed, nothing is deleted
+# recursively and FALSE is returned.
 .recovery_cleanup <- function(dir) {
+  if (.recovery_absent(dir)) return(invisible(TRUE))
+  if (.recovery_is_link(dir) || !file.exists(dir)) return(invisible(.recovery_unlink_link(dir)))
   walk <- function(d) {
+    ok <- TRUE
     for (entry in list.files(d, full.names = TRUE, all.files = TRUE, no.. = TRUE)) {
-      if (!is.null(.recovery_link_target(entry)) || !file.exists(entry)) {
-        .recovery_unlink_link(entry)
+      if (.recovery_is_link(entry) || !file.exists(entry)) {
+        ok <- .recovery_unlink_link(entry) && ok
       } else if (dir.exists(entry)) {
-        walk(entry)
+        ok <- walk(entry) && ok
       }
     }
+    ok
   }
-  if (dir.exists(dir)) walk(dir)
+  if (dir.exists(dir) && !walk(dir)) {
+    cli::cli_alert_warning("Left {.path {dir}} in place: a link below it could not be removed.")
+    return(invisible(FALSE))
+  }
   unlink(dir, recursive = TRUE)
+  invisible(.recovery_absent(dir))
+}
+
+# After a failed rollback, move the backup directory out of the recovery
+# directory (which is removed on exit) into the library beside it, and
+# return where it now is. If it cannot be moved, mark the recovery directory
+# so that its cleanup keeps it.
+.recovery_preserve <- function(backup, near = dirname(dirname(backup))) {
+  guard <- dirname(backup)
+  kept <- tempfile(".renvvv-rollback-", tmpdir = near)
+  if (suppressWarnings(file.rename(backup, kept))) return(kept)
+  file.create(file.path(guard, ".renvvv-keep"))
+  backup
+}
+
+# Clean up a recovery directory unless a failed rollback marked it to keep.
+.recovery_release <- function(guard) {
+  if (file.exists(file.path(guard, ".renvvv-keep"))) {
+    cli::cli_alert_danger("Kept {.path {guard}}: it holds backups from a failed rollback.")
+    return(invisible(FALSE))
+  }
+  .recovery_cleanup(guard)
 }
 
 .recovery_unlink_link <- function(path) {
   if (.Platform$OS.type == "windows") {
     # rmdir removes a junction itself; it never recurses into the target.
+    # The path is not normalised: that would resolve the junction to its target.
     system2(Sys.getenv("COMSPEC", "cmd.exe"),
-            c("/c", "rmdir", shQuote(normalizePath(path, mustWork = FALSE), type = "cmd")),
+            c("/c", "rmdir", shQuote(gsub("/", "\\\\", path), type = "cmd")),
             stdout = FALSE, stderr = FALSE)
     if (file.exists(path)) unlink(path)
   } else {
@@ -489,13 +528,14 @@
   on.exit(if (!committed) {
     failed <- character()
     for (p in rev(moved)) {
-      if (!file.rename(file.path(to, p), file.path(from, p))) failed <- c(failed, file.path(to, p))
+      if (!suppressWarnings(file.rename(file.path(to, p), file.path(from, p)))) failed <- c(failed, p)
     }
     for (p in rev(replaced)) {
-      if (!file.rename(file.path(backup, p), file.path(to, p))) failed <- c(failed, file.path(backup, p))
+      if (!suppressWarnings(file.rename(file.path(backup, p), file.path(to, p)))) failed <- c(failed, p)
     }
     if (length(failed)) {
-      stop("Rollback failed; recovery paths: ", paste(failed, collapse = ", "), call. = FALSE)
+      stop("Rollback failed for ", paste(failed, collapse = ", "),
+           "; backups preserved at ", .recovery_preserve(backup), call. = FALSE)
     }
   })
   for (p in names) {
@@ -594,7 +634,7 @@
   if (!dir.create(guard, mode = "0700", showWarnings = FALSE)) {
     stop("Cannot lock the target library for recovery: ", guard, call. = FALSE)
   }
-  on.exit(.recovery_cleanup(guard), add = TRUE)
+  on.exit(.recovery_release(guard), add = TRUE)
   guard <- normalizePath(guard, winslash = "/", mustWork = TRUE)
   probe <- .recovery_probe_script(guard)
   # Installed entries an exact restore may still replace, and those replaced.
@@ -1323,7 +1363,7 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
   if (!dir.create(guard, mode = "0700", showWarnings = FALSE)) {
     stop("Cannot lock the target library for update recovery: ", guard, call. = FALSE)
   }
-  on.exit(.recovery_cleanup(guard), add = TRUE)
+  on.exit(.recovery_release(guard), add = TRUE)
   guard <- normalizePath(guard, winslash = "/", mustWork = TRUE)
   stage <- file.path(guard, "stage")
   dir.create(stage)
@@ -1344,6 +1384,7 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
     with_candidates = TRUE
   ), "candidates")
   confirmed <- character()
+  held <- character()
   present <- function(name) !is.na(.pkg_installed_version(name, stage))
   commit <- function(name) {
     path <- file.path(stage, name, "DESCRIPTION")
@@ -1351,11 +1392,13 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
     desc <- read.dcf(path)[1L, ]
     if ("RemoteSha" %in% names(desc)) unname(desc[["RemoteSha"]]) else NA_character_
   }
-  outstanding <- function(batch) {
+  # Outstanding against `lib`: the stage while updating, the target library
+  # once staged changes have been published (moved) there.
+  outstanding <- function(batch, lib = stage) {
     batch[vapply(batch, function(name) {
-      version <- .pkg_installed_version(name, stage)
+      version <- .pkg_installed_version(name, lib)
       if (is.na(version)) return(TRUE)
-      if (!repository[[name]]) return(!name %in% confirmed)
+      if (!repository[[name]]) return(!name %in% setdiff(confirmed, names(held)))
       candidate <- candidates[name]
       !is.na(candidate) && utils::compareVersion(version, candidate) < 0L
     }, logical(1))]
@@ -1421,7 +1464,6 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
     entries <- list.files(stage)
     entries[!vapply(entries, same, FALSE)]
   }
-  held <- character()
   revert <- function(packages, reason) {
     for (p in packages) {
       .recovery_cleanup(file.path(stage, p))
@@ -1433,6 +1475,19 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
     if (length(packages)) cli::cli_alert_warning("Held back: {.pkg {packages}} ({reason})")
   }
   revert(intersect(changes(), c(skip, "renv")), "skipped packages and the renv pin are not changed")
+  # Check every final change, requested or transitive, against what it replaces.
+  for (p in intersect(changes(), installed)) {
+    old <- file.path(library, p)
+    new <- file.path(stage, p)
+    old_version <- .pkg_installed_version(p, library)
+    new_version <- .pkg_installed_version(p, stage)
+    if (!is.na(new_version) && utils::compareVersion(new_version, old_version) < 0L) {
+      revert(p, paste0("would downgrade ", old_version, " to ", new_version))
+    } else if (!identical(.recovery_origin(old), .recovery_origin(new))) {
+      revert(p, paste0("would change its source from ", .recovery_origin(old), " to ",
+                       .recovery_origin(new)))
+    }
+  }
   before <- list()
   usable_before <- function(p) {
     if (is.null(before[[p]])) {
@@ -1462,13 +1517,36 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
     cli::cli_alert_success("Published updates: {.pkg {changed}}")
   }
   for (p in names(held)) .provision_note(report, p, "held_back", held[[p]])
-  remaining <- outstanding(names)
+  remaining <- outstanding(names, library)
   if (length(remaining)) {
     cli::cli_alert_danger("Not updated: {.pkg {remaining}}")
   } else {
     cli::cli_alert_success("All requested packages are installed and current.")
   }
   invisible(remaining)
+}
+
+# Where an installed package came from: its remote identity (type, host,
+# owner, repository, subdirectory or URL), "bioconductor", or "repository".
+# Versions and commits are not part of it.
+.recovery_origin <- function(path) {
+  file <- file.path(path, "DESCRIPTION")
+  if (!file.exists(file)) return(NA_character_)
+  desc <- read.dcf(file)[1L, ]
+  field <- function(name) if (name %in% names(desc)) tolower(unname(desc[[name]])) else ""
+  type <- field("RemoteType")
+  if (type %in% c("github", "gitlab", "bitbucket")) {
+    paste(type, field("RemoteHost"), field("RemoteUsername"), field("RemoteRepo"),
+          field("RemoteSubdir"), sep = ":")
+  } else if (type %in% c("git", "git2r", "xgit")) {
+    paste("git", field("RemoteUrl"), field("RemoteSubdir"), sep = ":")
+  } else if (type %in% c("url", "local")) {
+    paste(type, field("RemoteUrl"), sep = ":")
+  } else if (type == "bioc" || (nzchar(field("biocViews")) && field("Repository") != "cran")) {
+    "bioconductor"
+  } else {
+    "repository"
+  }
 }
 
 # The hard-dependency closure of `pkg` among packages installed in `lib`.
