@@ -13,19 +13,23 @@ renvvv_provision(
   cache = NULL,
   profile = NULL,
   repos = NULL,
-  backend = engine$backend
+  backend = engine$backend,
+  staged = FALSE
 )
 }
 \arguments{
 \item{engine}{A descriptor returned by \code{\link[=renvvv_provisioner]{renvvv_provisioner()}}.}
 
-\item{operation}{One of \code{"install"}, \code{"restore"}, \code{"update"}, or
-\code{"restore_and_update"}.}
+\item{operation}{One of \code{"install"}, \code{"restore"}, \code{"update"},
+\code{"restore_and_update"} or \code{"prewarm"}. Prewarming builds the project
+lockfile's packages into the cache in disposable libraries (see
+\code{\link[=renvvv_prewarm]{renvvv_prewarm()}}); it requires \code{staged = TRUE} and ignores \code{library}.}
 
 \item{project}{Path to the project root.}
 
 \item{library}{Explicit project package library, not the provisioning
-library. Use the path expected by the project's pinned renv.}
+library. Use the path expected by the project's pinned renv. \code{NULL} is
+accepted only for \code{"prewarm"}.}
 
 \item{...}{Named arguments for the corresponding renvvv function. Library,
 project, lockfile, and backend are controlled by the launcher. Interactive
@@ -46,6 +50,11 @@ overrides and binary preferences never replace the selected URLs.}
 \item{backend}{Backend for this attempt. Defaults to the engine's selected
 backend. Use \code{"native"} to retry a subset without pak, without changing
 the selected renv. \code{"pak"} requires an engine selected with pak available.}
+
+\item{staged}{Logical. If \code{TRUE}, pass the engine's backend to the
+operation as \code{backend}, selecting renvvv's recovery behaviour (staged
+restore and update recovery) instead of the legacy \code{use_pak} path.
+Default is \code{FALSE}.}
 }
 \value{
 Invisibly, a list with the effective \code{engine} and the operation's

@@ -43,6 +43,48 @@
 #'   Default is `FALSE`.
 #' @param details Logical. If `TRUE`, return a machine-readable
 #'   [provisioning result][provisioning_results] instead of `TRUE`.
+#' @param backend `NULL` (default), `"auto"`, `"pak"` or `"native"`.
+#'   `NULL` keeps the legacy behaviour: the session's renv configuration
+#'   applies unless `use_pak = TRUE`. Otherwise the backend is set for this
+#'   call only (option `renv.config.pak.enabled` and environment variable
+#'   `RENV_CONFIG_PAK_ENABLED`, restored on exit); startup files and project
+#'   settings are never changed, so pak need not be enabled anywhere.
+#'
+#'   Pak is used only with pak 0.11.2 or later and a renv whose pak backend
+#'   keeps the renv installed-package cache (rstudio/renv#2518, currently only
+#'   on renv's development branch), so neither `"auto"` nor `"pak"` bypasses
+#'   the cache.
+#'
+#'   * `"native"` disables pak.
+#'   * `"auto"` uses pak when both requirements hold in this session and pak
+#'     has not been disabled through that option or environment variable;
+#'     otherwise native renv, with the reason reported. It works with
+#'     released dependencies and never installs anything extra.
+#'   * `"pak"` requires the same capability and is an error without it. When
+#'     only the loaded renv lacks the integration, the operation can instead
+#'     run in a separate R process (see [renvvv_provision()]) with a verified
+#'     cache-aware renv (`renv` commit pinned by renvvv) in the tool directory
+#'     (`options(renvvv.tool_dir)`, `RENVVV_TOOL_DIR`, or
+#'     `tools::R_user_dir("renvvv", "cache")`). An installed engine is reused
+#'     offline. Installing one from GitHub is an experimental, deliberate
+#'     opt-in: `options(renvvv.provision_renv = TRUE)` (or
+#'     `RENVVV_PROVISION_RENV=true`), or, for `"pak"` in an interactive
+#'     session, answering yes when asked. The same opt-in lets `"auto"` use
+#'     the isolated engine. The session's renv, the project's renv pin and the
+#'     lockfile are never changed.
+#'
+#'   A lockfile that pins pak always restores with native renv, so the
+#'   project pin never replaces the provisioning tool. With `details = TRUE`,
+#'   the result records `requested_backend`, `selected_backend` and
+#'   `backend_reason` (and `provisioner` when an isolated engine ran);
+#'   `effective_backends` lists the backends actually invoked. Supply
+#'   `backend` or `use_pak`, not both.
+#'
+#'   With an explicit backend, a failed batch is retried as bounded halves
+#'   with pak (see `split_depth`), then package by package with native renv.
+#' @param split_depth Integer from 0 to 3. With `backend`, how many times a
+#'   failed pak batch may be bisected per branch before native fallback.
+#'   Default is `3`.
 #'
 #' @return Invisibly returns `TRUE` by default, even after recoverable package
 #'   failures. With `details = TRUE`, returns a [provisioning result][provisioning_results].
@@ -68,18 +110,31 @@ renvvv_install <- function(packages,
                            ncpus = NULL,
                            use_pak = FALSE,
                            prefer_cache = FALSE,
-                           details = FALSE) {
+                           details = FALSE,
+                           backend = NULL,
+                           split_depth = 3L) {
+  backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  if (!is.null(backend)) {
+    delegated <- .backend_delegate("install", backend, environment())
+    if (!is.null(delegated)) return(invisible(delegated))
+  }
   if (isTRUE(prefer_cache)) {
     .check_cache_options(args_install = args_install)
   }
+  if (!is.null(backend)) .recovery_check_args(split_depth, "exact", FALSE)
   # Sanitize to prevent overriding core arguments
   args_install[c("packages", "prompt")] <- NULL
 
   .check_renv()
   .ensure_cli()
+  selection <- if (!is.null(backend)) {
+    .backend_select(backend, vapply(packages, .extract_pkg_name, character(1)))
+  }
 
+  # Resolve the target the same way with or without details, so version
+  # checks and fallbacks use the library renv installs into.
+  args_install <- .provision_target_args(args_install)
   report <- if (isTRUE(details)) {
-    args_install <- .provision_target_args(args_install)
     .provision_begin("install", packages, library = args_install$library,
                      fallback = args_install$library, use_pak = use_pak)
   }
@@ -98,11 +153,12 @@ renvvv_install <- function(packages,
       .check_cache_final(requested, library = args_install$library, report = report)
     }
     cli::cli_alert_info("No packages specified for installation.")
-    return(invisible(if (is.null(report)) TRUE else .provision_result(report)))
+    return(invisible(if (is.null(report)) TRUE else
+      .backend_record(.provision_result(report), selection)))
   }
 
   .provision_ensure_library(report, args_install$library)
-  result <- .with_fast_options(
+  result <- .with_backend(selection$selected, .with_fast_options(
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
     use_pak = use_pak,
@@ -110,16 +166,20 @@ renvvv_install <- function(packages,
       packages = packages,
       prompt = prompt,
       args_install = args_install,
-      report = report
+      report = report,
+      selection = selection,
+      split_depth = split_depth
     )
-  )
+  ))
   if (isTRUE(prefer_cache)) {
     .check_cache_final(requested, library = args_install$library, report = report)
   }
-  invisible(if (is.null(report)) result else .provision_result(report))
+  invisible(if (is.null(report)) result else
+    .backend_record(.provision_result(report), selection))
 }
 
-.renv_install_robust_impl <- function(packages, prompt, args_install, report = NULL) {
+.renv_install_robust_impl <- function(packages, prompt, args_install, report = NULL,
+                                      selection = NULL, split_depth = 3L) {
   cli::cli_h1("Starting robust package installation")
 
   # Extract pure package names from references (e.g. "user/repo@v1" -> "repo")
@@ -191,6 +251,36 @@ renvvv_install <- function(packages,
     return(invisible(TRUE))
   }
 
+  if (identical(selection$selected, "pak") && length(pkgs_to_retry) > 1L) {
+    outstanding <- function(batch) {
+      batch[vapply(batch, function(ref) {
+        nm <- .extract_pkg_name(ref)
+        new <- .pkg_installed_version(nm, args_install$library)
+        is.na(new) || identical(new, old_versions[[nm]])
+      }, logical(1))]
+    }
+    .recovery_bisect(pkgs_to_retry, split_depth, function(batch) {
+      call_args <- c(list(packages = batch, prompt = prompt), args_install)
+      call_args <- call_args[!duplicated(names(call_args))]
+      tryCatch(
+        .provision_attempt(report, batch, args_install$library, "pak", "install",
+                           strategy = "bisection", do.call(renv::install, call_args)),
+        error = function(e) {
+          if (.recovery_fatal(e)) stop(e)
+          cli::cli_alert_warning("Batch installation failed for {.pkg {batch}}.")
+        }
+      )
+    }, outstanding)
+    keep <- pkgs_to_retry %in% outstanding(pkgs_to_retry)
+    pkgs_to_retry <- pkgs_to_retry[keep]
+    names_to_retry <- names_to_retry[keep]
+    if (length(pkgs_to_retry) == 0L) {
+      cli::cli_alert_success("All packages installed after bisected pak retries.")
+      cli::cli_h1("Robust package installation completed")
+      return(invisible(TRUE))
+    }
+  }
+
   cli::cli_alert_warning(
     "The following package(s) failed or did not update: {.pkg {names_to_retry}}"
   )
@@ -209,9 +299,13 @@ renvvv_install <- function(packages,
 
     tryCatch(
       {
-        .provision_attempt(report, rem, args_install$library, "renv", "install",
-                           do.call(renv::install, single_call_args))
-        
+        .with_backend(
+          if (!is.null(selection)) "native",
+          .provision_attempt(report, rem, args_install$library, "renv", "install",
+                             strategy = if (!is.null(selection)) "native_fallback" else "individual",
+                             do.call(renv::install, single_call_args))
+        )
+
         # Validate successful installation natively without loading namespaces
         if (is.na(.pkg_installed_version(nm, args_install$library))) {
           failed_final <- c(failed_final, nm)

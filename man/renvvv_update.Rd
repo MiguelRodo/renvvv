@@ -19,7 +19,9 @@ renvvv_update(
   ncpus = NULL,
   use_pak = FALSE,
   prefer_cache = FALSE,
-  details = FALSE
+  details = FALSE,
+  backend = NULL,
+  split_depth = 3L
 )
 }
 \arguments{
@@ -85,6 +87,51 @@ Default is \code{FALSE}.}
 
 \item{details}{Logical. If \code{TRUE}, return a machine-readable
 \link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}
+
+\item{backend}{\code{NULL} (default), \code{"auto"}, \code{"pak"} or \code{"native"}.
+\code{NULL} keeps the legacy behaviour: the session's renv configuration
+applies unless \code{use_pak = TRUE}. Otherwise the backend is set for this
+call only (option \code{renv.config.pak.enabled} and environment variable
+\code{RENV_CONFIG_PAK_ENABLED}, restored on exit); startup files and project
+settings are never changed, so pak need not be enabled anywhere.
+
+Pak is used only with pak 0.11.2 or later and a renv whose pak backend
+keeps the renv installed-package cache (rstudio/renv#2518, currently only
+on renv's development branch), so neither \code{"auto"} nor \code{"pak"} bypasses
+the cache.
+\itemize{
+\item \code{"native"} disables pak.
+\item \code{"auto"} uses pak when both requirements hold in this session and pak
+has not been disabled through that option or environment variable;
+otherwise native renv, with the reason reported. It works with
+released dependencies and never installs anything extra.
+\item \code{"pak"} requires the same capability and is an error without it. When
+only the loaded renv lacks the integration, the operation can instead
+run in a separate R process (see \code{\link[=renvvv_provision]{renvvv_provision()}}) with a verified
+cache-aware renv (\code{renv} commit pinned by renvvv) in the tool directory
+(\code{options(renvvv.tool_dir)}, \code{RENVVV_TOOL_DIR}, or
+\code{tools::R_user_dir("renvvv", "cache")}). An installed engine is reused
+offline. Installing one from GitHub is an experimental, deliberate
+opt-in: \code{options(renvvv.provision_renv = TRUE)} (or
+\code{RENVVV_PROVISION_RENV=true}), or, for \code{"pak"} in an interactive
+session, answering yes when asked. The same opt-in lets \code{"auto"} use
+the isolated engine. The session's renv, the project's renv pin and the
+lockfile are never changed.
+}
+
+A lockfile that pins pak always restores with native renv, so the
+project pin never replaces the provisioning tool. With \code{details = TRUE},
+the result records \code{requested_backend}, \code{selected_backend} and
+\code{backend_reason} (and \code{provisioner} when an isolated engine ran);
+\code{effective_backends} lists the backends actually invoked. Supply
+\code{backend} or \code{use_pak}, not both.
+
+With an explicit backend, a failed batch is retried as bounded halves
+with pak (see \code{split_depth}), then package by package with native renv.}
+
+\item{split_depth}{Integer from 0 to 3. With \code{backend}, how many times a
+failed pak batch may be bisected per branch before native fallback.
+Default is \code{3}.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package
@@ -100,3 +147,47 @@ active, the function will activate it. In interactive sessions, the user
 will be prompted for confirmation before activation. In non-interactive
 sessions, activation occurs automatically.
 }
+\section{Update recovery}{
+
+With an explicit \code{backend} (and without \code{prefer_cache} or
+\code{biocmanager_install}), every lockfile identity is a request, including
+packages absent from the target library, and:
+\enumerate{
+\item \code{renv::update()} runs once for outstanding requests with the selected
+backend. Outstanding means absent, or a repository package older than
+the candidate advertised by the queried repositories. Already-current or
+newer packages are never requested, so nothing is downgraded.
+\item With pak, still-outstanding requests are retried as bounded halves
+(\code{split_depth}), keeping each successful update.
+\item Native \code{renv::update()} retries what remains, then package by package.
+\item Absent identities are installed with native \code{renv::install()} from their
+recorded reference, so GitHub and Bioconductor records keep their
+source. A failed upgrade of a present package is not repeated.
+}
+
+Updates run in a staging library that links to the installed packages, so
+the target library is unchanged until publication. Before publication,
+every changed package and every previously usable package depending on
+one must still have compatible hard dependencies and a loadable namespace;
+changes that would break them are held back (outcome \code{held_back}). Skipped
+packages and the renv pin are never changed, even as dependencies. Every
+final change, requested or transitive, that would downgrade an installed
+package or change its source (remote identity, Bioconductor or repository)
+is held back too. Ordinary package repositories (CRAN, mirrors, RSPM,
+r-universe, local repositories) count as one source: a package may move
+between them, because installs do not record their repository
+consistently.
+Publication replaces entries with backup and rollback; if the rollback
+itself fails, the backups are moved beside the library and named in the
+error. A failed upgrade
+retains the previous installation (\code{failed_retained}). Installed GitHub,
+Bioconductor and other remote packages are updated with native renv from
+their recorded remote (including same-version commit changes), because pak
+would resolve a bare package name from the repositories.
+The project's renv pin is never updated, a lockfile pinning pak uses native
+renv, the lockfile is not written (\code{lock = FALSE} unless supplied in
+\code{args_update}) and no automatic snapshot is taken. With \code{details = TRUE},
+installed packages also have their namespace loadability checked in a
+fresh R process.
+}
+

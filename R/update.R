@@ -41,6 +41,47 @@
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
 #' @inheritParams renvvv_install
 #'
+#' @section Update recovery:
+#' With an explicit `backend` (and without `prefer_cache` or
+#' `biocmanager_install`), every lockfile identity is a request, including
+#' packages absent from the target library, and:
+#'
+#' 1. `renv::update()` runs once for outstanding requests with the selected
+#'    backend. Outstanding means absent, or a repository package older than
+#'    the candidate advertised by the queried repositories. Already-current or
+#'    newer packages are never requested, so nothing is downgraded.
+#' 2. With pak, still-outstanding requests are retried as bounded halves
+#'    (`split_depth`), keeping each successful update.
+#' 3. Native `renv::update()` retries what remains, then package by package.
+#' 4. Absent identities are installed with native `renv::install()` from their
+#'    recorded reference, so GitHub and Bioconductor records keep their
+#'    source. A failed upgrade of a present package is not repeated.
+#'
+#' Updates run in a staging library that links to the installed packages, so
+#' the target library is unchanged until publication. Before publication,
+#' every changed package and every previously usable package depending on
+#' one must still have compatible hard dependencies and a loadable namespace;
+#' changes that would break them are held back (outcome `held_back`). Skipped
+#' packages and the renv pin are never changed, even as dependencies. Every
+#' final change, requested or transitive, that would downgrade an installed
+#' package or change its source (remote identity, Bioconductor or repository)
+#' is held back too. Ordinary package repositories (CRAN, mirrors, RSPM,
+#' r-universe, local repositories) count as one source: a package may move
+#' between them, because installs do not record their repository
+#' consistently.
+#' Publication replaces entries with backup and rollback; if the rollback
+#' itself fails, the backups are moved beside the library and named in the
+#' error. A failed upgrade
+#' retains the previous installation (`failed_retained`). Installed GitHub,
+#' Bioconductor and other remote packages are updated with native renv from
+#' their recorded remote (including same-version commit changes), because pak
+#' would resolve a bare package name from the repositories.
+#' The project's renv pin is never updated, a lockfile pinning pak uses native
+#' renv, the lockfile is not written (`lock = FALSE` unless supplied in
+#' `args_update`) and no automatic snapshot is taken. With `details = TRUE`,
+#' installed packages also have their namespace loadability checked in a
+#' fresh R process.
+#'
 #' @return Invisibly returns `TRUE` by default, even after recoverable package
 #'   failures. With `details = TRUE`, returns a [provisioning result][provisioning_results].
 #'
@@ -59,7 +100,14 @@ renvvv_update <- function(github = TRUE,
                           ncpus = NULL,
                           use_pak = FALSE,
                           prefer_cache = FALSE,
-                          details = FALSE) {
+                          details = FALSE,
+                          backend = NULL,
+                          split_depth = 3L) {
+  backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  if (!is.null(backend)) {
+    delegated <- .backend_delegate("update", backend, environment())
+    if (!is.null(delegated)) return(invisible(delegated))
+  }
   if (isTRUE(prefer_cache)) {
     .check_cache_options(
       transactional = transactional,
@@ -76,13 +124,34 @@ renvvv_update <- function(github = TRUE,
   .ensure_cli()
   .check_renv_activation()
 
+  selection <- NULL
+  if (!is.null(backend)) {
+    .recovery_check_args(split_depth, "exact", FALSE)
+    lock_args <- list(project = if (is.null(args_update$project)) args_install$project else args_update$project)
+    lock_packages <- .provision_lockfile(lock_args)
+    selection <- .backend_select(backend, names(lock_packages))
+    if (selection$selected == "pak" && "pak" %in% names(lock_packages)) {
+      selection$selected <- "native"
+      selection$reason <- "the project pins pak, which must not replace the provisioning tool"
+      cli::cli_alert_info("Using native renv: {selection$reason}.")
+    }
+    if (!isTRUE(prefer_cache) && !isTRUE(biocmanager_install)) {
+      return(invisible(.renv_update_recover(
+        lock_packages, selection, split_depth = split_depth, github = github,
+        non_github = non_github, skip = skip, args_update = args_update,
+        args_install = args_install, prefer_binaries = prefer_binaries,
+        ncpus = ncpus, details = details
+      )))
+    }
+  }
+
   if (isTRUE(details)) {
     if (is.null(args_update$project)) args_update$project <- args_install$project
     if (is.null(args_update$library)) args_update$library <- args_install$library
     args_update <- .provision_target_args(args_update)
   }
 
-  result <- .with_fast_options(
+  result <- .with_backend(selection$selected, .with_fast_options(
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
     use_pak = use_pak,
@@ -123,9 +192,77 @@ renvvv_update <- function(github = TRUE,
       cli::cli_h1("renv environment update completed")
       if (is.null(report)) TRUE else .provision_result(report)
     }
-  )
-  invisible(result)
+  ))
+  invisible(.backend_record(result, selection))
 }
 
 #' @export
 renv3_update <- renvvv_update
+
+# The renv reference for a lockfile record: a bare name for repository
+# records, bioc::name, user/repo[/subdir][@ref] for GitHub, git::url[@ref]
+# for git, and the URL for url remotes.
+.recovery_update_reference <- function(record, name) {
+  field <- function(x) {
+    value <- record[[x]]
+    if (is.null(value) || !nzchar(value)) NULL else value
+  }
+  ref <- field("RemoteRef")
+  at <- if (!is.null(ref) && ref != "HEAD") paste0("@", ref) else ""
+  type <- tolower(c(field("RemoteType"), field("Source"), "")[[1L]])
+  if (!is.null(field("RemoteUsername"))) {
+    repo <- c(field("RemoteRepo"), name)[[1L]]
+    subdir <- field("RemoteSubdir")
+    return(paste0(field("RemoteUsername"), "/", repo, if (!is.null(subdir)) paste0("/", subdir), at))
+  }
+  if (grepl("bioc", tolower(c(field("Source"), "")[[1L]]))) return(paste0("bioc::", name))
+  if (type == "git" && !is.null(field("RemoteUrl"))) return(paste0("git::", field("RemoteUrl"), at))
+  if (type == "url" && !is.null(field("RemoteUrl"))) return(field("RemoteUrl"))
+  name
+}
+
+.renv_update_recover <- function(lock_packages, selection, split_depth, github, non_github,
+                                 skip, args_update, args_install, prefer_binaries, ncpus,
+                                 details) {
+  args <- c(args_update, args_install)
+  args <- args[!duplicated(names(args))]
+  args[c("packages", "prompt")] <- NULL
+  if (is.null(args$lock)) args$lock <- FALSE
+  # Resolve the target identically with or without details.
+  args <- .provision_target_args(args)
+  library <- args$library
+  package_list <- .renv_lockfile_pkg_get(lock_packages)
+  gh_names <- vapply(package_list$gh, .extract_pkg_name, character(1))
+  selected <- c(if (non_github) c(package_list$regular, package_list$bioc), if (github) gh_names)
+  # References keep each record's source and ref, so an absent remote is
+  # installed from its recorded remote rather than resolved by name.
+  references <- vapply(selected, function(name) {
+    .recovery_update_reference(lock_packages[[name]], name)
+  }, character(1), USE.NAMES = FALSE)
+  names(references) <- selected
+  all_references <- c(package_list$regular, package_list$bioc, package_list$gh)
+  report <- if (isTRUE(details)) {
+    .provision_begin("update", all_references, lock_packages, library = library,
+                     fallback = library, use_pak = selection$selected == "pak")
+  }
+  names <- names(references)
+  .provision_note(report, intersect(skip, names), "skipped", "Listed in skip.")
+  disabled <- setdiff(vapply(all_references, .extract_pkg_name, character(1)), names)
+  .provision_note(report, disabled, "skipped", "Source disabled.")
+  .provision_note(report, intersect("renv", names), "skipped",
+                  "The project renv pin is not updated.")
+  references <- references[!names %in% skip]
+  .provision_ensure_library(report, library)
+  old <- options(renv.config.auto.snapshot = FALSE)
+  on.exit(options(old), add = TRUE)
+  cli::cli_h1("Starting renv environment update")
+  .with_fast_options(
+    prefer_binaries = prefer_binaries, ncpus = ncpus,
+    code = .recovery_update(references, selection, split_depth, library = library, args = args,
+                     report = report, lockfile_packages = lock_packages, skip = skip)
+  )
+  cli::cli_h1("renv environment update completed")
+  if (is.null(report)) return(TRUE)
+  result <- .recovery_probe_rows(.provision_result(report), report$library)
+  .backend_record(result, selection)
+}

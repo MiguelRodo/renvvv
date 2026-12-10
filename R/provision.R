@@ -10,11 +10,14 @@
 #' guarantee rollback or cleanup.
 #'
 #' @param engine A descriptor returned by [renvvv::renvvv_provisioner()].
-#' @param operation One of `"install"`, `"restore"`, `"update"`, or
-#'   `"restore_and_update"`.
+#' @param operation One of `"install"`, `"restore"`, `"update"`,
+#'   `"restore_and_update"` or `"prewarm"`. Prewarming builds the project
+#'   lockfile's packages into the cache in disposable libraries (see
+#'   [renvvv_prewarm()]); it requires `staged = TRUE` and ignores `library`.
 #' @param project Path to the project root.
 #' @param library Explicit project package library, not the provisioning
-#'   library. Use the path expected by the project's pinned renv.
+#'   library. Use the path expected by the project's pinned renv. `NULL` is
+#'   accepted only for `"prewarm"`.
 #' @param cache Character vector of renv cache roots. `NULL` inherits
 #'   `RENV_PATHS_CACHE` or uses the upstream default.
 #' @param profile Profile name. `NULL` uses `RENV_PROFILE` or the project's
@@ -26,6 +29,10 @@
 #' @param backend Backend for this attempt. Defaults to the engine's selected
 #'   backend. Use `"native"` to retry a subset without pak, without changing
 #'   the selected renv. `"pak"` requires an engine selected with pak available.
+#' @param staged Logical. If `TRUE`, pass the engine's backend to the
+#'   operation as `backend`, selecting renvvv's recovery behaviour (staged
+#'   restore and update recovery) instead of the legacy `use_pak` path.
+#'   Default is `FALSE`.
 #' @param ... Named arguments for the corresponding renvvv function. Library,
 #'   project, lockfile, and backend are controlled by the launcher. Interactive
 #'   prompts, forced rebuilds, library cleaning, snapshotting, and BiocManager's direct installer
@@ -36,10 +43,17 @@
 #' @export
 renvvv_provision <- function(engine, operation, project, library, ...,
                               cache = NULL, profile = NULL, repos = NULL,
-                              backend = engine$backend) {
+                              backend = engine$backend, staged = FALSE) {
   .provision_require("callr")
   .provision_require("fs")
-  operation <- match.arg(operation, c("install", "restore", "update", "restore_and_update"))
+  operation <- match.arg(operation, c("install", "restore", "update", "restore_and_update",
+                                      "prewarm"))
+  if (operation == "prewarm") {
+    if (!isTRUE(staged)) stop("Prewarming in the worker requires staged = TRUE.")
+    # A disposable target: nothing is published to a project library.
+    library <- tempfile("renvvv-prewarm-")
+    on.exit(unlink(library, recursive = TRUE), add = TRUE)
+  }
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
   if (!dir.exists(project)) stop("project must be a directory.")
 
@@ -84,6 +98,7 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   .provision_check_args(operation, args)
   probe <- .provision_probe
   environment(probe) <- baseenv()
+  args$.staged <- isTRUE(staged)
   invisible(.provision_r(function(engine, operation, project, library, cache, profile, repos,
                                   args, installed, version, probe, protected) {
     probe(engine)
@@ -130,7 +145,10 @@ renvvv_provision <- function(engine, operation, project, library, ...,
                       !all(names(args) %in% allowed))) {
     stop("Use unique, named arguments for the selected renvvv operation.")
   }
-  if (!is.null(args$use_pak) || isTRUE(args$prompt) || isTRUE(args$biocmanager_install)) {
+  if (operation == "prewarm" && (!is.null(args$lockfile) || !is.null(args$project))) {
+    stop("The worker prewarms the project's own lockfile.")
+  }
+  if (!is.null(args$use_pak) || !is.null(args$backend) || isTRUE(args$prompt) || isTRUE(args$biocmanager_install)) {
     stop("The worker controls the backend and does not use interactive or direct BiocManager installation.")
   }
   reserved <- c("library", "project", "lockfile", "lock", "clean", "repos", "rebuild")
@@ -170,7 +188,9 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile)
   if (is.null(lock) && operation != "install") stop("No lockfile found at ", lockfile)
   pin <- lock$Packages[["renv"]]$Version
-  if (operation %in% c("restore", "restore_and_update")) .provision_check_sources(lock)
+  if (operation %in% c("restore", "restore_and_update", "prewarm")) {
+    .provision_check_sources(lock)
+  }
   if (is.null(repos)) repos <- lock$R$Repositories
   if (!length(repos)) repos <- getOption("repos")
 
@@ -251,13 +271,14 @@ renvvv_provision <- function(engine, operation, project, library, ...,
     local_paths <- file.path(project, packages)
     local <- file.exists(local_paths)
     args$packages[local] <- local_paths[local]
-  } else {
+  } else if (operation != "prewarm") {
     args$skip <- unique(c(args$skip, "renv"))
   }
   routes <- switch(operation, install = "install", restore = c("restore", "install"),
                    update = c("update", "install"),
-                   restore_and_update = c("restore", "update", "install"))
-  for (route in paste0("args_", routes)) args[[route]]$library <- library
+                   restore_and_update = c("restore", "update", "install"),
+                   prewarm = character())
+  for (route in routes) args[[paste0("args_", route)]]$library <- library
 
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
   if (!dir.exists(library)) stop("Cannot create target library: ", library)
@@ -268,7 +289,20 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   engine <- .provision_activate_backend(engine, library, lock)
   message("Worker: renv ", engine$version, " (", engine$commit, "); ", engine$backend,
           "; project library ", library)
-  args$use_pak <- identical(engine$backend, "pak")
+  staged <- isTRUE(args$.staged)
+  args$.staged <- NULL
+  if (staged) {
+    args$backend <- engine$backend
+  } else {
+    args$use_pak <- identical(engine$backend, "pak")
+  }
+  if (operation == "prewarm") {
+    # renvvv_prewarm() never writes a project library; the scratch project
+    # carries the staged lockfile and project settings.
+    args$lockfile <- Sys.getenv("RENV_PATHS_LOCKFILE")
+    args$project <- scratch
+    return(invisible(list(engine = engine, result = do.call(renvvv_prewarm, args))))
+  }
   result <- .provision_keep_renv(library, pin, {
     fun <- get(paste0("renvvv_", operation))
     do.call(fun, args)

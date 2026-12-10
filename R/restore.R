@@ -37,7 +37,63 @@
 #'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
+#'   Superseded by `backend`; supply one or the other.
+#' @param relaxed Logical. If `TRUE`, run the staged restore in relaxed mode:
+#'   also accept usable same-repository alternatives (cached or built in a
+#'   disposable library) for records that cannot be restored exactly. Existing
+#'   packages are never replaced. Substitutions and installed but incompatible
+#'   packages are reported and the result is never `complete` unless every
+#'   record is exact. Requires a lockfile in the staged restore's scope (see
+#'   Details). Default is `FALSE`.
+#' @param skip_incompatible Logical. With `relaxed = TRUE`, do not link an
+#'   absent cached package whose hard dependencies are incompatible in the
+#'   final library. This changes publication only, not what is built or
+#'   cached, and never removes existing packages. Default is `FALSE`.
+#' @param retain_installed Logical. Staged exact restore only. If `FALSE`
+#'   (default), installed packages that are not exact (wrong version or
+#'   repository, incompatible dependencies or not loadable) are replaced
+#'   through staging, verification and rollback. If `TRUE`, they are kept and
+#'   reported, as in a best-effort development environment. A relaxed restore
+#'   always keeps installed packages.
+#' @param split_depth Integer from 0 to 3. How many times a failed pak batch
+#'   may be partitioned (using repository metadata) or bisected per branch
+#'   before native fallback. Default is `3`.
 #' @inheritParams renvvv_install
+#'
+#' @section Staged restore:
+#' Supplying `backend` (or `relaxed = TRUE`) selects the staged restore when
+#' every lockfile record is a repository package from a repository named in the
+#' lockfile, with its locked dependencies also locked. Otherwise the standard
+#' restore runs with the selected backend. Supplying a backend makes that
+#' standard restore exact as well: packages renv could not restore are not
+#' installed by name (which would give an unpinned version), and with
+#' `details = TRUE` the status is `complete` only if every non-skipped locked
+#' record is installed at its locked version and, where locked, commit.
+#' Repository labels are not compared (the same build may be recorded as
+#' `CRAN` or `RSPM`). Without a backend the legacy best-effort behaviour is
+#' unchanged. The staged restore:
+#'
+#' * restores the locked records into a staging library (with pak, the whole
+#'   request first; after a pak solver failure it retries the requests whose
+#'   repository metadata does not contradict a locked dependency, otherwise it
+#'   bisects, at most `split_depth` times per branch), then falls back to
+#'   native renv per remaining package;
+#' * publishes packages whose staged closure is at the locked
+#'   versions, from the locked repository, dependency-compatible and loadable
+#'   in a fresh R process, dependencies first, rolling back on failure;
+#' * in exact mode (unless `retain_installed = TRUE`) also replaces installed
+#'   packages that are not exact: the old entry is backed up, and the
+#'   publication is rolled back unless the replaced packages, and every
+#'   previously usable package depending on them, are usable afterwards;
+#' * otherwise never replaces existing packages; never installs unpinned
+#'   fallback versions in exact mode, and never writes the lockfile;
+#' * with `details = TRUE`, reports per package the final `recovery$state`,
+#'   `publication` (`installed`, `replaced`, `retained`, `skipped`, `missing`), `origin`,
+#'   cached versions, and `usability` with separate dependency compatibility,
+#'   dependency provenance, namespace loadability and named issues.
+#'
+#' The lockfile's repositories are used for every attempt; binary
+#' preferences do not replace them, so the installed origin can be verified.
 #'
 #' @return Invisibly returns `TRUE` by default, even after recoverable package
 #'   failures. With `details = TRUE`, returns a [provisioning result][provisioning_results].
@@ -71,7 +127,18 @@ renvvv_restore <- function(github = TRUE,
                            ncpus = NULL,
                            use_pak = FALSE,
                            prefer_cache = FALSE,
-                           details = FALSE) {
+                           details = FALSE,
+                           backend = NULL,
+                           relaxed = FALSE,
+                           skip_incompatible = FALSE,
+                           split_depth = 3L,
+                           retain_installed = FALSE) {
+  backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  if (isTRUE(relaxed) && is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
+  if (!is.null(backend)) {
+    delegated <- .backend_delegate("restore", backend, environment())
+    if (!is.null(delegated)) return(invisible(delegated))
+  }
   if (isTRUE(prefer_cache)) {
     .check_cache_options(
       transactional = transactional,
@@ -94,16 +161,35 @@ renvvv_restore <- function(github = TRUE,
   .ensure_cli()
   .check_renv_activation()
 
-  if (isTRUE(details)) {
+  selection <- NULL
+  if (!is.null(backend)) {
     args_restore <- .provision_target_args(args_restore)
-    if (is.null(args_install$library) && is.null(args_install$project)) {
-      args_install$library <- args_restore$library
-      args_install$project <- args_restore$project
+    lock_packages <- names(.recovery_lock(args_restore)$Packages)
+    selection <- .backend_select(backend, lock_packages)
+    staged <- .recovery_restore(
+      selection, relaxed = relaxed, skip_incompatible = skip_incompatible,
+      split_depth = split_depth, skip = skip, non_github = non_github,
+      prefer_cache = prefer_cache, transactional = transactional,
+      args_restore = args_restore, ncpus = ncpus, details = details,
+      retain_installed = retain_installed
+    )
+    if (!is.null(staged)) return(invisible(staged))
+    if (selection$selected == "pak" && "pak" %in% lock_packages) {
+      selection$selected <- "native"
+      selection$reason <- "the project pins pak, which renv's pak backend does not restore"
+      cli::cli_alert_info("Using native renv: {selection$reason}.")
     }
-    args_install <- .provision_target_args(args_install)
   }
 
-  result <- .with_fast_options(
+  # Resolve targets the same way with or without details.
+  args_restore <- .provision_target_args(args_restore)
+  if (is.null(args_install$library) && is.null(args_install$project)) {
+    args_install$library <- args_restore$library
+    args_install$project <- args_restore$project
+  }
+  args_install <- .provision_target_args(args_install)
+
+  result <- .with_backend(selection$selected, .with_fast_options(
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
     use_pak = use_pak,
@@ -138,13 +224,20 @@ renvvv_restore <- function(github = TRUE,
         args_install = args_install,
         args_update = list(),
         prefer_cache = prefer_cache,
-        report = report
+        report = report,
+        exact = !is.null(selection)
       )
       cli::cli_h1("renv environment restoration completed")
-      if (is.null(report)) TRUE else .provision_result(report)
+      if (is.null(report)) {
+        TRUE
+      } else if (is.null(selection)) {
+        .provision_result(report)
+      } else {
+        .provision_exact_status(.provision_result(report))
+      }
     }
-  )
-  invisible(result)
+  ))
+  invisible(.backend_record(result, selection))
 }
 
 #' @export

@@ -41,6 +41,8 @@
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
 #' @inheritParams renvvv_install
+#' @param retain_installed Logical. With `backend`, passed to the restore
+#'   phase; see [renvvv_restore()]. Default is `FALSE`.
 #'
 #' @return Invisibly returns `TRUE` by default, even after recoverable package
 #'   failures. With `details = TRUE`, returns a [provisioning result][provisioning_results]
@@ -62,7 +64,20 @@ renvvv_restore_and_update <- function(github = TRUE,
                                       ncpus = NULL,
                                       use_pak = FALSE,
                                       prefer_cache = FALSE,
-                                      details = FALSE) {
+                                      details = FALSE,
+                                      backend = NULL,
+                                      split_depth = 3L,
+                                      retain_installed = FALSE) {
+  backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  if (!is.null(backend)) {
+    delegated <- .backend_delegate("restore_and_update", backend, environment())
+    if (!is.null(delegated)) return(invisible(delegated))
+  }
+  selector <- if (is.null(backend)) {
+    list(use_pak = use_pak)
+  } else {
+    list(backend = backend, split_depth = split_depth)
+  }
   if (isTRUE(prefer_cache)) {
     .check_cache_options(
       transactional = transactional,
@@ -79,7 +94,7 @@ renvvv_restore_and_update <- function(github = TRUE,
       args_install$library <- args_restore$library
     }
   }
-  restored <- renvvv_restore(
+  restored <- do.call(renvvv_restore, c(list(
     github = github,
     non_github = non_github,
     biocmanager_install = biocmanager_install,
@@ -90,11 +105,10 @@ renvvv_restore_and_update <- function(github = TRUE,
     args_install = args_install,
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
-    use_pak = use_pak,
     prefer_cache = prefer_cache,
     details = details
-  )
-  result <- renvvv_update(
+  ), selector, if (!is.null(backend)) list(retain_installed = retain_installed)))
+  result <- do.call(renvvv_update, c(list(
     github = github,
     non_github = non_github,
     biocmanager_install = biocmanager_install,
@@ -106,10 +120,9 @@ renvvv_restore_and_update <- function(github = TRUE,
     args_install = args_install,
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
-    use_pak = use_pak,
     prefer_cache = prefer_cache,
     details = details
-  )
+  ), selector))
   if (!isTRUE(details)) return(invisible(TRUE))
   phases <- list(restore = restored, update = result)
   result$operation <- "restore_and_update"
