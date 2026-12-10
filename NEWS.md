@@ -5,13 +5,15 @@
   its renv pin are used as they are), install the packages it uses into the
   project library preferring cached versions, and snapshot. Dependencies
   that the calling session finds only in its own libraries are also installed
-  into the project library; if the lockfile cannot be written, a warning is
-  given. It replaces the generic part of DevContainerFeatures'
+  into the project library. If the lockfile cannot be written, the run is not
+  complete: an error by default, or `status` `"partial"`/`"failed"` with
+  `snapshot = FALSE` and `snapshot_error` when `details = TRUE`. It replaces the generic part of DevContainerFeatures'
   `renv-cache-init`.
 * Add `renvvv_cache_list()` to list the package versions in the renv cache,
   and `renvvv_cache_purge()` to remove cache entries whose package version is
   not recorded in a set of lockfiles (with `keep` and `dry_run`). Nothing is
-  removed if a lockfile cannot be read. These replace DevContainerFeatures'
+  removed if a lockfile is missing, unreadable, empty or has a malformed
+  record, or if nothing would be kept, unless `allow_empty = TRUE`. These replace DevContainerFeatures'
   cache scanning and `purgePostUnification` purge code.
 * Behaviour change: `renvvv_restore(prefer_cache = TRUE)` (and the restore
   phase of `renvvv_restore_and_update()`) now restores a locked version that
@@ -19,9 +21,11 @@
   cached version; the newest cached version is used only for packages whose
   locked version is not cached. This avoids needless deviations from the
   lockfile and matches DevContainerFeatures' `--force-cache-version`.
-  `renvvv_install()` and `renvvv_update()` are unchanged. With renv older
-  than 1.2.4, such a restore no longer errors: it restores the locked
-  versions without installing cached alternatives.
+  `renvvv_install()` and `renvvv_update()` are unchanged.
+* `prefer_cache = TRUE` no longer requires renv >= 1.2.4 or `renv::use()`: the
+  newest cached version of each package and of its cached hard dependencies
+  is installed with `renv::install("<package>@<version>")`, which renv links
+  from the cache without querying repositories.
 * `renvvv_prewarm()` accepts any lockfile: outside the staged engine's scope
   (for example GitHub or Bioconductor records, or unlocked dependencies) it
   prewarms with the standard best-effort restore in a disposable library. The

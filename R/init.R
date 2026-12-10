@@ -12,9 +12,7 @@
 #' its lockfile and renv version, is used as it is. The current session's
 #' library paths and working directory are not changed and the project is not
 #' loaded. Dependencies that are installed only in the session's other
-#' libraries are also installed into the project library. If the lockfile
-#' cannot be written (for example because a package could not be installed),
-#' a warning is given and `snapshot` is `FALSE` in the result.
+#' libraries are also installed into the project library.
 #'
 #' @param project Project directory. Defaults to the current working directory.
 #' @param packages Character vector of packages to install, with the references
@@ -23,8 +21,7 @@
 #'   packages and renv. `character(0)` installs nothing.
 #' @param prefer_cache Logical. Prefer the newest cached version of each
 #'   package, downloading only on a cache miss; see [renvvv_install()].
-#'   Default is `TRUE`, or `FALSE` with a message when the loaded renv is older
-#'   than 1.2.4.
+#'   Default is `TRUE`.
 #' @param snapshot Logical. Whether to write the lockfile with
 #'   `renv::snapshot()` afterwards. Default is `TRUE`.
 #' @param details Logical. If `TRUE`, return the
@@ -36,6 +33,13 @@
 #'
 #' @return Invisibly returns `TRUE` by default, even after recoverable package
 #'   failures. With `details = TRUE`, returns a provisioning result.
+#'
+#'   If a requested snapshot cannot be written (for example because a package
+#'   could not be installed), the run did not complete: by default this is an
+#'   error, raised after installation; with `details = TRUE`, the result has
+#'   `snapshot = FALSE`, the reason in `snapshot_error` and `status`
+#'   `"partial"` (or `"failed"` if no package was installed), never
+#'   `"complete"`.
 #'
 #' @examples
 #' \dontrun{
@@ -59,10 +63,6 @@ renvvv_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   if (is.null(project)) project <- getwd()
   if (!dir.exists(project)) stop("Project directory not found: ", project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
-  if (missing(prefer_cache) && !.renv_cache_use_supported()) {
-    cli::cli_alert_info("Not preferring cached versions: renv 1.2.4 or later is required.")
-    prefer_cache <- FALSE
-  }
 
   lockfile <- renv::paths$lockfile(project = project)
   if (!file.exists(lockfile) && !file.exists(file.path(project, "renv", "activate.R"))) {
@@ -106,20 +106,30 @@ renvvv_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   }
 
   written <- FALSE
+  snapshot_error <- NULL
   if (isTRUE(snapshot)) {
     written <- tryCatch({
       renv::snapshot(project = project, library = library, prompt = FALSE)
       TRUE
     }, error = function(e) {
-      cli::cli_alert_warning("The lockfile was not written: {conditionMessage(e)}")
+      snapshot_error <<- .condition_message(e)
       FALSE
     })
+  }
+  if (!is.null(snapshot_error)) {
+    if (!isTRUE(details)) {
+      stop("renvvv_init() did not complete: the lockfile was not written: ",
+           snapshot_error, call. = FALSE)
+    }
+    cli::cli_alert_danger("The lockfile was not written: {snapshot_error}")
+    if (identical(result$status, "complete")) result$status <- "partial"
   }
   if (!isTRUE(details)) return(invisible(TRUE))
   result$operation <- "init"
   result$project <- project
   result$lockfile <- lockfile
   result$snapshot <- written
+  result["snapshot_error"] <- list(snapshot_error)
   invisible(result)
 }
 

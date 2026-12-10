@@ -73,16 +73,21 @@ renvvv_cache_list <- function(packages = NULL) {
 #'
 #' A cache entry is kept when its package and version match a record in any
 #' lockfile (whatever its build hash), or its package is listed in `keep`.
-#' Nothing is removed if a lockfile cannot be read.
+#' Nothing is removed if a lockfile is missing, cannot be read, records no
+#' packages or has a record without a `Package` or `Version`, or if nothing
+#' would be kept (no lockfile records and no `keep`) unless `allow_empty =
+#' TRUE`.
 #'
 #' @param lockfiles Character vector of paths to lockfiles whose recorded
-#'   package versions are kept. At least one is required.
+#'   package versions are kept.
 #' @param keep Character vector of package names whose cache entries are all
 #'   kept, such as tools not recorded in the lockfiles.
 #' @param dry_run Logical. If `TRUE`, report what would be removed without
 #'   removing anything. Default is `FALSE`.
 #' @param prompt Logical. Whether to ask for confirmation before removing
 #'   entries. Default is `interactive()`.
+#' @param allow_empty Logical. Whether to proceed when nothing would be kept,
+#'   removing every cache entry. Default is `FALSE`.
 #'
 #' @return Invisibly, the `renvvv_cache_list()` data frame with additional
 #'   columns `status` (`kept`, `purged`, `would_purge` or `failed`), `reason`
@@ -96,20 +101,19 @@ renvvv_cache_list <- function(packages = NULL) {
 #' }
 #' @export
 renvvv_cache_purge <- function(lockfiles, keep = character(), dry_run = FALSE,
-                               prompt = interactive()) {
+                               prompt = interactive(), allow_empty = FALSE) {
   .check_renv()
   .ensure_cli()
-  if (!is.character(lockfiles) || !length(lockfiles) || anyNA(lockfiles)) {
-    stop("Supply at least one lockfile path.")
+  if (!is.character(lockfiles) || anyNA(lockfiles)) {
+    stop("lockfiles must be a character vector of paths.", call. = FALSE)
   }
-  if (!is.character(keep) || anyNA(keep)) stop("keep must be a character vector.")
-  locked <- unlist(lapply(lockfiles, function(path) {
-    if (!file.exists(path)) stop("Lockfile not found: ", path, call. = FALSE)
-    records <- renv::lockfile_read(path)$Packages
-    vapply(names(records), function(name) {
-      paste0(name, "@", records[[name]]$Version)
-    }, character(1), USE.NAMES = FALSE)
-  }), use.names = FALSE)
+  if (!is.character(keep) || anyNA(keep)) stop("keep must be a character vector.", call. = FALSE)
+  # Validate everything before anything is removed.
+  locked <- unlist(lapply(lockfiles, .cache_lockfile_versions), use.names = FALSE)
+  if (!length(locked) && !length(keep) && !isTRUE(allow_empty)) {
+    stop("Nothing would be kept: supply lockfiles or keep, or set allow_empty = TRUE ",
+         "to remove every cache entry.", call. = FALSE)
+  }
 
   entries <- renvvv_cache_list()
   in_lockfile <- paste0(entries$package, "@", entries$version) %in% locked
@@ -148,6 +152,51 @@ renvvv_cache_purge <- function(lockfiles, keep = character(), dry_run = FALSE,
     )
   }
   invisible(entries)
+}
+
+# "package@version" for every record of a keep-lockfile; an error for a
+# missing, unreadable, empty or malformed lockfile.
+.cache_lockfile_versions <- function(path) {
+  if (!file.exists(path)) stop("Lockfile not found: ", path, call. = FALSE)
+  records <- tryCatch(renv::lockfile_read(path)$Packages, error = function(e) {
+    stop("Cannot read lockfile ", path, ": ", conditionMessage(e), call. = FALSE)
+  })
+  if (!is.list(records)) stop("Lockfile has no Packages list: ", path, call. = FALSE)
+  if (!length(records)) stop("Lockfile records no packages: ", path, call. = FALSE)
+  labels <- names(records)
+  if (is.null(labels)) labels <- rep("", length(records))
+  unlist(Map(function(record, label) {
+    value <- vapply(c("Package", "Version"), function(name) {
+      value <- if (is.list(record)) record[[name]]
+      if (!is.character(value) || length(value) != 1L || is.na(value) || !nzchar(value)) {
+        stop("Malformed record ", sQuote(label), " (", name, ") in lockfile: ", path,
+             call. = FALSE)
+      }
+      value
+    }, "")
+    paste(value, collapse = "@")
+  }, records, labels), use.names = FALSE)
+}
+
+# Newest cached version of each of `packages` and, recursively, of their
+# cached hard dependencies (other than base packages): a named character
+# vector of versions. Packages without a cache entry are omitted.
+.cache_closure <- function(packages) {
+  entries <- renvvv_cache_list()
+  base <- rownames(utils::installed.packages(lib.loc = .Library, priority = "base"))
+  versions <- character()
+  queue <- unique(packages)
+  while (length(queue)) {
+    pkg <- queue[[1L]]
+    queue <- queue[-1L]
+    rows <- entries[entries$package == pkg, , drop = FALSE]
+    if (pkg %in% c(names(versions), base) || !nrow(rows)) next
+    newest <- rows[which.max(numeric_version(rows$version, strict = FALSE)), ]
+    if (!length(newest$version) || is.na(newest$version)) next
+    versions[[pkg]] <- newest$version
+    queue <- c(queue, setdiff(.recovery_dep_names(newest$path), c(names(versions), base)))
+  }
+  versions
 }
 
 # Names of lockfile records whose locked version (and hash, when recorded) is

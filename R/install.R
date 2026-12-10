@@ -39,7 +39,10 @@
 #'   `args_update` entry is `library`; other arguments such as `rebuild`,
 #'   `lock`, `project`, and `clean` are rejected. If specifying a fallback or
 #'   update library for a restore, also supply it in `args_restore$library`.
-#'   Requires renv >= 1.2.4.
+#'   The newest cached version of each package and of its cached hard
+#'   dependencies is requested explicitly from renv, which installs them from
+#'   the cache without querying repositories; this works with older renv
+#'   versions too.
 #'   Default is `FALSE`.
 #' @param details Logical. If `TRUE`, return a machine-readable
 #'   [provisioning result][provisioning_results] instead of `TRUE`.

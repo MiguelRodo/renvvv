@@ -56,7 +56,10 @@ option, the only supported \code{args_install}, \code{args_restore}, and
 \code{args_update} entry is \code{library}; other arguments such as \code{rebuild},
 \code{lock}, \code{project}, and \code{clean} are rejected. If specifying a fallback or
 update library for a restore, also supply it in \code{args_restore$library}.
-Requires renv >= 1.2.4.
+The newest cached version of each package and of its cached hard
+dependencies is requested explicitly from renv, which installs them from
+the cache without querying repositories; this works with older renv
+versions too.
 Default is \code{FALSE}.}
 
 \item{details}{Logical. If \code{TRUE}, return a machine-readable

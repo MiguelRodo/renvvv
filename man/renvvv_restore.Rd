@@ -73,9 +73,7 @@ whose locked version is not cached, the newest cached version is
 installed instead, as described in \code{\link[=renvvv_install]{renvvv_install()}}; packages with no
 cached version are restored as usual. The lockfile is not changed and
 substitutions are reported. The restrictions in \code{\link[=renvvv_install]{renvvv_install()}}
-apply. With renv older than 1.2.4, no alternatives are installed and the
-locked versions are restored (from the cache where available). Default
-is \code{FALSE}.}
+apply. Default is \code{FALSE}.}
 
 \item{details}{Logical. If \code{TRUE}, return a machine-readable
 \link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}

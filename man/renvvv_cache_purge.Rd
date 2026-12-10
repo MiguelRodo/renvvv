@@ -8,12 +8,13 @@ renvvv_cache_purge(
   lockfiles,
   keep = character(),
   dry_run = FALSE,
-  prompt = interactive()
+  prompt = interactive(),
+  allow_empty = FALSE
 )
 }
 \arguments{
 \item{lockfiles}{Character vector of paths to lockfiles whose recorded
-package versions are kept. At least one is required.}
+package versions are kept.}
 
 \item{keep}{Character vector of package names whose cache entries are all
 kept, such as tools not recorded in the lockfiles.}
@@ -23,6 +24,9 @@ removing anything. Default is \code{FALSE}.}
 
 \item{prompt}{Logical. Whether to ask for confirmation before removing
 entries. Default is \code{interactive()}.}
+
+\item{allow_empty}{Logical. Whether to proceed when nothing would be kept,
+removing every cache entry. Default is \code{FALSE}.}
 }
 \value{
 Invisibly, the \code{renvvv_cache_list()} data frame with additional
@@ -39,7 +43,9 @@ that link to a removed entry lose that package.
 \details{
 A cache entry is kept when its package and version match a record in any
 lockfile (whatever its build hash), or its package is listed in \code{keep}.
-Nothing is removed if a lockfile cannot be read.
+Nothing is removed if a lockfile is missing, cannot be read, records no
+packages or has a record without a \code{Package} or \code{Version}, or if nothing
+would be kept (no lockfile records and no \code{keep}) unless \code{allow_empty = TRUE}.
 }
 \examples{
 \dontrun{

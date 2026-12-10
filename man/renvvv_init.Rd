@@ -23,8 +23,7 @@ packages and renv. \code{character(0)} installs nothing.}
 
 \item{prefer_cache}{Logical. Prefer the newest cached version of each
 package, downloading only on a cache miss; see \code{\link[=renvvv_install]{renvvv_install()}}.
-Default is \code{TRUE}, or \code{FALSE} with a message when the loaded renv is older
-than 1.2.4.}
+Default is \code{TRUE}.}
 
 \item{snapshot}{Logical. Whether to write the lockfile with
 \code{renv::snapshot()} afterwards. Default is \code{TRUE}.}
@@ -40,6 +39,13 @@ than 1.2.4.}
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package
 failures. With \code{details = TRUE}, returns a provisioning result.
+
+If a requested snapshot cannot be written (for example because a package
+could not be installed), the run did not complete: by default this is an
+error, raised after installation; with \code{details = TRUE}, the result has
+\code{snapshot = FALSE}, the reason in \code{snapshot_error} and \code{status}
+\code{"partial"} (or \code{"failed"} if no package was installed), never
+\code{"complete"}.
 }
 \description{
 Sets up an renv project, installs the packages it uses into the project
@@ -55,9 +61,7 @@ project library rather than downloading one. An existing project, including
 its lockfile and renv version, is used as it is. The current session's
 library paths and working directory are not changed and the project is not
 loaded. Dependencies that are installed only in the session's other
-libraries are also installed into the project library. If the lockfile
-cannot be written (for example because a package could not be installed),
-a warning is given and \code{snapshot} is \code{FALSE} in the result.
+libraries are also installed into the project library.
 }
 \examples{
 \dontrun{
