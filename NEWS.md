@@ -1,5 +1,26 @@
 # renvvv (development version)
 
+* Add `renvvv_init()` to set up an renv project without downloading renv
+  (`renv::init(bare = TRUE)` copies the loaded renv; an existing project and
+  its renv pin are used as they are), install the packages it uses into the
+  project library preferring cached versions, and snapshot. It replaces the
+  generic part of DevContainerFeatures' `renv-cache-init`.
+* Add `renvvv_cache_list()` to list the package versions in the renv cache,
+  and `renvvv_cache_purge()` to remove cache entries whose package version is
+  not recorded in a set of lockfiles (with `keep` and `dry_run`). Nothing is
+  removed if a lockfile cannot be read. These replace DevContainerFeatures'
+  cache scanning and `purgePostUnification` purge code.
+* Behaviour change: `renvvv_restore(prefer_cache = TRUE)` (and the restore
+  phase of `renvvv_restore_and_update()`) now restores a locked version that
+  is already in the renv cache, with its locked hash, instead of the newest
+  cached version; the newest cached version is used only for packages whose
+  locked version is not cached. This avoids needless deviations from the
+  lockfile and matches DevContainerFeatures' `--force-cache-version`.
+  `renvvv_install()` and `renvvv_update()` are unchanged.
+* Fix `prefer_cache = TRUE` restores and updates of lockfiles without GitHub
+  packages failing with "Incompatible or missing packages after cache
+  preference" when `details = FALSE` (an empty GitHub group became `"/"`).
+
 * Add `backend = "auto"`, `"pak"` or `"native"` to `renvvv_install()`,
   `renvvv_restore()`, `renvvv_update()`, `renvvv_restore_and_update()` and
   `renvvv_prewarm()`. The backend is set for the call only; pak need not be

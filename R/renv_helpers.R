@@ -142,9 +142,18 @@
         library <- renv::paths$library(project = args_restore$project)
       }
       if (is.null(library) && !restore) library <- args_install$library
-      cached <- .renv_install_cached(
-        pkg_to_process, library = library, prompt = prompt, report = report
-      )
+      candidates <- pkg_to_process
+      if (restore) {
+        # Locked versions already in the cache are linked by the ordinary restore.
+        names_to_process <- vapply(pkg_to_process, .extract_pkg_name, character(1))
+        hits <- .cache_locked_hits(
+          lockfile_packages[intersect(names_to_process, names(lockfile_packages))]
+        )
+        candidates <- pkg_to_process[!names_to_process %in% hits]
+      }
+      cached <- if (length(candidates)) .renv_install_cached(
+        candidates, library = library, prompt = prompt, report = report
+      ) else character()
       pkg_to_process <- pkg_to_process[
         !vapply(pkg_to_process, .extract_pkg_name, character(1)) %in% cached
       ]
@@ -1581,7 +1590,7 @@
   list(
     regular = pkg_names[is_regular],
     bioc = pkg_names[is_bioc],
-    gh = paste0(remote_usernames[is_gh], "/", pkg_names[is_gh])
+    gh = if (any(is_gh)) paste0(remote_usernames[is_gh], "/", pkg_names[is_gh]) else character()
   )
 }
 

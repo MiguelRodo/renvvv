@@ -58,6 +58,14 @@
 #' @param split_depth Integer from 0 to 3. How many times a failed pak batch
 #'   may be partitioned (using repository metadata) or bisected per branch
 #'   before native fallback. Default is `3`.
+#' @param prefer_cache Logical. If `TRUE`, avoid downloads by using the renv
+#'   cache: a locked version that is in the cache (with the locked hash, when
+#'   recorded) is restored as usual, linked from the cache; for a package
+#'   whose locked version is not cached, the newest cached version is
+#'   installed instead, as described in [renvvv_install()]; packages with no
+#'   cached version are restored as usual. The lockfile is not changed and
+#'   substitutions are reported. The requirements and restrictions in
+#'   [renvvv_install()] apply. Default is `FALSE`.
 #' @inheritParams renvvv_install
 #'
 #' @section Staged restore:
@@ -109,7 +117,7 @@
 #' # Pass clean = FALSE to renv::restore
 #' renvvv_restore(args_restore = list(clean = FALSE))
 #'
-#' # Accept cached versions instead of requiring the lockfile versions
+#' # Avoid downloads: use cached versions, the locked ones where available
 #' renvvv_restore(prefer_cache = TRUE)
 #' }
 #'

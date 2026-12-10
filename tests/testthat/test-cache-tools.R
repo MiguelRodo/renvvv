@@ -1,0 +1,214 @@
+testthat::skip_if_not_installed("testthat", "3.1.7")
+
+# A temporary renv cache with fake installed-package entries; restored on exit.
+.local_fake_cache <- function(entries, env = parent.frame()) {
+  cache <- tempfile("renvvv-cache-")
+  old <- Sys.getenv("RENV_PATHS_CACHE", unset = NA_character_)
+  Sys.setenv(RENV_PATHS_CACHE = cache)
+  withr_restore <- function() {
+    if (is.na(old)) Sys.unsetenv("RENV_PATHS_CACHE") else Sys.setenv(RENV_PATHS_CACHE = old)
+    unlink(cache, recursive = TRUE)
+  }
+  do.call(on.exit, list(substitute(withr_restore()), add = TRUE), envir = env)
+  for (i in seq_len(nrow(entries))) {
+    .fake_cache_entry(entries$package[i], entries$version[i], entries$hash[i])
+  }
+  cache
+}
+
+.fake_cache_entry <- function(package, version, hash = "testhash", imports = NULL) {
+  path <- file.path(renv::paths$cache(), package, version, hash, package)
+  dir.create(file.path(path, "Meta"), recursive = TRUE)
+  desc <- c(Package = package, Version = version, Repository = "CRAN",
+            Built = paste0("R ", getRversion(), "; ; 2026-01-01; unix"))
+  if (!is.null(imports)) desc <- c(desc, Imports = imports)
+  write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
+  saveRDS(list(DESCRIPTION = desc, Built = list(R = getRversion())),
+          file.path(path, "Meta", "package.rds"))
+  path
+}
+
+# An empty local repository, so that no test queries the network.
+.empty_repo <- local({
+  repo <- NULL
+  function() {
+    if (is.null(repo)) {
+      repo <<- tempfile("renvvv-empty-repo-")
+      dir.create(file.path(repo, "src", "contrib"), recursive = TRUE)
+      file.create(file.path(repo, "src", "contrib", "PACKAGES"))
+    }
+    paste0("file:///", sub("^/", "", normalizePath(repo, winslash = "/")))
+  }
+})
+
+.write_lock <- function(path, records) {
+  lock <- list(
+    R = list(Version = as.character(getRversion()),
+             Repositories = list(CRAN = .empty_repo())),
+    Packages = records
+  )
+  renv::lockfile_write(lock, file = path)
+  path
+}
+
+.lock_record <- function(package, version, hash = NULL) {
+  record <- list(Package = package, Version = version, Source = "Repository",
+                 Repository = "CRAN")
+  if (!is.null(hash)) record$Hash <- hash
+  record
+}
+
+test_that("renvvv_cache_list reports valid cache entries only", {
+  .local_fake_cache(data.frame(
+    package = c("cachelistA", "cachelistA", "cachelistB"),
+    version = c("1.10.0", "1.9.0", "0.1"),
+    hash = c("h2", "h1", "h3")
+  ))
+  # An entry whose DESCRIPTION does not match its cache location is omitted.
+  bad <- .fake_cache_entry("cachelistC", "1.0")
+  write.dcf(list(Package = "cachelistC", Version = "2.0"), file.path(bad, "DESCRIPTION"))
+  dir.create(file.path(renv::paths$cache(), "cachelistD", "1.0", "h4", "cachelistD"),
+             recursive = TRUE)
+
+  all <- renvvv_cache_list()
+  expect_named(all, c("package", "version", "hash", "source", "path"))
+  expect_equal(all$package, c("cachelistA", "cachelistA", "cachelistB"))
+  expect_equal(all$version, c("1.9.0", "1.10.0", "0.1"))
+  expect_equal(all$hash, c("h1", "h2", "h3"))
+  expect_equal(all$source, rep("CRAN", 3L))
+  expect_true(all(file.exists(file.path(all$path, "DESCRIPTION"))))
+
+  one <- renvvv_cache_list("cachelistB")
+  expect_equal(one$package, "cachelistB")
+  expect_equal(nrow(renvvv_cache_list("renvvvAbsentPackage")), 0L)
+  expect_named(renvvv_cache_list("renvvvAbsentPackage"), names(all))
+  expect_error(renvvv_cache_list(1), "character")
+})
+
+test_that("renvvv_cache_purge keeps lockfile versions and listed packages", {
+  .local_fake_cache(data.frame(
+    package = c("purgeA", "purgeA", "purgeA", "purgeB", "purgeTool"),
+    version = c("1.0", "1.0", "2.0", "1.0", "1.0"),
+    hash = c("h1", "h1b", "h2", "h3", "h4")
+  ))
+  dir <- tempfile("renvvv-locks-")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  lock_a <- .write_lock(file.path(dir, "a.lock"), list(purgeA = .lock_record("purgeA", "1.0")))
+  lock_b <- .write_lock(file.path(dir, "b.lock"), list(purgeB = .lock_record("purgeB", "2.0")))
+
+  expect_error(renvvv_cache_purge(character()), "at least one lockfile")
+  expect_error(renvvv_cache_purge(c(lock_a, file.path(dir, "missing.lock")), prompt = FALSE),
+               "Lockfile not found")
+  expect_equal(nrow(renvvv_cache_list()), 5L)
+
+  planned <- suppressMessages(renvvv_cache_purge(c(lock_a, lock_b), keep = "purgeTool",
+                                                 dry_run = TRUE))
+  expect_equal(nrow(renvvv_cache_list()), 5L)
+  status <- stats::setNames(planned$status, paste(planned$package, planned$hash))
+  expect_equal(status[["purgeA h1"]], "kept")
+  expect_equal(status[["purgeA h1b"]], "kept")
+  expect_equal(status[["purgeA h2"]], "would_purge")
+  expect_equal(status[["purgeB h3"]], "would_purge")
+  expect_equal(status[["purgeTool h4"]], "kept")
+  expect_equal(planned$reason[planned$package == "purgeTool"], "keep")
+
+  result <- suppressMessages(renvvv_cache_purge(c(lock_a, lock_b), keep = "purgeTool",
+                                                prompt = FALSE))
+  expect_setequal(result$status, c("kept", "purged"))
+  expect_true(all(is.na(result$error)))
+  remaining <- renvvv_cache_list()
+  expect_setequal(paste(remaining$package, remaining$hash),
+                  c("purgeA h1", "purgeA h1b", "purgeTool h4"))
+})
+
+test_that("prefer_cache restores cached locked versions and substitutes the rest", {
+  skip_if_not_installed("renv", "1.2.4")
+  ctx <- .setup_renv_project()
+  on.exit(.teardown_renv_project(ctx), add = TRUE)
+  .local_fake_cache(data.frame(
+    package = c("lockedA", "lockedA", "lockedB", "lockedB"),
+    version = c("1.0.0", "2.0.0", "0.8.0", "0.9.0"),
+    hash = c("aaaa", "bbbb", "cccc", "dddd")
+  ))
+  .write_lock("renv.lock", list(
+    lockedA = .lock_record("lockedA", "1.0.0", "aaaa"),
+    lockedB = .lock_record("lockedB", "1.0.0", "eeee")
+  ))
+  library <- renv::paths$library(project = ctx$dir)
+  testthat::local_mocked_bindings(
+    .renv_install_robust_impl = function(...) stop("Unexpected download"),
+    .renv_install_remaining = function(...) stop("Unexpected download")
+  )
+
+  for (details in c(TRUE, FALSE)) {
+    unlink(file.path(library, c("lockedA", "lockedB")), recursive = TRUE)
+    result <- suppressMessages(renvvv_restore(
+      prefer_cache = TRUE, prefer_binaries = FALSE, details = details,
+      args_restore = list(library = library)
+    ))
+    expect_equal(as.character(utils::packageVersion("lockedA", lib.loc = library)), "1.0.0")
+    expect_equal(as.character(utils::packageVersion("lockedB", lib.loc = library)), "0.9.0")
+  }
+  result <- suppressMessages(renvvv_restore(
+    prefer_cache = TRUE, prefer_binaries = FALSE, details = TRUE,
+    args_restore = list(library = library)
+  ))
+  expect_equal(renv::lockfile_read("renv.lock")$Packages$lockedB$Version, "1.0.0")
+
+  # With a different locked hash, the locked version is not a cache hit.
+  .write_lock("renv.lock", list(lockedA = .lock_record("lockedA", "1.0.0", "ffff")))
+  unlink(file.path(library, "lockedA"), recursive = TRUE)
+  suppressMessages(renvvv_restore(prefer_cache = TRUE, prefer_binaries = FALSE,
+                                  args_restore = list(library = library)))
+  expect_equal(as.character(utils::packageVersion("lockedA", lib.loc = library)), "2.0.0")
+})
+
+test_that("renvvv_init sets up a bare project, installs from the cache and snapshots", {
+  skip_if_not_installed("renv", "1.2.4")
+  .local_fake_cache(data.frame(
+    package = c("initcached", "initcached"), version = c("1.0.0", "2.0.0"),
+    hash = c("aaaa", "bbbb")
+  ))
+  project <- tempfile("renvvv-init-")
+  dir.create(project)
+  on.exit(unlink(project, recursive = TRUE), add = TRUE)
+  writeLines(c("library(initcached)", "library(stats)"), file.path(project, "analysis.R"))
+  old_libpaths <- .libPaths()
+  old_wd <- getwd()
+  testthat::local_mocked_bindings(
+    .renv_install_robust_impl = function(...) stop("Unexpected download")
+  )
+
+  result <- suppressMessages(suppressWarnings(renvvv_init(project, details = TRUE,
+                                                          prefer_binaries = FALSE)))
+  expect_identical(.libPaths(), old_libpaths)
+  expect_identical(getwd(), old_wd)
+  expect_true(file.exists(file.path(project, "renv", "activate.R")))
+  library <- renv::paths$library(project = project)
+  expect_equal(as.character(utils::packageVersion("initcached", lib.loc = library)), "2.0.0")
+  expect_equal(result$operation, "init")
+  expect_true(result$snapshot)
+  expect_equal(normalizePath(result$lockfile), normalizePath(file.path(project, "renv.lock")))
+  lock <- renv::lockfile_read(file.path(project, "renv.lock"))
+  expect_equal(lock$Packages$initcached$Version, "2.0.0")
+  expect_false(is.null(lock$Packages$renv))
+
+  # An existing project and its lockfile are used as they are.
+  pinned <- lock$Packages$renv$Version
+  expect_true(suppressMessages(renvvv_init(project, packages = character(0), snapshot = FALSE)))
+  expect_equal(renv::lockfile_read(file.path(project, "renv.lock"))$Packages$renv$Version, pinned)
+  expect_error(renvvv_init(project, args_install = list()), "Unsupported arguments")
+})
+
+test_that("renvvv_init can only set up the project", {
+  project <- tempfile("renvvv-init-")
+  dir.create(project)
+  on.exit(unlink(project, recursive = TRUE), add = TRUE)
+  result <- suppressMessages(renvvv_init(project, packages = character(0), snapshot = FALSE,
+                                         details = TRUE))
+  expect_true(file.exists(file.path(project, "renv", "activate.R")))
+  expect_false(file.exists(file.path(project, "renv.lock")))
+  expect_equal(result$status, "complete")
+  expect_false(result$snapshot)
+})
