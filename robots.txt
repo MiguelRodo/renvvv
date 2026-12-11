@@ -1,1 +1,1 @@
-Sitemap: https://MiguelRodo.github.io/renvvv/sitemap.xml
+Sitemap: https://miguelrodo.github.io/renvvv/sitemap.xml

@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
-<title>Getting Started with renvvv – renvvv</title>
+<title>Getting started with renvvv – renvvv</title>
 <style>
 /* Default styles provided by pandoc.
 ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
@@ -81,7 +81,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-eda6d349c1577040fd99b649042f7ccb.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -138,8 +138,20 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span class="menu-text">Get Started</span></a>
   </li>  
   <li class="nav-item">
+    <a class="nav-link" href="../articles/provisioning.html"> 
+<span class="menu-text">Provisioning</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../articles/reference.html"> 
+<span class="menu-text">Reference</span></a>
+  </li>  
+  <li class="nav-item">
     <a class="nav-link" href="../articles/compatibility.html"> 
 <span class="menu-text">Compatibility</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../NEWS.html"> 
+<span class="menu-text">Release Notes</span></a>
   </li>  
 </ul>
             <ul class="navbar-nav navbar-nav-scroll ms-auto">
@@ -166,10 +178,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
    
   <ul>
   <li><a href="#installation" id="toc-installation" class="nav-link active" data-scroll-target="#installation">Installation</a></li>
-  <li><a href="#core-functions" id="toc-core-functions" class="nav-link" data-scroll-target="#core-functions">Core Functions</a></li>
-  <li><a href="#bioconductor-packages" id="toc-bioconductor-packages" class="nav-link" data-scroll-target="#bioconductor-packages">Bioconductor Packages</a></li>
-  <li><a href="#automatic-project-activation" id="toc-automatic-project-activation" class="nav-link" data-scroll-target="#automatic-project-activation">Automatic Project Activation</a></li>
-  <li><a href="#comparison-with-base-renv" id="toc-comparison-with-base-renv" class="nav-link" data-scroll-target="#comparison-with-base-renv">Comparison with Base renv</a></li>
+  <li><a href="#restore-update-or-install" id="toc-restore-update-or-install" class="nav-link" data-scroll-target="#restore-update-or-install">Restore, update or install</a></li>
+  <li><a href="#projects-and-lockfiles" id="toc-projects-and-lockfiles" class="nav-link" data-scroll-target="#projects-and-lockfiles">Projects and lockfiles</a></li>
+  <li><a href="#start-a-new-project-from-the-cache" id="toc-start-a-new-project-from-the-cache" class="nav-link" data-scroll-target="#start-a-new-project-from-the-cache">Start a new project from the cache</a></li>
   </ul>
 </nav>
     </div>
@@ -178,7 +189,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 
 <header id="title-block-header" class="quarto-title-block default">
 <div class="quarto-title">
-<h1 class="title">Getting Started with renvvv</h1>
+<h1 class="title">Getting started with renvvv</h1>
 </div>
 
 
@@ -195,84 +206,45 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </header>
 
 
-<p>Standard <code>renv::restore()</code> stops at the first package failure, leaving your environment partially restored. <strong>renvvv</strong> continues past failures, retries them individually, and reports what couldn’t be installed — so you don’t lose progress on packages that <em>can</em> be restored.</p>
+<p>renvvv continues package provisioning after individual failures, retries failed packages and reports the outcome. Use it to make progress on a development environment and check which packages still need attention.</p>
 <section id="installation" class="level2">
 <h2 class="anchored" data-anchor-id="installation">Installation</h2>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co"># install.packages("devtools")</span></span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>devtools<span class="sc">::</span><span class="fu">install_github</span>(<span class="st">"MiguelRodo/renvvv"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>devtools<span class="sc">::</span><span class="fu">install_github</span>(<span class="st">"MiguelRodo/renvvv@latest"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Use <code>@v0.9.0</code> to pin this release.</p>
 </section>
-<section id="core-functions" class="level2">
-<h2 class="anchored" data-anchor-id="core-functions">Core Functions</h2>
+<section id="restore-update-or-install" class="level2">
+<h2 class="anchored" data-anchor-id="restore-update-or-install">Restore, update or install</h2>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(renvvv)</span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Restore lockfile versions — continues past individual failures</span></span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="fu">renvvv_restore</span>()</span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a><span class="co"># Update all packages to their latest available versions</span></span>
-<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a><span class="fu">renvvv_update</span>()</span>
-<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a><span class="co"># Restore lockfile versions, then update to latest</span></span>
-<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a><span class="fu">renvvv_restore_and_update</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>All three functions accept the same filtering arguments:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Skip CRAN/Bioconductor packages (process only GitHub)</span></span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="fu">renvvv_restore</span>(<span class="at">non_github =</span> <span class="cn">FALSE</span>)</span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="co"># Skip GitHub packages (process only CRAN/Bioconductor)</span></span>
-<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="fu">renvvv_restore</span>(<span class="at">github =</span> <span class="cn">FALSE</span>)</span>
-<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a><span class="co"># Skip specific packages by name</span></span>
-<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a><span class="fu">renvvv_restore</span>(<span class="at">skip =</span> <span class="fu">c</span>(<span class="st">"problematic_pkg"</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Restore lockfile versions and check the outcome.</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>result <span class="ot">&lt;-</span> <span class="fu">renvvv_restore</span>(<span class="at">backend =</span> <span class="st">"native"</span>, <span class="at">details =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>status</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>packages</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="co"># Choose one of these when you want to update packages.</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a><span class="fu">renvvv_update</span>(<span class="at">details =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a><span class="fu">renvvv_restore_and_update</span>(<span class="at">details =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a><span class="co"># Install specific packages independently of the lockfile.</span></span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a><span class="fu">renvvv_install</span>(<span class="fu">c</span>(<span class="st">"cli"</span>, <span class="st">"jsonlite"</span>), <span class="at">details =</span> <span class="cn">TRUE</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Use <code>details = TRUE</code> in automation. Check the overall status (<code>complete</code>, <code>partial</code> or <code>failed</code>) and the package-level results. The default invisible <code>TRUE</code> also occurs after recoverable package failures. With <code>backend = "native"</code>, restore attempts exact locked records and reports unresolved packages. For restore and updates, use <code>github</code>, <code>non_github</code> and <code>skip</code> to control the requested set. Set <code>biocmanager_install = TRUE</code> to use BiocManager for Bioconductor installations.</p>
 </section>
-<section id="bioconductor-packages" class="level2">
-<h2 class="anchored" data-anchor-id="bioconductor-packages">Bioconductor Packages</h2>
-<p>By default, Bioconductor packages are installed via <code>renv::install("bioc::package")</code>. To use <code>BiocManager::install()</code> instead, pass <code>biocmanager_install = TRUE</code> to any of the three functions.</p>
+<section id="projects-and-lockfiles" class="level2">
+<h2 class="anchored" data-anchor-id="projects-and-lockfiles">Projects and lockfiles</h2>
+<p>From an inactive project directory with a lockfile for the current profile, renvvv prompts before activation in an interactive session and activates automatically in a non-interactive session. In 0.9.0, <code>RENV_PATHS_LOCKFILE</code> can select package records from elsewhere without turning an unrelated working directory into an renv project.</p>
+<p>For a different project, supply the target explicitly:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">renvvv_restore</span>(<span class="at">args_restore =</span> <span class="fu">list</span>(<span class="at">project =</span> <span class="st">"/work/analysis"</span>), <span class="at">details =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="fu">renvvv_update</span>(<span class="at">args_update =</span> <span class="fu">list</span>(<span class="at">project =</span> <span class="st">"/work/analysis"</span>), <span class="at">details =</span> <span class="cn">TRUE</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Use <code>lockfile</code> in the same argument lists to select an explicit lockfile. Set <code>project</code> and the library arguments as appropriate for the intended destination. Selecting a lockfile identifies which packages to process.</p>
 </section>
-<section id="automatic-project-activation" class="level2">
-<h2 class="anchored" data-anchor-id="automatic-project-activation">Automatic Project Activation</h2>
-<p>If you’re in a directory with <code>renv.lock</code> but the project isn’t active:</p>
-<ul>
-<li><strong>Interactive session</strong>: you will be prompted to activate.</li>
-<li><strong>Non-interactive session</strong>: the project activates automatically.</li>
-</ul>
-</section>
-<section id="comparison-with-base-renv" class="level2">
-<h2 class="anchored" data-anchor-id="comparison-with-base-renv">Comparison with Base renv</h2>
-<table class="caption-top table">
-<thead>
-<tr class="header">
-<th>Feature</th>
-<th><code>renv</code></th>
-<th><code>renvvv</code></th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>Stops on first restore error</td>
-<td>Yes</td>
-<td>No — continues and retries</td>
-</tr>
-<tr class="even">
-<td>Reports all failures at once</td>
-<td>No</td>
-<td>Yes</td>
-</tr>
-<tr class="odd">
-<td>Filter packages by source</td>
-<td>No</td>
-<td>Yes (<code>github</code> / <code>non_github</code>)</td>
-</tr>
-<tr class="even">
-<td>Skip individual packages</td>
-<td>No</td>
-<td>Yes (<code>skip</code>)</td>
-</tr>
-<tr class="odd">
-<td>Batch update to latest versions</td>
-<td>No</td>
-<td>Yes (<code>renvvv_update()</code>)</td>
-</tr>
-</tbody>
-</table>
+<section id="start-a-new-project-from-the-cache" class="level2">
+<h2 class="anchored" data-anchor-id="start-a-new-project-from-the-cache">Start a new project from the cache</h2>
+<p>From the new project directory:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>result <span class="ot">&lt;-</span> <span class="fu">renvvv_init</span>(<span class="at">details =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>status</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>snapshot</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>renvvv_init()</code> discovers the project’s dependencies, prefers packages already in the renv cache and writes a lockfile after installation. Check both the package status and whether the snapshot was written. For a restore, <code>prefer_cache = TRUE</code> prefers a cached locked build before trying a cached version that differs from the lockfile. Check <code>lockfile_match</code> in the package results before relying on exact versions.</p>
 
 
 </section>
@@ -351,7 +323,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     }
       var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
       var mailtoRegex = new RegExp(/^mailto:/);
-        var filterRegex = new RegExp("https:\/\/MiguelRodo\.github\.io\/renvvv\/");
+        var filterRegex = new RegExp("https:\/\/miguelrodo\.github\.io\/renvvv\/");
       var isInternal = (href) => {
           return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
       }

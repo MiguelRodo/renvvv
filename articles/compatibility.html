@@ -81,7 +81,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-eda6d349c1577040fd99b649042f7ccb.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -138,8 +138,20 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span class="menu-text">Get Started</span></a>
   </li>  
   <li class="nav-item">
+    <a class="nav-link" href="../articles/provisioning.html"> 
+<span class="menu-text">Provisioning</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../articles/reference.html"> 
+<span class="menu-text">Reference</span></a>
+  </li>  
+  <li class="nav-item">
     <a class="nav-link active" href="../articles/compatibility.html" aria-current="page"> 
 <span class="menu-text">Compatibility</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../NEWS.html"> 
+<span class="menu-text">Release Notes</span></a>
   </li>  
 </ul>
             <ul class="navbar-nav navbar-nav-scroll ms-auto">
@@ -166,7 +178,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
    
   <ul>
   <li><a href="#measured-combinations" id="toc-measured-combinations" class="nav-link active" data-scroll-target="#measured-combinations">Measured combinations</a></li>
-  <li><a href="#isolated-worker-limitations-in-0.8.0" id="toc-isolated-worker-limitations-in-0.8.0" class="nav-link" data-scroll-target="#isolated-worker-limitations-in-0.8.0">Isolated worker limitations in 0.8.0</a></li>
+  <li><a href="#isolated-worker-in-0.9.0" id="toc-isolated-worker-in-0.9.0" class="nav-link" data-scroll-target="#isolated-worker-in-0.9.0">Isolated worker in 0.9.0</a></li>
+  <li><a href="#cache-aware-pak" id="toc-cache-aware-pak" class="nav-link" data-scroll-target="#cache-aware-pak">Cache-aware pak</a></li>
   <li><a href="#reproduce" id="toc-reproduce" class="nav-link" data-scroll-target="#reproduce">Reproduce</a></li>
   </ul>
 </nav>
@@ -238,23 +251,30 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </tr>
 </tbody>
 </table>
-<p>The package checks refer to release 0.8.0, commit <code>127bda6</code>. The Windows run reported 958 passing assertions, six skips and 11 test warnings. The release matrix used pak 0.11.2, with the separately verified cache-aware renv on Linux. The released pak alone does not provide renv’s installed-package cache integration. <a href="https://github.com/MiguelRodo/renvvv/actions/runs/48551703982">Release package checks</a></p>
+<p>The version-specific release-matrix entries above come from the <a href="https://github.com/MiguelRodo/renvvv/actions/runs/48551703982">0.8.0 checks</a>. The <a href="https://github.com/MiguelRodo/renvvv/actions/runs/48638608326">0.9.0 checks</a> also passed on Linux (oldrel-1, release and devel), macOS (release) and Windows (release).</p>
 <p>The legacy native fixture checks a cold source install, an exact cache restore, a compatible update alongside an intentional compilation failure, a repeat update, and combined restore and update. It verifies versions and loadability in the intended library and checks that the lockfile and caller settings survive. The broader suite also checks same-version Git commits, dependency-blocked updates and rollback. Older renv combinations on Windows and macOS, and HPC filesystems other than those exercised by the fixtures, remain untested.</p>
 </section>
-<section id="isolated-worker-limitations-in-0.8.0" class="level2">
-<h2 class="anchored" data-anchor-id="isolated-worker-limitations-in-0.8.0">Isolated worker limitations in 0.8.0</h2>
-<ul>
-<li>A verified native worker on R 4.0.0 and renv 1.0.0 reaches <code>.libPaths(..., include.site = FALSE)</code> and fails because that argument is unavailable. This was reproduced through <code>renvvv_provision()</code> with a local source fixture. The direct native API on the same R and renv remains available.</li>
-<li>The all-operations worker regression on the Rocker Dev Container R 4.4 image fails while loading <code>cli</code> when it is installed only in the site library. Ordinary GitHub jobs install the dependencies in a separate library. To reproduce with an installed package in the container, run <code>testthat::test_check("renvvv", filter = "^provision$")</code> from <code>tests/</code> with the image’s site-only dependencies and a separate <code>R_LIBS</code> for renvvv.</li>
-<li>renv 1.0.0 can abort a native restore to an explicit alternate library if its internal snapshot discovers R’s recommended packages in the session and cannot see them in the supplied library. The legacy fixture deliberately exercises the loaded project’s library, the route used by the runtime container restore.</li>
-</ul>
-<p>An isolated worker experiment started callr with an empty site library at R startup and used the ordinary <code>.libPaths()</code> setter. This allowed the R 4.0.0 worker to install a fixture without network access. A production change needs to verify that required tools load from their intended locations without making site packages available to the target restore.</p>
+<section id="isolated-worker-in-0.9.0" class="level2">
+<h2 class="anchored" data-anchor-id="isolated-worker-in-0.9.0">Isolated worker in 0.9.0</h2>
+<p>The <a href="https://github.com/MiguelRodo/renvvv/pull/85">0.9.0 worker fix</a> covers native provisioning on Linux R 4.0.0 with renv 1.0.0. An activated caller can also use site-installed tools such as cli while the worker excludes the site library from project dependency resolution.</p>
+<p>With renv 1.0.0, a native restore into an explicit alternate library can still fail when renv discovers R’s recommended packages and cannot see them in that library. The legacy native fixture uses the active project’s library.</p>
+</section>
+<section id="cache-aware-pak" class="level2">
+<h2 class="anchored" data-anchor-id="cache-aware-pak">Cache-aware pak</h2>
+<p>Native renv is the baseline. Cache-aware pak needs pak 0.11.2 or later and a version of renv containing <a href="https://github.com/rstudio/renv/pull/2518">rstudio/renv#2518</a>. Released renv through 1.3.1 lacks that cache integration. The experimental combination below was tested on Linux R 4.6.2 with pak 0.11.2. <a href="https://github.com/MiguelRodo/DevContainerFeatures/pull/325">Container verification</a></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>engine <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_provisioner</span>(</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>  <span class="st">"~/.cache/renvvv/tools"</span>,</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">ref =</span> <span class="st">"f7cc5022e8d17558d9f4fa4840365e8339a11964"</span>,</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">backend =</span> <span class="st">"pak"</span>,</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">fallback_native =</span> <span class="cn">TRUE</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Inspect the <code>engine</code> field returned by provisioning to see whether pak ran or the worker used native fallback. With a compatible tool directory, set <code>RENVVV_TEST_PAK_ENGINE</code> to its path and run <code>testthat::test_local(filter = "provision")</code> to exercise cache switching.</p>
 </section>
 <section id="reproduce" class="level2">
 <h2 class="anchored" data-anchor-id="reproduce">Reproduce</h2>
 <p>Install renvvv and the intended released renv and cli into an isolated <code>R_LIBS</code>, then run the fixture.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> tests</span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> native-compat.R</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="bu">cd</span> tests</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">--vanilla</span> native-compat.R</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>The legacy Actions workflow runs R 4.0.0 and 4.4.3 in Docker. It fetches released dependencies first, then disables container networking for installation and tests. Dispatch it from <strong>Actions → Legacy native compatibility</strong> to exercise both combinations. The fixture prints elapsed seconds for cold installation, warm restore and update retry. Compare timings on the same runner under the same R and renv versions. Timing variation does not fail the test.</p>
 
 
@@ -334,7 +354,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     }
       var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
       var mailtoRegex = new RegExp(/^mailto:/);
-        var filterRegex = new RegExp("https:\/\/MiguelRodo\.github\.io\/renvvv\/");
+        var filterRegex = new RegExp("https:\/\/miguelrodo\.github\.io\/renvvv\/");
       var isInternal = (href) => {
           return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
       }

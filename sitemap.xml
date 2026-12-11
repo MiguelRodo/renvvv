@@ -1,31 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://MiguelRodo.github.io/renvvv/index.html</loc>
-    <lastmod>2026-12-11T07:13:55.938Z</lastmod>
+    <loc>https://miguelrodo.github.io/renvvv/NEWS.html</loc>
+    <lastmod>2026-12-11T07:31:37.526Z</lastmod>
   </url>
   <url>
-    <loc>https://MiguelRodo.github.io/renvvv/LICENSE.html</loc>
-    <lastmod>2026-12-11T07:13:55.935Z</lastmod>
+    <loc>https://miguelrodo.github.io/renvvv/articles/provisioning.html</loc>
+    <lastmod>2026-12-11T07:31:37.528Z</lastmod>
   </url>
   <url>
-    <loc>https://MiguelRodo.github.io/renvvv/articles/getting-started.html</loc>
-    <lastmod>2026-12-11T07:13:55.938Z</lastmod>
+    <loc>https://miguelrodo.github.io/renvvv/articles/compatibility.html</loc>
+    <lastmod>2026-12-11T07:31:37.527Z</lastmod>
   </url>
   <url>
-    <loc>https://MiguelRodo.github.io/renvvv/cran-comments.html</loc>
-    <lastmod>2026-12-11T07:13:55.938Z</lastmod>
+    <loc>https://miguelrodo.github.io/renvvv/index.html</loc>
+    <lastmod>2026-12-11T07:31:37.528Z</lastmod>
   </url>
   <url>
-    <loc>https://MiguelRodo.github.io/renvvv/vignettes/renvvv.html</loc>
-    <lastmod>2026-12-11T07:13:55.939Z</lastmod>
+    <loc>https://miguelrodo.github.io/renvvv/articles/getting-started.html</loc>
+    <lastmod>2026-12-11T07:31:37.528Z</lastmod>
   </url>
   <url>
-    <loc>https://MiguelRodo.github.io/renvvv/articles/compatibility.html</loc>
-    <lastmod>2026-12-11T07:13:55.936Z</lastmod>
-  </url>
-  <url>
-    <loc>https://MiguelRodo.github.io/renvvv/NEWS.html</loc>
-    <lastmod>2026-12-11T07:13:55.935Z</lastmod>
+    <loc>https://miguelrodo.github.io/renvvv/articles/reference.html</loc>
+    <lastmod>2026-12-11T07:31:37.528Z</lastmod>
   </url>
 </urlset>

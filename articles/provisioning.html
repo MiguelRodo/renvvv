@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
-<title>cran-comments – renvvv</title>
+<title>Provisioning workflows – renvvv</title>
 <style>
 /* Default styles provided by pandoc.
 ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
@@ -26,27 +26,62 @@ ul.task-list li input[type="checkbox"] {
   margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
   vertical-align: middle;
 }
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
 </style>
 
 
-<script src="site_libs/quarto-nav/quarto-nav.js"></script>
-<script src="site_libs/quarto-nav/headroom.min.js"></script>
-<script src="site_libs/clipboard/clipboard.min.js"></script>
-<script src="site_libs/quarto-search/autocomplete.umd.js"></script>
-<script src="site_libs/quarto-search/fuse.min.js"></script>
-<script src="site_libs/quarto-search/quarto-search.js"></script>
-<meta name="quarto:offset" content="./">
-<script src="site_libs/quarto-html/quarto.js" type="module"></script>
-<script src="site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
-<script src="site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
-<script src="site_libs/quarto-html/popper.min.js"></script>
-<script src="site_libs/quarto-html/tippy.umd.min.js"></script>
-<script src="site_libs/quarto-html/anchor.min.js"></script>
-<link href="site_libs/quarto-html/tippy.css" rel="stylesheet">
-<link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
-<script src="site_libs/bootstrap/bootstrap.min.js"></script>
-<link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-eda6d349c1577040fd99b649042f7ccb.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script src="../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../">
+<script src="../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../site_libs/quarto-html/popper.min.js"></script>
+<script src="../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -85,7 +120,7 @@ ul.task-list li input[type="checkbox"] {
     <nav class="navbar navbar-expand-lg " data-bs-theme="dark" aria-label="Site">
       <div class="navbar-container container-fluid">
       <div class="navbar-brand-container mx-auto">
-    <a class="navbar-brand" href="./index.html">
+    <a class="navbar-brand" href="../index.html">
     <span class="navbar-title">renvvv</span>
     </a>
   </div>
@@ -95,16 +130,28 @@ ul.task-list li input[type="checkbox"] {
           <div class="collapse navbar-collapse" id="navbarCollapse">
             <ul class="navbar-nav navbar-nav-scroll me-auto">
   <li class="nav-item">
-    <a class="nav-link" href="./index.html"> 
+    <a class="nav-link" href="../index.html"> 
 <span class="menu-text">Home</span></a>
   </li>  
   <li class="nav-item">
-    <a class="nav-link" href="./articles/getting-started.html"> 
+    <a class="nav-link" href="../articles/getting-started.html"> 
 <span class="menu-text">Get Started</span></a>
   </li>  
   <li class="nav-item">
-    <a class="nav-link" href="./articles/compatibility.html"> 
+    <a class="nav-link active" href="../articles/provisioning.html" aria-current="page"> 
+<span class="menu-text">Provisioning</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../articles/reference.html"> 
+<span class="menu-text">Reference</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../articles/compatibility.html"> 
 <span class="menu-text">Compatibility</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../NEWS.html"> 
+<span class="menu-text">Release Notes</span></a>
   </li>  
 </ul>
             <ul class="navbar-nav navbar-nav-scroll ms-auto">
@@ -130,35 +177,88 @@ ul.task-list li input[type="checkbox"] {
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#distribution-and-checks" id="toc-distribution-and-checks" class="nav-link active" data-scroll-target="#distribution-and-checks">Distribution and checks</a></li>
-  <li><a href="#pre-submission-checklist" id="toc-pre-submission-checklist" class="nav-link" data-scroll-target="#pre-submission-checklist">Pre-submission checklist</a></li>
+  <li><a href="#combine-lockfiles" id="toc-combine-lockfiles" class="nav-link active" data-scroll-target="#combine-lockfiles">Combine lockfiles</a></li>
+  <li><a href="#prewarm-and-inspect-a-shared-cache" id="toc-prewarm-and-inspect-a-shared-cache" class="nav-link" data-scroll-target="#prewarm-and-inspect-a-shared-cache">Prewarm and inspect a shared cache</a></li>
+  <li><a href="#use-a-separate-renv-for-provisioning" id="toc-use-a-separate-renv-for-provisioning" class="nav-link" data-scroll-target="#use-a-separate-renv-for-provisioning">Use a separate renv for provisioning</a></li>
+  <li><a href="#report-provisioning-results" id="toc-report-provisioning-results" class="nav-link" data-scroll-target="#report-provisioning-results">Report provisioning results</a></li>
   </ul>
 </nav>
     </div>
 <!-- main -->
-<main class="content" id="quarto-document-content" tabindex="-1"><header id="title-block-header" class="quarto-title-block"></header>
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<h1 class="title">Provisioning workflows</h1>
+</div>
 
 
 
+<div class="quarto-title-meta">
 
-<section id="distribution-and-checks" class="level2">
-<h2 class="anchored" data-anchor-id="distribution-and-checks">Distribution and checks</h2>
-<p>The public CRAN package, archive and check-result pages returned HTTP 404 on 2026-12-11. The earlier repository issues contain public preparation work. Local incoming checks report <code>New submission</code>.</p>
-<p>The final 0.9.0 source archive built with its vignette on Linux R-devel (2026-12-10 r91052) using released renv 1.3.1 and cli 3.6.6. It completed <code>R CMD check --as-cran</code> with <code>NOT_CRAN</code> unset, zero errors, zero check warnings and two notes. The Docker run had networking disabled and set <code>_R_CHECK_CRAN_INCOMING_REMOTE_=false</code> for the remote incoming metadata check. The notes reported that the check could not verify the clock or reach the repository index. The tests took 374 seconds wall time. Testthat reported 838 passes, 49 skips, seven fixture warnings and zero failures. The PDF and HTML manuals, examples and vignette checks passed. The same archive installed and loaded offline using only its Imports and standard R packages. The CPU regression checks a real isolated worker with and without the check-time limit.</p>
-<p>The Linux R-devel job builds the source archive, unsets <code>NOT_CRAN</code>, runs <code>R CMD check --as-cran</code> and uploads the archive and results. The release matrix covers Linux, macOS and Windows with released dependencies. Local fixtures cover native failure, restore, update and combined operations. <a href="https://github.com/MiguelRodo/renvvv/actions/workflows/R-CMD-check.yaml">Package checks</a></p>
-<p>The coverage workflow exercises the verified development engine and cold pak regression. Its <strong>Exercise the live CRAN and GitHub repositories</strong> manual input enables live tests. The manual run on the original #83 head passed 1,002 assertions with 11 fixture warnings and two skips. <a href="https://github.com/MiguelRodo/renvvv/actions/runs/48567204753">Live integration check</a></p>
-<p>The package can be installed and loaded with only renv and cli in addition to R’s standard packages. Native provisioning uses released renv APIs. The optional isolated worker selects and downloads an engine when explicitly requested or approved. Project init and cache purge are explicit operations that write to the project or cache the caller selects. Implicit activation requires a lockfile within the working project, following #87.</p>
-<p>The R API and source archive are distributed independently of the planned Go CLI and its binaries.</p>
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="combine-lockfiles" class="level2">
+<h2 class="anchored" data-anchor-id="combine-lockfiles">Combine lockfiles</h2>
+<p>In renvvv 0.9.0, <code>renvvv_unify()</code> builds a disposable library from ordered lockfiles and optional extra packages, then snapshots the packages that can be used together.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>unified <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_unify</span>(</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">c</span>(<span class="st">"analysis-a/renv.lock"</span>, <span class="st">"analysis-b/renv.lock"</span>),</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">lockfile =</span> <span class="st">"combined.lock"</span>,</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">update_lockfile =</span> <span class="st">"combined-updated.lock"</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>unified<span class="sc">$</span>status</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>unified<span class="sc">$</span>restore<span class="sc">$</span>packages</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>unified<span class="sc">$</span>update<span class="sc">$</span>packages</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Supply new output filenames in existing directories. By default, later inputs take precedence where the resulting packages can coexist. Use <code>strategy = "latest-package-version-wins"</code> to prefer the highest version requested in the input lockfiles. The restore report includes conflicts, retained versions and missing packages. The optional update phase also tries eligible packages from the inputs and extras that remain missing. Each snapshot records the packages usable at that stage.</p>
+<p>The input files and their renv pins are preserved. The snapshots record the R version running unification. The inputs must agree on any recorded Bioconductor version. Python environments and project-relative sources are unsupported.</p>
 </section>
-<section id="pre-submission-checklist" class="level2">
-<h2 class="anchored" data-anchor-id="pre-submission-checklist">Pre-submission checklist</h2>
-<ul>
-<li>Run <code>R CMD build .</code> and inspect the resulting archive, including the built vignette and the absence of backups, check artifacts, CLI files and binaries.</li>
-<li>Run <code>R CMD check --as-cran &lt;tarball&gt;</code> with released R and R-devel, recording errors, warnings and notes. Use the native Windows and macOS jobs for platform checks.</li>
-<li>Verify that the tarball can be installed with only its Imports. Exercise tests and examples without GitHub credentials or external network access. Keep loopback available for renv’s local worker processes.</li>
-<li>Exercise the live repository and development-engine checks separately. Verify public package status and reverse dependencies before submission.</li>
-</ul>
-<p><a href="https://cran.r-project.org/web/packages/policies.html">CRAN policy</a> · <a href="https://cran.r-project.org/web/packages/submission_checklist.html">CRAN submission checklist</a></p>
+<section id="prewarm-and-inspect-a-shared-cache" class="level2">
+<h2 class="anchored" data-anchor-id="prewarm-and-inspect-a-shared-cache">Prewarm and inspect a shared cache</h2>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>warm <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_prewarm</span>(<span class="st">"analysis-a/renv.lock"</span>, <span class="at">backend =</span> <span class="st">"native"</span>)</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>warm<span class="sc">$</span>status</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>warm<span class="sc">$</span>packages</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>renvvv<span class="sc">::</span><span class="fu">renvvv_cache_list</span>()</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>renvvv<span class="sc">::</span><span class="fu">renvvv_cache_purge</span>(</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">c</span>(<span class="st">"analysis-a/renv.lock"</span>, <span class="st">"analysis-b/renv.lock"</span>),</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>  <span class="at">dry_run =</span> <span class="cn">TRUE</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Prewarming fills the configured cache from disposable libraries. A cached package can still be incompatible with other packages in a particular project library. Before purging, preview removals against all lockfiles that use the cache. Removing a cache entry also makes it unavailable to projects linked to that entry.</p>
+</section>
+<section id="use-a-separate-renv-for-provisioning" class="level2">
+<h2 class="anchored" data-anchor-id="use-a-separate-renv-for-provisioning">Use a separate renv for provisioning</h2>
+<p>The separate engine is useful for image builds, HPC and older pinned projects. Install <code>callr</code> and <code>fs</code> for the isolated worker, and <code>jsonlite</code> to resolve and download upstream renv releases.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>engine <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_provisioner</span>(<span class="st">"~/.cache/renvvv/tools"</span>)</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>attempt <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_provision</span>(</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>  engine, <span class="st">"restore"</span>,</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">project =</span> <span class="st">"/work/project"</span>,</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">library =</span> <span class="st">"/work/project-library"</span>,</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">cache =</span> <span class="st">"/work/renv-cache"</span>,</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">details =</span> <span class="cn">TRUE</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>attempt<span class="sc">$</span>engine</span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>attempt<span class="sc">$</span>result<span class="sc">$</span>status</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Supply the final project library path expected by the project’s pinned renv. Set the profile and repositories explicitly when applicable. Repositories are selected from explicit <code>repos</code>, then the lockfile, then the caller. The worker stages its project separately and uses the configured cache. Local lockfile sources, project external libraries, forced rebuilds and custom activation hooks are unsupported. Use one writer per target library.</p>
+<p>Native renv is the default. The launcher verifies and reuses a stable release compatible with the running R, or accepts an explicit <code>ref</code>. Use <code>refresh = TRUE</code> to look again for a newer release and <code>offline = TRUE</code> to forbid engine bootstrap downloads. Package operations can still access their configured repositories.</p>
+<p>For an experimental cache-aware pak engine, see <a href="../articles/compatibility.html">Provisioning compatibility</a>. Read <code>help("renvvv_provision", package = "renvvv")</code> for supported operations, protected libraries and recovery limits.</p>
+</section>
+<section id="report-provisioning-results" class="level2">
+<h2 class="anchored" data-anchor-id="report-provisioning-results">Report provisioning results</h2>
+<p>With <code>details = TRUE</code>, use the overall status and package records to detect failed operations, cache substitutions and unresolved dependencies. An isolated operation returns the report in <code>result</code> and records backend choice and fallback separately in <code>engine</code>.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>result <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_restore</span>(<span class="at">backend =</span> <span class="st">"native"</span>, <span class="at">details =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="fu">writeLines</span>(</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>  jsonlite<span class="sc">::</span><span class="fu">toJSON</span>(result, <span class="at">auto_unbox =</span> <span class="cn">TRUE</span>, <span class="at">null =</span> <span class="st">"null"</span>, <span class="at">na =</span> <span class="st">"null"</span>),</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>  <span class="st">"provisioning-result.json"</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>With these serialization settings, collections retain their JSON array shape. See <code>help("provisioning_results", package = "renvvv")</code> for the schema.</p>
 
 
 </section>
@@ -237,7 +337,7 @@ ul.task-list li input[type="checkbox"] {
     }
       var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
       var mailtoRegex = new RegExp(/^mailto:/);
-        var filterRegex = new RegExp("https:\/\/MiguelRodo\.github\.io\/renvvv\/");
+        var filterRegex = new RegExp("https:\/\/miguelrodo\.github\.io\/renvvv\/");
       var isInternal = (href) => {
           return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
       }
