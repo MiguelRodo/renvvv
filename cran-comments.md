@@ -1,37 +1,38 @@
 ## Distribution and checks
 
 The public CRAN package, archive and check-result pages returned HTTP 404 on
-2026-12-10. The earlier repository issues concern preparation. They do not
-contain public CRAN feedback.
+2026-12-11. The earlier repository issues contain public preparation work.
+Local incoming checks report `New submission`.
 
-The source archive built with its vignette. A Linux R 4.6.2 check of the
-initial CRAN preparation revision, using released renv 1.3.1 and blocked
-external networking, completed with zero errors, zero warnings and one NOTE.
-The NOTE came from renv's repository index lookups during dependency
-inspection. The full regression suite passed 895 assertions and took about
-14 minutes on that host. The default CRAN check runs representative native
-failure, update and combined-operation fixtures and leaves the extended
-recovery matrix to repository CI.
+The 0.9.0 rebase before the worker CPU cap built with its vignette. On Linux
+R 4.6.2 with released renv 1.3.1 and `NOT_CRAN` unset, the source archive
+completed `R CMD check --as-cran` with zero errors, zero check warnings and
+the `New submission` NOTE. Its test phase took 475 seconds wall time and
+passed 832 testthat assertions with 49 skips and seven fixture warnings.
+The regression for the CPU cap runs on the installed package and checks a
+real isolated worker with and without the check-time limit.
 
-The first revision passed GitHub Actions package checks on Linux R 4.5.3,
-4.6.2 and R-devel, and macOS R 4.6.2. The optional live-repository and
-development-engine coverage run passed 1,002 assertions. The experimental
-cache-aware renv and cold-pak regression run in the coverage workflow. Live
-CRAN and GitHub tests use its **Exercise the live CRAN and GitHub repositories**
-input. [Package checks](https://github.com/MiguelRodo/renvvv/actions/runs/48564027580)
-[Integration checks](https://github.com/MiguelRodo/renvvv/actions/runs/48564260080)
+The Linux R-devel job builds the source archive, unsets `NOT_CRAN`, runs
+`R CMD check --as-cran` and uploads the archive and results. The release
+matrix covers Linux, macOS and Windows with released dependencies. Local
+fixtures cover native failure, restore, update and combined operations.
+[Package checks](https://github.com/MiguelRodo/renvvv/actions/workflows/R-CMD-check.yaml)
+
+The coverage workflow exercises the verified development engine and cold
+pak regression. Its **Exercise the live CRAN and GitHub repositories**
+manual input enables live tests. The manual run on the original #83 head
+passed 1,002 assertions with 11 fixture warnings and two skips.
+[Live integration check](https://github.com/MiguelRodo/renvvv/actions/runs/48567204753)
 
 The package can be installed and loaded with only renv and cli in addition to
-R's standard packages. Loading the package has no provisioning hook. Native
-provisioning uses released renv APIs. The optional isolated worker selects and
-downloads an engine only when explicitly requested or approved. It checks
-whether a selected renv contains the necessary pak cache feature. Project init,
-cache purge, and historical implicit project activation are mutable operations.
-The ambient-lockfile activation issue remains a submission review item when
-the current directory differs from the override's project.
+R's standard packages. Native provisioning uses released renv APIs. The
+optional isolated worker selects and downloads an engine when explicitly
+requested or approved. Project init and cache purge are explicit operations
+that write to the project or cache the caller selects. Implicit activation
+requires a lockfile within the working project, following #87.
 
-The R package source tarball contains no Go toolchain or CLI binary. The Go
-CLI is distributed separately once available.
+The R API and source archive are distributed independently of the planned Go
+CLI and its binaries.
 
 ## Pre-submission checklist
 

@@ -51,7 +51,45 @@ jobs:
           needs: check
 
       - uses: r-lib/actions/check-r-package@465b7d8e732ca3921382b1674c59bada9cbf3399 # v2
+        if: matrix.config.r != 'devel'
         with:
           upload-snapshots: true
           upload-results: true
           build_args: 'c("--no-manual","--compact-vignettes=gs+qpdf")'
+
+      - uses: r-lib/actions/setup-tinytex@465b7d8e732ca3921382b1674c59bada9cbf3399 # v2
+        if: matrix.config.r == 'devel'
+
+      - name: Install manual validation tools
+        if: matrix.config.r == 'devel'
+        run: |
+          tlmgr install inconsolata
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tidy texinfo
+
+      - name: Check the source tarball under CRAN settings
+        if: matrix.config.r == 'devel'
+        env:
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          source=$PWD
+          mkdir "$RUNNER_TEMP/renvvv-cran"
+          cd "$RUNNER_TEMP/renvvv-cran"
+          check_env=(env -u NOT_CRAN -u GITHUB_PAT -u GITHUB_TOKEN)
+          "${check_env[@]}" Rscript --vanilla -e 'stopifnot(is.na(Sys.getenv("NOT_CRAN", unset = NA_character_)))'
+          "${check_env[@]}" R CMD build "$source"
+          archive=(renvvv_*.tar.gz)
+          sha256sum "${archive[0]}"
+          "${check_env[@]}" R CMD check --as-cran "${archive[0]}"
+          if grep -Eq '^Status:.* (ERROR|WARNING)' renvvv.Rcheck/00check.log; then
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && matrix.config.r == 'devel'
+        with:
+          name: ubuntu-devel-cran
+          path: ${{ runner.temp }}/renvvv-cran/
