@@ -1,0 +1,27 @@
+---
+title: "Function reference"
+---
+
+After installing renvvv, open the full argument and return-value reference in
+R with, for example, `help("renvvv_unify", package = "renvvv")`.
+
+| Function | Purpose |
+| --- | --- |
+| `renvvv_install()` | Install package references and retry individual failures. |
+| `renvvv_restore()` | Restore packages selected by a lockfile. |
+| `renvvv_update()` | Update packages selected by a lockfile. |
+| `renvvv_restore_and_update()` | Run restore and update in sequence. |
+| `renvvv_init()` | Set up a project, install its dependencies from cache where possible, and snapshot. |
+| `renvvv_unify()` | Combine lockfiles and optional extra packages into a usable snapshot, with an optional updated snapshot. |
+| `renvvv_prewarm()` | Build and verify lockfile packages in disposable libraries to populate the renv cache. |
+| `renvvv_cache_list()` | List package versions and entries in the configured renv cache. |
+| `renvvv_cache_purge()` | Preview or remove cache entries whose versions are absent from selected lockfiles. |
+| `renvvv_provisioner()` | Select, install, or reuse a verified renv in a dedicated tool library. |
+| `renvvv_provision()` | Run an operation in a separate R process using that renv. |
+| `provisioning_results` | Help topic for the machine-readable result schema. |
+
+The legacy `renv3_install()`, `renv3_restore()`, `renv3_update()`, and
+`renv3_restore_and_update()` names are aliases for their `renvvv_*` counterparts.
+
+See [Get started](getting-started.qmd) and [Provisioning workflows](provisioning.qmd)
+for examples.

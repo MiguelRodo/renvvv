@@ -3,6 +3,7 @@ name: Publish Quarto Site
 on:
   push:
     branches: [main, master]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -20,4 +21,3 @@ jobs:
         uses: MiguelRodo/actions/publish-quarto-site@bf850afe48d42ac221079cfede39021d0574c15a # v3.0.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          setup_r: "true"

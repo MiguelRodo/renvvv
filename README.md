@@ -8,11 +8,12 @@
 coverage](https://codecov.io/gh/MiguelRodo/renvvv/graph/badge.svg)](https://app.codecov.io/gh/MiguelRodo/renvvv)
 <!-- badges: end -->
 
-renvvv provides more robust `renv` restore and update functions that
-keep going even when individual packages fail. Standard
-`renv::restore()` stops on the first error; renvvv catches failures,
-retries them individually, and reports what couldn't be installed — so
-you don't lose progress on the packages that *can* be restored.
+renvvv wraps renv to restore, install and update R packages even when
+individual packages fail. It retries failures and reports which packages
+are usable, including for shared caches and container builds.
+
+[Documentation website](https://miguelrodo.github.io/renvvv/) ·
+[Release notes](NEWS.md) · [GitHub releases](https://github.com/MiguelRodo/renvvv/releases)
 
 ## Installation
 
@@ -23,7 +24,8 @@ To install the latest release, run:
 devtools::install_github("MiguelRodo/renvvv@latest")
 ```
 
-Instead of `latest`, specific versions (e.g. `v0.2.0`) or minor (e.g. `v0.2`) or major (e.g. `v0`) versions may be specified.
+Use a full tag (for example, `v0.9.0`) to pin a release, or a floating
+minor or major tag (`v0.9` or `v0`).
 
 To install the latest development version, run:
 
@@ -37,8 +39,10 @@ devtools::install_github("MiguelRodo/renvvv")
 ``` r
 library(renvvv)
 
-# Restore packages from lockfile — continues past individual failures
-renvvv_restore()
+# Restore lockfile versions and inspect which packages are usable.
+result <- renvvv_restore(backend = "native", details = TRUE)
+result$status
+result$packages
 
 # Update all lockfile packages to latest versions
 renvvv_update()
@@ -49,7 +53,12 @@ renvvv_restore_and_update()
 
 All three functions handle CRAN, Bioconductor, and GitHub packages. Use
 the `github` and `non_github` arguments to control which sources to
-process.
+process. For a new project, use `renvvv_init(details = TRUE)` to install
+its dependencies from cache where possible and write a lockfile.
+
+Starting in 0.9.0, `RENV_PATHS_LOCKFILE` can select package records without
+activating an unrelated working directory. Use `args_restore` or
+`args_update` to supply an explicit `project` or `lockfile`.
 
 ### Combine lockfiles for a new environment
 
@@ -149,11 +158,11 @@ or infer completeness from the existing best-effort return value.
 Backend selection is separate from conflict recovery
 ([MiguelRodo/DevContainerFeatures#328](https://github.com/MiguelRodo/DevContainerFeatures/issues/328))
 and package-level result reporting ([#64](https://github.com/MiguelRodo/renvvv/issues/64)).
-The launcher's `engine` records selection and fallback; `result` is the
-underlying operation's result. The direct native API was tested on Linux R
-4.0.0 with renv 1.0.0. The isolated worker in 0.8.0 requires a newer R
-library-path API. The experimental pak combination was tested on Linux
-R 4.6.2.
+The launcher's `engine` records selection and fallback, and `result` is the
+underlying operation's result. Since 0.9.0, the isolated native worker
+supports the tested Linux R 4.0.0 and renv 1.0.0 combination. It can load
+site-installed tools while keeping the site library out of project package
+resolution. The experimental pak combination was tested on Linux R 4.6.2.
 To reproduce its cache-switching test, select that exact pak-capable
 engine, set `RENVVV_TEST_PAK_ENGINE` to its `tool_dir`, and run
 `testthat::test_local(filter = "provision")` with the current checkout
