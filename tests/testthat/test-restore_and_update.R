@@ -9,7 +9,7 @@ test_that("renvvv_restore_and_update accepts skip_if_dep_unavailable parameter",
 })
 
 test_that("renvvv_restore_and_update restores then updates a CRAN package", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -53,7 +53,7 @@ test_that("renvvv_restore_and_update restores then updates a CRAN package", {
 })
 
 test_that("renvvv_restore_and_update works with a GitHub package", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -89,7 +89,7 @@ test_that("renvvv_restore_and_update works with a GitHub package", {
 })
 
 test_that("renvvv_restore_and_update handles corrupted lockfile with invalid package version", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -140,7 +140,7 @@ test_that("renvvv_restore_and_update handles corrupted lockfile with invalid pac
 })
 
 test_that("renvvv_restore_and_update skips packages specified in skip parameter", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"

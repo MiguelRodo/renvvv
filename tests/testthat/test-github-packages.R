@@ -60,7 +60,7 @@ test_that("lockfile fixture has correct GitHub remote fields", {
 })
 
 test_that("GitHub API is accessible for package operations", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(.github_api_available(), "GitHub API not accessible")
 
   # Verify the GitHub repos API endpoint is reachable
@@ -71,7 +71,7 @@ test_that("GitHub API is accessible for package operations", {
 })
 
 test_that("GitHub codeload endpoint is accessible", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(.github_api_available(), "GitHub API not accessible")
 
   # Verify the codeload endpoint used by renv for tarball downloads
@@ -175,7 +175,7 @@ test_that("renvvv_update correctly identifies GitHub packages to update", {
 })
 
 test_that("renvvv_restore installs GitHub package from fixture lockfile", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -209,7 +209,7 @@ test_that("renvvv_restore installs GitHub package from fixture lockfile", {
 })
 
 test_that("renvvv_update installs GitHub package from fixture lockfile", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -243,7 +243,7 @@ test_that("renvvv_update installs GitHub package from fixture lockfile", {
 })
 
 test_that("renvvv_restore with github=FALSE skips GitHub packages", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -281,7 +281,7 @@ test_that("renvvv_restore with github=FALSE skips GitHub packages", {
 })
 
 test_that("renvvv_restore with non_github=FALSE skips CRAN packages", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -319,7 +319,7 @@ test_that("renvvv_restore with non_github=FALSE skips CRAN packages", {
 })
 
 test_that("renvvv_update with github=FALSE skips GitHub packages", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -357,7 +357,7 @@ test_that("renvvv_update with github=FALSE skips GitHub packages", {
 })
 
 test_that("renvvv_update with non_github=FALSE skips CRAN packages", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -395,7 +395,7 @@ test_that("renvvv_update with non_github=FALSE skips CRAN packages", {
 })
 
 test_that("renvvv_restore_and_update with github=FALSE skips GitHub packages", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -433,7 +433,7 @@ test_that("renvvv_restore_and_update with github=FALSE skips GitHub packages", {
 })
 
 test_that("renvvv_restore_and_update with non_github=FALSE skips CRAN packages", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"

@@ -10,7 +10,7 @@ test_that("renvvv_update accepts skip_if_dep_unavailable parameter", {
 })
 
 test_that("renvvv_update updates a CRAN package to latest version", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -43,7 +43,7 @@ test_that("renvvv_update updates a CRAN package to latest version", {
 })
 
 test_that("renvvv_update updates a GitHub package", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -72,7 +72,7 @@ test_that("renvvv_update updates a GitHub package", {
 })
 
 test_that("renvvv_update handles corrupted lockfile with invalid package version", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"
@@ -115,7 +115,7 @@ test_that("renvvv_update handles corrupted lockfile with invalid package version
 })
 
 test_that("renvvv_update skips packages specified in skip parameter", {
-  skip_on_cran()
+  .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
     "renv not available"

@@ -251,9 +251,10 @@ test_that("independent real cache hits survive an invalid batch offline", {
                    c("cache_hit_exact", "cache_hit_alternative", "missing"))
   expect_identical(result$packages[[3L]]$cache, "not_reused")
   expect_setequal(result$effective_backends, c("renv-cache", "renv"))
-  ns <- loadNamespace("cachegoodb", lib.loc = target)
+  fixture <- "cachegoodb"
+  ns <- loadNamespace(fixture, lib.loc = target)
   expect_equal(get("value", envir = ns)(), 1)
-  unloadNamespace("cachegoodb")
+  unloadNamespace(fixture)
   if (isNamespaceLoaded("cachegooda")) unloadNamespace("cachegooda")
 
   lockfile <- file.path(project, "renv.lock")

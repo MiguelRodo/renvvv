@@ -641,19 +641,23 @@ test_that(".binary_options configures P3M on Linux and pkgType on macOS", {
 })
 
 test_that(".resolve_ncpus respects explicit value, option, and env vars", {
+  vars <- c("SLURM_CPUS_PER_TASK", "_R_CHECK_LIMIT_CORES_")
+  old <- Sys.getenv(vars, unset = NA_character_)
+  on.exit({
+    Sys.unsetenv(names(old)[is.na(old)])
+    if (any(!is.na(old))) do.call(Sys.setenv, as.list(old[!is.na(old)]))
+  }, add = TRUE)
+  Sys.unsetenv("_R_CHECK_LIMIT_CORES_")
+  Sys.setenv(SLURM_CPUS_PER_TASK = "6")
   expect_equal(.resolve_ncpus(ncpus = 3L), 3L)
   expect_null(.resolve_ncpus(ncpus = NULL, current_opt = 2L))
-
-  old_slurm <- Sys.getenv("SLURM_CPUS_PER_TASK", unset = NA_character_)
-  on.exit({
-    if (is.na(old_slurm)) {
-      Sys.unsetenv("SLURM_CPUS_PER_TASK")
-    } else {
-      Sys.setenv(SLURM_CPUS_PER_TASK = old_slurm)
-    }
-  }, add = TRUE)
-  Sys.setenv(SLURM_CPUS_PER_TASK = "6")
   expect_equal(.resolve_ncpus(ncpus = NULL, current_opt = NULL), 6L)
+
+  Sys.setenv("_R_CHECK_LIMIT_CORES_" = "true")
+  expect_identical(.resolve_ncpus(ncpus = 3L), 2L)
+  expect_identical(.resolve_ncpus(current_opt = 1L), 1L)
+  expect_identical(.resolve_ncpus(current_opt = 6L), 2L)
+  expect_identical(.resolve_ncpus(current_opt = NULL), 2L)
 })
 
 test_that(".with_fast_options restores options on exit", {

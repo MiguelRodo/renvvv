@@ -1,94 +1,69 @@
 # Shared helpers for renv project testing
 # This file is automatically loaded before tests run
 
+# An empty local repository, so that no test queries the network.
+.empty_repo <- local({
+  repo <- NULL
+  function() {
+    if (is.null(repo)) {
+      repo <<- tempfile("renvvv-empty-repo-")
+      dir.create(file.path(repo, "src", "contrib"), recursive = TRUE)
+      file.create(file.path(repo, "src", "contrib", "PACKAGES"))
+    }
+    paste0("file:///", sub("^/", "", normalizePath(repo, winslash = "/")))
+  }
+})
+
+.remote_tests_enabled <- function() {
+  identical(Sys.getenv("RENVVV_TEST_REMOTE"), "true")
+}
+
+.skip_unless_remote_tests <- function() {
+  testthat::skip_if_not(.remote_tests_enabled(), "Set RENVVV_TEST_REMOTE=true to test live repositories")
+}
+
 # Helper to set up a temporary renv project with cache isolation
 .setup_renv_project <- function(pkgs = NULL) {
   tmp <- tempfile("renvvv_test_")
   dir.create(tmp)
   old_wd <- setwd(tmp)
   old_libpaths <- .libPaths()
-  old_env <- Sys.getenv("RENV_CONFIG_PAK_ENABLED", unset = NA)
-  old_lockfile_env <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA)
-  Sys.setenv(RENV_CONFIG_PAK_ENABLED = "FALSE")
-  # Override lockfile path so renv always reads from the correct project
-  Sys.setenv(RENV_PATHS_LOCKFILE = file.path(tmp, "renv.lock"))
-  # Temporarily move test packages out of global lib paths so that
-  # renv::restore() cannot find them there and must actually install them
-  # into the project library. This prevents "library already synchronized"
-  # false positives when packages happen to be pre-installed globally.
-  hidden_dir <- tempfile("renvvv_hidden_")
-  dir.create(hidden_dir)
-  hidden_pkgs <- list()
-  if (!is.null(pkgs) && length(pkgs) > 0) {
-    counter <- 0L
-    for (pkg in pkgs) {
-      for (lib in old_libpaths) {
-        pkg_dir <- file.path(lib, pkg)
-        if (dir.exists(pkg_dir)) {
-          counter <- counter + 1L
-          dest <- file.path(hidden_dir, paste0(pkg, "_", counter))
-
-          # fs::file_move seamlessly handles moving across
-          # different drive volumes
-          moved <- try({ fs::file_move(pkg_dir, dest); TRUE }, silent = TRUE)
-
-          if (isTRUE(moved)) {
-            hidden_pkgs[[counter]] <- list(
-              hidden = dest,
-              original = pkg_dir
-            )
-          }
-        }
-      }
-    }
+  vars <- c("RENV_CONFIG_PAK_ENABLED", "RENV_PATHS_LOCKFILE", "RENV_PATHS_ROOT",
+            "RENV_PATHS_CACHE", "RENV_PATHS_SANDBOX")
+  old_env <- Sys.getenv(vars, unset = NA)
+  # renv's sandbox replaces .Library in the session. The test has a private
+  # project and cache already, so keep base R available across fixtures.
+  old_options <- options(renv.config.ppm.enabled = FALSE, renv.config.sandbox.enabled = FALSE,
+                         renv.config.auto.snapshot = FALSE)
+  Sys.setenv(RENV_CONFIG_PAK_ENABLED = "FALSE",
+             RENV_PATHS_LOCKFILE = file.path(tmp, "renv.lock"),
+             RENV_PATHS_ROOT = file.path(tmp, "root"),
+             RENV_PATHS_CACHE = file.path(tmp, "cache"),
+             RENV_PATHS_SANDBOX = file.path(tmp, "sandbox"))
+  if (!.remote_tests_enabled()) {
+    repo <- c(CRAN = .empty_repo())
+    old_options <- c(old_options, options(repos = repo, renv.config.repos.override = repo))
   }
-  # Purge test packages from renv cache to avoid cross-test interference
-  for (pkg in pkgs) {
-    try(renv::purge(pkg, prompt = FALSE), silent = TRUE)
-  }
+  ctx <- list(dir = tmp, old_wd = old_wd, old_libpaths = old_libpaths,
+              old_env = old_env, old_options = old_options, pkgs = pkgs)
+  initialized <- FALSE
+  on.exit(if (!initialized) .teardown_renv_project(ctx), add = TRUE)
   renv::init(bare = TRUE, restart = FALSE)
-  # Ensure test dependencies remain available by including original lib paths
   .libPaths(c(.libPaths(), old_libpaths))
-  list(
-    dir = tmp,
-    hidden_dir = hidden_dir,
-    hidden_pkgs = hidden_pkgs,
-    old_wd = old_wd,
-    old_libpaths = old_libpaths,
-    old_env = old_env,
-    old_lockfile_env = old_lockfile_env,
-    pkgs = pkgs
-  )
+  initialized <- TRUE
+  ctx
 }
 
-# Helper to tear down a temporary renv project
 .teardown_renv_project <- function(ctx) {
   for (pkg in ctx$pkgs) {
     try(unloadNamespace(pkg), silent = TRUE)
   }
   setwd(ctx$old_wd)
   .libPaths(ctx$old_libpaths)
-  # Restore test packages that were temporarily moved out of global lib paths
-  for (info in ctx$hidden_pkgs) {
-    if (dir.exists(info$original)) {
-      # Original location was recreated during the test; discard hidden copy
-      try(unlink(info$hidden, recursive = TRUE), silent = TRUE)
-    } else {
-      try(file.rename(info$hidden, info$original), silent = TRUE)
-    }
-  }
-  if (is.na(ctx$old_env)) {
-    Sys.unsetenv("RENV_CONFIG_PAK_ENABLED")
-  } else {
-    Sys.setenv(RENV_CONFIG_PAK_ENABLED = ctx$old_env)
-  }
-  if (is.na(ctx$old_lockfile_env)) {
-    Sys.unsetenv("RENV_PATHS_LOCKFILE")
-  } else {
-    Sys.setenv(RENV_PATHS_LOCKFILE = ctx$old_lockfile_env)
-  }
+  Sys.unsetenv(names(ctx$old_env)[is.na(ctx$old_env)])
+  if (any(!is.na(ctx$old_env))) do.call(Sys.setenv, as.list(ctx$old_env[!is.na(ctx$old_env)]))
+  options(ctx$old_options)
   unlink(ctx$dir, recursive = TRUE)
-  unlink(ctx$hidden_dir, recursive = TRUE)
 }
 
 # Helper to remove a package from the renv project library

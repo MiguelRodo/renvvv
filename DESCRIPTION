@@ -1,19 +1,20 @@
 Package: renvvv
-Title: Robust 'renv' Package Restore and Update Functions
+Title: Resilient Package Provisioning with 'renv'
 Version: 0.9.0
 Authors@R:
     person("Miguel", "Rodo", , "rdxmig002@myuct.ac.za", role = c("aut", "cre"),
            comment = c(ORCID = "0000-0002-2036-4878"))
-Description: Provides more robust 'renv' restore and update functions that
-    continue past individual package failures, retry them individually, and
-    report what could not be installed. Unlike the standard 'renv::restore()',
-    which stops on the first error, these functions allow the installation
-    process to proceed for all packages that can be successfully restored.
+Description: Installs, restores, and updates R packages with 'renv', reporting
+    individual failures while attempting independent packages. Supports project
+    initialization, cache inspection and prewarming, and isolated provisioning
+    for development containers and other shared computing environments.
+    Exact restores preserve the lockfile and report any unresolved packages.
 License: MIT + file LICENSE
 URL: https://github.com/MiguelRodo/renvvv
 BugReports: https://github.com/MiguelRodo/renvvv/issues
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
+Depends: R (>= 4.0.0)
 Imports:
     renv,
     cli,
@@ -26,11 +27,8 @@ Suggests:
     mockery,
     BiocManager,
     knitr,
-    mockery,
-    rcmdcheck,
     rmarkdown,
-    testthat (>= 3.0.0),
-    microbenchmark,
+    testthat (>= 3.1.7),
     fs,
     jsonlite,
     pak,

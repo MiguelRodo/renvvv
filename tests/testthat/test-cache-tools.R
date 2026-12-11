@@ -29,19 +29,6 @@ testthat::skip_if_not_installed("testthat", "3.1.7")
   path
 }
 
-# An empty local repository, so that no test queries the network.
-.empty_repo <- local({
-  repo <- NULL
-  function() {
-    if (is.null(repo)) {
-      repo <<- tempfile("renvvv-empty-repo-")
-      dir.create(file.path(repo, "src", "contrib"), recursive = TRUE)
-      file.create(file.path(repo, "src", "contrib", "PACKAGES"))
-    }
-    paste0("file:///", sub("^/", "", normalizePath(repo, winslash = "/")))
-  }
-})
-
 .write_lock <- function(path, records) {
   lock <- list(
     R = list(Version = as.character(getRversion()),
@@ -313,7 +300,6 @@ test_that("renvvv_init can only set up the project", {
 })
 
 test_that("renvvv_init installs dependencies found only in the caller's libraries", {
-  skip_on_cran()
   skip_if_not_installed("renv", "1.2.4")
   fx <- .recovery_fixture()
   sb <- .recovery_sandbox()

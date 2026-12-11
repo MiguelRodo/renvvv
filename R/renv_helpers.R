@@ -1366,9 +1366,12 @@
                              "NSLOTS",
                              "MC_CORES"
                            )) {
+  check_limit <- tolower(Sys.getenv("_R_CHECK_LIMIT_CORES_"))
+  limit <- if (nzchar(check_limit) && check_limit != "false") 2L else .Machine$integer.max
+  if (limit == 2L && is.null(ncpus)) ncpus <- current_opt
   if (!is.null(ncpus)) {
     val <- suppressWarnings(as.integer(ncpus[1L]))
-    if (!is.na(val) && val >= 1L) return(val)
+    if (!is.na(val) && val >= 1L) return(min(val, limit))
     return(1L)
   }
   if (!is.null(current_opt)) {
@@ -1378,7 +1381,7 @@
     raw <- Sys.getenv(v, unset = "")
     if (nzchar(raw)) {
       val <- suppressWarnings(as.integer(raw))
-      if (!is.na(val) && val >= 1L) return(val)
+      if (!is.na(val) && val >= 1L) return(min(val, limit))
     }
   }
   detected <- tryCatch(
@@ -1392,7 +1395,7 @@
     )
   }
   if (is.na(detected) || detected < 1L) return(1L)
-  min(4L, max(1L, as.integer(detected) - 1L))
+  min(limit, 4L, max(1L, as.integer(detected) - 1L))
 }
 
 # Execute code with scoped speed options (restored automatically on exit)
