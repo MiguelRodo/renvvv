@@ -488,11 +488,12 @@ test_that("site-only tools can provision without exposing ambient packages", {
   ambient <- .provision_test_package(file.path(root, "ambient"), "9.0.0", "ProvisionAmbient")
   utils::install.packages(ambient, repos = NULL, lib = site, type = "source", quiet = TRUE)
   repo <- file.path(root, "repo")
-  .provision_test_package(repo, "1.0.0", "ProvisionSiteTarget")
+  target_package <- "ProvisionSiteTarget"
+  .provision_test_package(repo, "1.0.0", target_package)
   engines <- file.path(root, "engines")
   .provision_test_engine(engines)
   site_env <- c(callr::rcmd_safe_env(), R_LIBS_SITE = site)
-  result <- callr::r(function(root, repo, engines, tool_lib, site) {
+  result <- callr::r(function(root, repo, engines, tool_lib, site, target_package) {
     packages <- c("cli", "fs", "ProvisionAmbient")
     stopifnot(all(dirname(find.package(packages)) == site))
 
@@ -514,15 +515,15 @@ test_that("site-only tools can provision without exposing ambient packages", {
       engine, "install", project, target, packages = pkg, repos = repos,
       cache = cache, staged = TRUE, details = TRUE, prefer_binaries = FALSE
     )$result$status
-    kept <- run("ProvisionSiteTarget")
+    kept <- run(target_package)
     denied <- run("ProvisionAmbient")
-    target_ns <- loadNamespace("ProvisionSiteTarget", lib.loc = target)
+    target_ns <- loadNamespace(target_package, lib.loc = target)
     stopifnot(identical(tools::md5sum(file.path(project, ".Rprofile")), startup),
               !length(find.package("ProvisionAmbient", lib.loc = target, quiet = TRUE)))
     c(target = kept, ambient = denied,
       version = getExportedValue(getNamespaceName(target_ns), "fixture_version")())
   }, list(normalizePath(root, winslash = "/"), normalizePath(repo, winslash = "/"),
-          engines, tool_lib, normalizePath(site, winslash = "/")),
+          engines, tool_lib, normalizePath(site, winslash = "/"), target_package),
   libpath = tool_lib, env = site_env, user_profile = FALSE, cmdargs = "--vanilla")
   expect_identical(result, c(target = "complete", ambient = "failed", version = "1.0.0"))
 })
