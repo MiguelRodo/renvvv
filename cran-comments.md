@@ -4,13 +4,18 @@ The public CRAN package, archive and check-result pages returned HTTP 404 on
 2026-12-11. The earlier repository issues contain public preparation work.
 Local incoming checks report `New submission`.
 
-The 0.9.0 rebase before the worker CPU cap built with its vignette. On Linux
-R 4.6.2 with released renv 1.3.1 and `NOT_CRAN` unset, the source archive
-completed `R CMD check --as-cran` with zero errors, zero check warnings and
-the `New submission` NOTE. Its test phase took 475 seconds wall time and
-passed 832 testthat assertions with 49 skips and seven fixture warnings.
-The regression for the CPU cap runs on the installed package and checks a
-real isolated worker with and without the check-time limit.
+The final 0.9.0 source archive built with its vignette on Linux R-devel
+(2026-12-10 r91052) using released renv 1.3.1 and cli 3.6.6. It completed
+`R CMD check --as-cran` with `NOT_CRAN` unset, zero errors, zero check
+warnings and two notes. The Docker run had networking disabled and set
+`_R_CHECK_CRAN_INCOMING_REMOTE_=false` for the remote incoming metadata
+check. The notes reported that the check could not verify the clock or
+reach the repository index. The tests took 374 seconds wall time. Testthat
+reported 838 passes, 49 skips, seven fixture warnings and zero failures.
+The PDF and HTML manuals, examples and vignette checks passed. The same
+archive installed and loaded offline using only its Imports and standard R
+packages. The CPU regression checks a real isolated worker with and without
+the check-time limit.
 
 The Linux R-devel job builds the source archive, unsets `NOT_CRAN`, runs
 `R CMD check --as-cran` and uploads the archive and results. The release
