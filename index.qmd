@@ -9,36 +9,26 @@ title: "renvvv"
 
 <!-- badges: end -->
 
-renvvv provides more robust `renv` restore and update functions that keep going
-even when individual packages fail. Standard `renv::restore()` stops on the
-first error; renvvv catches failures, retries them individually, and reports
-what couldn't be installed — so you don't lose progress on the packages that
-*can* be restored.
+renvvv wraps renv to restore, install and update R packages even when
+individual packages fail. It retries failures and reports which packages
+are usable, including for shared caches and container builds.
 
 ## Installation
 
 ```r
 # install.packages("devtools")
-devtools::install_github("MiguelRodo/renvvv")
+devtools::install_github("MiguelRodo/renvvv@latest")
 ```
 
-## Usage
+Use a release tag such as `@v0.9.0` to pin the version.
 
-```r
-library(renvvv)
+## Guides
 
-# Restore packages from lockfile — continues past individual failures
-renvvv_restore()
-
-# Update all lockfile packages to latest versions
-renvvv_update()
-
-# Restore first, then update
-renvvv_restore_and_update()
-```
-
-All three functions handle CRAN, Bioconductor, and GitHub packages. Use the
-`github` and `non_github` arguments to control which sources to process.
+- [Get started](articles/getting-started.qmd) with restore, update and project initialization.
+- [Provision environments](articles/provisioning.qmd) by combining lockfiles, prewarming caches or using an isolated renv.
+- [Find a function](articles/reference.qmd) and open its installed R help.
+- [Check compatibility](articles/compatibility.qmd) for tested R, renv and backend combinations.
+- [Read the release notes](NEWS.md) for changes and upgrade details.
 
 ## License
 

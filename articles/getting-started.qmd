@@ -1,66 +1,80 @@
 ---
-title: "Getting Started with renvvv"
+title: "Getting started with renvvv"
+aliases:
+  - /vignettes/renvvv.html
 ---
 
-Standard `renv::restore()` stops at the first package failure, leaving your
-environment partially restored. **renvvv** continues past failures, retries
-them individually, and reports what couldn't be installed — so you don't lose
-progress on packages that *can* be restored.
+renvvv continues package provisioning after individual failures, retries
+failed packages and reports the outcome. Use it to make progress on a
+development environment and check which packages still need attention.
 
 ## Installation
 
 ```r
 # install.packages("devtools")
-devtools::install_github("MiguelRodo/renvvv")
+devtools::install_github("MiguelRodo/renvvv@latest")
 ```
 
-## Core Functions
+Use `@v0.9.0` to pin this release.
+
+## Restore, update or install
 
 ```r
 library(renvvv)
 
-# Restore lockfile versions — continues past individual failures
-renvvv_restore()
+# Restore lockfile versions and check the outcome.
+result <- renvvv_restore(backend = "native", details = TRUE)
+result$status
+result$packages
 
-# Update all packages to their latest available versions
-renvvv_update()
+# Choose one of these when you want to update packages.
+renvvv_update(details = TRUE)
+renvvv_restore_and_update(details = TRUE)
 
-# Restore lockfile versions, then update to latest
-renvvv_restore_and_update()
+# Install specific packages independently of the lockfile.
+renvvv_install(c("cli", "jsonlite"), details = TRUE)
 ```
 
-All three functions accept the same filtering arguments:
+Use `details = TRUE` in automation. Check the overall status
+(`complete`, `partial` or `failed`) and the package-level results.
+The default invisible `TRUE` also occurs after recoverable package failures.
+With `backend = "native"`, restore attempts exact locked records and reports
+unresolved packages. For restore and updates, use `github`, `non_github` and
+`skip` to control the requested set. Set `biocmanager_install = TRUE` to
+use BiocManager for Bioconductor installations.
+
+## Projects and lockfiles
+
+From an inactive project directory with a lockfile for the current
+profile, renvvv prompts before activation in an interactive session and
+activates automatically in a non-interactive session. In 0.9.0,
+`RENV_PATHS_LOCKFILE` can select package records from elsewhere without
+turning an unrelated working directory into an renv project.
+
+For a different project, supply the target explicitly:
 
 ```r
-# Skip CRAN/Bioconductor packages (process only GitHub)
-renvvv_restore(non_github = FALSE)
-
-# Skip GitHub packages (process only CRAN/Bioconductor)
-renvvv_restore(github = FALSE)
-
-# Skip specific packages by name
-renvvv_restore(skip = c("problematic_pkg"))
+renvvv_restore(args_restore = list(project = "/work/analysis"), details = TRUE)
+renvvv_update(args_update = list(project = "/work/analysis"), details = TRUE)
 ```
 
-## Bioconductor Packages
+Use `lockfile` in the same argument lists to select an explicit lockfile.
+Set `project` and the library arguments as appropriate for the intended
+destination. Selecting a lockfile identifies which packages to process.
 
-By default, Bioconductor packages are installed via
-`renv::install("bioc::package")`. To use `BiocManager::install()` instead,
-pass `biocmanager_install = TRUE` to any of the three functions.
+## Start a new project from the cache
 
-## Automatic Project Activation
+From the new project directory:
 
-If you're in a directory with `renv.lock` but the project isn't active:
+```r
+result <- renvvv_init(details = TRUE)
+result$status
+result$snapshot
+```
 
-- **Interactive session**: you will be prompted to activate.
-- **Non-interactive session**: the project activates automatically.
-
-## Comparison with Base renv
-
-| Feature | `renv` | `renvvv` |
-|---------|--------|----------|
-| Stops on first restore error | Yes | No — continues and retries |
-| Reports all failures at once | No | Yes |
-| Filter packages by source | No | Yes (`github` / `non_github`) |
-| Skip individual packages | No | Yes (`skip`) |
-| Batch update to latest versions | No | Yes (`renvvv_update()`) |
+`renvvv_init()` discovers the project's dependencies, prefers packages
+already in the renv cache and writes a lockfile after installation.
+Check both the package status and whether the snapshot was written.
+For a restore, `prefer_cache = TRUE` prefers a cached locked build before
+trying a cached version that differs from the lockfile. Check
+`lockfile_match` in the package results before relying on exact versions.

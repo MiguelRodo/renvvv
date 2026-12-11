@@ -1,0 +1,109 @@
+---
+title: "Provisioning workflows"
+---
+
+## Combine lockfiles
+
+In renvvv 0.9.0, `renvvv_unify()` builds a disposable library from ordered
+lockfiles and optional extra packages, then snapshots the packages that
+can be used together.
+
+```r
+unified <- renvvv::renvvv_unify(
+  c("analysis-a/renv.lock", "analysis-b/renv.lock"),
+  lockfile = "combined.lock",
+  update_lockfile = "combined-updated.lock"
+)
+unified$status
+unified$restore$packages
+unified$update$packages
+```
+
+Supply new output filenames in existing directories. By default, later
+inputs take precedence where the resulting packages can coexist. Use
+`strategy = "latest-package-version-wins"` to prefer the highest version
+requested in the input lockfiles. The restore report includes conflicts,
+retained versions and missing packages. The optional update phase also
+tries eligible packages from the inputs and extras that remain missing.
+Each snapshot records the packages usable at that stage.
+
+The input files and their renv pins are preserved. The snapshots record
+the R version running unification. The inputs must agree on any recorded
+Bioconductor version. Python environments and project-relative sources
+are unsupported.
+
+## Prewarm and inspect a shared cache
+
+```r
+warm <- renvvv::renvvv_prewarm("analysis-a/renv.lock", backend = "native")
+warm$status
+warm$packages
+
+renvvv::renvvv_cache_list()
+renvvv::renvvv_cache_purge(
+  c("analysis-a/renv.lock", "analysis-b/renv.lock"),
+  dry_run = TRUE
+)
+```
+
+Prewarming fills the configured cache from disposable libraries. A cached
+package can still be incompatible with other packages in a particular
+project library. Before purging, preview removals against all lockfiles
+that use the cache. Removing a cache entry also makes it unavailable to
+projects linked to that entry.
+
+## Use a separate renv for provisioning
+
+The separate engine is useful for image builds, HPC and older pinned
+projects. Install `callr` and `fs` for the isolated worker, and `jsonlite`
+to resolve and download upstream renv releases.
+
+```r
+engine <- renvvv::renvvv_provisioner("~/.cache/renvvv/tools")
+attempt <- renvvv::renvvv_provision(
+  engine, "restore",
+  project = "/work/project",
+  library = "/work/project-library",
+  cache = "/work/renv-cache",
+  details = TRUE
+)
+attempt$engine
+attempt$result$status
+```
+
+Supply the final project library path expected by the project's pinned
+renv. Set the profile and repositories explicitly when applicable.
+Repositories are selected from explicit `repos`, then the lockfile,
+then the caller. The worker stages its project separately and uses
+the configured cache. Local lockfile sources, project external libraries,
+forced rebuilds and custom activation hooks are unsupported. Use one
+writer per target library.
+
+Native renv is the default. The launcher verifies and reuses a stable
+release compatible with the running R, or accepts an explicit `ref`.
+Use `refresh = TRUE` to look again for a newer release and
+`offline = TRUE` to forbid engine bootstrap downloads. Package
+operations can still access their configured repositories.
+
+For an experimental cache-aware pak engine, see
+[Provisioning compatibility](compatibility.qmd). Read
+`help("renvvv_provision", package = "renvvv")` for supported operations,
+protected libraries and recovery limits.
+
+## Report provisioning results
+
+With `details = TRUE`, use the overall status and package records to detect
+failed operations, cache substitutions and unresolved dependencies. An
+isolated operation returns the report in `result` and records backend choice
+and fallback separately in `engine`.
+
+```r
+result <- renvvv::renvvv_restore(backend = "native", details = TRUE)
+writeLines(
+  jsonlite::toJSON(result, auto_unbox = TRUE, null = "null", na = "null"),
+  "provisioning-result.json"
+)
+```
+
+With these serialization settings, collections retain their JSON array
+shape. See `help("provisioning_results", package = "renvvv")` for the schema.

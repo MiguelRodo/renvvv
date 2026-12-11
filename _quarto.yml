@@ -1,8 +1,13 @@
 project:
   type: website
+  render:
+    - index.qmd
+    - articles/*.qmd
+    - NEWS.md
 
 website:
   title: "renvvv"
+  site-url: https://miguelrodo.github.io/renvvv/
   description: >
     Robust renv package restore and update functions that continue
     past individual failures.
@@ -12,8 +17,14 @@ website:
         text: Home
       - href: articles/getting-started.qmd
         text: Get Started
+      - href: articles/provisioning.qmd
+        text: Provisioning
+      - href: articles/reference.qmd
+        text: Reference
       - href: articles/compatibility.qmd
         text: Compatibility
+      - href: NEWS.md
+        text: Release Notes
     right:
       - icon: github
         href: https://github.com/MiguelRodo/renvvv
