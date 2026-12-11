@@ -63,8 +63,9 @@ jobs:
       - name: Install manual validation tools
         if: matrix.config.r == 'devel'
         run: |
-          tlmgr install courier inconsolata
+          tlmgr install courier inconsolata makeindex
           kpsewhich pcrr8t.tfm
+          command -v makeindex
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tidy texinfo
 
