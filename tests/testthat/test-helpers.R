@@ -822,4 +822,7 @@ test_that("optional lock records respect absent and explicit lockfiles", {
   renv::lockfile_write(list(R = list(Version = as.character(getRversion())),
                             Packages = list(example = record)), path)
   expect_identical(.renv_optional_records()$example$Version, "1.0")
+  writeLines("{", path)
+  expect_null(.renv_optional_records())
+  expect_identical(readLines(path), "{")
 })
