@@ -40,6 +40,13 @@ An explicit policy takes precedence over the legacy `prefer_cache`, `relaxed`
 and `skip_incompatible` flags. Without a policy the original APIs retain
 their behavior, including relaxed prewarming, newest-cache substitution
 with `prefer_cache`, and best-effort retries on the legacy restore route.
+On GNU/Linux, a project that locked pak from the official r-lib stable
+binary channel can reuse a verified installation or cache entry, or fetch a
+matching build from that channel. The worker keeps its own tool packages
+separate. If the channel no longer publishes the locked build and the cache
+is cold, exact restoration reports it missing. Development mode can select
+a newer compatible build and reports the difference.
+
 For the isolated worker, pass `staged = TRUE` and `binary_policy` to
 `renvvv_provision()` with operation `"restore"` or `"prewarm"`.
 

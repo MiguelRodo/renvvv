@@ -237,6 +237,33 @@
   if (.policy_origin(desc, record, url, NULL, path)) normalizePath(path, winslash = "/")
 }
 
+# pak bootstrap installs can leave a literal stable channel in a project
+# record without adding it to R$Repositories. This channel is binary-only.
+.policy_pak_index <- function(origin) {
+  providers <- .binary_providers(character(), bioc = NA_character_, extra = origin)
+  providers$providers$name <- "pakStable"
+  index <- providers$indexes$extra
+  if (is.null(index)) return(providers)
+  # The official index uses a relative Path outside src/contrib. Resolve
+  # only its fixed layout, never arbitrary traversal or DownloadURL values.
+  target <- paste0("linux-gnu/", R.version$arch)
+  filename <- paste0("pak_", index[, "Version"], "_R-", sub("[.]", "-", providers$platform$r),
+                     "_", R.version$arch, "-linux-gnu.tar.gz")
+  valid <- index[, "Package"] == "pak" & index[, "File"] == filename &
+    index[, "Path"] == paste0("../../../../../", target) &
+    grepl("^[[:xdigit:]]{64}$", index[, "Sha256"])
+  index <- index[which(valid), , drop = FALSE]
+  if (!nrow(index)) {
+    providers$providers$selected <- FALSE
+    providers$providers$reason <- "unrecognized stable pak index"
+  }
+  index[, "Repository"] <- paste0("https://r-lib.github.io/p/pak/stable/", target)
+  index[, "Path"] <- NA_character_
+  index[, "SHA256"] <- index[, "Sha256"]
+  providers$indexes <- list(pakStable = index)
+  providers
+}
+
 .policy_plan <- function(lock, library, policy, prefer_binaries, skip, dir) {
   repositories <- unlist(lock$R$Repositories)
   if (is.null(repositories)) repositories <- getOption("repos")
@@ -252,6 +279,7 @@
   if (!is.null(bioc) && !grepl("^[0-9]+\\.[0-9]+$", bioc)) stop("Invalid Bioconductor release.")
   cran <- if ("CRAN" %in% names(repositories)) repositories[["CRAN"]]
   mirror <- .policy_cran_mirror(cran)
+  pak_channel <- paste0("https://r-lib.github.io/p/pak/stable/source/linux-gnu/", R.version$arch)
   repo_of <- vapply(names(records), function(pkg) {
     rec <- records[[pkg]]
     if (!grepl("^[A-Za-z][A-Za-z0-9.]*$", pkg) || !identical(rec$Package, pkg) ||
@@ -268,6 +296,8 @@
     }
     if (!identical(rec$Source, "Repository")) return(NA_character_)
     url <- .recovery_record_repository(rec, repositories)
+    if (pkg == "pak" && identical(R.version$os, "linux-gnu") &&
+        identical(rec$Repository, pak_channel)) url <- pak_channel
     if (is.na(url) && isTRUE(rec$Repository %in% c("PPM", "RSPM")) &&
         mirror) url <- cran
     if (is.na(url) && .policy_cran_mirror(rec$Repository) && mirror) url <- cran
@@ -285,6 +315,8 @@
     url
   }, "")
   pin <- .policy_project_renv(lock$Packages[["renv"]], library, repositories)
+  binary_only <- names(repo_of)[names(repo_of) == "pak" & repo_of %in% pak_channel]
+  pak_index <- NULL
   matches <- function(desc, pkg, path) {
     if (pkg == "renv") return(!is.null(pin) && identical(normalizePath(path, winslash = "/"), pin))
     !is.null(records[[pkg]]) && .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path)
@@ -384,11 +416,17 @@
       rec[grepl("^Remote", names(rec))] <- NULL
     }
     if (is.null(desc) && prefer_binaries && !git) {
-      if (is.null(providers)) {
-        discover <- getOption("renvvv.providers", function() renvvv_providers(repositories, bioc))
-        providers <- discover()
+      if (pkg %in% binary_only) {
+        pak_index <- .policy_pak_index(origin)
+        selected <- pak_index
+      } else {
+        if (is.null(providers)) {
+          discover <- getOption("renvvv.providers", function() renvvv_providers(repositories, bioc))
+          providers <- discover()
+        }
+        selected <- providers
       }
-      archive <- .policy_binary(records[[pkg]], origin, providers, acceptable, compatible, dir, bioc)
+      archive <- .policy_binary(records[[pkg]], origin, selected, acceptable, compatible, dir, bioc)
       if (!is.null(archive)) {
         desc <- archive$desc
         # A Repository record makes renv 1.3 resolve the URL again before
@@ -406,15 +444,16 @@
       rec$Version <- unname(desc["Version"])
       deps[[pkg]] <- .policy_deps(desc)
     } else {
-      acquisition[pkg] <- if (isTRUE(grepl("/__linux__/", origin))) "unknown" else "source"
+      if (!pkg %in% binary_only && !isTRUE(grepl("/__linux__/", origin))) acquisition[pkg] <- "source"
     }
     rec$Requirements <- unique(c(if (is.null(desc)) unlist(rec$Requirements), deps[[pkg]]$package))
     choices[[pkg]] <- rec
   }
   list(records = choices, requested = records, repositories = repositories,
        repo_of = repo_of, matches = matches, pin = pin, acquisition = acquisition, reuse = reuse,
-       providers = providers$providers, policy = policy, blocked = names(acquisition)[acquisition == "unknown" &
-         is.na(repo_of)])
+       providers = rbind(providers$providers, pak_index$providers), policy = policy,
+       binary_only = binary_only, blocked = names(acquisition)[acquisition == "unknown" &
+         (is.na(repo_of) | names(repo_of) %in% binary_only)])
 }
 
 
@@ -452,6 +491,7 @@
   # missing shared library). Retry failed alternatives once at locked source.
   failed <- names(run$states)[!grepl("^(exact|different@|substituted@)", run$states)]
   retry <- Filter(function(pkg) {
+    if (pkg %in% plan$binary_only) return(FALSE)
     # Keep a dependent's selected archive when only a prerequisite failed.
     if (length(intersect(setdiff(run$closures[[pkg]], pkg), failed))) return(FALSE)
     plan$acquisition[[pkg]] == "binary" ||

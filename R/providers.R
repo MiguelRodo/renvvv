@@ -47,7 +47,7 @@
 
 .provider_index <- function(url, platform) {
   index <- suppressWarnings(utils::available.packages(
-    repos = url, type = platform$type, fields = c("Built", "Platform", "Path", "SHA256", "BinaryOrigin"),
+    repos = url, type = platform$type, fields = c("Built", "Platform", "Path", "SHA256", "Sha256", "BinaryOrigin"),
     filters = c("R_version", "OS_type", "subarch")
   ))
   # Recent R versions append the per-file Path to Repository.
