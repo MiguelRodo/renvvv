@@ -32,7 +32,26 @@ test_that("platform-free verification checks installed and archived contents", {
     utils::tar("fixture.tar.gz", "fixture", compression = "gzip", tar = "internal")
     .policy_archive(row, list(type = "source"), getOption("HTTPUserAgent"), "download")
   }
+  expect_null(.policy_installed_files(NULL))
+  expect_null(.policy_installed_files("absent"))
   expect_true(check())
+  if (.Platform$OS.type == "unix") {
+    expect_true(file.symlink("DESCRIPTION", "fixture/extra"))
+    expect_false(check())
+    unlink("fixture/extra")
+  }
+  if (nzchar(Sys.which("zip"))) {
+    row["File"] <- "fixture.zip"
+    inspect_zip <- function() {
+      utils::zip("fixture.zip", "fixture", flags = "-qr", zip = Sys.which("zip"))
+      .policy_archive(row, list(type = "win.binary"), getOption("HTTPUserAgent"), "download")
+    }
+    expect_identical(inspect_zip()$desc, desc)
+    writeLines("other package", "other")
+    utils::zip("fixture.zip", "other", flags = "-q", zip = Sys.which("zip"))
+    expect_null(inspect_zip())
+    row["File"] <- "fixture.tar.gz"
+  }
   expect_identical(archive()$desc, desc)
   dir.create("fixture/libs")
   writeLines("not loadable", "fixture/libs/fixture.so")
