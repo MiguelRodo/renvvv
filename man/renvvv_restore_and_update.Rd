@@ -79,39 +79,24 @@ newest cached versions, as described in \code{\link[=renvvv_install]{renvvv_inst
 \item{details}{Logical. If \code{TRUE}, return a machine-readable
 \link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}
 
-\item{backend}{\code{NULL} (default), \code{"auto"}, \code{"pak"} or \code{"native"}.
-\code{NULL} keeps the legacy behaviour: the session's renv configuration
-applies unless \code{use_pak = TRUE}. Otherwise the backend is set for this
-call only (option \code{renv.config.pak.enabled} and environment variable
-\code{RENV_CONFIG_PAK_ENABLED}, restored on exit); startup files and project
-settings are never changed, so pak need not be enabled anywhere.
+\item{backend}{Omit for \code{"auto"}. Explicit \code{NULL} or a supplied \code{use_pak}
+retains the legacy session behaviour. \code{"native"} disables pak.
+\code{"auto"} prefers pak with renv's installed-package cache integration,
+respects \code{renv.config.pak.enabled = FALSE} and \code{RENV_CONFIG_PAK_ENABLED=false},
+and reports a native fallback if unavailable. \code{"pak"} requires support.
+Explicit archive policies use native renv to preserve the verified file.
 
-Pak is used only with pak 0.11.2 or later and a renv whose pak backend
-keeps the renv installed-package cache (rstudio/renv#2518, currently only
-on renv's development branch), so neither \code{"auto"} nor \code{"pak"} bypasses
-the cache.
-\itemize{
-\item \code{"native"} disables pak.
-\item \code{"auto"} uses pak when both requirements hold in this session and pak
-has not been disabled through that option or environment variable;
-otherwise native renv, with the reason reported. It works with
-released dependencies and never installs anything extra.
-\item \code{"pak"} requires the same capability and is an error without it. When
-only the loaded renv lacks the integration, the operation can instead
-run in a separate R process (see \code{\link[=renvvv_provision]{renvvv_provision()}}) with a verified
-cache-aware renv (\code{renv} commit pinned by renvvv) in the tool directory
-(\code{options(renvvv.tool_dir)}, \code{RENVVV_TOOL_DIR}, or
-\code{tools::R_user_dir("renvvv", "cache")}). An installed engine is reused
-offline. Installing one from GitHub is an experimental, deliberate
-opt-in: \code{options(renvvv.provision_renv = TRUE)} (or
-\code{RENVVV_PROVISION_RENV=true}), or, for \code{"pak"} in an interactive
-session, answering yes when asked. The same opt-in lets \code{"auto"} use
-the isolated engine. The session's renv, the project's renv pin and the
-lockfile are never changed.
-}
+With an installed renvvv, callr, fs, jsonlite and released pak 0.11.2,
+eligible calls can use a separate R process with a pinned cache-aware
+renv from upstream main. A verified tool in \code{renvvv.tool_dir} or
+\code{RENVVV_TOOL_DIR} is reusable offline. Otherwise the default bootstrap
+uses a temporary directory removed on return or error. Set
+\code{options(renvvv.provision_renv = TRUE)} for persistent reuse, or
+\code{FALSE} to disable automatic provisioning. The corresponding environment
+variable is \code{RENVVV_PROVISION_RENV}.
 
-A lockfile that pins pak always restores with native renv, so the
-project pin never replaces the provisioning tool. With \code{details = TRUE},
+Staged restores use native renv for the project's own pak pin and its
+dependents, keeping the solver separate. With \code{details = TRUE},
 the result records \code{requested_backend}, \code{selected_backend} and
 \code{backend_reason} (and \code{provisioner} when an isolated engine ran);
 \code{effective_backends} lists the backends actually invoked. Supply

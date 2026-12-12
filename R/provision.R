@@ -312,7 +312,10 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   # destination. Its internal snapshot still inventories recommended packages.
   base_inventory <- if (utils::compareVersion(engine$version, "1.0.0") <= 0L) .Library
   options(renv.cache.linkable = TRUE, renvvv.provision.base_inventory = base_inventory)
-  engine <- .provision_activate_backend(engine, library, lock)
+  # Staged restore isolates the project's pak record from the solver and
+  # routes that record through native renv. Legacy calls lack this isolation.
+  staged_lock <- isTRUE(args$.staged) && operation %in% c("restore", "prewarm")
+  engine <- .provision_activate_backend(engine, library, if (!staged_lock) lock)
   message("Worker: renv ", engine$version, " (", engine$commit, "); ", engine$backend,
           "; project library ", library)
   staged <- isTRUE(args$.staged)

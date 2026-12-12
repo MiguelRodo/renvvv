@@ -609,7 +609,7 @@ test_that("public restore and update forward cache preference", {
       preferences <<- c(preferences, prefer_cache)
     }
   )
-  suppressMessages(renvvv_restore_and_update(
+  suppressMessages(renvvv_restore_and_update(backend = NULL,
     prefer_cache = TRUE, prefer_binaries = FALSE
   ))
   expect_equal(preferences, c(TRUE, TRUE))
@@ -628,7 +628,7 @@ test_that("restore uses its explicit library for fallback installations", {
       fallback_library <<- args_install$library
     }
   )
-  suppressMessages(renvvv_restore(
+  suppressMessages(renvvv_restore(backend = NULL,
     prefer_cache = TRUE, prefer_binaries = FALSE,
     args_restore = list(library = target)
   ))
@@ -691,17 +691,17 @@ test_that("Bioconductor cache misses use the explicit target library", {
     .package = "renv"
   )
 
-  suppressMessages(renvvv_update(
+  suppressMessages(renvvv_update(backend = NULL,
     github = FALSE, biocmanager_install = TRUE, prefer_cache = TRUE,
     prefer_binaries = FALSE, args_update = list(library = target)
   ))
   unlink(file.path(target, pkg), recursive = TRUE)
-  suppressMessages(renvvv_update(
+  suppressMessages(renvvv_update(backend = NULL,
     github = FALSE, biocmanager_install = TRUE, prefer_cache = TRUE,
     prefer_binaries = FALSE, args_install = list(library = target)
   ))
   unlink(file.path(target, pkg), recursive = TRUE)
-  suppressMessages(renvvv_restore(
+  suppressMessages(renvvv_restore(backend = NULL,
     github = FALSE, biocmanager_install = TRUE, prefer_cache = TRUE,
     prefer_binaries = FALSE, args_restore = list(library = target)
   ))

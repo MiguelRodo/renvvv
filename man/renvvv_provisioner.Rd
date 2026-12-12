@@ -10,7 +10,8 @@ renvvv_provisioner(
   backend = c("native", "pak"),
   fallback_native = FALSE,
   refresh = FALSE,
-  offline = FALSE
+  offline = FALSE,
+  pak_path = NULL
 )
 }
 \arguments{
@@ -33,6 +34,9 @@ selection. Exact pins are already immutable.}
 
 \item{offline}{Only reuse an engine in \code{tool_dir}; do not contact upstream.
 This controls bootstrapping, not network access during project operations.}
+
+\item{pak_path}{Optional path to an isolated installation of the tested
+pak release. It is verified in a clean R process before use.}
 }
 \value{
 A provisioning engine descriptor, including version, source, commit,

@@ -75,6 +75,14 @@
 #'   apply. Default is `FALSE`.
 #' @inheritParams renvvv_install
 #'
+#' @section Development defaults:
+#' Set `options(renvvv.restore_policy = "prefer_cache")` or set
+#' `RENVVV_RESTORE_POLICY=prefer_cache` before starting R. The option wins.
+#' Choose `"exact"` (default), `"exact_or_newer"` or `"prefer_cache"`.
+#' Explicit `binary_policy`, `relaxed` or `prefer_cache` arguments override
+#' these defaults. Applies to ordinary restores only. Neither prewarming nor
+#' `renv::restore()` reads this setting.
+#'
 #' @section Staged restore:
 #' Supplying `backend` (or `relaxed = TRUE`) selects the staged restore when
 #' every lockfile record is a repository package from a repository named in the
@@ -149,10 +157,23 @@ renvvv_restore <- function(github = TRUE,
                            split_depth = 3L,
                            retain_installed = FALSE,
                            binary_policy = NULL) {
+  if (missing(binary_policy) && missing(prefer_cache) && missing(relaxed) &&
+      missing(use_pak) && !isTRUE(transactional) && !isTRUE(biocmanager_install) &&
+      isTRUE(non_github) && !isTRUE(getOption("renvvv.provision.keep_repos"))) {
+    policy <- getOption("renvvv.restore_policy", Sys.getenv("RENVVV_RESTORE_POLICY", "exact"))
+    if (identical(policy, "prefer_cache")) {
+      prefer_cache <- TRUE
+    } else if (identical(policy, "exact_or_newer")) {
+      binary_policy <- policy
+    } else if (!identical(policy, "exact")) {
+      stop("renvvv.restore_policy / RENVVV_RESTORE_POLICY must be exact, exact_or_newer or prefer_cache.")
+    }
+  }
   .policy_validate(binary_policy)
   if (!is.null(binary_policy)) {
     prefer_cache <- relaxed <- skip_incompatible <- FALSE
   }
+  if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   if ((isTRUE(relaxed) || !is.null(binary_policy)) && is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
   if (!is.null(backend)) {

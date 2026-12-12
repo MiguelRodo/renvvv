@@ -421,7 +421,7 @@ test_that("a failed pak startup refuses or reports the native fallback", {
 test_that("upstream pak and native link the same exact cache entry", {
   store <- Sys.getenv("RENVVV_TEST_PAK_ENGINE")
   skip_if(!nzchar(store), "No verified upstream pak engine was supplied")
-  ref <- "f7cc5022e8d17558d9f4fa4840365e8339a11964"
+  ref <- "1ca554e79ff7d075de9742ad777ce3f698098f6e"
   engine <- renvvv_provisioner(store, ref = ref, backend = "pak", offline = TRUE)
   root <- tempfile("renvvv-pak-cache-")
   dir.create(root)
@@ -546,4 +546,17 @@ test_that("site-only tools can provision without exposing ambient packages", {
           engines, tool_lib, normalizePath(site, winslash = "/"), target_package),
   libpath = tool_lib, env = site_env, user_profile = FALSE, cmdargs = "--vanilla")
   expect_identical(result, c(target = "complete", ambient = "failed", version = "1.0.0"))
+})
+
+test_that("the pinned worker checks archive bytes without GitHub compare requests", {
+  skip_if_not_installed("jsonlite")
+  root <- tempfile()
+  dir.create(root)
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  testthat::local_mocked_bindings(
+    .provision_github = function(...) stop("unexpected GitHub API request"),
+    .provision_download = function(url, path) writeLines("wrong archive", path)
+  )
+  expect_error(.provision_bootstrap(root, .renvvv_pak_renv_ref, TRUE, FALSE), "SHA-256")
+  expect_length(list.files(root, all.files = TRUE, no.. = TRUE), 0L)
 })

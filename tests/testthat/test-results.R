@@ -99,7 +99,7 @@ test_that("restore reports skips and blocked dependencies without changing the l
     .package = "renv"
   )
 
-  result <- suppressMessages(renvvv_restore(
+  result <- suppressMessages(renvvv_restore(backend = NULL,
     args_restore = list(project = project, library = target, lockfile = lock),
     args_install = list(library = fallback), prefer_binaries = FALSE,
     skip = "resultskip", details = TRUE
@@ -114,7 +114,7 @@ test_that("restore reports skips and blocked dependencies without changing the l
   expect_identical(rows$resultskip$outcome, "skipped")
   expect_identical(rows$resultskip$attempts, 0L)
   expect_identical(tools::md5sum(lock), original)
-  expect_error(renvvv_restore(
+  expect_error(renvvv_restore(backend = NULL,
     args_restore = list(lockfile = paste0(lock, ".missing")), details = TRUE
   ), "Cannot read the requested renv lockfile")
 })
@@ -171,7 +171,7 @@ test_that("combined results retain both phases, git changes, and failed updates"
     },
     .package = "renv"
   )
-  result <- suppressMessages(renvvv_restore_and_update(
+  result <- suppressMessages(renvvv_restore_and_update(backend = NULL,
     args_restore = list(library = target), args_update = list(library = target),
     prefer_binaries = FALSE, details = TRUE
   ))
@@ -194,7 +194,7 @@ test_that("combined results retain both phases, git changes, and failed updates"
   expect_length(unique(vapply(result$attempt_log, `[[`, "", "id")), result$attempts)
   expect_identical(tools::md5sum(lock), original)
 
-  unavailable <- suppressMessages(renvvv_update(
+  unavailable <- suppressMessages(renvvv_update(backend = NULL,
     args_update = list(library = target), skip = setdiff(packages, "resultgone"),
     prefer_binaries = FALSE, details = TRUE
   ))
@@ -239,7 +239,7 @@ test_that("an explicit project selects the provisioned and inspected library", {
     "resultproject", args_install = c(args, list(library = override)),
     details = TRUE, prefer_binaries = FALSE
   ))
-  combined <- suppressMessages(renvvv_restore_and_update(
+  combined <- suppressMessages(renvvv_restore_and_update(backend = NULL,
     args_restore = args, args_update = args, details = TRUE, prefer_binaries = FALSE
   ))
   expect_identical(install$packages[[1L]]$library, normalizePath(override, winslash = "/"))
@@ -286,7 +286,7 @@ test_that("a current or newer version from the wrong source cannot complete an u
     },
     .package = "renv"
   )
-  result <- suppressMessages(renvvv_update(
+  result <- suppressMessages(renvvv_update(backend = NULL,
     args_update = list(project = project, library = target),
     prefer_binaries = FALSE, details = TRUE
   ))
@@ -412,7 +412,7 @@ test_that("updates ignore repository labels but still require the candidate vers
     },
     .package = "renv"
   )
-  update <- function(skip) suppressMessages(renvvv_update(
+  update <- function(skip) suppressMessages(renvvv_update(backend = NULL,
     args_update = list(library = target), skip = skip,
     prefer_binaries = FALSE, details = TRUE
   ))
@@ -484,7 +484,7 @@ test_that("an unreadable repository index does not count as no candidate", {
     .package = "utils"
   )
   testthat::local_mocked_bindings(install = function(...) invisible(NULL), .package = "renv")
-  result <- suppressWarnings(suppressMessages(renvvv_update(
+  result <- suppressWarnings(suppressMessages(renvvv_update(backend = NULL,
     args_update = list(library = target), prefer_binaries = FALSE, details = TRUE
   )))
   row <- .result_rows(result)$indexdown
