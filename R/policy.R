@@ -568,6 +568,13 @@
       (plan$acquisition[[pkg]] %in% c("cache", "installed") &&
        !.policy_git(plan$records[[pkg]]) && !warming)
   }, failed)
+  candidates <- if (!warming && is.null(previous)) {
+    setdiff(failed[plan$acquisition[failed] == "source"], run$source_failures)
+  }
+  archives <- lapply(plan$requested[candidates], function(record) {
+    .policy_archive_retry(record, plan$repo_of[[record$Package]], dir)
+  })
+  retry <- union(retry, names(Filter(Negate(is.null), archives)))
   if (is.null(previous) && length(retry)) {
     cli::cli_alert_info("Retrying locked sources after failed verification: {.pkg {retry}}")
     for (pkg in retry) {
@@ -581,6 +588,7 @@
           length(.recovery_cache_entries(rec, rec$Repository, plan$matches))) {
         rec$Cacheable <- FALSE
       }
+      if (length(archives[[pkg]])) rec[names(archives[[pkg]])] <- archives[[pkg]]
       plan$records[[pkg]] <- rec
       plan$acquisition[pkg] <- "source"
     }
