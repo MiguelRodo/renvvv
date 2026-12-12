@@ -530,6 +530,14 @@
     cli::cli_alert_danger("Kept {.path {guard}}: it holds backups from a failed rollback.")
     return(invisible(FALSE))
   }
+  # NFS can keep an unlinked open file as .nfs* until its last reader
+  # exits. Retire our completed stage atomically before recursive cleanup.
+  # Never retry cleanup at the lock name: another process may now own it.
+  if (.Platform$OS.type == "unix" && basename(guard) == ".renvvv-recovery") {
+    retired <- tempfile(".renvvv-cleanup-", tmpdir = dirname(guard))
+    if (!file.rename(guard, retired)) return(invisible(FALSE))
+    guard <- retired
+  }
   .recovery_cleanup(guard)
 }
 
