@@ -4,7 +4,12 @@
 \alias{renvvv_prewarm_github_release_binaries}
 \title{Warm an image cache with approved release binaries for exact locks}
 \usage{
-renvvv_prewarm_github_release_binaries(lockfiles, catalogue, cache)
+renvvv_prewarm_github_release_binaries(
+  lockfiles,
+  catalogue = NULL,
+  cache,
+  relaxed = NULL
+)
 }
 \arguments{
 \item{lockfiles}{Paths to one or more existing lockfiles.}
@@ -12,6 +17,9 @@ renvvv_prewarm_github_release_binaries(lockfiles, catalogue, cache)
 \item{catalogue}{An explicitly trusted schema 1 JSON file or HTTPS URL.}
 
 \item{cache}{Writable cache directory for the image build.}
+
+\item{relaxed}{Try compatible newer binaries for unresolved packages after
+exact warming. Defaults to true. Set RENVVV_PREWARM_RELAXED=false to opt out.}
 }
 \value{
 Invisibly, a list of per-lock results and selected asset records.

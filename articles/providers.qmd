@@ -104,14 +104,25 @@ discovered automatically. To migrate a previously built-in profile, set
 `RENVVV_PROVIDER_<UPPERCASE_NAME>_URLS` in your image or use `custom` with
 `RENVVV_PROVIDER_URLS`. An explicit URL list wins.
 
-For one package, install its prerequisites first. This call never snapshots
-the project, chooses a newer version or asks a source repository to build it.
+Put schema 1 in releases.json at the root of the default branch of the
+GitHub repository that owns the assets. Listing reads only that file.
+The default list includes approved, compatible builds newest first.
+Use compatible_only = FALSE to diagnose rejected targets. A private or
+unpublished repository cannot be read anonymously. Use a reviewed local
+catalogue copy for offline discovery.
+
+Install prerequisites first. The installer requires an exact version or
+explicit @latest and never prompts. @latest means the highest approved
+package version compatible with this target, independent of tag dates.
+Ambiguous origins fail. Neither option snapshots the project or compiles a
+source fallback.
 
 ```r
 #| eval: false
-asset <- renvvv::renvvv_install_github_release_binary(
-  "examplePkg@1.2.3", catalogue = "https://example.org/releases.json"
-)
+repo <- "example/binaries"
+renvvv::renvvv_github_release_binaries("examplePkg", repo = repo)
+asset <- renvvv::renvvv_install_github_release_binary("examplePkg@1.2.3", repo = repo)
+renvvv::renvvv_install_github_release_binary("examplePkg@latest", repo = repo)
 print(asset[c("source", "revision", "url", "sha256")])
 ```
 
@@ -124,9 +135,17 @@ a SHA-256 verifier and renv with strict restore support in the builder.
 report <- renvvv::renvvv_prewarm_github_release_binaries(
   c("analysis/renv.lock", "report/renv.lock"), "releases.json", "/renv/cache"
 )
-stopifnot(all(vapply(report$results, function(x) x$status == "complete", TRUE)))
+print(vapply(report$results, function(x) x$status, ""))
 print(report$assets)
 ```
+
+The helper tries exact pins first. If packages remain missing it looks for
+compatible newer cache entries or ordinary provider binaries for those gaps.
+It never uses @latest on a lock, changes Git pins or installs anything into
+a project. Use relaxed = FALSE or set RENVVV_PREWARM_RELAXED=false to disable
+the second pass. Check report$exact for the first pass and report$results
+for final coverage and version differences. A partial cache is usable. Each
+project still chooses its restore policy.
 
 The helper reads original records and creates a temporary indexed repository
 per lock. It reuses downloads across locks and deletes the indexes and
@@ -150,7 +169,7 @@ Omit the helper entirely to disable release downloads.
    links. Check a clean install and namespace load before redistribution.
 3. Have a reviewer approve redistribution. Create a versioned release tagged
    Package-Version. Upload a new target-specific archive without overwriting
-   any earlier archive. Download the public bytes anonymously and verify them.
+   any earlier archive. If immutable, use Package-Version-r2, then -r3 and so on. Download the public bytes anonymously and verify them.
 4. Append one record to the assets array. Publish the catalogue under your
    own control. Replace example values and hashes below. Use null for plain R
    and a release string such as "3.20" for Bioconductor. Exact R patch,

@@ -332,6 +332,7 @@
   reuse <- character()
   providers <- NULL
   releases <- if (is.null(library)) getOption("renvvv.release_provider")
+  followup <- if (is.null(library)) getOption("renvvv.warm_missing")
   binary_only <- union(binary_only, names(releases$assets))
   pending <- setdiff(names(records), skip)
   repeat {
@@ -358,6 +359,7 @@
       if (!grepl("^[0-9]+([.-][0-9]+)+$", version)) return(FALSE)
       if (identical(version, rec$Version)) return(TRUE)
       if (git || policy == "exact" || utils::compareVersion(version, rec$Version) <= 0L) return(FALSE)
+      if (length(followup) && !pkg %in% followup) return(FALSE)
       # Reverse constraints matter too: an upgrade can break an exact consumer.
       all(vapply(deps, function(d) {
         all(vapply(which(d$package == pkg & nzchar(d$operator)), function(i) {
@@ -434,7 +436,10 @@
         }
         selected <- providers
       }
-      archive <- .policy_binary(records[[pkg]], origin, selected, acceptable, compatible, dir, bioc)
+      candidate <- if (length(followup)) function(v) {
+        !identical(v, rec$Version) && acceptable(v)
+      } else acceptable
+      archive <- .policy_binary(records[[pkg]], origin, selected, candidate, compatible, dir, bioc)
       if (is.null(archive) && !is.null(release)) stop("Rejected staged release for ", pkg)
       if (!is.null(archive)) {
         desc <- archive$desc
@@ -459,6 +464,11 @@
     }
     rec$Requirements <- unique(c(if (is.null(desc)) unlist(rec$Requirements), deps[[pkg]]$package))
     choices[[pkg]] <- rec
+  }
+  if (length(followup)) {
+    # Never recompile a failed source during optional cache enrichment.
+    binary_only <- names(records)
+    acquisition[acquisition == "source"] <- "unknown"
   }
   list(records = choices, requested = records, repositories = repositories,
        repo_of = repo_of, matches = matches, pin = pin, acquisition = acquisition, reuse = reuse,

@@ -6,12 +6,16 @@
 \usage{
 renvvv_install_github_release_binary(
   package,
-  catalogue,
+  repo = NULL,
+  catalogue = NULL,
   library = .libPaths()[1L]
 )
 }
 \arguments{
-\item{package}{One exact \code{"Name@version"} reference.}
+\item{package}{Exact \code{"Name@version"} or explicit \code{"Name@latest"} for the newest
+approved compatible binary. No prompts or source fallback.}
+
+\item{repo}{GitHub repository in owner/name form. Supply this or \code{catalogue}.}
 
 \item{catalogue}{An explicitly trusted schema 1 JSON file or HTTPS URL.}
 
@@ -27,6 +31,6 @@ prerequisites separately. The project lockfile is not changed.
 }
 \examples{
 \dontrun{
-renvvv_install_github_release_binary("examplePkg@1.0", "releases.json")
+renvvv_install_github_release_binary("examplePkg@1.0", repo = "example/binaries")
 }
 }

@@ -4,24 +4,28 @@
 #' Requires jsonlite. Only the selected Linux binary is installed. Install
 #' prerequisites separately. The project lockfile is not changed.
 #'
-#' @param package One exact `"Name@version"` reference.
+#' @param package Exact `"Name@version"` or explicit `"Name@latest"` for the newest
+#'   approved compatible binary. No prompts or source fallback.
+#' @inheritParams renvvv_github_release_binaries
 #' @param catalogue An explicitly trusted schema 1 JSON file or HTTPS URL.
 #' @param library Existing writable installation library.
 #' @return The verified asset record, invisibly.
 #' @examples
 #' \dontrun{
-#' renvvv_install_github_release_binary("examplePkg@1.0", "releases.json")
+#' renvvv_install_github_release_binary("examplePkg@1.0", repo = "example/binaries")
 #' }
 #' @export
-renvvv_install_github_release_binary <- function(package, catalogue, library = .libPaths()[1L]) {
+renvvv_install_github_release_binary <- function(package, repo = NULL, catalogue = NULL,
+                                                  library = .libPaths()[1L]) {
   if (!is.character(package) || length(package) != 1L || is.na(package) ||
-      !grepl("^[A-Za-z][A-Za-z0-9.]*@[0-9]+([.-][0-9]+)+$", package))
-    stop("Supply one exact Name@version.")
+      !grepl("^[A-Za-z][A-Za-z0-9.]*@(latest|[0-9]+([.-][0-9]+)+)$", package))
+    stop("Supply one exact Name@version or explicit Name@latest.")
   if (length(library) != 1L || !dir.exists(library) || file.access(library, 3L) != 0L)
     stop("Expected a writable library.")
   if (!"lock" %in% names(formals(renv::install))) stop("Update renv for explicit lock control.")
   parts <- strsplit(package, "@", fixed = TRUE)[[1L]]
-  asset <- .release_select(.release_catalogue(catalogue), parts[1L], parts[2L])
+  version <- if (parts[2L] != "latest") parts[2L]
+  asset <- .release_select(.release_catalogue(catalogue, repo), parts[1L], version)
   dir <- .release_directory()
   on.exit(.recovery_cleanup(dir))
   path <- .release_fetch(asset, dir)
@@ -103,18 +107,28 @@ renvvv_install_github_release_binary <- function(package, catalogue, library = .
 #' @param lockfiles Paths to one or more existing lockfiles.
 #' @inheritParams renvvv_install_github_release_binary
 #' @param cache Writable cache directory for the image build.
+#' @param relaxed Try compatible newer binaries for unresolved packages after
+#'   exact warming. Defaults to true. Set RENVVV_PREWARM_RELAXED=false to opt out.
 #' @return Invisibly, a list of per-lock results and selected asset records.
 #' @examples
 #' \dontrun{
 #' renvvv_prewarm_github_release_binaries("renv.lock", "releases.json", "/renv/cache")
 #' }
 #' @export
-renvvv_prewarm_github_release_binaries <- function(lockfiles, catalogue, cache) {
+renvvv_prewarm_github_release_binaries <- function(lockfiles, catalogue = NULL, cache,
+                                                    relaxed = NULL) {
+  if (is.null(relaxed)) {
+    value <- tolower(Sys.getenv("RENVVV_PREWARM_RELAXED", "true"))
+    if (!value %in% c("true", "false")) stop("RENVVV_PREWARM_RELAXED must be true or false.")
+    relaxed <- value == "true"
+  }
+  if (!is.logical(relaxed) || length(relaxed) != 1L || is.na(relaxed))
+    stop("relaxed must be TRUE or FALSE.")
   if (!is.character(lockfiles) || !length(lockfiles) || !all(file.exists(lockfiles)))
     stop("Supply existing lockfile paths.")
   if (!is.character(cache) || length(cache) != 1L || is.na(cache) || !nzchar(cache) ||
       grepl(.Platform$path.sep, cache, fixed = TRUE)) stop("Supply one cache directory.")
-  assets <- .release_catalogue(catalogue)
+  assets <- if (is.null(catalogue)) list() else .release_catalogue(catalogue)
   dir <- .release_directory()
   on.exit(.recovery_cleanup(dir))
   if (!dir.exists(cache)) dir.create(cache, recursive = TRUE)
@@ -124,12 +138,23 @@ renvvv_prewarm_github_release_binaries <- function(lockfiles, catalogue, cache) 
     Sys.setenv(RENV_PATHS_CACHE = previous), add = TRUE)
   Sys.setenv(RENV_PATHS_CACHE = normalizePath(cache))
   downloads <- new.env(parent = emptyenv())
-  results <- lapply(seq_along(lockfiles), function(i) {
+  passes <- lapply(seq_along(lockfiles), function(i) {
     lock <- renv::lockfile_read(lockfiles[i])
-    repo <- .release_repository(lock, assets, file.path(dir, i), downloads)
-    old <- options(renvvv.release_provider = repo)
+    repo <- if (length(assets)) .release_repository(lock, assets, file.path(dir, i), downloads)
+    old <- options(renvvv.release_provider = repo, renvvv.warm_missing = NULL)
     on.exit(options(old))
-    renvvv_prewarm(lock, backend = "native", project = dir, binary_policy = "exact")
+    first <- renvvv_prewarm(lock, backend = "native", project = dir, binary_policy = "exact")
+    final <- first
+    missing <- vapply(Filter(function(x) x$state == "missing", first$packages), `[[`, "", "package")
+    if (relaxed && length(missing)) {
+      # Only the original lock can select a release asset. The second pass
+      # uses ordinary providers and cache entries, never a catalogue upgrade.
+      options(renvvv.release_provider = NULL, renvvv.warm_missing = missing)
+      final <- renvvv_prewarm(lock, backend = "native", project = dir,
+                              binary_policy = "exact_or_newer")
+    }
+    list(exact = first, result = final)
   })
-  invisible(list(results = results, assets = lapply(as.list(downloads), `[[`, "asset")))
+  invisible(list(exact = lapply(passes, `[[`, "exact"), results = lapply(passes, `[[`, "result"),
+                 assets = lapply(as.list(downloads), `[[`, "asset")))
 }

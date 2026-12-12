@@ -8,7 +8,14 @@
     grepl("^https://[[:alnum:]][[:alnum:].-]*/[^?#[:space:]]+$", url)
 }
 
-.release_catalogue <- function(catalogue) {
+.release_catalogue <- function(catalogue = NULL, repo = NULL) {
+  if (!is.null(repo)) {
+    if (!is.null(catalogue)) stop("Supply repo or catalogue, not both.")
+    if (!is.character(repo) || length(repo) != 1L ||
+        !grepl("^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$", repo) || basename(repo) %in% c(".", ".."))
+      stop("Expected a GitHub repo in owner/name form.")
+    catalogue <- paste0("https://raw.githubusercontent.com/", repo, "/HEAD/releases.json")
+  }
   if (!requireNamespace("jsonlite", quietly = TRUE)) stop("Release catalogues require jsonlite.")
   if (!is.character(catalogue) || length(catalogue) != 1L || is.na(catalogue)) {
     stop("Supply one trusted local catalogue file or HTTPS URL.")
@@ -16,7 +23,10 @@
   if (.release_https(catalogue)) {
     path <- tempfile(fileext = ".json")
     on.exit(unlink(path))
-    .release_download(catalogue, path)
+    tryCatch(.release_download(catalogue, path), error = function(e) {
+      stop("Cannot read the catalogue at ", catalogue, ". Check visibility and URL. ",
+           conditionMessage(e), call. = FALSE)
+    })
   } else {
     if (!file.exists(catalogue) || dir.exists(catalogue)) {
       stop("Supply a trusted local catalogue file or HTTPS URL.")
@@ -28,6 +38,13 @@
       !is.list(data[["assets"]]) || !is.null(names(data$assets)) ||
       !all(vapply(data$assets, function(a) is.list(a) && !anyDuplicated(names(a)), FALSE))) {
     stop("Invalid release catalogue. Expected schema 1 and an assets array.")
+  }
+  if (!is.null(repo)) {
+    prefix <- tolower(paste0("https://github.com/", repo, "/releases/download/"))
+    for (a in data$assets) {
+      if (identical(a$status, "published") && !isTRUE(startsWith(tolower(a$url), prefix)))
+        stop("Published asset is outside the requested GitHub repository.")
+    }
   }
   data$assets
 }
@@ -92,7 +109,10 @@
   tag <- paste(asset$package, asset$version, sep = "-")
   prefix <- paste0(asset$package, "_", asset$version, "-")
   host <- "^https://github[.]com/[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+/releases/download/"
-  if (grepl("/[.]{1,2}/", asset$url) || !identical(sub(host, "", dirname(asset$url)), tag) ||
+  identity <- sub(host, "", dirname(asset$url))
+  # Immutable releases can add a target under a fresh, numbered identity.
+  if (grepl("/[.]{1,2}/", asset$url) ||
+      !identical(sub("-r([2-9]|[1-9][0-9]+)$", "", identity), tag) ||
       !grepl(host, asset$url) ||
       !startsWith(basename(asset$url), prefix) ||
       !grepl("^[a-zA-Z0-9_.-]+[.]tar[.]gz$", substring(basename(asset$url), nchar(prefix) + 1L))) {
@@ -100,26 +120,80 @@
   }
 }
 
-.release_select <- function(assets, package, version, record = NULL, optional = FALSE) {
+.release_choices <- function(assets, package, version = NULL, record = NULL) {
   platform <- .provider_platform(NULL, character())
   bioc <- Sys.getenv("R_BIOC_VERSION", unset = platform$bioc)
-  matches <- Filter(function(a) {
-    if (!identical(a$package, package) || !identical(a$version, version) ||
-        !identical(a$status, "published") || !identical(a[["redistribution_approved"]], TRUE)) return(FALSE)
+  if (!is.na(platform$bioc) && !identical(platform$bioc, bioc))
+    stop("Conflicting Bioconductor versions in the current environment.")
+  target <- list(os = tolower(platform$os), distro = platform$distro, arch = platform$arch,
+                 r_patch = as.character(getRversion()), bioc = if (!is.na(bioc)) bioc)
+  candidates <- Filter(function(a) identical(a$package, package) &&
+    identical(a$status, "published") && identical(a[["redistribution_approved"]], TRUE), assets)
+  reason <- "no approved published assets for this package"
+  if (!is.null(version) && length(candidates)) {
+    reason <- paste("available approved versions", paste(unique(vapply(candidates, `[[`, "", "version")),
+                                                         collapse = ", "))
+    candidates <- Filter(function(a) identical(a$version, version), candidates)
+  }
+  rows <- lapply(candidates, function(a) {
     .release_validate(a)
-    identical(platform$os, "Linux") && identical(a$os, "linux") &&
-      identical(a$distro, platform$distro) && identical(a$arch, platform$arch) &&
-      identical(a$r_patch, as.character(getRversion())) &&
-      (is.na(platform$bioc) || identical(platform$bioc, bioc)) &&
-      identical(a$bioc, if (!is.na(bioc)) bioc) &&
-      .release_matches(a, record)
-  }, assets)
+    different <- names(target)[!vapply(names(target), function(k) identical(a[[k]], target[[k]]), FALSE)]
+    if (platform$os != "Linux") different <- union(different, "Linux required")
+    if (!.release_matches(a, record)) different <- c(different, "source revision")
+    list(asset = a, reason = paste(different, collapse = ", "))
+  })
+  if (length(rows)) {
+    rows <- rows[order(numeric_version(vapply(rows, function(x) x$asset$version, "")), decreasing = TRUE)]
+    reason <- paste("incompatible", paste(unique(vapply(rows, `[[`, "", "reason")), collapse = " / "))
+  }
+  list(rows = rows, reason = reason)
+}
+
+.release_select <- function(assets, package, version, record = NULL, optional = FALSE) {
+  choices <- .release_choices(assets, package, version, record)
+  matches <- Filter(function(x) !nzchar(x$reason), choices$rows)
   if (!length(matches)) {
     if (optional) return(NULL)
-    stop("No approved compatible exact release for ", package, "@", version, ".")
+    stop("No approved compatible binary for ", package, "@", if (is.null(version)) "latest" else version,
+         " (", choices$reason, ").", call. = FALSE)
   }
-  if (length(matches) > 1L) stop("Ambiguous release catalogue matches for ", package, "@", version, ".")
-  matches[[1L]]
+  best <- matches[[1L]]$asset
+  if (length(matches) > 1L && utils::compareVersion(matches[[2L]]$asset$version, best$version) == 0L)
+    stop("Ambiguous release catalogue matches for ", package, "@", best$version, ".")
+  best
+}
+
+#' List approved GitHub Release binaries for this R environment
+#'
+#' Reads releases.json at the root of the default branch. No binary is downloaded.
+#' @param package One package name without a version.
+#' @param repo GitHub repository in owner/name form. Supply this or `catalogue`.
+#' @param catalogue Trusted local schema 1 JSON file or HTTPS URL.
+#' @param compatible_only If false, include other approved targets with reasons.
+#' @return A data frame sorted by decreasing package version.
+#' @examples
+#' \dontrun{
+#' renvvv_github_release_binaries("examplePkg", repo = "example/binaries")
+#' }
+#' @export
+renvvv_github_release_binaries <- function(package, repo = NULL, catalogue = NULL,
+                                           compatible_only = TRUE) {
+  if (!is.character(package) || length(package) != 1L || !grepl("^[A-Za-z][A-Za-z0-9.]*$", package))
+    stop("Supply one package name without a version.")
+  choices <- .release_choices(.release_catalogue(catalogue, repo), package)
+  rows <- choices$rows
+  if (compatible_only) rows <- Filter(function(x) !nzchar(x$reason), rows)
+  if (!length(rows)) message("No matching binaries for ", package, " (", choices$reason, ").")
+  fields <- c("package", "version", "r_patch", "bioc", "os", "distro", "arch", "source",
+              "revision", "url", "sha256", "source_url", "source_sha256")
+  out <- lapply(fields, function(key) vapply(rows, function(row) {
+    value <- row$asset[[key]]
+    if (is.null(value)) NA_character_ else value
+  }, ""))
+  out <- as.data.frame(stats::setNames(out, fields), stringsAsFactors = FALSE)
+  out$reason <- vapply(rows, `[[`, "", "reason")
+  out$compatible <- !nzchar(out$reason)
+  out
 }
 
 .release_fetch <- function(asset, directory) {
