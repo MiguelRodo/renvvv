@@ -101,7 +101,7 @@
       in_lib <- !is.na(where) && where == file.path(lib, dep)
     }
     # Provenance is checked whether or not the version matches: a load would execute it.
-    trusted <- !in_lib || is.null(origin) || isTRUE(origin(dep_desc, dep))
+    trusted <- !in_lib || is.null(origin) || isTRUE(origin(dep_desc, dep, where))
     if (!trusted) {
       unverified()
       report(dep, deps$operator[i], deps$version[i], actual, "origin")
@@ -146,7 +146,7 @@
   versions <- vapply(paths, function(path) {
     desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
     v <- unname(desc["Version"])
-    verified <- if (is.null(matches)) .recovery_same_origin(desc, pkg, repository) else matches(desc, pkg)
+    verified <- if (is.null(matches)) .recovery_same_origin(desc, pkg, repository) else matches(desc, pkg, path)
     if (!verified ||
         !grepl("^[0-9]+([.-][0-9]+)+$", v) ||
         basename(dirname(dirname(path))) != v ||
@@ -706,7 +706,7 @@
     target <- .recovery_link_target(path)
     if (!is.null(target) && any(startsWith(target, paste0(caches(), "/")))) target
   }
-  same_origin <- function(description, pkg) {
+  same_origin <- function(description, pkg, path) {
     .recovery_same_origin(description, pkg, unname(repo_of[pkg]))
   }
   if (!is.null(policy)) same_origin <- policy$matches
@@ -718,7 +718,7 @@
       }
       record <- tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
       if (is.null(record)) return("unusable")
-      if (!same_origin(record, pkg)) return("unverified")
+      if (!same_origin(record, pkg, dirname(path))) return("unverified")
       compatible <- .recovery_deps_ok(pkg, lib, closure(pkg), base, origin = same_origin)
       if (is.na(compatible) || !attr(compatible, "verified")) return("unverified")
       if (!compatible) return("dependency-mismatch")
@@ -1097,7 +1097,7 @@
 .recovery_target_report <- function(records, lib, repo_of, preexisting, skipped,
                                     known = character(), probe, replaced = character(), matches = NULL) {
   base <- .recovery_base_packages()
-  origin <- function(desc, pkg) .recovery_same_origin(desc, pkg, unname(repo_of[pkg]))
+  origin <- function(desc, pkg, path) .recovery_same_origin(desc, pkg, unname(repo_of[pkg]))
   if (!is.null(matches)) origin <- matches
   packages <- names(known)
   entries <- lapply(records, function(record) {
@@ -1118,7 +1118,7 @@
       )
     }
     desc <- if (assessed) read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
-    verified <- assessed && origin(desc, pkg)
+    verified <- assessed && origin(desc, pkg, path)
     ok <- if (assessed) {
       .recovery_deps_ok(pkg, lib, NULL, base, problem = problem, path = path, origin = origin)
     }
