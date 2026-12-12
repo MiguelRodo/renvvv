@@ -81,7 +81,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-96e7cdb913fa55cb0816f9e453587b79.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -184,6 +184,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <li><a href="#binary-policy" id="toc-binary-policy" class="nav-link active" data-scroll-target="#binary-policy">Choose a restore policy</a>
   <ul class="collapse">
   <li><a href="#verification-and-limits" id="toc-verification-and-limits" class="nav-link" data-scroll-target="#verification-and-limits">Verification and limits</a></li>
+  <li><a href="#failed-source-installs" id="toc-failed-source-installs" class="nav-link" data-scroll-target="#failed-source-installs">Failed source installs</a></li>
   </ul></li>
   <li><a href="#combine-lockfiles" id="toc-combine-lockfiles" class="nav-link" data-scroll-target="#combine-lockfiles">Combine lockfiles</a></li>
   <li><a href="#prewarm-and-inspect-a-shared-cache" id="toc-prewarm-and-inspect-a-shared-cache" class="nav-link" data-scroll-target="#prewarm-and-inspect-a-shared-cache">Prewarm and inspect a shared cache</a></li>
@@ -240,6 +241,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <p>Keep the first cache root writable and put compatible read-only image caches after it. Preserve renv’s R series, distribution and platform path separation. Avoid sharing a writable cache with untrusted users. Builds must match the R series and OS, and compiled packages must match the target platform. For x86-64 glibc Linux the <code>pc</code> and <code>conda</code> vendor tags are equivalent within the selected distribution. The engine checks dependency constraints, repository origin and loadability in a fresh process before publication. Use a separate library and matching R/Bioconductor image for historical analyses. Source installation can still require compilers and system libraries.</p>
 <p>Only explicit repository origins, known mirrors or a configured extra provider with a matching <code>BinaryOrigin</code> URL and SHA256 can supply a binary. SHA256 verification uses <code>tools::sha256sum()</code> on R 4.5 or newer. Older releases need <code>sha256sum</code> or <code>shasum</code> on PATH to use those indexes. Git packages require the same pinned commit, package version and remote identity. Unresolved sources remain missing. The project renv pin is managed separately. This operation restores R packages only.</p>
 <p><code>acquisition</code> records installed reuse, cache reuse, binary or source routes, or an unknown, missing or skipped package. A source route does not prove that a compiler ran. Inspect the attempt log and installation output for build failures. A usable version change is <code>substituted</code> and keeps the overall status partial. Only exact, verified non-skipped requests count toward a complete result. Check skipped packages, R, system libraries, input data and the project’s renv pin separately for reproduction.</p>
+</section>
+<section id="failed-source-installs" class="level3">
+<h3 class="anchored" data-anchor-id="failed-source-installs">Failed source installs</h3>
+<p>During a staged policy restore, a source failure postpones its dependents while independent packages continue. If the installer names a missing namespace and this run publishes that locked package, the worker can retry the failed source once in a clean stage with the verified prerequisite and its dependencies. It never adds a pin or looks up an unrecorded package. An unchanged failure stays unresolved. Permission and integrity errors stop recovery. Check <code>attempt_log</code> for <code>deferred_source</code> and each package’s <code>recovery$blocked_by</code> for direct and indirect source blockers. Correct the upstream metadata before relying on the package in a new environment.</p>
 </section>
 </section>
 <section id="combine-lockfiles" class="level2">
