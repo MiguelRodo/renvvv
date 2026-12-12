@@ -12,6 +12,8 @@
 #' @param backend `"native"` (default) or `"pak"`. Pak requires the upstream
 #'   renv cache fix and the tested released pak 0.11.2. Other pak versions
 #'   are not selected automatically.
+#' @param pak_path Optional path to an isolated installation of the tested
+#'   pak release. It is verified in a clean R process before use.
 #' @param fallback_native Allow an explicitly reported native backend when pak
 #'   is unsuitable. Never changes an explicitly pinned renv revision.
 #' @param refresh Recheck upstream releases instead of reusing the cached stable
@@ -25,7 +27,7 @@
 renvvv_provisioner <- function(tool_dir, ref = "stable",
                               backend = c("native", "pak"),
                               fallback_native = FALSE, refresh = FALSE,
-                              offline = FALSE) {
+                              offline = FALSE, pak_path = NULL) {
   .provision_require("callr")
   backend <- match.arg(backend)
   if (!is.character(ref) || length(ref) != 1L || is.na(ref) ||
@@ -39,10 +41,10 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
   store <- file.path(path.expand(tool_dir), platform)
   if (!offline) dir.create(store, recursive = TRUE, mode = "0700", showWarnings = FALSE)
 
-  pak_path <- NULL
+  if (backend != "pak") pak_path <- NULL
   reason <- NULL
   if (backend == "pak") {
-    pak_path <- .provision_r(.provision_load_pak)
+    pak_path <- .provision_r(.provision_load_pak, list(pak_path))
     if (is.null(pak_path)) {
       reason <- "released pak 0.11.2 is not available to the worker"
       if (!fallback_native) stop("Cannot use pak: ", reason, ".")

@@ -87,6 +87,10 @@ from a verified upstream main revision in a temporary directory. Cleanup runs
 on return and on error. Set `RENVVV_PROVISION_RENV=false` to prevent automatic
 bootstrap or `true` to keep reusable tools in `RENVVV_TOOL_DIR` (by default
 the renvvv user cache). Use `backend = "native"` to avoid pak entirely.
+If the project masks a site copy of pak, the worker can use the site copy
+independently. When pak 0.11.2 is unavailable, interactive sessions ask
+before installing a temporary tool from the r-lib stable feed. CI or explicit
+provisioning permission allows this without a prompt. Project pins stay intact.
 Explicit `backend = NULL` or an explicit `use_pak` preserves legacy behaviour.
 
 For a shared development cache, set `RENVVV_RESTORE_POLICY=prefer_cache` in

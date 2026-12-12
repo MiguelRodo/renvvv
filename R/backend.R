@@ -119,19 +119,55 @@
   }
   ref <- getOption("renvvv.pak_renv_ref", .renvvv_pak_renv_ref)
   tool_dir <- .backend_tool_dir()
+  setting <- .backend_opt_in()
+  pak_path <- tryCatch(.backend_tool_pak(scratch, setting), error = identity)
+  if (inherits(pak_path, "error")) return(list(reason = conditionMessage(pak_path)))
   select <- function(offline) {
     tryCatch(suppressMessages(renvvv_provisioner(tool_dir, ref = ref, backend = "pak",
-                                                 offline = offline)),
+                                                 offline = offline, pak_path = pak_path)),
              error = function(e) list(reason = conditionMessage(e)))
   }
   engine <- if (dir.exists(tool_dir)) select(offline = TRUE)
   if (!is.null(engine$library)) return(engine)
-  setting <- .backend_opt_in()
   if (identical(setting, FALSE)) {
     return(list(reason = "installing the cache-aware renv was not approved"))
   }
   if (is.na(setting)) tool_dir <- scratch
   select(offline = FALSE)
+}
+
+.backend_tool_pak <- function(scratch, setting) {
+  # A project pin can mask a site installation. Probe candidates in separate
+  # processes so an old namespace cannot influence the next candidate.
+  site <- strsplit(Sys.getenv("R_LIBS_SITE"), .Platform$path.sep, fixed = TRUE)[[1L]]
+  dirs <- unique(c(.libPaths(), site[nzchar(site)]))
+  for (path in file.path(dirs, "pak")) {
+    if (!dir.exists(path)) next
+    verified <- .provision_r(.provision_load_pak, list(path))
+    if (!is.null(verified)) return(verified)
+  }
+  approved <- isTRUE(setting) || (is.na(setting) && tolower(Sys.getenv("CI")) %in% c("true", "1"))
+  if (is.na(setting) && !approved && interactive()) {
+    approved <- isTRUE(utils::askYesNo(
+      "Install pak 0.11.2 from r-lib in temporary storage for this operation?", default = FALSE
+    ))
+  }
+  if (!approved) stop("pak 0.11.2 is unavailable for the isolated worker")
+  .provision_r(.backend_install_pak, list(file.path(scratch, "tools")))
+}
+
+.backend_install_pak <- function(lib) {
+  if (!dir.create(lib, recursive = TRUE, mode = "0700")) stop("Cannot stage pak.")
+  repo <- sprintf("https://r-lib.github.io/p/pak/stable/%s/%s/%s",
+                  .Platform$pkgType, R.version$os, R.version$arch)
+  options(timeout = max(300, getOption("timeout")))
+  index <- utils::available.packages(repos = repo)
+  if (!"pak" %in% rownames(index) || index["pak", "Version"] != "0.11.2") {
+    stop("The tested pak 0.11.2 is unavailable for this platform.")
+  }
+  utils::install.packages("pak", lib = lib, repos = repo, available = index,
+                          dependencies = FALSE, quiet = TRUE)
+  normalizePath(file.path(lib, "pak"), winslash = "/", mustWork = TRUE)
 }
 
 # A failed bootstrap can fall back before the operation starts. Never replay
@@ -140,7 +176,7 @@
   if (backend == "native" || isTRUE(getOption("renvvv.provision.keep_repos")) ||
       (backend == "auto" && (!is.null(env$binary_policy) || .backend_opted_out() ||
                              identical(.backend_opt_in(), FALSE))) ||
-      is.null(.backend_pak_problem(renv_only = TRUE))) {
+      (is.null(.backend_pak_problem(renv_only = TRUE)) && is.null(.backend_pak_problem()))) {
     return(NULL)
   }
   explicit <- backend == "pak"
@@ -172,7 +208,7 @@
   } else if (isTRUE(args$prompt) || isTRUE(args$biocmanager_install)) {
     "prompts and BiocManager installation are unavailable in the worker"
   }
-  if (is.null(project)) project <- renv::project()
+  if (is.null(project)) project <- renv::project(default = NULL)
   if (is.null(blocker) && is.null(project)) blocker <- "no renv project is active or supplied"
   if (!is.null(blocker)) return(give_up(blocker))
   if (identical(getOption("renv.consent"), FALSE)) stop("renv consent has been withdrawn")
@@ -181,6 +217,15 @@
   }
   if (!explicit && length(renv::settings$external.libraries(project = project))) {
     return(give_up("the project uses external libraries"))
+  }
+  if (!explicit && operation %in% c("restore", "prewarm", "restore_and_update")) {
+    path <- renv::paths$lockfile(project = project)
+    if (!startsWith(normalizePath(path, winslash = "/"),
+                    paste0(normalizePath(project, winslash = "/"), "/"))) {
+      return(give_up("the lockfile is outside the project"))
+    }
+    local <- tryCatch(.provision_check_sources(renv::lockfile_read(path)), error = identity)
+    if (inherits(local, "error")) return(give_up(conditionMessage(local)))
   }
   scratch <- tempfile("renvvv-tools-")
   on.exit(unlink(scratch, recursive = TRUE), add = TRUE)

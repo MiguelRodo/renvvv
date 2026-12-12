@@ -82,7 +82,7 @@ test_that("automatic tools are scoped to the operation, including errors", {
   skip_if_not_installed("fs")
   skip_if_not_installed("jsonlite")
   sb <- .recovery_sandbox()
-  old <- options(renvvv.provision_renv = NULL, renv.config.pak.enabled = NULL)
+  old <- options(renvvv.provision_renv = NULL, renv.config.pak.enabled = NULL, renv.consent = NULL)
   on.exit(options(old), add = TRUE)
   previous <- Sys.getenv("RENVVV_PROVISION_RENV", unset = NA)
   Sys.unsetenv("RENVVV_PROVISION_RENV")
@@ -112,7 +112,6 @@ test_that("automatic tools are scoped to the operation, including errors", {
   options(renvvv.provision_renv = FALSE)
   expect_null(.backend_delegate("restore", "auto", .backend_test_env("auto", list())))
   options(renvvv.provision_renv = TRUE, renv.consent = FALSE)
-  on.exit(options(renv.consent = NULL), add = TRUE)
   expect_error(run(), "withdrawn")
 })
 
@@ -292,4 +291,18 @@ test_that("restore defaults apply only when no explicit policy is supplied", {
   expect_identical(renvvv_restore(), list(binary = NULL, cache = FALSE, backend = "auto"))
   options(renvvv.restore_policy = "unexpected")
   expect_error(renvvv_restore(), "RENVVV_RESTORE_POLICY")
+})
+
+test_that("CI bootstraps a missing pak only in scratch, respecting opt-out", {
+  previous <- Sys.getenv("CI", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("CI") else Sys.setenv(CI = previous), add = TRUE)
+  Sys.setenv(CI = "true")
+  testthat::local_mocked_bindings(.provision_r = function(fun, args) {
+    if (identical(fun, .provision_load_pak)) return(NULL)
+    expect_identical(fun, .backend_install_pak)
+    args[[1L]]
+  })
+  scratch <- tempfile()
+  expect_error(.backend_tool_pak(scratch, FALSE), "unavailable")
+  expect_identical(.backend_tool_pak(scratch, NA), file.path(scratch, "tools"))
 })
