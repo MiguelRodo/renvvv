@@ -826,3 +826,20 @@ test_that("optional lock records respect absent and explicit lockfiles", {
   expect_null(.renv_optional_records())
   expect_identical(readLines(path), "{")
 })
+
+test_that("a batch restore reads optional records only when the caller omits them", {
+  observed <- list()
+  local_mocked_bindings(
+    .renv_optional_records = function() list(origin = "disk"),
+    .provision_attempt = function(...) NULL,
+    .renv_restore_remaining = function(..., lockfile_packages) {
+      observed <<- c(observed, lockfile_packages$origin)
+      FALSE
+    }
+  )
+  for (records in list(NULL, list(origin = "caller"))) {
+    .renv_restore_update_actual("example", restore = TRUE, biocmanager_install = FALSE,
+                                is_bioc = FALSE, lockfile_packages = records)
+  }
+  expect_identical(observed, list("disk", "caller"))
+})
