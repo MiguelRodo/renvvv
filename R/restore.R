@@ -62,18 +62,26 @@
 #'   through staging, verification and rollback. If `TRUE`, they are kept and
 #'   reported, as in a best-effort development environment. A relaxed restore
 #'   always keeps installed packages.
-#' @param split_depth Integer from 0 to 3. How many times a failed pak batch
-#'   may be partitioned (using repository metadata) or bisected per branch
-#'   before native fallback. Default is `3`.
+#' @param split_depth Integer from 0 to 3. Maximum splits per branch after
+#'   a recoverable native or pak batch failure. Default is `3`. Set to `0`
+#'   to skip splitting and use individual native recovery.
 #' @param prefer_cache Logical. If `TRUE`, avoid downloads by using the renv
 #'   cache: a locked version that is in the cache (with the locked hash, when
 #'   recorded) is restored as usual, linked from the cache; for a package
 #'   whose locked version is not cached, the newest cached version is
-#'   installed instead, as described in [renvvv_install()]; packages with no
+#'   installed instead, as described in [renv3_install()]; packages with no
 #'   cached version are restored as usual. The lockfile is not changed and
-#'   substitutions are reported. The restrictions in [renvvv_install()]
+#'   substitutions are reported. The restrictions in [renv3_install()]
 #'   apply. Default is `FALSE`.
-#' @inheritParams renvvv_install
+#' @inheritParams renv3_install
+#'
+#' @section Development defaults:
+#' Set `options(renvvv.restore_policy = "prefer_cache")` or set
+#' `RENVVV_RESTORE_POLICY=prefer_cache` before starting R. The option wins.
+#' Choose `"exact"` (default), `"exact_or_newer"` or `"prefer_cache"`.
+#' Explicit `binary_policy`, `relaxed` or `prefer_cache` arguments override
+#' these defaults. Applies to ordinary restores only. Neither prewarming nor
+#' `renv::restore()` reads this setting.
 #'
 #' @section Staged restore:
 #' Supplying `backend` (or `relaxed = TRUE`) selects the staged restore when
@@ -88,11 +96,11 @@
 #' `CRAN` or `RSPM`). Without a backend the legacy best-effort behaviour is
 #' unchanged. The staged restore:
 #'
-#' * restores the locked records into a staging library (with pak, the whole
-#'   request first; after a pak solver failure it retries the requests whose
-#'   repository metadata does not contradict a locked dependency, otherwise it
-#'   bisects, at most `split_depth` times per branch), then falls back to
-#'   native renv per remaining package;
+#' * attempts the locked records in bulk in a staging library. Native recovery
+#'   defers named failures and their dependents and retries independent work
+#'   together. Pak can partition by repository metadata after solver failure.
+#'   Otherwise unfinished batches are bisected up to `split_depth` times per
+#'   branch before individual native recovery.
 #' * publishes packages whose staged closure is at the locked
 #'   versions, from the locked repository, dependency-compatible and loadable
 #'   in a fresh R process, dependencies first, rolling back on failure;
@@ -116,21 +124,22 @@
 #' @examples
 #' \dontrun{
 #' # Restore all packages
-#' renvvv_restore()
+#' renv3_restore()
 #'
 #' # Only restore non-GitHub packages
-#' renvvv_restore(github = FALSE)
+#' renv3_restore(github = FALSE)
 #'
 #' # Pass clean = FALSE to renv::restore
-#' renvvv_restore(args_restore = list(clean = FALSE))
+#' renv3_restore(args_restore = list(clean = FALSE))
 #'
 #' # Avoid downloads: use cached versions, the locked ones where available
-#' renvvv_restore(prefer_cache = TRUE)
+#' renv3_restore(prefer_cache = TRUE)
 #' }
 #'
 #' @export
-#' @aliases renv3_restore
-renvvv_restore <- function(github = TRUE,
+#' @rdname renvvv_restore
+#' @aliases renvvv_restore
+renv3_restore <- function(github = TRUE,
                            non_github = TRUE,
                            biocmanager_install = FALSE,
                            skip = character(0),
@@ -149,10 +158,23 @@ renvvv_restore <- function(github = TRUE,
                            split_depth = 3L,
                            retain_installed = FALSE,
                            binary_policy = NULL) {
+  if (missing(binary_policy) && missing(prefer_cache) && missing(relaxed) &&
+      missing(use_pak) && !isTRUE(transactional) && !isTRUE(biocmanager_install) &&
+      isTRUE(non_github) && !isTRUE(getOption("renvvv.provision.keep_repos"))) {
+    policy <- getOption("renvvv.restore_policy", Sys.getenv("RENVVV_RESTORE_POLICY", "exact"))
+    if (identical(policy, "prefer_cache")) {
+      prefer_cache <- TRUE
+    } else if (identical(policy, "exact_or_newer")) {
+      binary_policy <- policy
+    } else if (!identical(policy, "exact")) {
+      stop("renvvv.restore_policy / RENVVV_RESTORE_POLICY must be exact, exact_or_newer or prefer_cache.")
+    }
+  }
   .policy_validate(binary_policy)
   if (!is.null(binary_policy)) {
     prefer_cache <- relaxed <- skip_incompatible <- FALSE
   }
+  if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   if ((isTRUE(relaxed) || !is.null(binary_policy)) && is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
   if (!is.null(backend)) {
@@ -278,4 +300,4 @@ renvvv_restore <- function(github = TRUE,
 }
 
 #' @export
-renv3_restore <- renvvv_restore
+renvvv_restore <- renv3_restore

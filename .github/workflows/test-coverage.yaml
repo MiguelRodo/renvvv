@@ -46,10 +46,11 @@ jobs:
       - name: Prepare the verified engine for the cold-pak regression
         shell: Rscript {0}
         run: |
+          source("R/policy.R")
           source("R/provisioner.R")
           store <- file.path(Sys.getenv("RUNNER_TEMP"), "renvvv-pak-engine")
           renvvv_provisioner(
-            store, ref = "f7cc5022e8d17558d9f4fa4840365e8339a11964", backend = "pak"
+            store, ref = "1ca554e79ff7d075de9742ad777ce3f698098f6e", backend = "pak"
           )
           cat("RENVVV_TEST_PAK_ENGINE=", store, "\n", "RENVVV_TEST_ENGINE_INSTALL=true\n",
               sep = "", file = Sys.getenv("GITHUB_ENV"), append = TRUE)

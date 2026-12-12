@@ -53,7 +53,7 @@ combination below was tested on Linux R 4.6.2 with pak 0.11.2.
 ```r
 engine <- renvvv::renvvv_provisioner(
   "~/.cache/renvvv/tools",
-  ref = "f7cc5022e8d17558d9f4fa4840365e8339a11964",
+  ref = "1ca554e79ff7d075de9742ad777ce3f698098f6e",
   backend = "pak",
   fallback_native = TRUE
 )

@@ -1,9 +1,9 @@
 #' Structured provisioning results
 #'
-#' Use `details = TRUE` with [renvvv_install()], [renvvv_restore()],
-#' [renvvv_update()] or [renvvv_restore_and_update()] to receive an invisible
+#' Use `details = TRUE` with [renv3_install()], [renv3_restore()],
+#' [renv3_update()] or [renv3_restore_and_update()] to receive an invisible
 #' plain list rather than the legacy invisible `TRUE`. The same option is
-#' supported by the `renv3_*` aliases.
+#' supported by the `renvvv_*` aliases.
 #'
 #' @section Result fields:
 #' - `operation` and `status`: `complete` when all non-skipped requests
@@ -35,7 +35,7 @@
 #'   `dependency_blocked` and it does not count as complete. Compatibility uses
 #'   the libraries visible to the target and does not verify binaries or
 #'   system dependencies.
-#' - Staged restores (see [renvvv_restore()]) evaluate the final target
+#' - Staged restores (see [renv3_restore()]) evaluate the final target
 #'   library itself. `usability` also has `dependency_origins` (`verified`,
 #'   `unverified` or `n/a`) and `issues`, one per dependency problem, with the
 #'   `dependency`, `operator`, `required_version`, `actual_version`, `reason`
@@ -123,7 +123,7 @@
 #' @examples
 #' \dontrun{
 #' # In renv-cache, use the result instead of interpreting console output.
-#' result <- renvvv_restore(prefer_cache = TRUE, details = TRUE)
+#' result <- renv3_restore(prefer_cache = TRUE, details = TRUE)
 #' if (result$status != "complete") {
 #'   message("Some requested packages were not provisioned.")
 #' }
@@ -522,22 +522,7 @@ NULL
          backends = I(unique(vapply(events, `[[`, character(1), "backend"))))
   })
   rows <- .provision_probe_cached(rows, report$libraries)
-  outcomes <- vapply(rows, `[[`, character(1), "outcome")
-  # update_unavailable is only recorded when the repository index was read
-  # successfully and has no candidate: the package is unchanged, not failed.
-  success <- outcomes %in% c("installed", "updated", "already_satisfied",
-                             "already_current", "update_unavailable", "cache_hit_exact",
-                             "cache_hit_alternative", "cache_hit_unverified")
-  success <- success & vapply(rows, function(row) {
-    row$usability$dependencies == "compatible"
-  }, logical(1))
-  status <- if (all(success | outcomes == "skipped")) {
-    "complete"
-  } else if (any(success)) {
-    "partial"
-  } else {
-    "failed"
-  }
+  status <- .provision_status(rows)
   list(
     operation = report$operation, status = status, packages = rows,
     requested_backend = report$requested_backend,
@@ -568,4 +553,23 @@ NULL
     }
   }
   rows
+}
+
+.provision_status <- function(rows) {
+  outcomes <- vapply(rows, `[[`, character(1), "outcome")
+  # update_unavailable is only recorded when the repository index was read
+  # successfully and has no candidate: the package is unchanged, not failed.
+  success <- outcomes %in% c("installed", "updated", "already_satisfied",
+                             "already_current", "update_unavailable", "cache_hit_exact",
+                             "cache_hit_alternative", "cache_hit_unverified")
+  success <- success & vapply(rows, function(row) {
+    row$usability$dependencies == "compatible"
+  }, logical(1))
+  if (all(success | outcomes == "skipped")) {
+    "complete"
+  } else if (any(success)) {
+    "partial"
+  } else {
+    "failed"
+  }
 }

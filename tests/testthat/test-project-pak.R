@@ -19,7 +19,8 @@ test_that("a project's explicit pak channel is isolated and binary-only", {
                     Repository = "https://elsewhere.invalid", Path = path,
                     SHA256 = NA_character_, Sha256 = digest))
     },
-    .policy_archive = function(row, provider, agent, dir) {
+    .policy_archive = function(row, provider, agent, dir, git_record = NULL) {
+      expect_null(git_record)
       expect_identical(unname(row["Repository"]), paste0(root, target))
       expect_true(is.na(row["Path"]))
       expect_identical(unname(row["SHA256"]), strrep("a", 64))

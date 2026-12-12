@@ -26,7 +26,15 @@ test_that("probe real indexes and retain the origin when a binary is unavailable
   expect_identical(.binary_providers(source, explicit = TRUE, platform = platform,
                                      extra = url)$repos, source)
   expect_identical(.provider_urls("none", url), character())
-  expect_identical(.provider_urls("satvi", ""), "https://satvilab.r-universe.dev")
+  key <- "RENVVV_PROVIDER_COMMUNITY_URLS"
+  previous <- Sys.getenv(key, unset = NA_character_)
+  on.exit(if (is.na(previous)) Sys.unsetenv(key) else
+    Sys.setenv(RENVVV_PROVIDER_COMMUNITY_URLS = previous), add = TRUE)
+  Sys.unsetenv(key)
+  expect_error(.provider_urls("community", ""), "Unconfigured")
+  Sys.setenv(RENVVV_PROVIDER_COMMUNITY_URLS = "https://example.org")
+  expect_identical(.provider_urls("community", ""), "https://example.org")
+  expect_identical(.provider_urls("community", url), url)
   expect_identical(.provider_urls("custom", paste0(url, ",https://example.org")),
                    c(url, "https://example.org"))
   expect_error(.provider_urls("custom", "https://secret@host/"), "credentials")

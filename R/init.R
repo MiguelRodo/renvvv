@@ -3,7 +3,7 @@
 #' Sets up an renv project, installs the packages it uses into the project
 #' library, preferring versions already in the renv cache, and records them in
 #' the lockfile. Package installation is best-effort, as with
-#' [renvvv_install()]: check the result (or the warnings) before relying on the
+#' [renv3_install()]: check the result (or the warnings) before relying on the
 #' lockfile.
 #'
 #' If the project has neither a lockfile nor `renv/activate.R`, it is set up
@@ -16,11 +16,14 @@
 #'
 #' @param project Project directory. Defaults to the current working directory.
 #' @param packages Character vector of packages to install, with the references
-#'   accepted by [renvvv_install()]. `NULL` (default) installs the packages
+#'   accepted by [renv3_install()]. `NULL` (default) installs the packages
 #'   that `renv::dependencies()` finds in the project, other than base
-#'   packages and renv. `character(0)` installs nothing.
+#'   packages and renv. Discovery keeps installed versions satisfying hard
+#'   DESCRIPTION requirements and uses existing lockfile versions as minimums.
+#'   For exact versions and source identities use [renvvv_restore()].
+#'   `character(0)` installs nothing.
 #' @param prefer_cache Logical. Prefer the newest cached version of each
-#'   package, downloading only on a cache miss; see [renvvv_install()].
+#'   package, downloading only on a cache miss; see [renv3_install()].
 #'   Default is `TRUE`.
 #' @param snapshot Logical. Whether to write the lockfile with
 #'   `renv::snapshot()` afterwards. Default is `TRUE`.
@@ -28,7 +31,7 @@
 #'   [provisioning result][provisioning_results] of the installation, with
 #'   `operation = "init"`, `project`, `lockfile` (its path) and `snapshot`
 #'   (whether it was written).
-#' @param ... Further arguments for [renvvv_install()], such as `backend`,
+#' @param ... Further arguments for [renv3_install()], such as `backend`,
 #'   `prefer_binaries`, `ncpus` and `prompt`.
 #'
 #' @return Invisibly returns `TRUE` by default, even after recoverable package
@@ -44,14 +47,17 @@
 #' @examples
 #' \dontrun{
 #' # Set up the current directory, reusing cached package versions
-#' renvvv_init()
+#' renv3_init()
 #'
 #' # Only set up the project, without installing or snapshotting
-#' renvvv_init(packages = character(0), snapshot = FALSE)
+#' renv3_init(packages = character(0), snapshot = FALSE)
 #' }
 #' @export
-renvvv_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
+#' @rdname renvvv_init
+#' @aliases renvvv_init
+renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
                         snapshot = TRUE, details = FALSE, ...) {
+  started <- proc.time()[["elapsed"]]
   .check_renv()
   .ensure_cli()
   reserved <- intersect(names(list(...)), c("packages", "args_install", "prefer_cache",
@@ -64,6 +70,8 @@ renvvv_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   if (!dir.exists(project)) stop("Project directory not found: ", project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
 
+  old <- options(renv.config.auto.snapshot = FALSE)
+  on.exit(options(old), add = TRUE)
   lockfile <- renv::paths$lockfile(project = project)
   if (!file.exists(lockfile) && !file.exists(file.path(project, "renv", "activate.R"))) {
     cli::cli_alert_info("Initialising a bare renv project in {.path {project}}.")
@@ -76,14 +84,28 @@ renvvv_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   library <- renv::paths$library(project = project)
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
 
+  bounds <- NULL
+  retained <- character()
   if (is.null(packages)) {
     deps <- renv::dependencies(project, progress = FALSE)
     base <- rownames(utils::installed.packages(priority = "base"))
     packages <- setdiff(unique(deps$Package), c("renv", base))
+    bounds <- .init_bounds(deps, lockfile)
+    retained <- packages[vapply(packages, function(pkg) {
+      .init_satisfies(.pkg_installed_version(pkg, library), bounds[[pkg]])
+    }, logical(1))]
+    packages <- setdiff(packages, retained)
+    if (length(retained) && isTRUE(details)) {
+      existing <- .provision_begin("install", retained, library = library, use_pak = FALSE)
+    }
   }
   args_install <- list(library = library)
   if (!isTRUE(prefer_cache)) args_install$project <- project
   install <- function(packages) {
+    # Carry discovery metadata with the request, including in isolated workers.
+    if (isTRUE(prefer_cache) && !is.null(bounds)) {
+      attr(packages, "init_constraints") <- list(bounds = bounds, retained = retained)
+    }
     renvvv_install(packages, args_install = args_install, prefer_cache = prefer_cache,
                    details = details, ...)
   }
@@ -105,10 +127,35 @@ renvvv_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     result <- .init_merge(result, install(missing))
   }
 
+  if (length(retained) && isTRUE(details)) {
+    result <- .init_merge(result, .provision_result(existing))
+  }
+  invalid <- intersect(names(bounds), c(packages, retained, attempted))
+  invalid <- intersect(invalid, list.files(library))
+  invalid <- invalid[!vapply(invalid, function(pkg) {
+    .init_satisfies(.pkg_installed_version(pkg, library), bounds[[pkg]])
+  }, logical(1))]
+  if (length(invalid)) {
+    cli::cli_alert_danger("Project version requirements are unmet for {.pkg {invalid}}.")
+    if (isTRUE(details)) {
+      result$packages <- lapply(result$packages, function(row) {
+        if (row$package %in% invalid) {
+          limits <- bounds[[row$package]]
+          row$request_match <- "different"
+          row$outcome <- "failed"
+          row$reason <- paste("Required", paste(limits$Require, limits$Version, collapse = ", "))
+        }
+        row
+      })
+      result$status <- .provision_status(result$packages)
+    }
+  }
+
   written <- FALSE
   snapshot_error <- NULL
   if (isTRUE(snapshot)) {
     written <- tryCatch({
+      if (length(invalid)) stop("Unmet version requirements for ", paste(invalid, collapse = ", "))
       renv::snapshot(project = project, library = library, prompt = FALSE)
       TRUE
     }, error = function(e) {
@@ -126,12 +173,38 @@ renvvv_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   }
   if (!isTRUE(details)) return(invisible(TRUE))
   result$operation <- "init"
+  result$elapsed <- proc.time()[["elapsed"]] - started
   result$project <- project
   result$lockfile <- lockfile
   result$snapshot <- written
   result["snapshot_error"] <- list(snapshot_error)
   invisible(result)
 }
+
+.init_bounds <- function(deps, lockfile) {
+  bounds <- deps[deps$Type %in% c("Depends", "Imports", "LinkingTo") &
+                   nzchar(deps$Require), c("Package", "Require", "Version")]
+  if (file.exists(lockfile)) {
+    records <- renv::lockfile_read(lockfile)$Packages
+    records <- Filter(function(record) !is.null(record$Version), records)
+    if (length(records)) {
+      bounds <- rbind(bounds, data.frame(Package = names(records), Require = ">=",
+                                         Version = vapply(records, `[[`, "", "Version"),
+                                         stringsAsFactors = FALSE))
+    }
+  }
+  split(bounds, bounds$Package)
+}
+
+.init_satisfies <- function(version, bounds) {
+  if (is.na(version)) return(FALSE)
+  if (is.null(bounds)) return(TRUE)
+  all(vapply(seq_len(nrow(bounds)), function(i) {
+    isTRUE(.recovery_version_ok(version, bounds$Require[i], bounds$Version[i]))
+  }, logical(1)))
+}
+#' @export
+renvvv_init <- renv3_init
 
 # Hard dependencies of the packages in `library` that it does not contain,
 # other than base packages (recommended ones are installed, as renv does).
@@ -150,9 +223,7 @@ renvvv_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   result$attempt_log <- c(result$attempt_log, extra$attempt_log)
   result$attempts <- result$attempts + extra$attempts
   result$effective_backends <- I(union(result$effective_backends, extra$effective_backends))
-  statuses <- c(result$status, extra$status)
-  result$status <- if (all(statuses == "complete")) "complete" else
-    if (all(statuses == "failed")) "failed" else "partial"
+  result$status <- .provision_status(result$packages)
   result$elapsed <- result$elapsed + extra$elapsed
   result
 }

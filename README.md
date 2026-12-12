@@ -36,24 +36,28 @@ devtools::install_github("MiguelRodo/renvvv")
 
 ## Usage
 
+Use the `renv3_*` functions in new code. The package name remains
+`renvvv`. Existing `renvvv_*` calls work unchanged and open the same help
+pages, including `?renv3_init` and `?renvvv_init`.
+
 ``` r
 library(renvvv)
 
 # Restore lockfile versions and inspect which packages are usable.
-result <- renvvv_restore(backend = "native", details = TRUE)
+result <- renv3_restore(backend = "native", details = TRUE)
 result$status
 result$packages
 
 # Update all lockfile packages to latest versions
-renvvv_update()
+renv3_update()
 
 # Restore first, then update
-renvvv_restore_and_update()
+renv3_restore_and_update()
 ```
 
 All three functions handle CRAN, Bioconductor, and GitHub packages. Use
 the `github` and `non_github` arguments to control which sources to
-process. For a new project, use `renvvv_init(details = TRUE)` to install
+process. For a new project, use `renv3_init(details = TRUE)` to install
 its dependencies from cache where possible and write a lockfile.
 
 Starting in 0.9.0, `RENV_PATHS_LOCKFILE` can select package records without
@@ -63,7 +67,7 @@ activating an unrelated working directory. Use `args_restore` or
 ### Combine lockfiles for a new environment
 
 ```r
-unified <- renvvv_unify(
+unified <- renv3_unify(
   c("analysis-a/renv.lock", "analysis-b/renv.lock"),
   lockfile = "combined.lock",
   update_lockfile = "combined-updated.lock"
@@ -78,6 +82,41 @@ requested in the inputs. If a preferred record cannot be restored safely,
 the package report shows the retained version or the missing package. Both
 snapshots describe the actual packages installed in their respective phases.
 
+### Choose a restore default
+
+Ordinary calls prefer cache-aware pak and use exact versions for restores.
+A compatible installed engine is reused first. With installed renvvv, callr,
+fs, jsonlite and pak 0.11.2, a missing cache-aware renv can be bootstrapped
+from a verified upstream main revision in a temporary directory. Cleanup runs
+on return and on error. Set `RENVVV_PROVISION_RENV=false` to prevent automatic
+bootstrap or `true` to keep reusable tools in `RENVVV_TOOL_DIR` (by default
+the renvvv user cache). Use `backend = "native"` to avoid pak entirely.
+If the project masks a site copy of pak, the worker can use the site copy
+independently. When pak 0.11.2 is unavailable, interactive sessions ask
+before installing a temporary tool from the r-lib stable feed. CI or explicit
+provisioning permission allows this without a prompt. Project pins stay intact.
+Explicit `backend = NULL` or an explicit `use_pak` preserves legacy behaviour.
+
+For a shared development cache, set `RENVVV_RESTORE_POLICY=prefer_cache` in
+the environment or choose a default in R. The R option takes precedence.
+
+```r
+options(renvvv.restore_policy = "prefer_cache")
+report <- renvvv::renv3_restore(details = TRUE)
+report$packages
+renvvv::renv3_restore(prefer_cache = FALSE, details = TRUE) # exact for this call
+```
+
+* `prefer_cache` uses a cached pin first, otherwise the newest cached copy,
+  even an older version, then restores misses. Inspect substitutions before
+  relying on results.
+* `exact_or_newer` allows eligible newer binaries or cached versions while
+  preserving Git pins. Verified archive policies use native renv.
+* `exact` is the ordinary default. Missing pins are reported.
+
+Explicit restore choices win. These settings leave plain `renv::restore()`,
+image prewarming and the lockfile alone.
+
 ### Use a separate renv for provisioning
 
 For image builds, HPC, or older pinned projects, opt in to a separate
@@ -86,8 +125,8 @@ optional packages `callr` and `fs` (`jsonlite` is needed to resolve and
 download upstream renv).
 
 ```r
-engine <- renvvv::renvvv_provisioner("~/.cache/renvvv/tools")
-renvvv::renvvv_provision(
+engine <- renvvv::renv3_provisioner("~/.cache/renvvv/tools")
+renvvv::renv3_provision(
   engine, "restore", project = "/work/project",
   library = "/work/project-library", cache = "/work/renv-cache"
 )
@@ -131,19 +170,19 @@ rate-limited; repeated cached selections do not need the API. `offline`
 does not prevent package operations from accessing
 their configured repositories.
 
-Native renv is the default. Pak needs released **pak 0.11.2** already
+The low-level `renv3_provisioner()` defaults to native renv. Pak needs released **pak 0.11.2** already
 installed in a library visible to the launcher and an upstream renv
 revision containing the cache fix from rstudio/renv#2518. No stable
 release through renv 1.3.1 has that fix. For the experimental revision
 tested by [MiguelRodo/DevContainerFeatures#325](https://github.com/MiguelRodo/DevContainerFeatures/pull/325):
 
 ```r
-engine <- renvvv::renvvv_provisioner(
-  "~/.cache/renvvv/tools", ref = "f7cc5022e8d17558d9f4fa4840365e8339a11964",
+engine <- renvvv::renv3_provisioner(
+  "~/.cache/renvvv/tools", ref = "1ca554e79ff7d075de9742ad777ce3f698098f6e",
   backend = "pak", fallback_native = TRUE
 )
 # Run a caller-selected retry with the same renv, but without pak:
-attempt <- renvvv::renvvv_provision(
+attempt <- renvvv::renv3_provision(
   engine, "restore", project = "/work/project",
   library = "/work/project-library", backend = "native"
 )
@@ -174,7 +213,7 @@ For automation such as renv-cache, opt in with `details = TRUE` on any of
 the four provisioning functions. For example, with `jsonlite` installed:
 
 ```r
-result <- renvvv::renvvv_restore(prefer_cache = TRUE, details = TRUE)
+result <- renvvv::renv3_restore(prefer_cache = TRUE, details = TRUE)
 writeLines(
   jsonlite::toJSON(result, auto_unbox = TRUE, null = "null", na = "null"),
   "provisioning-result.json"
@@ -186,7 +225,7 @@ Unknown dependency compatibility does not count as complete. Check each
 package's `lockfile_match` before treating a cache substitution as exact.
 With the serialization settings above, collections stay JSON arrays even
 with zero or one item. See `?renvvv::provisioning_results` for the schema.
-When calling `renvvv_provision(..., details = TRUE)`, this report is in
+When calling `renv3_provision(..., details = TRUE)`, this report is in
 `result`; the separate `engine` field records the launcher's selection
 and any backend fallback.
 
