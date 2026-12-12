@@ -257,7 +257,7 @@ test_that("the standard pak path exposes pak from a separate tool library", {
   expect_identical(result$selected_backend, "pak")
   expect_length(seen$restore, 2L)
   expect_identical(basename(seen$restore[2L]), "pak-tools")
-  expect_identical(seen$install, seen$restore)
+  expect_null(seen$install) # Never install an unpinned substitute after a locked failure.
   expect_true(any(grepl("Caused by: there is no package called 'pak'", output, fixed = TRUE)))
 })
 

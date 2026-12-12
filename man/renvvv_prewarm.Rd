@@ -11,7 +11,8 @@ renv3_prewarm(
   split_depth = 3L,
   project = NULL,
   binary_policy = NULL,
-  prefer_binaries = TRUE
+  prefer_binaries = TRUE,
+  relaxed = NULL
 )
 }
 \arguments{
@@ -42,6 +43,10 @@ Requires native renv with \code{restore(strict, retry)}.}
 binary package repositories (Posit Package Manager on supported Linux
 distros, \code{pkgType = "both"} on macOS/Windows) and enables
 \code{renv.config.ppm.enabled} for faster installations.}
+
+\item{relaxed}{Whether to try a newer binary or cache entry for missing
+packages. Defaults to \code{TRUE} unless \code{RENVVV_PREWARM_RELAXED=false}.
+An explicit \code{binary_policy} always selects its own single policy instead.}
 }
 \value{
 Invisibly, a list with \code{operation = "prewarm"}, \code{strategy}
@@ -51,24 +56,24 @@ Invisibly, a list with \code{operation = "prewarm"}, \code{strategy}
 (rows with \code{package}, \code{requested} and \code{state}: \code{exact},
 \verb{substituted@<version>} or \code{missing}, with \code{blocked_by} for missing
 dependents of named failures), \code{additional_records} (extra cached
-versions such as conflicting dependency variants), backend fields and
-the \code{attempt_log}.
+versions including newer alternatives), backend fields and
+the \code{attempt_log}. With no explicit policy each row includes
+\code{first_state} for comparison with its final state. Substitutions
+never count as a complete exact result.
 }
 \description{
 Build and verify the lockfile's packages in disposable libraries so that
-they are available in the renv installed-package cache. Prewarming is
-deliberately best-effort and relaxed: when a locked record cannot be built,
-separate disposable libraries may cache conflicting dependency variants or
-a same-repository alternative version. No project library is changed and
-the lockfile is never written.
+they are available in the renv installed-package cache. The default
+attempts locked versions first using the selected backend and bounded
+splitting. A second, native pass can fill remaining gaps from compatible
+newer binaries or cache entries of the same origin. It does not compile
+alternative sources or change Git pins. No project library is changed
+and the lockfile is never written.
 }
 \details{
-For lockfiles of repository records from named repositories in the
-lockfile (whose locked dependencies are also locked), a package counts as
-cached only after it was built, loaded in a fresh R process from a
-disposable library, and linked to the configured cache. Other lockfiles
-(for example with GitHub or Bioconductor records), or a renv whose
-\code{restore()} lacks \code{strict} and \code{retry}, use the standard best-effort
-restore of \code{\link[=renv3_restore]{renv3_restore()}} into a disposable library instead; there a
-package counts as cached when its installed version is in the renv cache.
+Staged recovery checks cache links, dependencies and loadability in
+disposable libraries. Mixed Bioconductor and Git lockfiles use the native
+identity checks of the staged binary policy. Unsupported lockfiles and
+versions of renv without \code{restore(strict, retry)} use a standard locked
+restore into a disposable library without a second pass.
 }
