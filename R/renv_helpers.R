@@ -241,11 +241,7 @@
     # Read lockfile only if not already provided
     lock_packages <- lockfile_packages
     if (is.null(lock_packages)) {
-      lock_data <- tryCatch(
-        renv::lockfile_read(.renv_paths_lockfile()),
-        error = function(e) NULL
-      )
-      lock_packages <- if (!is.null(lock_data)) lock_data$Packages else NULL
+      lock_packages <- .renv_optional_records()
     }
 
     tryCatch(
@@ -341,11 +337,7 @@
 
   lock_packages <- lockfile_packages
   if (is.null(lock_packages)) {
-    lock_data <- tryCatch(
-      renv::lockfile_read(.renv_paths_lockfile()),
-      error = function(e) NULL
-    )
-    lock_packages <- if (!is.null(lock_data)) lock_data$Packages else NULL
+    lock_packages <- .renv_optional_records()
   }
 
   pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
@@ -1137,6 +1129,15 @@
   }
 
   invisible(NULL)
+}
+
+# A best-effort restore can start without a project lockfile. Avoid
+# asking renv to open a nonexistent file just to obtain optional metadata.
+.renv_optional_records <- function() {
+  tryCatch({
+    path <- .renv_paths_lockfile()
+    if (file.exists(path)) renv::lockfile_read(path)$Packages
+  }, error = function(e) NULL)
 }
 
 .renv_paths_lockfile <- function(project = NULL,

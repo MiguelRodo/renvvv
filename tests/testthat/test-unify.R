@@ -144,7 +144,10 @@ test_that("an unavailable highest version falls back to a requested, usable vers
   repo <- fixtures$left$R$Repositories$CRAN
   a <- .unify_test_lock(file.path(sb$project, "a.lock"), repo, c(dcDep = "2.0.0"))
   b <- .unify_test_lock(file.path(sb$project, "b.lock"), repo, c(dcDep = "9.0.0"))
-  result <- .unify_test_run(sb, "latest-package-version-wins", c(a, b))
+  result <- .fixture_diagnostics(
+    .unify_test_run(sb, "latest-package-version-wins", c(a, b)),
+    "could not resolve dependencies for dcDep 9.0.0; using dependencies from the latest version (2.0.0)"
+  )
   expect_identical(result$status, "partial")
   expect_identical(result$restore$packages$dcDep$selected$Version, "9.0.0")
   expect_identical(result$restore$packages$dcDep$actual$Version, "2.0.0")

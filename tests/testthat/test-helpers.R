@@ -811,3 +811,35 @@ test_that(".is_blocked_by_failed_deps returns TRUE when blocked", {
     lockfile_deps = list(pkgA = c("pkgB"))
   ))
 })
+
+test_that("optional lock records respect absent and explicit lockfiles", {
+  path <- tempfile("optional-", fileext = ".lock")
+  on.exit(unlink(path), add = TRUE)
+  local_mocked_bindings(.renv_paths_lockfile = function() path)
+  expect_no_warning(expect_null(.renv_optional_records()))
+  record <- list(Package = "example", Version = "1.0", Source = "Repository",
+                 Repository = "CRAN")
+  renv::lockfile_write(list(R = list(Version = as.character(getRversion())),
+                            Packages = list(example = record)), path)
+  expect_identical(.renv_optional_records()$example$Version, "1.0")
+  writeLines("{", path)
+  expect_null(.renv_optional_records())
+  expect_identical(readLines(path), "{")
+})
+
+test_that("a batch restore reads optional records only when the caller omits them", {
+  observed <- list()
+  local_mocked_bindings(
+    .renv_optional_records = function() list(origin = "disk"),
+    .provision_attempt = function(...) NULL,
+    .renv_restore_remaining = function(..., lockfile_packages) {
+      observed <<- c(observed, lockfile_packages$origin)
+      FALSE
+    }
+  )
+  for (records in list(NULL, list(origin = "caller"))) {
+    .renv_restore_update_actual("example", restore = TRUE, biocmanager_install = FALSE,
+                                is_bioc = FALSE, lockfile_packages = records)
+  }
+  expect_identical(observed, list("disk", "caller"))
+})
