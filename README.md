@@ -24,8 +24,8 @@ To install the latest release, run:
 devtools::install_github("MiguelRodo/renvvv@latest")
 ```
 
-Use a full tag (for example, `v0.9.0`) to pin a release, or a floating
-minor or major tag (`v0.9` or `v0`).
+Use a full tag (for example, `v0.10.3`) to pin a release, or a floating
+minor or major tag (`v0.10` or `v0`).
 
 To install the latest development version, run:
 
@@ -40,11 +40,19 @@ Use the `renv3_*` functions in new code. The package name remains
 `renvvv`. Existing `renvvv_*` calls work unchanged and open the same help
 pages, including `?renv3_init` and `?renvvv_init`.
 
+For development, `renvvv::renv3_populate()` initializes a new project or
+restores an existing lockfile and scans for missing dependencies. Use
+`renvvv::renv3_restore_relaxed(scan = FALSE)` to skip the scan or
+`renvvv::renv3_restore_exact()` to require a lockfile and request its pins.
+All three return a report by default and leave lockfiles untouched. They
+are absent from 0.10.3. See [Getting started](articles/getting-started.qmd)
+for version checks and the distinction between population and snapshotting.
+
 ``` r
 library(renvvv)
 
 # Restore lockfile versions and inspect which packages are usable.
-result <- renv3_restore(backend = "native", details = TRUE)
+result <- renv3_restore(binary_policy = "exact", details = TRUE)
 result$status
 result$packages
 

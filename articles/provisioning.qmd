@@ -10,7 +10,7 @@ restores with a recent renv that exposes both `strict` and `retry` on
 
 ```r
 # Development startup
-dev <- renvvv::renvvv_restore(binary_policy = "exact_or_newer", details = TRUE)
+dev <- renvvv::renv3_restore(binary_policy = "exact_or_newer", details = TRUE)
 dev$status
 lapply(dev$packages, function(p) p[c(
   "package", "requested_version", "actual_version",
@@ -18,11 +18,11 @@ lapply(dev$packages, function(p) p[c(
 )])
 
 # CI or a locked analysis
-locked <- renvvv::renvvv_restore(binary_policy = "exact", details = TRUE)
+locked <- renvvv::renv3_restore(binary_policy = "exact", details = TRUE)
 stopifnot(identical(locked$status, "complete"))
 
 # Image build, with no project library changes
-warm <- renvvv::renvvv_prewarm("renv.lock", binary_policy = "exact")
+warm <- renvvv::renv3_prewarm("renv.lock", binary_policy = "exact")
 ```
 
 Both policies start with a suitable installation, then the exact same-origin
@@ -37,9 +37,18 @@ Neither policy writes the lockfile.
 A policy selects native staged recovery so the selected archive can be
 checked before installation. Use `prefer_binaries = FALSE` to skip discovery.
 An explicit policy takes precedence over the legacy `prefer_cache`, `relaxed`
-and `skip_incompatible` flags. Without a policy the original APIs retain
-their behavior, including relaxed prewarming, newest-cache substitution
-with `prefer_cache`, and best-effort retries on the legacy restore route.
+and `skip_incompatible` flags. For ordinary restores the R option
+`renvvv.restore_policy` takes precedence over `RENVVV_RESTORE_POLICY`.
+Explicit choices override both. The default is `exact`. Use
+`exact_or_newer` for compatible upgrades. Choose `prefer_cache` only if
+an older cached package is acceptable. These defaults do not change
+prewarming or plain `renv::restore()`.
+
+Ordinary restores prefer cache-aware pak and may provision temporary
+tools. See [compatibility](compatibility.qmd) for prerequisites. Set
+`RENVVV_PROVISION_RENV=false` to disable automatic engine bootstrap or
+pass `backend = "native"` to avoid pak.
+
 On GNU/Linux, a project that locked pak from the official r-lib stable
 binary channel can reuse a verified installation or cache entry, or fetch a
 matching build from that channel. The worker keeps its own tool packages
@@ -48,7 +57,7 @@ is cold, exact restoration reports it missing. Development mode can select
 a newer compatible build and reports the difference.
 
 For the isolated worker, pass `staged = TRUE` and `binary_policy` to
-`renvvv_provision()` with operation `"restore"` or `"prewarm"`.
+`renv3_provision()` with operation `"restore"` or `"prewarm"`.
 
 ### Verification and limits
 
@@ -109,12 +118,12 @@ upstream metadata before relying on the package in a new environment.
 
 ## Combine lockfiles
 
-In renvvv 0.9.0, `renvvv_unify()` builds a disposable library from ordered
+`renv3_unify()` builds a disposable library from ordered
 lockfiles and optional extra packages, then snapshots the packages that
 can be used together.
 
 ```r
-unified <- renvvv::renvvv_unify(
+unified <- renvvv::renv3_unify(
   c("analysis-a/renv.lock", "analysis-b/renv.lock"),
   lockfile = "combined.lock",
   update_lockfile = "combined-updated.lock"
@@ -140,12 +149,12 @@ are unsupported.
 ## Prewarm and inspect a shared cache
 
 ```r
-warm <- renvvv::renvvv_prewarm("analysis-a/renv.lock", backend = "native")
+warm <- renvvv::renv3_prewarm("analysis-a/renv.lock", backend = "native")
 warm$status
 warm$packages
 
-renvvv::renvvv_cache_list()
-renvvv::renvvv_cache_purge(
+renvvv::renv3_cache_list()
+renvvv::renv3_cache_purge(
   c("analysis-a/renv.lock", "analysis-b/renv.lock"),
   dry_run = TRUE
 )
@@ -177,8 +186,8 @@ projects. Install `callr` and `fs` for the isolated worker, and `jsonlite`
 to resolve and download upstream renv releases.
 
 ```r
-engine <- renvvv::renvvv_provisioner("~/.cache/renvvv/tools")
-attempt <- renvvv::renvvv_provision(
+engine <- renvvv::renv3_provisioner("~/.cache/renvvv/tools")
+attempt <- renvvv::renv3_provision(
   engine, "restore",
   project = "/work/project",
   library = "/work/project-library",
@@ -205,7 +214,7 @@ operations can still access their configured repositories.
 
 For an experimental cache-aware pak engine, see
 [Provisioning compatibility](compatibility.qmd). Read
-`help("renvvv_provision", package = "renvvv")` for supported operations,
+`help("renv3_provision", package = "renvvv")` for supported operations,
 protected libraries and recovery limits.
 
 ## Report provisioning results
@@ -216,7 +225,7 @@ isolated operation returns the report in `result` and records backend choice
 and fallback separately in `engine`.
 
 ```r
-result <- renvvv::renvvv_restore(backend = "native", details = TRUE)
+result <- renvvv::renv3_restore(backend = "native", details = TRUE)
 writeLines(
   jsonlite::toJSON(result, auto_unbox = TRUE, null = "null", na = "null"),
   "provisioning-result.json"

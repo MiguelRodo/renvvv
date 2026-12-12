@@ -7,6 +7,9 @@ R with, for example, `help("renv3_unify", package = "renvvv")`.
 
 | Function | Purpose |
 | --- | --- |
+| `renv3_populate()` | Populate a project and scan for missing dependencies without taking a snapshot. |
+| `renv3_restore_relaxed()` | Alias for population. Set `scan = FALSE` to skip dependency discovery. |
+| `renv3_restore_exact()` | Require a lockfile and request its pins without scanning. |
 | `renv3_install()` | Install package references and retry individual failures. |
 | `renv3_restore()` | Restore packages selected by a lockfile. |
 | `renv3_update()` | Update packages selected by a lockfile. |
@@ -19,6 +22,9 @@ R with, for example, `help("renv3_unify", package = "renvvv")`.
 | [`renv3_providers()`](providers.qmd) | Check binary indexes and explain provider selection and source fallbacks. |
 | `renv3_provisioner()` | Select, install, or reuse a verified renv in a dedicated tool library. |
 | `renv3_provision()` | Run an operation in a separate R process using that renv. |
+| [`renv3_github_release_binaries()`](providers.qmd#publish-or-use-a-release-catalogue) | List approved release binaries from a trusted catalogue. |
+| `renv3_install_github_release_binary()` | Install a selected, verified Linux binary. |
+| `renv3_prewarm_github_release_binaries()` | Prewarm a cache from original lockfiles using a trusted catalogue. |
 | `provisioning_results` | Help topic for the machine-readable result schema. |
 
 Each `renv3_*` function also has an identical `renvvv_*` alias. For example,

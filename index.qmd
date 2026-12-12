@@ -20,7 +20,31 @@ are usable, including for shared caches and container builds.
 devtools::install_github("MiguelRodo/renvvv@latest")
 ```
 
-Use a release tag such as `@v0.9.0` to pin the version.
+Use a full release tag such as `@v0.10.3` to pin the version.
+
+## Choose a restore
+
+The package is named `renvvv`. Prefer the `renv3_*` spelling when
+available. Existing `renvvv_*` names remain supported. Check which
+functions are installed before using a development example.
+
+```r
+packageVersion("renvvv")
+grep("^renv3_", getNamespaceExports("renvvv"), value = TRUE)
+```
+
+| Goal | Entry point |
+| --- | --- |
+| Populate a new project or fill gaps in a stale lock | `renvvv::renv3_populate()` |
+| Allow compatible upgrades for locked packages without scanning | `renvvv::renv3_restore_relaxed(scan = FALSE)` |
+| Request just the locked versions | `renvvv::renv3_restore_exact()` |
+
+These three entry points are described in [#115](https://github.com/MiguelRodo/renvvv/pull/115).
+They are absent from 0.10.3. In that release use
+`renvvv::renv3_restore(binary_policy = "exact", details = TRUE)`
+for a lockfile or explicitly choose `"exact_or_newer"` for development.
+Inspect the status and package results. Keep snapshots separate from
+restores and check the analysis before relying on a recovered environment.
 
 ## Guides
 

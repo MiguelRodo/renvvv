@@ -51,7 +51,7 @@ combination below was tested on Linux R 4.6.2 with pak 0.11.2.
 [Container verification](https://github.com/MiguelRodo/DevContainerFeatures/pull/325)
 
 ```r
-engine <- renvvv::renvvv_provisioner(
+engine <- renvvv::renv3_provisioner(
   "~/.cache/renvvv/tools",
   ref = "1ca554e79ff7d075de9742ad777ce3f698098f6e",
   backend = "pak",
