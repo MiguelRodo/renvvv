@@ -211,7 +211,7 @@ test_that("relaxed restore substitutes a same-repository version and says so", {
   expect_identical(unname(tools::md5sum(lock_path)), before)
 })
 
-test_that("prewarming caches both sides of a conflict without a project library", {
+test_that("prewarming keeps the locked side of a source conflict without a project library", {
   .recovery_skip()
   fx <- .recovery_fixture()
   sb <- .recovery_sandbox()
@@ -223,15 +223,15 @@ test_that("prewarming caches both sides of a conflict without a project library"
   names(states) <- vapply(result$packages, `[[`, "", "package")
   expect_identical(result$operation, "prewarm")
   expect_identical(result$selected_backend, "native")
-  expect_identical(unname(states[c("dcDep", "dcLeft", "dcLinker", "dcProbe")]), rep("exact", 4L))
-  expect_true("dcDep@1.0.0" %in% result$additional_records)
+  expect_identical(unname(states[c("dcDep", "dcProbe")]), rep("exact", 2L))
+  expect_identical(unname(states[c("dcLeft", "dcLinker")]), rep("missing", 2L))
+  expect_false("dcDep@1.0.0" %in% result$additional_records)
   expect_identical(list.files(sb$library), character())
   cached <- function(pkg, version) {
     length(Sys.glob(file.path(renv::paths$cache(), pkg, version, "*", pkg))) > 0L
   }
-  expect_true(cached("dcDep", "1.0.0"))
   expect_true(cached("dcDep", "2.0.0"))
-  expect_true(cached("dcLeft", "1.0.0"))
+  expect_identical(result$status, "partial")
 })
 
 test_that("prewarming falls back to the standard restore outside the staged scope", {
@@ -269,8 +269,10 @@ test_that("skip_incompatible changes publication only, offline over a shared cac
   shared <- .recovery_sandbox()
   old <- setwd(shared$root)
   on.exit(setwd(old), add = TRUE)
-  suppressMessages(renvvv_prewarm(fx$cases$build_policy, backend = "native",
-                                  project = shared$project))
+  # Populate each side explicitly. Prewarming never downgrades a dependency.
+  left <- fx$cases$build_policy
+  left$Packages$dcDep$Version <- "1.0.0"
+  suppressMessages(renvvv_prewarm(left, backend = "native", project = shared$project))
   suppressMessages(renvvv_prewarm(fx$cases$consistent, backend = "native",
                                   project = shared$project))
   repo <- file.path(fx$workspace, "repo")

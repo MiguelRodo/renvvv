@@ -1147,7 +1147,7 @@
     }
     fallback()
   }
-  if (is.null(policy) && (prewarm || relaxed)) {
+  if (is.null(policy) && relaxed) {
     index <- NULL
     if (!use_pak && length(missing(packages))) {
       index <- tryCatch(
@@ -1492,21 +1492,33 @@
 #' Prewarm the renv Cache from a Lockfile
 #'
 #' Build and verify the lockfile's packages in disposable libraries so that
-#' they are available in the renv installed-package cache. Prewarming is
-#' deliberately best-effort and relaxed: when a locked record cannot be built,
-#' separate disposable libraries may cache conflicting dependency variants or
-#' a same-repository alternative version. No project library is changed and
-#' the lockfile is never written.
+#' they are available in the renv installed-package cache. The default
+#' attempts locked versions first using the selected backend and bounded
+#' splitting. A second, native pass can fill remaining gaps from compatible
+#' newer binaries or cache entries of the same origin. It does not compile
+#' alternative sources or change Git pins. No project library is changed
+#' and the lockfile is never written.
 #'
-#' For lockfiles of repository records from named repositories in the
-#' lockfile (whose locked dependencies are also locked), a package counts as
-#' cached only after it was built, loaded in a fresh R process from a
-#' disposable library, and linked to the configured cache. Other lockfiles
-#' (for example with GitHub or Bioconductor records), or a renv whose
-#' `restore()` lacks `strict` and `retry`, use the standard best-effort
-#' restore of [renv3_restore()] into a disposable library instead; there a
-#' package counts as cached when its installed version is in the renv cache.
+#' Staged recovery checks cache links, dependencies and loadability in
+#' disposable libraries. Mixed Bioconductor and Git lockfiles use the native
+#' identity checks of the staged binary policy. Unsupported lockfiles and
+#' versions of renv without `restore(strict, retry)` use a standard locked
+#' restore into a disposable library without a second pass.
 #'
+#' When a pin is unavailable, pak may build a different version in the
+#' disposable library despite receiving an exact request. It can leave
+#' that version in the cache. Verification never counts it as exact.
+#' For strict cache preparation use `backend = "native"` and
+#' `binary_policy = "exact"`.
+#'
+#' @param binary_policy Leave `NULL` for the default two passes. Set
+#'   `"exact"` to request locked versions only or `"exact_or_newer"` to
+#'   permit compatible newer same-origin binaries or cache entries from
+#'   the start. Both explicit policies require native renv with
+#'   `restore(strict, retry)` and keep Git pins exact.
+#' @param relaxed Whether to try a newer binary or cache entry for missing
+#'   packages. Defaults to `TRUE` unless `RENVVV_PREWARM_RELAXED=false`.
+#'   An explicit `binary_policy` always selects its own single policy instead.
 #' @inheritParams renv3_restore
 #' @param lockfile Path to a lockfile, or a lockfile list. Defaults to the
 #'   active project's lockfile.
@@ -1524,20 +1536,37 @@
 #'   (rows with `package`, `requested` and `state`: `exact`,
 #'   `substituted@<version>` or `missing`, with `blocked_by` for missing
 #'   dependents of named failures), `additional_records` (extra cached
-#'   versions such as conflicting dependency variants), backend fields and
-#'   the `attempt_log`.
+#'   versions including newer alternatives), backend fields and
+#'   the `attempt_log`. With no explicit policy each row includes
+#'   `first_state` for comparison with its final state. Substitutions
+#'   never count as a complete exact result.
 #' @export
 #' @rdname renvvv_prewarm
 #' @aliases renvvv_prewarm
 renv3_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
-                           project = NULL, binary_policy = NULL, prefer_binaries = TRUE) {
+                           project = NULL, binary_policy = NULL, prefer_binaries = TRUE,
+                           relaxed = NULL) {
   .policy_validate(binary_policy)
+  default <- is.null(binary_policy)
+  if (default && is.null(relaxed)) {
+    value <- tolower(Sys.getenv("RENVVV_PREWARM_RELAXED", "true"))
+    if (!value %in% c("true", "false")) stop("RENVVV_PREWARM_RELAXED must be true or false.")
+    relaxed <- value == "true"
+  }
+  if (default && (!is.logical(relaxed) || length(relaxed) != 1L || is.na(relaxed))) {
+    stop("relaxed must be TRUE or FALSE.")
+  }
   .check_renv()
   .ensure_cli()
   backend <- .backend_args(backend, FALSE, FALSE)
   delegated <- .backend_delegate("prewarm", backend, environment())
   if (!is.null(delegated)) return(invisible(delegated))
   lock <- .recovery_lock(list(lockfile = lockfile, project = project))
+  if (default && is.null(.recovery_blocker(lock, "exact")) &&
+      (!is.null(lock$Bioconductor) || any(vapply(lock$Packages, .policy_git, FALSE)) ||
+       !is.null(getOption("renvvv.release_provider")))) {
+    binary_policy <- "exact"
+  }
   blocker <- .recovery_blocker(lock, binary_policy)
   if (!is.null(binary_policy) && !is.null(blocker)) stop("Cannot apply binary_policy: ", blocker)
   .recovery_check_args(split_depth, "prewarm", FALSE)
@@ -1559,7 +1588,24 @@ renv3_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
     cli::cli_alert_info("Prewarming with the standard restore: {blocker}")
     .with_backend(selection$selected, .prewarm_standard(lock, references, project, report))
   }
-  states <- run$states
+  first <- states <- run$states
+  missing <- names(first)[first == "missing"]
+  if (default && relaxed && is.null(blocker) && length(missing)) {
+    old <- options(renvvv.warm_missing = missing, renvvv.release_provider = NULL)
+    on.exit(options(old), add = TRUE)
+    cli::cli_alert_info("Checking newer binaries and cached versions for {.pkg {missing}}.")
+    extra <- .with_backend("native", .policy_run(
+      lock, NULL, project, "exact_or_newer", prefer_binaries, report,
+      skip = setdiff(references, missing), split_depth = split_depth
+    ))
+    # The second pass may also verify prerequisites. Never overwrite the
+    # first pass's successful evidence with a dependent's failed closure.
+    states[missing] <- extra$states[missing]
+    run$variants <- union(run$variants, extra$variants)
+    run$acquisition[missing] <- extra$acquisition[missing]
+    run$origin[missing] <- extra$origin[missing]
+    run$source_failures <- intersect(run$source_failures, names(states)[states == "missing"])
+  }
   locked <- paste(names(states), vapply(lock$Packages[names(states)], `[[`, "", "Version"), sep = "@")
   status <- if (length(states) && all(states == "exact")) "complete" else
     if (any(states != "missing")) "partial" else "failed"
@@ -1571,7 +1617,8 @@ renv3_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
       row <- list(package = pkg, requested = lock$Packages[[pkg]]$Version, state = states[[pkg]])
       blockers <- intersect(setdiff(run$closures[[pkg]], pkg), run$source_failures)
       if (row$state == "missing" && length(blockers)) row$blocked_by <- blockers
-      if (!is.null(binary_policy)) {
+      if (default) row$first_state <- first[[pkg]]
+      if (!is.null(binary_policy) || pkg %in% names(run$acquisition)) {
         row$requested_version <- row$requested
         row$actual_version <- switch(row$state, exact = row$requested, missing = NA_character_,
                                      sub("^substituted@", "", row$state))
@@ -1615,18 +1662,20 @@ renvvv_prewarm <- renv3_prewarm
   .renv_restore_or_update_impl(
     package_list = .renv_lockfile_pkg_get(records), github = TRUE, non_github = TRUE,
     restore = TRUE, biocmanager_install = FALSE, lockfile_list_pkg = records,
-    args_restore = args, args_install = args[c("library", "project")], report = report
+    args_restore = args, args_install = args[c("library", "project")], report = report,
+    exact = TRUE
   )
   cached <- renvvv_cache_list(references)
   states <- vapply(references, function(pkg) {
     version <- .pkg_installed_version(pkg, library)
-    if (is.na(version) || !any(cached$package == pkg & cached$version == version)) {
-      "missing"
-    } else if (identical(version, records[[pkg]]$Version)) {
-      "exact"
-    } else {
-      paste0("substituted@", version)
+    if (!identical(version, records[[pkg]]$Version) ||
+        !any(cached$package == pkg & cached$version == version)) return("missing")
+    if (.policy_git(records[[pkg]])) {
+      path <- file.path(library, pkg)
+      desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+      if (!.policy_origin(desc, records[[pkg]], NA_character_, NULL, path)) return("missing")
     }
+    "exact"
   }, "")
   list(states = states, variants = character())
 }
