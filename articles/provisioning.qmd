@@ -52,6 +52,19 @@ project library. Before purging, preview removals against all lockfiles
 that use the cache. Removing a cache entry also makes it unavailable to
 projects linked to that entry.
 
+## Verify a container restore
+
+The [renv-cache feature](https://miguelrodo.github.io/DevContainerFeatures/features/renv-cache.html) uses renvvv to prepare packages during an image build. The [production R and Bioconductor image](https://miguelrodo.github.io/devcontainers/) includes the feature. Its small test lockfile only verifies the image.
+
+For an offline project, prewarm the intended lockfile and exact renv version. Test with the network disabled and a fresh writable runtime. From the project root inside the container, check the active profile before invoking the image CLI.
+
+```sh
+Rscript -e 'p <- renv::paths$lockfile(project = getwd()); print(p); stopifnot(file.exists(p))' &&
+  renv-cache-restore --restore
+```
+
+Keep the project's activation files and writable `/renv/runtime` directory. Reopen the project in a second container with the same image and storage. Run `renv::status()` and exercise a compiled package that the analysis uses. This tests whether the library links still resolve to the baked or writable cache.
+
 ## Use a separate renv for provisioning
 
 The separate engine is useful for image builds, HPC and older pinned
