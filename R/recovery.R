@@ -689,6 +689,7 @@
   observed <- stats::setNames(rep("missing", length(packages)), packages)
   variants <- character()
   attempted <- list()
+  failed_binary <- character()
   metadata <- function() {
     value <- tryCatch(getExportedValue("pak", "meta_list")(packages), error = function(e) {
       cli::cli_alert_info("No pak metadata hint available; using bounded bisection.")
@@ -794,10 +795,16 @@
       )
       character()
     }, error = function(e) {
-      load_error <- !is.null(policy) && !.recovery_fatal(e) &&
-        startsWith(conditionMessage(e), "error testing if '") &&
-        any(startsWith(conditionMessage(e), paste0("error testing if '", roots, "' can be loaded")))
-      if (!load_error && !.recovery_package_error(e, pak, roots)) stop(e)
+      failed_load <- character()
+      if (!is.null(policy) && !.recovery_fatal(e)) {
+        failed_load <- roots[startsWith(conditionMessage(e),
+                                       paste0("error testing if '", roots, "' can be loaded"))]
+        # Retrying the same archive in every dependent's closure cannot
+        # repair its imports. Leave it for the policy's locked-source retry.
+        broken <- failed_load[policy$acquisition[failed_load] == "binary"]
+        failed_binary <<- union(failed_binary, broken)
+      }
+      if (!length(failed_load) && !.recovery_package_error(e, pak, roots)) stop(e)
       cli::cli_alert_warning("Package restore attempt failed: {conditionMessage(e)}")
       if (!pak || !split_depth || is.null(.recovery_solver_report(e))) return(character())
       if (is.null(incompatible)) {
@@ -1005,6 +1012,7 @@
     if (use_pak) split_pak(pending, split_depth, conflicts)
   }
   for (pkg in missing(packages)) {
+    if (length(failed_binary) && any(closure(pkg) %in% failed_binary)) next
     if (length(missing(pkg))) attempt(pkg, FALSE, strategy = "native_fallback")
   }
   if (is.null(policy) && (prewarm || relaxed)) {
