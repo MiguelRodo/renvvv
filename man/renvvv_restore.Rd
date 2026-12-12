@@ -159,6 +159,14 @@ Choose \code{"exact"} (default), \code{"exact_or_newer"} or \code{"prefer_cache"
 Explicit \code{binary_policy}, \code{relaxed} or \code{prefer_cache} arguments override
 these defaults. Applies to ordinary restores only. Neither prewarming nor
 \code{renv::restore()} reads this setting.
+
+Lockfiles with versioned binary URLs from
+\code{\link[=renv3_install_github_release_binary]{renv3_install_github_release_binary()}} use native staged recovery.
+These URLs remain exact even under the newer-version policy. The default
+for other packages in such a lockfile is exact. Use \code{binary_policy} instead
+of \code{prefer_cache} or \code{relaxed} with these pins. This requires a compatible
+machine and a trusted release host, as with native \code{renv::restore()}.
+The catalogue and archive checksum are not rechecked.
 }
 
 \section{Staged restore}{

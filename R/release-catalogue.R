@@ -106,18 +106,22 @@
         !identical(asset$source_url, paste0("https://codeload.github.com/", repo,
                                             "/tar.gz/", asset$revision))) stop("Invalid Git source pin.")
   }
-  tag <- paste(asset$package, asset$version, sep = "-")
-  prefix <- paste0(asset$package, "_", asset$version, "-")
-  host <- "^https://github[.]com/[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+/releases/download/"
-  identity <- sub(host, "", dirname(asset$url))
-  # Immutable releases can add a target under a fresh, numbered identity.
-  if (grepl("/[.]{1,2}/", asset$url) ||
-      !identical(sub("-r([2-9]|[1-9][0-9]+)$", "", identity), tag) ||
-      !grepl(host, asset$url) ||
-      !startsWith(basename(asset$url), prefix) ||
-      !grepl("^[a-zA-Z0-9_.-]+[.]tar[.]gz$", substring(basename(asset$url), nchar(prefix) + 1L))) {
-    stop("Expected a versioned GitHub release asset URL for ", tag, ".")
+  if (!.release_asset_url(asset$url, asset$package, asset$version)) {
+    stop("Expected a versioned GitHub release asset URL for ", asset$package, "-", asset$version, ".")
   }
+}
+
+.release_asset_url <- function(url, package, version) {
+  if (!.release_https(url) || is.null(package) || is.null(version)) return(FALSE)
+  tag <- paste(package, version, sep = "-")
+  prefix <- paste0(package, "_", version, "-")
+  host <- "^https://github[.]com/[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+/releases/download/"
+  identity <- sub(host, "", dirname(url))
+  # Immutable releases can add a target under a fresh, numbered identity.
+  !grepl("/[.]{1,2}/", url) &&
+    identical(sub("-r([2-9]|[1-9][0-9]+)$", "", identity), tag) &&
+    grepl(host, url) && startsWith(basename(url), prefix) &&
+    grepl("^[a-zA-Z0-9_.-]+[.]tar[.]gz$", substring(basename(url), nchar(prefix) + 1L))
 }
 
 .release_choices <- function(assets, package, version = NULL, record = NULL) {
