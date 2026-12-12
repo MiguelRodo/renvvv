@@ -891,6 +891,9 @@
       replaceable <<- setdiff(replaceable, ordered)
       if (published) {
         replaced <<- union(replaced, replacing)
+        # Subsequent policy attempts may share these dependencies. Link them
+        # into the fresh stage and run the usual verification there again.
+        if (!is.null(policy)) policy$reuse[ordered] <<- file.path(library, ordered)
         cli::cli_alert_success("Published after {label}: {.pkg {ordered}}")
       }
     }
