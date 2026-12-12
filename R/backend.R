@@ -171,7 +171,8 @@
 # an operation after the worker has started modifying the target.
 .backend_delegate <- function(operation, backend, env) {
   if (backend == "native" || isTRUE(getOption("renvvv.provision.keep_repos")) ||
-      (backend == "auto" && (!is.null(env$binary_policy) || .backend_opted_out() ||
+      (backend == "auto" && ((!is.null(env$binary_policy) &&
+                              !identical(env$binary_policy, "exact_then_newer")) || .backend_opted_out() ||
                              identical(.backend_opt_in(), FALSE))) ||
       (is.null(.backend_pak_problem(renv_only = TRUE)) && is.null(.backend_pak_problem()))) {
     return(NULL)

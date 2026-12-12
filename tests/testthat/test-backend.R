@@ -280,6 +280,8 @@ test_that("restore defaults apply only when no explicit policy is supplied", {
       list(binary = env$binary_policy, cache = env$prefer_cache, backend = backend)
     }
   )
+  Sys.unsetenv("RENVVV_RESTORE_POLICY")
+  expect_identical(renvvv_restore()$binary, "exact_then_newer")
   Sys.setenv(RENVVV_RESTORE_POLICY = "exact_or_newer")
   expect_identical(renvvv_restore()$binary, "exact_or_newer")
   expect_null(renvvv_restore(prefer_cache = TRUE)$binary)

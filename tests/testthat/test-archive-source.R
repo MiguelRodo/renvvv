@@ -1,0 +1,54 @@
+test_that("a label-only cache prompts one verified archive retry without cache replacement", {
+  sb <- .recovery_sandbox()
+  origin <- "https://cloud.r-project.org"
+  record <- list(Package = "dcArchive", Version = "1.0.0", Source = "Repository",
+                 Repository = "RSPM")
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = origin)),
+               Packages = list(dcArchive = record))
+  old <- setwd(sb$root)
+  on.exit(setwd(old), add = TRUE, after = FALSE)
+  dir.create("dcArchive/R", recursive = TRUE)
+  writeLines(c("Package: dcArchive", "Version: 1.0.0", "Repository: CRAN",
+               "Title: Archive Fixture", "Description: Synthetic archive fixture.",
+               "Author: Fixture Author", "Maintainer: Fixture Author <f@example.invalid>",
+               "License: CC0"), "dcArchive/DESCRIPTION")
+  writeLines("export(fixture)", "dcArchive/NAMESPACE")
+  writeLines('fixture <- function() "verified"', "dcArchive/R/fixture.R")
+  archive <- file.path(sb$root, "dcArchive_1.0.0.tar.gz")
+  utils::tar(archive, "dcArchive", compression = "gzip", tar = "internal")
+  cache <- file.path(renv::paths$cache(), "dcArchive", "1.0.0", strrep("a", 32), "dcArchive")
+  dir.create(cache, recursive = TRUE)
+  stale <- file.path(cache, "DESCRIPTION")
+  file.copy("dcArchive/DESCRIPTION", stale)
+  hash <- tools::md5sum(stale)
+  requests <- character()
+  native <- .recovery_run
+  first <- TRUE
+  testthat::local_mocked_bindings(
+    .policy_archive_download = function(url, path) {
+      requests <<- c(requests, url)
+      stopifnot(file.copy(archive, path))
+      0L
+    },
+    .recovery_run = function(...) {
+      # Simulate renv leaving a CRAN build without RemoteRepos after a
+      # successful install. Run the retry and subsequent warm restore for real.
+      if (!first) return(native(...))
+      first <<- FALSE
+      list(states = c(dcArchive = "missing"), rows = list(), source_failures = character())
+    }
+  )
+  expect_null(.policy_archive_retry(record, "https://example.org", sb$root))
+  expect_null(.policy_archive_retry(c(record, list(RemoteUrl = "other")), origin, sb$root))
+  restore <- function() .policy_run(lock, sb$library, sb$project, "exact_or_newer", FALSE,
+                                     new.env(parent = emptyenv()))
+  expect_equal(restore()$states[["dcArchive"]], "exact")
+  expect_identical(.recovery_run_fixture(sb$library, "dcArchive"), "verified")
+  desc <- read.dcf(file.path(sb$library, "dcArchive", "DESCRIPTION"))
+  expect_identical(unname(desc[1L, "RemoteRepos"]), origin)
+  expect_identical(restore()$acquisition[["dcArchive"]], "installed")
+  expect_identical(requests, paste0(origin, "/src/contrib/Archive/dcArchive/dcArchive_1.0.0.tar.gz"))
+  expect_identical(tools::md5sum(stale), hash)
+  record$MD5sum <- strrep("b", 32)
+  expect_error(.policy_archive_retry(record, origin, sb$root), "checksum mismatch")
+})

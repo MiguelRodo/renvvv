@@ -1439,6 +1439,7 @@
   replace <- mode == "exact" && !retain_installed
   .recovery_check_args(split_depth, mode, skip_incompatible, replace)
   lock <- .recovery_lock(args_restore)
+  first <- identical(binary_policy, "exact_then_newer")
   blocker <- if (isTRUE(prefer_cache)) {
     "prefer_cache uses its own cache installer"
   } else if (isTRUE(transactional)) {
@@ -1451,7 +1452,7 @@
     .recovery_blocker(lock, binary_policy)
   }
   if (!is.null(blocker)) {
-    if (!is.null(binary_policy)) stop("Cannot apply binary_policy: ", blocker, call. = FALSE)
+    if (!first && !is.null(binary_policy)) stop("Cannot apply binary_policy: ", blocker, call. = FALSE)
     if (mode == "relaxed") stop("A relaxed restore is unavailable: ", blocker, call. = FALSE)
     cli::cli_alert_info("Using the standard restore: {blocker}")
     return(NULL)
@@ -1465,28 +1466,33 @@
                      use_pak = selection$selected == "pak")
   }
   .provision_note(report, intersect(skip, references), "skipped", "Listed in skip.")
-  if (!is.null(binary_policy)) {
-    run <- .with_fast_options(
-      prefer_binaries = FALSE, ncpus = ncpus,
-      code = .with_backend("native", .policy_run(lock, library, project, binary_policy,
-                                                  prefer_binaries, report, skip, replace, split_depth))
-    )
-    if (is.null(report)) return(TRUE)
-    result <- .recovery_result(.provision_result(report), run, binary_policy)
-    return(.backend_record(.policy_result(result, run), selection))
+  policy <- !is.null(binary_policy) && !(first && is.null(.recovery_blocker(lock)) &&
+                                          selection$selected == "pak")
+  run <- .with_fast_options(prefer_binaries = FALSE, ncpus = ncpus, code = {
+    if (policy) {
+      .with_backend("native", .policy_run(lock, library, project,
+        if (first) "exact" else binary_policy, prefer_binaries, report, skip, replace, split_depth))
+    } else {
+      .with_backend(selection$selected, .recovery_run(
+        lock, library, mode, selection$selected, split_depth = split_depth,
+        skip_incompatible = skip_incompatible, skip = skip, project = project, report = report,
+        replace = replace
+      ))
+    }
+  })
+  if (first && any(run$states != "exact")) {
+    initial <- run
+    run <- .with_fast_options(prefer_binaries = FALSE, ncpus = ncpus,
+      code = .with_backend("native", .policy_run(lock, library, project, "exact_or_newer",
+        prefer_binaries, report, skip, replace, split_depth, previous = initial)))
+    run <- .restore_keep_exact(run, initial)
   }
-  cli::cli_h1("Starting staged {mode} restore")
-  run <- .with_fast_options(
-    prefer_binaries = FALSE, ncpus = ncpus,
-    code = .with_backend(selection$selected, .recovery_run(
-      lock, library, mode, selection$selected, split_depth = split_depth,
-      skip_incompatible = skip_incompatible, skip = skip, project = project, report = report,
-      replace = replace
-    ))
-  )
-  cli::cli_h1("Staged {mode} restore completed")
   if (is.null(report)) return(TRUE)
-  .backend_record(.recovery_result(.provision_result(report), run, mode), selection)
+  if (!is.null(binary_policy)) mode <- if (first) "exact_or_newer" else binary_policy
+  result <- .recovery_result(.provision_result(report), run, mode)
+  if (first) result$recovery$mode <- "exact_then_newer"
+  if (!is.null(run$acquisition)) result <- .policy_result(result, run)
+  .backend_record(result, selection)
 }
 
 #' Prewarm the renv Cache from a Lockfile

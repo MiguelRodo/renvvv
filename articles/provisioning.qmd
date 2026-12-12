@@ -10,7 +10,7 @@ restores with a recent renv that exposes both `strict` and `retry` on
 
 ```r
 # Development startup
-dev <- renvvv::renv3_restore(binary_policy = "exact_or_newer", details = TRUE)
+dev <- renvvv::renv3_restore(details = TRUE)
 dev$status
 lapply(dev$packages, function(p) p[c(
   "package", "requested_version", "actual_version",
@@ -25,22 +25,21 @@ stopifnot(identical(locked$status, "complete"))
 warm <- renvvv::renv3_prewarm("renv.lock", binary_policy = "exact")
 ```
 
-Both policies start with a suitable installation, then the exact same-origin
-cache entry, including its hash when recorded. Development also accepts a
-newer compatible cache entry. On a miss, [provider discovery](providers.qmd)
-looks for an exact binary, then a newer compatible binary in development.
-Within each tier the smallest suitable upgrade wins. Source fallback targets
-the locked version. Development keeps a newer installation in preference
-to downgrading it. An explicit exact restore can downgrade with a diagnostic.
-Neither policy writes the lockfile.
+Ordinary restores start with exact versions, including locked source builds
+and recovery of independent packages. The optional second pass only considers
+unresolved packages. It can reuse compatible newer installations, cache
+entries or binaries from the same origin. A verified exact install stays in
+place. Deviations are reported as partial and never written to the lockfile.
+Git pins and versioned release assets remain exact.
 
-A policy selects native staged recovery so the selected archive can be
+Explicit archive selection uses native staged recovery so the selected archive can be
 checked before installation. Use `prefer_binaries = FALSE` to skip discovery.
 An explicit policy takes precedence over the legacy `prefer_cache`, `relaxed`
 and `skip_incompatible` flags. For ordinary restores the R option
 `renvvv.restore_policy` takes precedence over `RENVVV_RESTORE_POLICY`.
-Explicit choices override both. The default is `exact`. Use
-`exact_or_newer` for compatible upgrades. Choose `prefer_cache` only if
+Explicit choices override both. The default is `exact_then_newer`. Use
+`exact` to disable the second pass or `exact_or_newer` to consider compatible
+upgrades immediately. Choose `prefer_cache` only if
 an older cached package is acceptable. These defaults do not change
 prewarming or plain `renv::restore()`.
 

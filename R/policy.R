@@ -297,7 +297,7 @@
   providers
 }
 
-.policy_plan <- function(lock, library, policy, prefer_binaries, skip, dir) {
+.policy_plan <- function(lock, library, policy, prefer_binaries, skip, dir, followup = NULL) {
   repositories <- unlist(lock$R$Repositories)
   if (is.null(repositories)) repositories <- getOption("repos")
   repositories <- vapply(repositories, .recovery_url, "")
@@ -367,7 +367,7 @@
   reuse <- character()
   providers <- NULL
   releases <- if (is.null(library)) getOption("renvvv.release_provider")
-  followup <- if (is.null(library)) getOption("renvvv.warm_missing")
+  if (is.null(library)) followup <- getOption("renvvv.warm_missing")
   binary_only <- union(binary_only, names(releases$assets))
   pending <- setdiff(names(records), skip)
   repeat {
@@ -444,6 +444,7 @@
       paths <- .recovery_cache_entries(rec, origin, matches)
       for (i in order(numeric_version(names(paths)))) {
         if (!acceptable(names(paths)[i])) next
+        if (pkg %in% followup && identical(names(paths)[i], rec$Version)) next
         cached <- read.dcf(file.path(paths[[i]], "DESCRIPTION"))[1L, ]
         if (!compatible(cached)) next
         desc <- cached
@@ -507,7 +508,7 @@
     rec$Requirements <- unique(c(if (is.null(desc)) unlist(rec$Requirements), deps[[pkg]]$package))
     choices[[pkg]] <- rec
   }
-  if (length(followup)) {
+  if (is.null(library) && length(followup)) {
     # Never recompile a failed source during optional cache enrichment.
     binary_only <- names(records)
     acquisition[acquisition == "source"] <- "unknown"
@@ -521,11 +522,16 @@
 
 
 .policy_run <- function(lock, library, project, binary_policy, prefer_binaries,
-                        report, skip = character(), replace = TRUE, split_depth = 3L) {
+                        report, skip = character(), replace = TRUE, split_depth = 3L, previous = NULL) {
   dir <- tempfile("renvvv-binaries-")
   if (!dir.create(dir, mode = "0700")) stop("Cannot create the binary staging directory.")
   on.exit(.recovery_cleanup(dir))
-  plan <- .policy_plan(lock, library, binary_policy, prefer_binaries, skip, dir)
+  unresolved <- names(previous$states)[previous$states != "exact"]
+  plan <- .policy_plan(lock, library, binary_policy, prefer_binaries, skip, dir, unresolved)
+  if (!is.null(previous)) {
+    plan <- .restore_alternatives(plan, previous, unresolved)
+    if (is.null(plan)) return(previous)
+  }
   warming <- is.null(library)
   if (!warming) plan$sources <- new.env(parent = emptyenv())
   # renv can infer Bioconductor from biocViews even for a local archive.
@@ -562,7 +568,14 @@
       (plan$acquisition[[pkg]] %in% c("cache", "installed") &&
        !.policy_git(plan$records[[pkg]]) && !warming)
   }, failed)
-  if (length(retry)) {
+  candidates <- if (!warming && is.null(previous)) {
+    setdiff(failed[plan$acquisition[failed] == "source"], run$source_failures)
+  }
+  archives <- lapply(plan$requested[candidates], function(record) {
+    .policy_archive_retry(record, plan$repo_of[[record$Package]], dir)
+  })
+  retry <- union(retry, names(Filter(Negate(is.null), archives)))
+  if (is.null(previous) && length(retry)) {
     cli::cli_alert_info("Retrying locked sources after failed verification: {.pkg {retry}}")
     for (pkg in retry) {
       rec <- plan$requested[[pkg]]
@@ -575,6 +588,7 @@
           length(.recovery_cache_entries(rec, rec$Repository, plan$matches))) {
         rec$Cacheable <- FALSE
       }
+      if (length(archives[[pkg]])) rec[names(archives[[pkg]])] <- archives[[pkg]]
       plan$records[[pkg]] <- rec
       plan$acquisition[pkg] <- "source"
     }
