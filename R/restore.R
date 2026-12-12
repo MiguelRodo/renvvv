@@ -170,7 +170,7 @@ renv3_restore <- function(github = TRUE,
                            retain_installed = FALSE,
                            binary_policy = NULL) {
   defaults <- missing(binary_policy) && missing(prefer_cache) && missing(relaxed) &&
-      missing(use_pak) && !isTRUE(transactional) && !isTRUE(biocmanager_install) &&
+      !isTRUE(skip_incompatible) && missing(use_pak) && !isTRUE(transactional) && !isTRUE(biocmanager_install) &&
       isTRUE(non_github) && (missing(backend) || !is.null(backend))
   if (defaults) {
     policy <- getOption("renvvv.restore_policy", Sys.getenv("RENVVV_RESTORE_POLICY", "exact_then_newer"))
