@@ -719,7 +719,8 @@
       record <- tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
       if (is.null(record)) return("unusable")
       if (!same_origin(record, pkg, dirname(path))) return("unverified")
-      compatible <- .recovery_deps_ok(pkg, lib, closure(pkg), base, origin = same_origin)
+      allowed <- c(closure(pkg), if (!is.null(policy$pin)) "renv")
+      compatible <- .recovery_deps_ok(pkg, lib, allowed, base, origin = same_origin)
       if (is.na(compatible) || !attr(compatible, "verified")) return("unverified")
       if (!compatible) return("dependency-mismatch")
       if (!.recovery_loadable(pkg, lib, probe)) return("unusable")
@@ -805,6 +806,11 @@
       intersect(roots, incompatible)
     })
     attempted[[key]] <<- conflicts
+    # Only expose the verified pin after the installer has finished. Never
+    # give it a writable path through the staging library to the project pin.
+    if (!is.null(policy$pin) && !.recovery_link(policy$pin, file.path(stage, "renv"))) {
+      stop("Cannot stage the project renv dependency.", call. = FALSE)
+    }
     staged <- state(roots, stage, plan$Packages)
     if (warming) {
       exact <- names(staged)[staged == "exact"]

@@ -204,6 +204,28 @@
   NULL
 }
 
+# The project's renv is a fixed dependency, never a publication candidate.
+# Validate the copy in the target library, not the worker's provisioning tool.
+.policy_project_renv <- function(record, library, repositories) {
+  if (is.null(library) || !identical(record$Package, "renv")) return(NULL)
+  path <- file.path(library, "renv")
+  file <- file.path(path, "DESCRIPTION")
+  if (!file.exists(file)) return(NULL)
+  desc <- tryCatch(read.dcf(file)[1L, ], error = function(e) NULL)
+  if (!identical(unname(desc["Version"]), record$Version)) return(NULL)
+  url <- .recovery_record_repository(record, repositories)
+  if (!.policy_git(record)) {
+    if (!identical(record$Source, "Repository")) return(NULL)
+    if (is.na(url) && (isTRUE(record$Repository %in% c("PPM", "RSPM")) ||
+                       .policy_cran_mirror(record$Repository)) &&
+        .policy_cran_mirror(repositories["CRAN"])) url <- unname(repositories["CRAN"])
+    # A CRAN bootstrap may have only the repository label in DESCRIPTION.
+    if (.policy_cran_mirror(url) && identical(unname(desc["Repository"]), "CRAN") &&
+        is.na(desc["RemoteRepos"])) desc["RemoteRepos"] <- url
+  }
+  if (.policy_origin(desc, record, url, NULL, path)) normalizePath(path, winslash = "/")
+}
+
 .policy_plan <- function(lock, library, policy, prefer_binaries, skip, dir) {
   repositories <- unlist(lock$R$Repositories)
   if (is.null(repositories)) repositories <- getOption("repos")
@@ -251,11 +273,14 @@
         !(.policy_cran_mirror(url) && .policy_cran_mirror(rec$RemoteRepos))) return(NA_character_)
     url
   }, "")
+  pin <- .policy_project_renv(lock$Packages[["renv"]], library, repositories)
   matches <- function(desc, pkg, path) {
+    if (pkg == "renv") return(!is.null(pin) && identical(normalizePath(path, winslash = "/"), pin))
     !is.null(records[[pkg]]) && .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path)
   }
   deps <- lapply(records, .policy_deps)
   locked <- vapply(records, "[[", "", "Version")
+  if (!is.null(pin)) locked["renv"] <- lock$Packages[["renv"]]$Version
   base <- .recovery_base_packages()
   choices <- records
   acquisition <- stats::setNames(rep("unknown", length(records)), names(records))
@@ -295,7 +320,7 @@
     }
     compatible <- function(desc) {
       d <- .policy_deps(desc)
-      if (any(!d$package %in% c(names(records), base, "R"))) return(FALSE)
+      if (any(!d$package %in% c(names(locked), base, "R"))) return(FALSE)
       # Avoid selecting upgrades which cannot run against the locked graph.
       for (i in which(nzchar(d$operator))) {
         name <- d$package[i]
@@ -362,7 +387,7 @@
     choices[[pkg]] <- rec
   }
   list(records = choices, requested = records, repositories = repositories,
-       repo_of = repo_of, matches = matches, acquisition = acquisition, reuse = reuse,
+       repo_of = repo_of, matches = matches, pin = pin, acquisition = acquisition, reuse = reuse,
        providers = providers$providers, policy = policy, blocked = names(acquisition)[acquisition == "unknown" &
          is.na(repo_of)])
 }
