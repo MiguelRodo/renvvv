@@ -25,6 +25,15 @@
   any(tolower(c(record$Source, record$RemoteType)) %in% c("git", "github", "gitlab", "bitbucket"))
 }
 
+# These endpoints publish the same public CRAN release stream. Never
+# generalize this across snapshots, custom repositories, or PPM /all.
+.policy_cran_mirror <- function(url) {
+  isTRUE(grepl(paste0(
+    "^https://((cloud[.]r-project[.]org|cran[.](r-project[.]org|rstudio[.]com))|",
+    "(packagemanager[.](posit|rstudio)[.]co|p3m[.]dev)/cran/(__linux__/[a-z]+/)?latest)/?$"
+  ), url))
+}
+
 .policy_origin <- function(desc, record, repository, bioc) {
   if (!identical(unname(desc["Package"]), record$Package) || !.policy_built(desc)) return(FALSE)
   if (.policy_git(record)) {
@@ -50,6 +59,9 @@
     }
     if (is.na(desc["RemoteRepos"]) && identical(unname(desc["Repository"]),
                                                paste("Bioconductor", bioc))) return(TRUE)
+  }
+  if (.policy_cran_mirror(repository) && .policy_cran_mirror(desc["RemoteRepos"])) {
+    repository <- .recovery_url(unname(desc["RemoteRepos"]))
   }
   .recovery_same_origin(desc, record$Package, repository)
 }
@@ -165,10 +177,7 @@
   bioc <- lock$Bioconductor$Version
   if (!is.null(bioc) && !grepl("^[0-9]+\\.[0-9]+$", bioc)) stop("Invalid Bioconductor release.")
   cran <- if ("CRAN" %in% names(repositories)) repositories[["CRAN"]]
-  mirror <- !is.null(cran) && grepl(paste0(
-    "^https://((cloud[.]r-project[.]org|cran[.](r-project[.]org|rstudio[.]com))|",
-    "(packagemanager[.](posit|rstudio)[.]co|p3m[.]dev)/cran/latest)$"
-  ), cran)
+  mirror <- .policy_cran_mirror(cran)
   repo_of <- vapply(names(records), function(pkg) {
     rec <- records[[pkg]]
     if (!grepl("^[A-Za-z][A-Za-z0-9.]*$", pkg) || !identical(rec$Package, pkg) ||
@@ -187,10 +196,7 @@
     url <- .recovery_record_repository(rec, repositories)
     if (is.na(url) && isTRUE(rec$Repository %in% c("PPM", "RSPM")) &&
         mirror) url <- cran
-    if (is.na(url) && isTRUE(grepl("^https://(packagemanager\\.posit\\.co|p3m\\.dev)/cran/(__linux__/[a-z]+/)?latest/?$",
-                                  rec$Repository)) && mirror) {
-      url <- cran
-    }
+    if (is.na(url) && .policy_cran_mirror(rec$Repository) && mirror) url <- cran
     if (!is.null(bioc)) {
       prefix <- paste0("https://bioconductor.org/packages/", bioc, "/")
       if (identical(rec$Repository, paste0(prefix, "container-binaries/bioconductor_docker")) ||
@@ -200,7 +206,8 @@
     }
     if (!is.na(url) && grepl("/container-binaries/", url)) return(NA_character_)
     if (!is.null(rec$RemoteSha) && !identical(rec$RemoteSha, rec$Version)) return(NA_character_)
-    if (!is.null(rec$RemoteRepos) && !identical(.recovery_url(rec$RemoteRepos), url)) return(NA_character_)
+    if (!is.null(rec$RemoteRepos) && !identical(.recovery_url(rec$RemoteRepos), url) &&
+        !(.policy_cran_mirror(url) && .policy_cran_mirror(rec$RemoteRepos))) return(NA_character_)
     url
   }, "")
   matches <- function(desc, pkg) {
@@ -365,6 +372,11 @@
   run$acquisition <- plan$acquisition
   run$origin <- plan$repo_of
   for (pkg in names(plan$records)) {
+    if (pkg %in% names(plan$reuse) && .policy_cran_mirror(plan$repo_of[[pkg]]) &&
+        plan$acquisition[[pkg]] %in% c("installed", "cache")) {
+      desc <- read.dcf(file.path(plan$reuse[[pkg]], "DESCRIPTION"))[1L, ]
+      if (.policy_cran_mirror(desc["RemoteRepos"])) run$origin[pkg] <- unname(desc["RemoteRepos"])
+    }
     if (.policy_git(plan$records[[pkg]]) && !is.null(plan$records[[pkg]]$RemoteSha)) {
       run$origin[pkg] <- plan$records[[pkg]]$RemoteSha
     }

@@ -20,6 +20,13 @@ test_that("policy preserves Git pins, ABI and release channels", {
   expect_false(.policy_origin(desc, rec, repo, "3.20"))
   desc["Built"] <- sub(R.version$platform, "other", built, fixed = TRUE)
   expect_false(.policy_built(desc))
+  desc <- c(Package = "abc", Version = "1.0-1", Built = built, RemoteType = "standard",
+            RemoteRepos = "https://cloud.r-project.org", RemoteSha = "1.0-1")
+  rec <- list(Package = "abc", Version = "1.0-1", Source = "Repository", Repository = "RSPM")
+  ppm <- "https://packagemanager.posit.co/cran/"
+  expect_true(.policy_origin(desc, rec, paste0(ppm, "latest"), NULL))
+  expect_false(.policy_origin(desc, rec, paste0(ppm, "2024-01-01"), NULL))
+  expect_false(.policy_origin(desc, rec, "https://other.example.org", NULL))
 })
 
 test_that("real indexed binary, exact source, prewarm and offline cache preserve the lock", {
@@ -136,4 +143,23 @@ test_that("a verified external archive wins even if the locked source also exist
   expect_true(file.rename("mirror", "offline"))
   expect_identical(request("other")$acquisition, "cache")
   expect_true(file.exists("other/testMirror/transport"))
+
+  # Metadata alone cannot prove the archive loads. With a fresh cache,
+  # install a broken build from a separate mirror and recover from source.
+  Sys.setenv(RENV_PATHS_CACHE = file.path(sb$root, "fresh-cache"))
+  dir.create("broken/src/contrib", recursive = TRUE)
+  setwd("builder")
+  writeLines("stop('unloadable test build')", "testMirror/R/testMirror")
+  broken <- file.path(sb$root, "broken/src/contrib", filename)
+  utils::tar(broken, "testMirror", compression = "gzip", tar = "internal")
+  setwd("..")
+  index[1L, "SHA256"] <- .policy_sha256(broken)
+  write.dcf(index, "broken/src/contrib/PACKAGES")
+  options(renvvv.providers = function() renvvv_providers(
+    repos = c(CRAN = source_url), profile = "custom",
+    urls = .recovery_file_url(file.path(sb$root, "broken"))))
+  fallback <- request("recovered")
+  expect_identical(fallback$acquisition, "source")
+  expect_identical(fallback$usability$loadability, "loadable")
+  expect_false(file.exists("recovered/testMirror/transport"))
 })
