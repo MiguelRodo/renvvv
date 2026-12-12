@@ -116,3 +116,70 @@ test_that("fixed refs and release aliases cannot silently follow another SHA", {
   expect_match(.update_pak_reason(alias, alias$Package, NULL), "alias")
   expect_false(.update_pak_verified(NULL, alias$Package, alias, tempdir(), NULL))
 })
+
+test_that("a branch advance requires unambiguous git evidence", {
+  skip_on_cran()
+  skip_on_os("windows")
+  remote <- .recovery_git_fixture()
+  gh <- .update_github_fixture()
+  gh$RemoteRepo <- "dcRemote"
+  gh$RemoteSha <- remote$first
+  sha <- remote$advance()
+  # Reuse the fixture's insteadOf mapping. Forbid network transports.
+  old <- Sys.getenv("GIT_ALLOW_PROTOCOL", unset = NA)
+  on.exit(if (is.na(old)) Sys.unsetenv("GIT_ALLOW_PROTOCOL") else
+    Sys.setenv(GIT_ALLOW_PROTOCOL = old), add = TRUE)
+  Sys.setenv(GIT_ALLOW_PROTOCOL = "file", GIT_CONFIG_VALUE_0 = "https://github.com/owner/")
+  expect_true(.update_branch_tip(gh, sha))
+  expect_false(.update_branch_tip(gh, strrep("f", 40)))
+  path <- sub("^url.file://", "", Sys.getenv("GIT_CONFIG_KEY_0"))
+  bare <- file.path(sub("/[.]insteadOf$", "", path), "dcRemote.git")
+  expect_identical(system2("git", c("-C", shQuote(bare), "tag", "main", remote$first)), 0L)
+  expect_false(.update_branch_tip(gh, sha))
+})
+
+test_that("ambiguous missing remotes are never guessed or fetched from CRAN", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  gh <- .update_github_fixture()
+  gh$RemoteRepo <- NULL
+  testthat::local_mocked_bindings(.backend_pak_problem = function(renv_only = FALSE) NULL)
+  res <- renv3_update(backend = "pak", details = TRUE, prefer_binaries = FALSE,
+    args_update = list(project = sb$project, library = sb$library,
+                       lockfile = list(Packages = list(dcABefore = gh))))
+  expect_match(res$native_reasons$dcABefore, "ambiguous")
+  expect_identical(res$packages[[1]]$outcome, "held_back")
+  expect_length(res$attempt_log, 0L)
+  expect_false(file.exists(file.path(sb$library, "dcABefore")))
+  expect_false(file.exists(file.path(sb$project, "renv.lock")))
+})
+
+test_that("Bioconductor resolution must agree with installed provenance", {
+  sb <- .recovery_sandbox()
+  old <- options(BioC_mirror = "https://example.invalid")
+  on.exit(options(old), add = TRUE)
+  pkg <- "dcDep"
+  path <- file.path(sb$library, pkg)
+  dir.create(path)
+  record <- list(Package = pkg, Source = "Bioconductor")
+  url <- "https://example.invalid/packages/3.21/bioc"
+  meta <- c(RemoteType = "bioc", RemoteRepos = url)
+  result <- list(package = pkg, direct = TRUE, version = "2.0", metadata = list(meta),
+                 mirror = url, repotype = "bioc")
+  verify <- function(r) .update_pak_verified(r, pkg, record, sb$library, "3.21")
+  write <- function(...) write.dcf(t(c(Package = pkg, Version = "2.0", ...)),
+                                   file.path(path, "DESCRIPTION"))
+  write(meta)
+  expect_true(verify(result))
+  expect_false(verify(utils::modifyList(result, list(mirror = "https://other.invalid"))))
+  expect_false(verify(utils::modifyList(result, list(repotype = "cran"))))
+  expect_false(verify(utils::modifyList(result, list(version = "2.1"))))
+  write(meta, git_branch = "RELEASE_3_22")
+  expect_false(verify(result))
+  expect_false(.update_source_matches(path, record, "3.21"))
+  write(biocViews = "Software", Repository = "Bioconductor 3.21")
+  expect_true(.update_source_matches(path, record, "3.21"))
+  expect_false(.update_source_matches(path, record, "3.20"))
+  write(Repository = "CRAN")
+  expect_false(.update_source_matches(path, record, "3.21"))
+})

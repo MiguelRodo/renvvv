@@ -61,7 +61,8 @@
     if (!is.null(result$mirror) && !identical(result$mirror[[i]], d$RemoteRepos)) return(FALSE)
     if (!is.null(result$repotype) && !identical(result$repotype[[i]], "bioc")) return(FALSE)
     return(identical(meta$RemoteType, "bioc") && identical(d$RemoteType, "bioc") &&
-           identical(meta$RemoteRepos, d$RemoteRepos) && .update_bioc_url(d$RemoteRepos, bioc))
+           identical(meta$RemoteRepos, d$RemoteRepos) && .update_bioc_url(d$RemoteRepos, bioc) &&
+           .update_source_matches(dirname(path), record, bioc))
   }
   fields <- c("RemoteType", "RemoteHost", "RemoteUsername", "RemoteRepo", "RemoteSubdir",
               "RemoteRef", "RemoteSha")
