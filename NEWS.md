@@ -1,3 +1,14 @@
+# renvvv 0.10.2
+
+* Verify exact official Bioconductor release archives that retain the
+  locked upstream development branch and commit (#99).
+* Check imports against the project's verified renv installation, keeping
+  the worker's provisioning tools separate (#100).
+* Recognize the explicit upstream pak stable repository on matching
+  Linux builds and report unavailable historical versions (#101).
+* Reuse an exact recommended package supplied by R when its origin,
+  build and loadability match the requested package (#102).
+
 # renvvv 0.10.1
 
 * Inspect packages with a blank build platform when their source declares
