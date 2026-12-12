@@ -194,3 +194,15 @@ test_that("busy NFS stage cleanup cannot block or delete the next recovery", {
   expect_identical(readLines(file.path(guard, "marker")), "new owner")
   expect_true(file.exists(file.path(old, busy)))
 })
+
+test_that("a failed retirement never cleans the shared lock path", {
+  skip_on_os("windows")
+  root <- tempfile("renvvv-retire-")
+  dir.create(root)
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  # The directory disappeared before rename. Another worker could now
+  # acquire the name, so a fallback unlink at that path would be unsafe.
+  guard <- file.path(root, ".renvvv-recovery")
+  local_mocked_bindings(.recovery_cleanup = function(dir) stop("unsafe fallback"))
+  expect_false(suppressWarnings(.recovery_release(guard)))
+})
