@@ -751,7 +751,7 @@
     if (!dir.create(stage, mode = "0700")) {
       stop("Cannot create a staging library for recovery.", call. = FALSE)
     }
-    on.exit(unlink(stage, recursive = TRUE), add = TRUE)
+    on.exit(.recovery_cleanup(stage), add = TRUE)
     reuse <- intersect(roots, names(policy$reuse))
     if (length(reuse)) {
       if (!all(.recovery_link(unname(policy$reuse[reuse]), file.path(stage, reuse)))) {
@@ -776,6 +776,13 @@
     }
     conflicts <- tryCatch({
       needed <- setdiff(roots, c(reuse, policy$blocked))
+      if (!is.null(policy)) {
+        plan$Packages <- plan$Packages[roots]
+        urls <- unique(policy$repo_of[roots])
+        filtered <- repositories[repositories %in% urls]
+        if (length(filtered)) repositories <- filtered
+        plan$R$Repositories <- as.list(repositories)
+      }
       if (length(needed)) .provision_attempt(
         report, needed, if (prewarm) stage else library, if (pak) "pak" else "renv",
         "restore", strategy = if (alternative) "relaxed" else strategy,
@@ -786,7 +793,10 @@
       )
       character()
     }, error = function(e) {
-      if (!.recovery_package_error(e, pak, roots)) stop(e)
+      load_error <- !is.null(policy) && !.recovery_fatal(e) &&
+        startsWith(conditionMessage(e), "error testing if '") &&
+        any(startsWith(conditionMessage(e), paste0("error testing if '", roots, "' can be loaded")))
+      if (!load_error && !.recovery_package_error(e, pak, roots)) stop(e)
       cli::cli_alert_warning("Package restore attempt failed: {conditionMessage(e)}")
       if (!pak || !split_depth || is.null(.recovery_solver_report(e))) return(character())
       if (is.null(incompatible)) {
@@ -947,6 +957,23 @@
   if (replace && length(preexisting)) {
     current <- state(preexisting)
     replaceable <- names(current)[current != "exact"]
+    if (!is.null(policy)) {
+      # Do not publish an installed entry's own temporary link over itself.
+      # Missing dependencies can be repaired independently.
+      replaceable <- setdiff(replaceable, names(policy$acquisition)[policy$acquisition == "installed"])
+      for (pkg in replaceable) {
+        before <- .pkg_installed_version(pkg, library)
+        after <- records[[pkg]]$Version
+        if (!is.na(before) && utils::compareVersion(before, after) > 0L) {
+          if (policy$policy == "exact_or_newer") {
+            replaceable <- setdiff(replaceable, pkg)
+            cli::cli_alert_warning("Keeping {pkg} {before}: refusing to downgrade to {after}.")
+          } else {
+            cli::cli_alert_info("Exact policy requests a downgrade of {pkg} from {before} to {after}.")
+          }
+        }
+      }
+    }
     if (length(replaceable)) {
       cli::cli_alert_info("Installed but not exact; staging replacements: {.pkg {replaceable}}")
     }

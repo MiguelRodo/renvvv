@@ -87,3 +87,53 @@ test_that("real indexed binary, exact source, prewarm and offline cache preserve
   expect_identical(pre$packages[[1L]]$acquisition, "cache")
   expect_identical(tools::md5sum(path), before)
 })
+
+test_that("a verified external archive wins even if the locked source also exists", {
+  skip_on_cran()
+  skip_if_not(identical(Sys.info()[["sysname"]], "Linux"))
+  skip_if_not("sha256sum" %in% getNamespaceExports("tools"))
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  old <- setwd(sb$root)
+  on.exit(setwd(old), add = TRUE, after = FALSE)
+  dir.create("testMirror/R", recursive = TRUE)
+  writeLines(c("Package: testMirror", "Version: 1.0.0",
+               "Title: Policy Test", "Description: Policy fixture.",
+               "Author: Test", "Maintainer: Test <test@example.invalid>", "License: MIT"),
+             "testMirror/DESCRIPTION")
+  writeLines("export(value)", "testMirror/NAMESPACE")
+  writeLines("value <- function() 1", "testMirror/R/value.R")
+  for (d in c("source", "mirror")) dir.create(file.path(d, "src/contrib"), recursive = TRUE)
+  filename <- "testMirror_1.0.0.tar.gz"
+  utils::tar(file.path("source/src/contrib", filename), "testMirror", compression = "gzip", tar = "internal")
+  tools::write_PACKAGES("source/src/contrib", type = "source")
+  dir.create("builder")
+  expect_equal(system2(file.path(R.home("bin"), "R"),
+                       c("CMD", "INSTALL", "-l", "builder", "testMirror"),
+                       stdout = FALSE, stderr = FALSE), 0L)
+  setwd("builder")
+  writeLines("binary", "testMirror/transport")
+  archive <- file.path(sb$root, "mirror/src/contrib", filename)
+  utils::tar(archive, "testMirror", compression = "gzip", tar = "internal")
+  setwd("..")
+  source_url <- .recovery_file_url(file.path(sb$root, "source"))
+  index <- read.dcf("builder/testMirror/DESCRIPTION")
+  index <- cbind(index, SATVIOrigin = source_url, SHA256 = getExportedValue("tools", "sha256sum")(archive))
+  write.dcf(index, "mirror/src/contrib/PACKAGES")
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = source_url)),
+               Packages = list(testMirror = list(Package = "testMirror", Version = "1.0.0",
+                                                  Source = "Repository", Repository = "CRAN")))
+  opt <- options(renvvv.providers = function() renvvv_providers(
+    repos = c(CRAN = source_url), profile = "custom",
+    urls = .recovery_file_url(file.path(sb$root, "mirror"))))
+  on.exit(options(opt), add = TRUE)
+  request <- function(lib) {
+    renvvv_restore(args_restore = list(lockfile = lock, project = sb$project, library = lib),
+                   binary_policy = "exact", details = TRUE)$packages[[1L]]
+  }
+  expect_identical(request(sb$library)$acquisition, "binary")
+  expect_true(file.exists(file.path(sb$library, "testMirror/transport")))
+  expect_true(file.rename("mirror", "offline"))
+  expect_identical(request("other")$acquisition, "cache")
+  expect_true(file.exists("other/testMirror/transport"))
+})
