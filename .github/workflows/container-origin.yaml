@@ -1,0 +1,24 @@
+name: Check mixed container repository
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/container-origin.yaml']
+permissions:
+  contents: read
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect the Bioconductor 3.20 transport and CRAN fallback
+        shell: bash
+        run: |
+          set -euo pipefail
+          for root in https://bioconductor.org/packages/3.20/container-binaries/bioconductor_docker https://cloud.r-project.org; do
+            echo "$root"
+            curl -fsSL --retry 2 "$root/src/contrib/PACKAGES.gz" > PACKAGES.gz
+            gzip -dc PACKAGES.gz | awk 'BEGIN { RS="" } /^Package: tidyselect\n/ {print}'
+            if curl -fsSL "$root/src/contrib/tidyselect_1.2.1.tar.gz" > package.tar.gz; then
+              tar -xzOf package.tar.gz tidyselect/DESCRIPTION
+              md5sum package.tar.gz
+            fi
+          done
