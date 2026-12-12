@@ -24,12 +24,13 @@ selects a lockfile and library.
 | Profile | Extra repositories |
 | --- | --- |
 | `auto` (default) | None unless you supply URLs |
-| `satvi` | SATVILab's R-universe |
+| Named alias such as `community` | Operator-defined `RENVVV_PROVIDER_COMMUNITY_URLS` |
 | `custom` | The supplied URLs, in order |
 | `none` | Ignore optional providers, even inherited URLs |
 
 ```r
-Sys.setenv(RENVVV_PROVIDER_PROFILE = "satvi")
+Sys.setenv(RENVVV_PROVIDER_COMMUNITY_URLS = "https://example.r-universe.dev",
+           RENVVV_PROVIDER_PROFILE = "community")
 Sys.setenv(RENVVV_PROVIDER_PROFILE = "custom",
            RENVVV_PROVIDER_URLS = "https://example.org/r,https://example.net/r")
 Sys.setenv(RENVVV_PROVIDER_PROFILE = "none")
@@ -93,3 +94,85 @@ records `devel`. These markers are accepted only for an exact match to
 the locked version, canonical Bioconductor source, branch and Git revision
 at the release's official software repository. This does not enable
 development repositories or permit an upgrade from an unverified branch.
+
+## Publish or use a release catalogue
+
+A catalogue is an explicit trust decision. Only use one from an organisation
+whose code you would install. Pin the JSON file or a commit-specific HTTPS
+URL for reproducible builds. No account, owner, release or catalogue is
+discovered automatically. To migrate a previously built-in profile, set
+`RENVVV_PROVIDER_<UPPERCASE_NAME>_URLS` in your image or use `custom` with
+`RENVVV_PROVIDER_URLS`. An explicit URL list wins.
+
+For one package, install its prerequisites first. This call never snapshots
+the project, chooses a newer version or asks a source repository to build it.
+
+```r
+#| eval: false
+asset <- renvvv::renvvv_install_github_release_binary(
+  "examplePkg@1.2.3", catalogue = "https://example.org/releases.json"
+)
+print(asset[c("source", "revision", "url", "sha256")])
+```
+
+For a build, mount the locks and catalogue read-only, use a fresh writable
+cache and run the helper during one image layer. Include jsonlite, tar,
+a SHA-256 verifier and renv with strict restore support in the builder.
+
+```r
+#| eval: false
+report <- renvvv::renvvv_prewarm_github_release_binaries(
+  c("analysis/renv.lock", "report/renv.lock"), "releases.json", "/renv/cache"
+)
+stopifnot(all(vapply(report$results, function(x) x$status == "complete", TRUE)))
+print(report$assets)
+```
+
+The helper reads original records and creates a temporary indexed repository
+per lock. It reuses downloads across locks and deletes the indexes and
+archives afterwards. An invalid selected asset stops the build. Unmatched
+records use the existing exact policy, which can build sources. Check
+`acquisition` on each package, save the report outside the image and repeat
+the restore offline. Only copy the verified cache into the compatible runtime.
+Omit the helper entirely to disable release downloads.
+
+### Start a catalogue for your own organisation
+
+1. Check existing binary repositories. If any index is unavailable, investigate
+   before commissioning a build. Review source identity, licensing, attribution,
+   builder digest, dependencies and the requested target.
+2. Build the exact source in a matching Linux image. Preserve the original
+   metadata. Add X-Binary-Source, X-Binary-Revision and X-Binary-Source-SHA256
+   to the installed DESCRIPTION and Meta/package.rds. Use the repository
+   version or source digest for CRAN, a verified commit for a pinned Bioconductor
+   build, or owner/repo@fullsha and the complete GitHub commit for Git sources.
+   Preserve Git remote fields. Tar the installed package directory without
+   links. Check a clean install and namespace load before redistribution.
+3. Have a reviewer approve redistribution. Create a versioned release tagged
+   Package-Version. Upload a new target-specific archive without overwriting
+   any earlier archive. Download the public bytes anonymously and verify them.
+4. Append one record to the assets array. Publish the catalogue under your
+   own control. Replace example values and hashes below. Use null for plain R
+   and a release string such as "3.20" for Bioconductor. Exact R patch,
+   distro codename, architecture and Bioconductor must all match.
+
+```json
+{
+  "schema": 1,
+  "assets": [{
+    "package": "examplePkg", "version": "1.2.3",
+    "source": "CRAN", "revision": "1.2.3",
+    "source_url": "https://cran.r-project.org/src/contrib/examplePkg_1.2.3.tar.gz",
+    "source_sha256": "<64 hex digits for the original source>",
+    "os": "linux", "distro": "noble", "arch": "x86_64",
+    "r_patch": "4.5.3", "bioc": null,
+    "status": "published", "redistribution_approved": true, "reviewer": "reviewer-name",
+    "url": "https://github.com/example/binaries/releases/download/examplePkg-1.2.3/examplePkg_1.2.3-linux-noble-x86_64-R4.5.3-plain.tar.gz",
+    "sha256": "<64 hex digits for the approved archive>"
+  }]
+}
+```
+
+The catalogue authenticates the expected bytes only to the extent that its
+publisher is trusted. The consumer checks the recorded build and source
+identity against the archive. It does not independently rebuild the source.

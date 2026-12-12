@@ -18,7 +18,7 @@ renvvv_providers(
 version, image configuration or installed BiocVersion, when available.}
 
 \item{profile}{One of \code{auto} (generic), \code{none} (ignore additional providers),
-\code{satvi} (SATVILab R-universe) or \code{custom} (requires \code{urls}).}
+\code{custom} (requires \code{urls}) or an alias configured via \code{RENVVV_PROVIDER_NAME_URLS}.}
 
 \item{urls}{Additional repository roots, as a vector or comma-separated.
 Explicit URLs replace the profile's additional repositories.}

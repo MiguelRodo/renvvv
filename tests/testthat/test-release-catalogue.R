@@ -4,7 +4,8 @@ test_that("release selection requires an approved exact origin and target", {
     list(os = "Linux", distro = "noble", arch = "x86_64", bioc = "3.20")
   })
   old <- Sys.getenv("R_BIOC_VERSION", unset = NA_character_)
-  on.exit(if (is.na(old)) Sys.unsetenv("R_BIOC_VERSION") else Sys.setenv(R_BIOC_VERSION = old))
+  on.exit(if (is.na(old)) Sys.unsetenv("R_BIOC_VERSION") else Sys.setenv(R_BIOC_VERSION = old),
+          add = TRUE)
   Sys.setenv(R_BIOC_VERSION = "3.20")
   asset <- list(package = "example", version = "1.0-0", source = "Bioconductor",
                 revision = strrep("a", 40), source_url = "https://example.org/example.tar.gz",
