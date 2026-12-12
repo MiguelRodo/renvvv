@@ -81,7 +81,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-96e7cdb913fa55cb0816f9e453587b79.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -181,7 +181,11 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#combine-lockfiles" id="toc-combine-lockfiles" class="nav-link active" data-scroll-target="#combine-lockfiles">Combine lockfiles</a></li>
+  <li><a href="#binary-policy" id="toc-binary-policy" class="nav-link active" data-scroll-target="#binary-policy">Choose a restore policy</a>
+  <ul class="collapse">
+  <li><a href="#verification-and-limits" id="toc-verification-and-limits" class="nav-link" data-scroll-target="#verification-and-limits">Verification and limits</a></li>
+  </ul></li>
+  <li><a href="#combine-lockfiles" id="toc-combine-lockfiles" class="nav-link" data-scroll-target="#combine-lockfiles">Combine lockfiles</a></li>
   <li><a href="#prewarm-and-inspect-a-shared-cache" id="toc-prewarm-and-inspect-a-shared-cache" class="nav-link" data-scroll-target="#prewarm-and-inspect-a-shared-cache">Prewarm and inspect a shared cache</a></li>
   <li><a href="#verify-a-container-restore" id="toc-verify-a-container-restore" class="nav-link" data-scroll-target="#verify-a-container-restore">Verify a container restore</a></li>
   <li><a href="#use-a-separate-renv-for-provisioning" id="toc-use-a-separate-renv-for-provisioning" class="nav-link" data-scroll-target="#use-a-separate-renv-for-provisioning">Use a separate renv for provisioning</a></li>
@@ -211,54 +215,80 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </header>
 
 
+<section id="binary-policy" class="level2">
+<h2 class="anchored" data-anchor-id="binary-policy">Choose a restore policy</h2>
+<p>Keep the lockfile under version control. Use an explicit policy for staged restores with a recent renv that exposes both <code>strict</code> and <code>retry</code> on <code>renv::restore()</code>. Start a new R session after changing a project’s library.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="co"># Development startup</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>dev <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_restore</span>(<span class="at">binary_policy =</span> <span class="st">"exact_or_newer"</span>, <span class="at">details =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>dev<span class="sc">$</span>status</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="fu">lapply</span>(dev<span class="sc">$</span>packages, <span class="cf">function</span>(p) p[<span class="fu">c</span>(</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>  <span class="st">"package"</span>, <span class="st">"requested_version"</span>, <span class="st">"actual_version"</span>,</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>  <span class="st">"origin"</span>, <span class="st">"acquisition"</span>, <span class="st">"outcome"</span>, <span class="st">"reason"</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>)])</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a><span class="co"># CI or a locked analysis</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>locked <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_restore</span>(<span class="at">binary_policy =</span> <span class="st">"exact"</span>, <span class="at">details =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a><span class="fu">stopifnot</span>(<span class="fu">identical</span>(locked<span class="sc">$</span>status, <span class="st">"complete"</span>))</span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a><span class="co"># Image build, with no project library changes</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>warm <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_prewarm</span>(<span class="st">"renv.lock"</span>, <span class="at">binary_policy =</span> <span class="st">"exact"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Both policies start with a suitable installation, then the exact same-origin cache entry, including its hash when recorded. Development also accepts a newer compatible cache entry. On a miss, <a href="../articles/providers.html">provider discovery</a> looks for an exact binary, then a newer compatible binary in development. Within each tier the smallest suitable upgrade wins. Source fallback targets the locked version. Development keeps a newer installation in preference to downgrading it. An explicit exact restore can downgrade with a diagnostic. Neither policy writes the lockfile.</p>
+<p>A policy selects native staged recovery so the selected archive can be checked before installation. Use <code>prefer_binaries = FALSE</code> to skip discovery. An explicit policy takes precedence over the legacy <code>prefer_cache</code>, <code>relaxed</code> and <code>skip_incompatible</code> flags. Without a policy the original APIs retain their behavior, including relaxed prewarming, newest-cache substitution with <code>prefer_cache</code>, and best-effort retries on the legacy restore route. For the isolated worker, pass <code>staged = TRUE</code> and <code>binary_policy</code> to <code>renvvv_provision()</code> with operation <code>"restore"</code> or <code>"prewarm"</code>.</p>
+<section id="verification-and-limits" class="level3">
+<h3 class="anchored" data-anchor-id="verification-and-limits">Verification and limits</h3>
+<p>Keep the first cache root writable and put compatible read-only image caches after it. Preserve renv’s R series, distribution and platform path separation. Avoid sharing a writable cache with untrusted users. Builds must match the R series and OS, and compiled packages must match the target platform. For x86-64 glibc Linux the <code>pc</code> and <code>conda</code> vendor tags are equivalent within the selected distribution. The engine checks dependency constraints, repository origin and loadability in a fresh process before publication. Use a separate library and matching R/Bioconductor image for historical analyses. Source installation can still require compilers and system libraries.</p>
+<p>Only explicit repository origins, known mirrors or a configured extra provider with a matching <code>BinaryOrigin</code> URL and SHA256 can supply a binary. SHA256 verification uses <code>tools::sha256sum()</code> on R 4.5 or newer. Older releases need <code>sha256sum</code> or <code>shasum</code> on PATH to use those indexes. Git packages require the same pinned commit, package version and remote identity. Unresolved sources remain missing. The project renv pin is managed separately. This operation restores R packages only.</p>
+<p><code>acquisition</code> records installed reuse, cache reuse, binary or source routes, or an unknown, missing or skipped package. A source route does not prove that a compiler ran. Inspect the attempt log and installation output for build failures. A usable version change is <code>substituted</code> and keeps the overall status partial. Only exact, verified non-skipped requests count toward a complete result. Check skipped packages, R, system libraries, input data and the project’s renv pin separately for reproduction.</p>
+</section>
+</section>
 <section id="combine-lockfiles" class="level2">
 <h2 class="anchored" data-anchor-id="combine-lockfiles">Combine lockfiles</h2>
 <p>In renvvv 0.9.0, <code>renvvv_unify()</code> builds a disposable library from ordered lockfiles and optional extra packages, then snapshots the packages that can be used together.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>unified <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_unify</span>(</span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">c</span>(<span class="st">"analysis-a/renv.lock"</span>, <span class="st">"analysis-b/renv.lock"</span>),</span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">lockfile =</span> <span class="st">"combined.lock"</span>,</span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">update_lockfile =</span> <span class="st">"combined-updated.lock"</span></span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>unified<span class="sc">$</span>status</span>
-<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>unified<span class="sc">$</span>restore<span class="sc">$</span>packages</span>
-<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>unified<span class="sc">$</span>update<span class="sc">$</span>packages</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>unified <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_unify</span>(</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>  <span class="fu">c</span>(<span class="st">"analysis-a/renv.lock"</span>, <span class="st">"analysis-b/renv.lock"</span>),</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">lockfile =</span> <span class="st">"combined.lock"</span>,</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">update_lockfile =</span> <span class="st">"combined-updated.lock"</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>unified<span class="sc">$</span>status</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>unified<span class="sc">$</span>restore<span class="sc">$</span>packages</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>unified<span class="sc">$</span>update<span class="sc">$</span>packages</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Supply new output filenames in existing directories. By default, later inputs take precedence where the resulting packages can coexist. Use <code>strategy = "latest-package-version-wins"</code> to prefer the highest version requested in the input lockfiles. The restore report includes conflicts, retained versions and missing packages. The optional update phase also tries eligible packages from the inputs and extras that remain missing. Each snapshot records the packages usable at that stage.</p>
 <p>The input files and their renv pins are preserved. The snapshots record the R version running unification. The inputs must agree on any recorded Bioconductor version. Python environments and project-relative sources are unsupported.</p>
 </section>
 <section id="prewarm-and-inspect-a-shared-cache" class="level2">
 <h2 class="anchored" data-anchor-id="prewarm-and-inspect-a-shared-cache">Prewarm and inspect a shared cache</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>warm <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_prewarm</span>(<span class="st">"analysis-a/renv.lock"</span>, <span class="at">backend =</span> <span class="st">"native"</span>)</span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>warm<span class="sc">$</span>status</span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>warm<span class="sc">$</span>packages</span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>renvvv<span class="sc">::</span><span class="fu">renvvv_cache_list</span>()</span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>renvvv<span class="sc">::</span><span class="fu">renvvv_cache_purge</span>(</span>
-<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">c</span>(<span class="st">"analysis-a/renv.lock"</span>, <span class="st">"analysis-b/renv.lock"</span>),</span>
-<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>  <span class="at">dry_run =</span> <span class="cn">TRUE</span></span>
-<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>warm <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_prewarm</span>(<span class="st">"analysis-a/renv.lock"</span>, <span class="at">backend =</span> <span class="st">"native"</span>)</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>warm<span class="sc">$</span>status</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>warm<span class="sc">$</span>packages</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>renvvv<span class="sc">::</span><span class="fu">renvvv_cache_list</span>()</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>renvvv<span class="sc">::</span><span class="fu">renvvv_cache_purge</span>(</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>  <span class="fu">c</span>(<span class="st">"analysis-a/renv.lock"</span>, <span class="st">"analysis-b/renv.lock"</span>),</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>  <span class="at">dry_run =</span> <span class="cn">TRUE</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Prewarming fills the configured cache from disposable libraries. A cached package can still be incompatible with other packages in a particular project library. Before purging, preview removals against all lockfiles that use the cache. Removing a cache entry also makes it unavailable to projects linked to that entry.</p>
 </section>
 <section id="verify-a-container-restore" class="level2">
 <h2 class="anchored" data-anchor-id="verify-a-container-restore">Verify a container restore</h2>
 <p>The <a href="https://miguelrodo.github.io/DevContainerFeatures/features/renv-cache.html">renv-cache feature</a> uses renvvv to prepare packages during an image build. The <a href="https://miguelrodo.github.io/devcontainers/">production R and Bioconductor image</a> includes the feature. Its small test lockfile only verifies the image.</p>
 <p>For an offline project, prewarm the intended lockfile and exact renv version. Test with the network disabled and a fresh writable runtime. From the project root inside the container, check the active profile before invoking the image CLI.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">-e</span> <span class="st">'p &lt;- renv::paths$lockfile(project = getwd()); print(p); stopifnot(file.exists(p))'</span> <span class="kw">&amp;&amp;</span></span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>  <span class="ex">renv-cache-restore</span> <span class="at">--restore</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="ex">Rscript</span> <span class="at">-e</span> <span class="st">'p &lt;- renv::paths$lockfile(project = getwd()); print(p); stopifnot(file.exists(p))'</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>  <span class="ex">renv-cache-restore</span> <span class="at">--restore</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Keep the project’s activation files and writable <code>/renv/runtime</code> directory. Reopen the project in a second container with the same image and storage. Run <code>renv::status()</code> and exercise a compiled package that the analysis uses. This tests whether the library links still resolve to the baked or writable cache.</p>
 </section>
 <section id="use-a-separate-renv-for-provisioning" class="level2">
 <h2 class="anchored" data-anchor-id="use-a-separate-renv-for-provisioning">Use a separate renv for provisioning</h2>
 <p>The separate engine is useful for image builds, HPC and older pinned projects. Install <code>callr</code> and <code>fs</code> for the isolated worker, and <code>jsonlite</code> to resolve and download upstream renv releases.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>engine <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_provisioner</span>(<span class="st">"~/.cache/renvvv/tools"</span>)</span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>attempt <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_provision</span>(</span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>  engine, <span class="st">"restore"</span>,</span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">project =</span> <span class="st">"/work/project"</span>,</span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">library =</span> <span class="st">"/work/project-library"</span>,</span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">cache =</span> <span class="st">"/work/renv-cache"</span>,</span>
-<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">details =</span> <span class="cn">TRUE</span></span>
-<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>attempt<span class="sc">$</span>engine</span>
-<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>attempt<span class="sc">$</span>result<span class="sc">$</span>status</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>engine <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_provisioner</span>(<span class="st">"~/.cache/renvvv/tools"</span>)</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>attempt <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_provision</span>(</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>  engine, <span class="st">"restore"</span>,</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">project =</span> <span class="st">"/work/project"</span>,</span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">library =</span> <span class="st">"/work/project-library"</span>,</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>  <span class="at">cache =</span> <span class="st">"/work/renv-cache"</span>,</span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>  <span class="at">details =</span> <span class="cn">TRUE</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>attempt<span class="sc">$</span>engine</span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>attempt<span class="sc">$</span>result<span class="sc">$</span>status</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>Supply the final project library path expected by the project’s pinned renv. Set the profile and repositories explicitly when applicable. Repositories are selected from explicit <code>repos</code>, then the lockfile, then the caller. The worker stages its project separately and uses the configured cache. Local lockfile sources, project external libraries, forced rebuilds and custom activation hooks are unsupported. Use one writer per target library.</p>
 <p>Native renv is the default. The launcher verifies and reuses a stable release compatible with the running R, or accepts an explicit <code>ref</code>. Use <code>refresh = TRUE</code> to look again for a newer release and <code>offline = TRUE</code> to forbid engine bootstrap downloads. Package operations can still access their configured repositories.</p>
 <p>For an experimental cache-aware pak engine, see <a href="../articles/compatibility.html">Provisioning compatibility</a>. Read <code>help("renvvv_provision", package = "renvvv")</code> for supported operations, protected libraries and recovery limits.</p>
@@ -266,11 +296,11 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="report-provisioning-results" class="level2">
 <h2 class="anchored" data-anchor-id="report-provisioning-results">Report provisioning results</h2>
 <p>With <code>details = TRUE</code>, use the overall status and package records to detect failed operations, cache substitutions and unresolved dependencies. An isolated operation returns the report in <code>result</code> and records backend choice and fallback separately in <code>engine</code>.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>result <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_restore</span>(<span class="at">backend =</span> <span class="st">"native"</span>, <span class="at">details =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="fu">writeLines</span>(</span>
-<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>  jsonlite<span class="sc">::</span><span class="fu">toJSON</span>(result, <span class="at">auto_unbox =</span> <span class="cn">TRUE</span>, <span class="at">null =</span> <span class="st">"null"</span>, <span class="at">na =</span> <span class="st">"null"</span>),</span>
-<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>  <span class="st">"provisioning-result.json"</span></span>
-<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>result <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_restore</span>(<span class="at">backend =</span> <span class="st">"native"</span>, <span class="at">details =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="fu">writeLines</span>(</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>  jsonlite<span class="sc">::</span><span class="fu">toJSON</span>(result, <span class="at">auto_unbox =</span> <span class="cn">TRUE</span>, <span class="at">null =</span> <span class="st">"null"</span>, <span class="at">na =</span> <span class="st">"null"</span>),</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>  <span class="st">"provisioning-result.json"</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>With these serialization settings, collections retain their JSON array shape. See <code>help("provisioning_results", package = "renvvv")</code> for the schema.</p>
 
 
