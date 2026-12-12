@@ -2,7 +2,7 @@
 #'
 #' @description
 #' First restores packages from the lockfile, then updates them to the latest
-#' versions. Combines `renvvv_restore()` and `renvvv_update()` in sequence.
+#' versions. Combines `renv3_restore()` and `renv3_update()` in sequence.
 #'
 #' If an renv project is detected (via `renv.lock` file) but not currently
 #' active, the function will activate it. In interactive sessions, the user
@@ -19,7 +19,7 @@
 #'   Default is `FALSE`.
 #' @param skip Character vector. Package names to skip during restore and update.
 #'   Default is `character(0)` (no packages skipped).
-#' @param skip_if_dep_unavailable Logical. Passed to `renvvv_update()`. If
+#' @param skip_if_dep_unavailable Logical. Passed to `renv3_update()`. If
 #'   `TRUE`, skip installing a package during the update step when one of its
 #'   lockfile-listed dependencies previously failed to install and is not
 #'   currently available. Default is `TRUE`.
@@ -41,20 +41,21 @@
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
 #' @param prefer_cache Logical. If `TRUE`, the restore phase prefers cached
-#'   versions as described in [renvvv_restore()] and the update phase the
-#'   newest cached versions, as described in [renvvv_install()]. Default is
+#'   versions as described in [renv3_restore()] and the update phase the
+#'   newest cached versions, as described in [renv3_install()]. Default is
 #'   `FALSE`.
-#' @inheritParams renvvv_install
+#' @inheritParams renv3_install
 #' @param retain_installed Logical. With `backend`, passed to the restore
-#'   phase; see [renvvv_restore()]. Default is `FALSE`.
+#'   phase; see [renv3_restore()]. Default is `FALSE`.
 #'
 #' @return Invisibly returns `TRUE` by default, even after recoverable package
 #'   failures. With `details = TRUE`, returns a [provisioning result][provisioning_results]
 #'   with both phase results.
 #'
 #' @export
-#' @aliases renv3_restore_and_update
-renvvv_restore_and_update <- function(github = TRUE,
+#' @rdname renvvv_restore_and_update
+#' @aliases renvvv_restore_and_update
+renv3_restore_and_update <- function(github = TRUE,
                                       non_github = TRUE,
                                       biocmanager_install = FALSE,
                                       skip = character(0),
@@ -139,4 +140,4 @@ renvvv_restore_and_update <- function(github = TRUE,
 }
 
 #' @export
-renv3_restore_and_update <- renvvv_restore_and_update
+renvvv_restore_and_update <- renv3_restore_and_update

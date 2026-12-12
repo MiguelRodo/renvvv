@@ -40,7 +40,7 @@
 #'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
-#' @inheritParams renvvv_install
+#' @inheritParams renv3_install
 #'
 #' @section Update recovery:
 #' With an explicit `backend` (and without `prefer_cache` or
@@ -87,8 +87,9 @@
 #'   failures. With `details = TRUE`, returns a [provisioning result][provisioning_results].
 #'
 #' @export
-#' @aliases renv3_update
-renvvv_update <- function(github = TRUE,
+#' @rdname renvvv_update
+#' @aliases renvvv_update
+renv3_update <- function(github = TRUE,
                           non_github = TRUE,
                           biocmanager_install = FALSE,
                           skip = character(0),
@@ -204,7 +205,8 @@ renvvv_update <- function(github = TRUE,
 }
 
 #' @export
-renv3_update <- renvvv_update
+renvvv_update <- renv3_update
+
 
 # The renv reference for a lockfile record: a bare name for repository
 # records, bioc::name, user/repo[/subdir][@ref] for GitHub, git::url[@ref]

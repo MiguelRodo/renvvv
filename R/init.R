@@ -3,7 +3,7 @@
 #' Sets up an renv project, installs the packages it uses into the project
 #' library, preferring versions already in the renv cache, and records them in
 #' the lockfile. Package installation is best-effort, as with
-#' [renvvv_install()]: check the result (or the warnings) before relying on the
+#' [renv3_install()]: check the result (or the warnings) before relying on the
 #' lockfile.
 #'
 #' If the project has neither a lockfile nor `renv/activate.R`, it is set up
@@ -16,11 +16,11 @@
 #'
 #' @param project Project directory. Defaults to the current working directory.
 #' @param packages Character vector of packages to install, with the references
-#'   accepted by [renvvv_install()]. `NULL` (default) installs the packages
+#'   accepted by [renv3_install()]. `NULL` (default) installs the packages
 #'   that `renv::dependencies()` finds in the project, other than base
 #'   packages and renv. `character(0)` installs nothing.
 #' @param prefer_cache Logical. Prefer the newest cached version of each
-#'   package, downloading only on a cache miss; see [renvvv_install()].
+#'   package, downloading only on a cache miss; see [renv3_install()].
 #'   Default is `TRUE`.
 #' @param snapshot Logical. Whether to write the lockfile with
 #'   `renv::snapshot()` afterwards. Default is `TRUE`.
@@ -28,7 +28,7 @@
 #'   [provisioning result][provisioning_results] of the installation, with
 #'   `operation = "init"`, `project`, `lockfile` (its path) and `snapshot`
 #'   (whether it was written).
-#' @param ... Further arguments for [renvvv_install()], such as `backend`,
+#' @param ... Further arguments for [renv3_install()], such as `backend`,
 #'   `prefer_binaries`, `ncpus` and `prompt`.
 #'
 #' @return Invisibly returns `TRUE` by default, even after recoverable package
@@ -44,13 +44,15 @@
 #' @examples
 #' \dontrun{
 #' # Set up the current directory, reusing cached package versions
-#' renvvv_init()
+#' renv3_init()
 #'
 #' # Only set up the project, without installing or snapshotting
-#' renvvv_init(packages = character(0), snapshot = FALSE)
+#' renv3_init(packages = character(0), snapshot = FALSE)
 #' }
 #' @export
-renvvv_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
+#' @rdname renvvv_init
+#' @aliases renvvv_init
+renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
                         snapshot = TRUE, details = FALSE, ...) {
   .check_renv()
   .ensure_cli()
@@ -132,6 +134,9 @@ renvvv_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   result["snapshot_error"] <- list(snapshot_error)
   invisible(result)
 }
+
+#' @export
+renvvv_init <- renv3_init
 
 # Hard dependencies of the packages in `library` that it does not contain,
 # other than base packages (recommended ones are installed, as renv does).

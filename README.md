@@ -36,24 +36,28 @@ devtools::install_github("MiguelRodo/renvvv")
 
 ## Usage
 
+Use the `renv3_*` functions in new code. The package name remains
+`renvvv`. Existing `renvvv_*` calls work unchanged and open the same help
+pages, including `?renv3_init` and `?renvvv_init`.
+
 ``` r
 library(renvvv)
 
 # Restore lockfile versions and inspect which packages are usable.
-result <- renvvv_restore(backend = "native", details = TRUE)
+result <- renv3_restore(backend = "native", details = TRUE)
 result$status
 result$packages
 
 # Update all lockfile packages to latest versions
-renvvv_update()
+renv3_update()
 
 # Restore first, then update
-renvvv_restore_and_update()
+renv3_restore_and_update()
 ```
 
 All three functions handle CRAN, Bioconductor, and GitHub packages. Use
 the `github` and `non_github` arguments to control which sources to
-process. For a new project, use `renvvv_init(details = TRUE)` to install
+process. For a new project, use `renv3_init(details = TRUE)` to install
 its dependencies from cache where possible and write a lockfile.
 
 Starting in 0.9.0, `RENV_PATHS_LOCKFILE` can select package records without
@@ -63,7 +67,7 @@ activating an unrelated working directory. Use `args_restore` or
 ### Combine lockfiles for a new environment
 
 ```r
-unified <- renvvv_unify(
+unified <- renv3_unify(
   c("analysis-a/renv.lock", "analysis-b/renv.lock"),
   lockfile = "combined.lock",
   update_lockfile = "combined-updated.lock"
@@ -86,8 +90,8 @@ optional packages `callr` and `fs` (`jsonlite` is needed to resolve and
 download upstream renv).
 
 ```r
-engine <- renvvv::renvvv_provisioner("~/.cache/renvvv/tools")
-renvvv::renvvv_provision(
+engine <- renvvv::renv3_provisioner("~/.cache/renvvv/tools")
+renvvv::renv3_provision(
   engine, "restore", project = "/work/project",
   library = "/work/project-library", cache = "/work/renv-cache"
 )
@@ -138,12 +142,12 @@ release through renv 1.3.1 has that fix. For the experimental revision
 tested by [MiguelRodo/DevContainerFeatures#325](https://github.com/MiguelRodo/DevContainerFeatures/pull/325):
 
 ```r
-engine <- renvvv::renvvv_provisioner(
+engine <- renvvv::renv3_provisioner(
   "~/.cache/renvvv/tools", ref = "f7cc5022e8d17558d9f4fa4840365e8339a11964",
   backend = "pak", fallback_native = TRUE
 )
 # Run a caller-selected retry with the same renv, but without pak:
-attempt <- renvvv::renvvv_provision(
+attempt <- renvvv::renv3_provision(
   engine, "restore", project = "/work/project",
   library = "/work/project-library", backend = "native"
 )
@@ -174,7 +178,7 @@ For automation such as renv-cache, opt in with `details = TRUE` on any of
 the four provisioning functions. For example, with `jsonlite` installed:
 
 ```r
-result <- renvvv::renvvv_restore(prefer_cache = TRUE, details = TRUE)
+result <- renvvv::renv3_restore(prefer_cache = TRUE, details = TRUE)
 writeLines(
   jsonlite::toJSON(result, auto_unbox = TRUE, null = "null", na = "null"),
   "provisioning-result.json"
@@ -186,7 +190,7 @@ Unknown dependency compatibility does not count as complete. Check each
 package's `lockfile_match` before treating a cache substitution as exact.
 With the serialization settings above, collections stay JSON arrays even
 with zero or one item. See `?renvvv::provisioning_results` for the schema.
-When calling `renvvv_provision(..., details = TRUE)`, this report is in
+When calling `renv3_provision(..., details = TRUE)`, this report is in
 `result`; the separate `engine` field records the launcher's selection
 and any backend fallback.
 

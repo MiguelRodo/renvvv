@@ -23,16 +23,16 @@ Use `@v0.9.0` to pin this release.
 library(renvvv)
 
 # Restore lockfile versions and check the outcome.
-result <- renvvv_restore(backend = "native", details = TRUE)
+result <- renv3_restore(backend = "native", details = TRUE)
 result$status
 result$packages
 
 # Choose one of these when you want to update packages.
-renvvv_update(details = TRUE)
-renvvv_restore_and_update(details = TRUE)
+renv3_update(details = TRUE)
+renv3_restore_and_update(details = TRUE)
 
 # Install specific packages independently of the lockfile.
-renvvv_install(c("cli", "jsonlite"), details = TRUE)
+renv3_install(c("cli", "jsonlite"), details = TRUE)
 ```
 
 Use `details = TRUE` in automation. Check the overall status
@@ -54,8 +54,8 @@ turning an unrelated working directory into an renv project.
 For a different project, supply the target explicitly:
 
 ```r
-renvvv_restore(args_restore = list(project = "/work/analysis"), details = TRUE)
-renvvv_update(args_update = list(project = "/work/analysis"), details = TRUE)
+renv3_restore(args_restore = list(project = "/work/analysis"), details = TRUE)
+renv3_update(args_update = list(project = "/work/analysis"), details = TRUE)
 ```
 
 Use `lockfile` in the same argument lists to select an explicit lockfile.
@@ -67,12 +67,12 @@ destination. Selecting a lockfile identifies which packages to process.
 From the new project directory:
 
 ```r
-result <- renvvv_init(details = TRUE)
+result <- renv3_init(details = TRUE)
 result$status
 result$snapshot
 ```
 
-`renvvv_init()` discovers the project's dependencies, prefers packages
+`renv3_init()` discovers the project's dependencies, prefers packages
 already in the renv cache and writes a lockfile after installation.
 Check both the package status and whether the snapshot was written.
 For a restore, `prefer_cache = TRUE` prefers a cached locked build before

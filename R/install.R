@@ -69,7 +69,7 @@
 #'     released dependencies and never installs anything extra.
 #'   * `"pak"` requires the same capability and is an error without it. When
 #'     only the loaded renv lacks the integration, the operation can instead
-#'     run in a separate R process (see [renvvv_provision()]) with a verified
+#'     run in a separate R process (see [renv3_provision()]) with a verified
 #'     cache-aware renv (`renv` commit pinned by renvvv) in the tool directory
 #'     (`options(renvvv.tool_dir)`, `RENVVV_TOOL_DIR`, or
 #'     `tools::R_user_dir("renvvv", "cache")`). An installed engine is reused
@@ -99,18 +99,19 @@
 #' @examples
 #' \dontrun{
 #' # Install multiple packages robustly
-#' renvvv_install(c("dplyr", "ggplot2", "SATVILab/projr@dev"))
+#' renv3_install(c("dplyr", "ggplot2", "SATVILab/projr@dev"))
 #'
 #' # Pass arbitrary parameters down to renv::install
-#' renvvv_install(c("dplyr"), args_install = list(rebuild = TRUE))
+#' renv3_install(c("dplyr"), args_install = list(rebuild = TRUE))
 #'
 #' # Prefer a cached version, downloading only on a cache miss
-#' renvvv_install("dplyr", prefer_cache = TRUE)
+#' renv3_install("dplyr", prefer_cache = TRUE)
 #' }
 #'
 #' @export
-#' @aliases renv3_install
-renvvv_install <- function(packages,
+#' @rdname renvvv_install
+#' @aliases renvvv_install
+renv3_install <- function(packages,
                            prompt = FALSE,
                            args_install = list(),
                            prefer_binaries = TRUE,
@@ -186,6 +187,9 @@ renvvv_install <- function(packages,
   invisible(if (is.null(report)) result else
     .backend_record(.provision_result(report), selection))
 }
+
+#' @export
+renvvv_install <- renv3_install
 
 .renv_install_robust_impl <- function(packages, prompt, args_install, report = NULL,
                                       selection = NULL, split_depth = 3L) {
@@ -350,6 +354,3 @@ renvvv_install <- function(packages,
   cli::cli_h1("Robust package installation completed")
   invisible(TRUE)
 }
-
-#' @export
-renv3_install <- renvvv_install

@@ -69,11 +69,11 @@
 #'   cache: a locked version that is in the cache (with the locked hash, when
 #'   recorded) is restored as usual, linked from the cache; for a package
 #'   whose locked version is not cached, the newest cached version is
-#'   installed instead, as described in [renvvv_install()]; packages with no
+#'   installed instead, as described in [renv3_install()]; packages with no
 #'   cached version are restored as usual. The lockfile is not changed and
-#'   substitutions are reported. The restrictions in [renvvv_install()]
+#'   substitutions are reported. The restrictions in [renv3_install()]
 #'   apply. Default is `FALSE`.
-#' @inheritParams renvvv_install
+#' @inheritParams renv3_install
 #'
 #' @section Staged restore:
 #' Supplying `backend` (or `relaxed = TRUE`) selects the staged restore when
@@ -116,21 +116,22 @@
 #' @examples
 #' \dontrun{
 #' # Restore all packages
-#' renvvv_restore()
+#' renv3_restore()
 #'
 #' # Only restore non-GitHub packages
-#' renvvv_restore(github = FALSE)
+#' renv3_restore(github = FALSE)
 #'
 #' # Pass clean = FALSE to renv::restore
-#' renvvv_restore(args_restore = list(clean = FALSE))
+#' renv3_restore(args_restore = list(clean = FALSE))
 #'
 #' # Avoid downloads: use cached versions, the locked ones where available
-#' renvvv_restore(prefer_cache = TRUE)
+#' renv3_restore(prefer_cache = TRUE)
 #' }
 #'
 #' @export
-#' @aliases renv3_restore
-renvvv_restore <- function(github = TRUE,
+#' @rdname renvvv_restore
+#' @aliases renvvv_restore
+renv3_restore <- function(github = TRUE,
                            non_github = TRUE,
                            biocmanager_install = FALSE,
                            skip = character(0),
@@ -278,4 +279,4 @@ renvvv_restore <- function(github = TRUE,
 }
 
 #' @export
-renv3_restore <- renvvv_restore
+renvvv_restore <- renv3_restore

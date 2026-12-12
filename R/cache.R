@@ -15,10 +15,12 @@
 #'
 #' @examples
 #' \dontrun{
-#' renvvv_cache_list("cli")
+#' renv3_cache_list("cli")
 #' }
 #' @export
-renvvv_cache_list <- function(packages = NULL) {
+#' @rdname renvvv_cache_list
+#' @aliases renvvv_cache_list
+renv3_cache_list <- function(packages = NULL) {
   .check_renv()
   if (!is.null(packages) && (!is.character(packages) || anyNA(packages))) {
     stop("packages must be a character vector or NULL.")
@@ -64,6 +66,9 @@ renvvv_cache_list <- function(packages = NULL) {
   result
 }
 
+#' @export
+renvvv_cache_list <- renv3_cache_list
+
 #' Purge renv Cache Entries Not Used by Lockfiles
 #'
 #' Removes every renv cache entry whose package version is not recorded in
@@ -90,7 +95,7 @@ renvvv_cache_list <- function(packages = NULL) {
 #' @param allow_empty Logical. Whether to proceed when every cache entry would
 #'   be removed. Default is `FALSE`.
 #'
-#' @return Invisibly, the `renvvv_cache_list()` data frame with additional
+#' @return Invisibly, the `renv3_cache_list()` data frame with additional
 #'   columns `status` (`kept`, `purged`, `would_purge` or `failed`), `reason`
 #'   (`lockfile` or `keep` for kept entries, otherwise `NA`) and `error` (the
 #'   message of a failed removal, otherwise `NA`).
@@ -98,10 +103,12 @@ renvvv_cache_list <- function(packages = NULL) {
 #' @examples
 #' \dontrun{
 #' # Show what is not needed by two projects' lockfiles
-#' renvvv_cache_purge(c("a/renv.lock", "b/renv.lock"), dry_run = TRUE)
+#' renv3_cache_purge(c("a/renv.lock", "b/renv.lock"), dry_run = TRUE)
 #' }
 #' @export
-renvvv_cache_purge <- function(lockfiles, keep = character(), dry_run = FALSE,
+#' @rdname renvvv_cache_purge
+#' @aliases renvvv_cache_purge
+renv3_cache_purge <- function(lockfiles, keep = character(), dry_run = FALSE,
                                prompt = interactive(), allow_empty = FALSE) {
   .check_renv()
   .ensure_cli()
@@ -158,6 +165,9 @@ renvvv_cache_purge <- function(lockfiles, keep = character(), dry_run = FALSE,
   }
   invisible(entries)
 }
+
+#' @export
+renvvv_cache_purge <- renv3_cache_purge
 
 # "package@version" for every record of a keep-lockfile; an error for a
 # missing, unreadable, empty or malformed lockfile.

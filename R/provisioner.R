@@ -20,9 +20,11 @@
 #'   This controls bootstrapping, not network access during project operations.
 #'
 #' @return A provisioning engine descriptor, including version, source, commit,
-#'   requested policy and effective backend, for [renvvv::renvvv_provision()].
+#'   requested policy and effective backend, for [renvvv::renv3_provision()].
 #' @export
-renvvv_provisioner <- function(tool_dir, ref = "stable",
+#' @rdname renvvv_provisioner
+#' @aliases renvvv_provisioner
+renv3_provisioner <- function(tool_dir, ref = "stable",
                               backend = c("native", "pak"),
                               fallback_native = FALSE, refresh = FALSE,
                               offline = FALSE) {
@@ -100,6 +102,9 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
           ref, "; ", engine$backend, "]")
   engine
 }
+
+#' @export
+renvvv_provisioner <- renv3_provisioner
 
 .provision_require <- function(package) {
   # A loaded renv project can hide site tools from .libPaths(). These paths

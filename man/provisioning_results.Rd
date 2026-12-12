@@ -4,10 +4,10 @@
 \alias{provisioning_results}
 \title{Structured provisioning results}
 \description{
-Use \code{details = TRUE} with \code{\link[=renvvv_install]{renvvv_install()}}, \code{\link[=renvvv_restore]{renvvv_restore()}},
-\code{\link[=renvvv_update]{renvvv_update()}} or \code{\link[=renvvv_restore_and_update]{renvvv_restore_and_update()}} to receive an invisible
+Use \code{details = TRUE} with \code{\link[=renv3_install]{renv3_install()}}, \code{\link[=renv3_restore]{renv3_restore()}},
+\code{\link[=renv3_update]{renv3_update()}} or \code{\link[=renv3_restore_and_update]{renv3_restore_and_update()}} to receive an invisible
 plain list rather than the legacy invisible \code{TRUE}. The same option is
-supported by the \verb{renv3_*} aliases.
+supported by the \verb{renvvv_*} aliases.
 }
 \section{Result fields}{
 
@@ -41,7 +41,7 @@ the target libraries; if it does not load, its outcome is
 \code{dependency_blocked} and it does not count as complete. Compatibility uses
 the libraries visible to the target and does not verify binaries or
 system dependencies.
-\item Staged restores (see \code{\link[=renvvv_restore]{renvvv_restore()}}) evaluate the final target
+\item Staged restores (see \code{\link[=renv3_restore]{renv3_restore()}}) evaluate the final target
 library itself. \code{usability} also has \code{dependency_origins} (\code{verified},
 \code{unverified} or \code{n/a}) and \code{issues}, one per dependency problem, with the
 \code{dependency}, \code{operator}, \code{required_version}, \code{actual_version}, \code{reason}
@@ -135,7 +135,7 @@ present, is an object keyed by \code{restore} and \code{update}.
 \examples{
 \dontrun{
 # In renv-cache, use the result instead of interpreting console output.
-result <- renvvv_restore(prefer_cache = TRUE, details = TRUE)
+result <- renv3_restore(prefer_cache = TRUE, details = TRUE)
 if (result$status != "complete") {
   message("Some requested packages were not provisioned.")
 }

@@ -7,7 +7,7 @@
 #'
 #' @param lockfiles Ordered character vector of local lockfile paths.
 #' @param lockfile Destination for the restore snapshot.
-#' @param packages Additional package references as accepted by [renvvv_install()].
+#' @param packages Additional package references as accepted by [renv3_install()].
 #'   Lockfile records take precedence over extra requests of the same package.
 #' @param exclude Package names to omit, including when pulled in as
 #'   dependencies. The provisioning copy of renv is always excluded.
@@ -26,7 +26,7 @@
 #'   or inherited from the caller when the inputs have no repositories.
 #'   Restores use the repositories recorded by their inputs.
 #' @param backend Backend for extra installs and updates. One of `"auto"`,
-#'   `"native"` or `"pak"`, as in [renvvv_install()].
+#'   `"native"` or `"pak"`, as in [renv3_install()].
 #' @param restore_backend Backend for exact restores.
 #' @param split_depth Bisection depth for the selected provisioning backends.
 #'
@@ -44,15 +44,17 @@
 #'   (if written), and `packages`. Restore package rows include the input
 #'   records, which input was preferred, identity conflicts, the actual
 #'   snapshotted record, usability, and any deviation. The update phase also
-#'   includes the underlying [renvvv_update()] result.
+#'   includes the underlying [renv3_update()] result.
 #'
 #' @examples
 #' \dontrun{
-#' renvvv_unify(c("project-a/renv.lock", "project-b/renv.lock"),
+#' renv3_unify(c("project-a/renv.lock", "project-b/renv.lock"),
 #'              lockfile = "unified.lock", update_lockfile = "unified-updated.lock")
 #' }
 #' @export
-renvvv_unify <- function(lockfiles = character(), lockfile, packages = character(),
+#' @rdname renvvv_unify
+#' @aliases renvvv_unify
+renv3_unify <- function(lockfiles = character(), lockfile, packages = character(),
                          exclude = character(),
                          strategy = c("last-lockfile-wins", "latest-package-version-wins"),
                          update_lockfile = NULL, repos = NULL, backend = "auto",
@@ -299,6 +301,9 @@ renvvv_unify <- function(lockfiles = character(), lockfile, packages = character
                  input_r_versions = r_versions,
                  restore = original, update = updated))
 }
+
+#' @export
+renvvv_unify <- renv3_unify
 
 .unify_validate_strings <- function(x, argument) {
   if (!is.character(x) || anyNA(x) || any(!nzchar(x))) {
