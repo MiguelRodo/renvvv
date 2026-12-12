@@ -1,5 +1,12 @@
 # renvvv 0.10.1
 
+* Inspect packages with a blank build platform when their source declares
+  compilation. This allows platform-independent tidyselect 1.2.1 builds
+  while rejecting mismatched native code (#96).
+* Keep verified dependencies and original acquisition counts when retrying
+  an unavailable or unusable binary. Respect the locked Bioconductor release
+  when inspecting linked prerequisites offline (#97).
+
 # renvvv 0.10.0
 
 * `renvvv_providers()` checks binary indexes against the host platform,
