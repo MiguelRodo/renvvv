@@ -412,3 +412,55 @@ test_that("the newest cached version is chosen among several (order, not which.m
   expect_identical(.cache_closure("multiA"), c(multiA = "1.11.0", multiDep = "10.0"))
   expect_identical(.cache_closure("multiAbsent"), character())
 })
+
+test_that("init repairs a partial project without downgrading or writing its lock", {
+  skip_if_not_installed("renv", "1.2.4")
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  old <- options(repos = c(CRAN = fx$repo), renv.config.repos.override = fx$repo,
+                 renv.config.auto.snapshot = TRUE)
+  on.exit(options(old), add = TRUE)
+  project <- sb$project
+  run <- function() suppressWarnings(suppressMessages(
+    renvvv_init(project, snapshot = FALSE, details = TRUE, prefer_binaries = FALSE)
+  ))
+  desc <- file.path(project, "DESCRIPTION")
+  writeLines(c("Package: initExample", "Version: 1.0.0",
+               "Imports: dcABefore (>= 0.9.0), dcZAfter (>= 0.7.0)"), desc)
+  .fake_cache_entry("dcABefore", "0.8.0")
+  .fake_cache_entry("dcZAfter", "0.8.0")
+  first <- run()
+  lib <- renv::paths$library(project = project)
+  expect_identical(first$status, "complete")
+  expect_identical(.pkg_installed_version("dcABefore", lib), "1.0.0")
+  expect_identical(.pkg_installed_version("dcZAfter", lib), "0.8.0")
+  expect_false(file.exists(first$lockfile))
+  expect_true(getOption("renv.config.auto.snapshot"))
+
+  .fake_cache_entry("dcZAfter", "0.9.0")
+  writeLines(c("Package: initExample", "Version: 1.0.0",
+               "Imports: dcABefore, dcZAfter (>= 0.7.0), dcPakIndependent"), desc)
+  partial <- run()
+  expect_identical(partial$status, "complete")
+  expect_identical(.pkg_installed_version("dcZAfter", lib), "0.8.0")
+  expect_identical(.pkg_installed_version("dcPakIndependent", lib), "1.0.0")
+  expect_false(file.exists(first$lockfile))
+
+  lock <- fx$cases$consistent
+  lock$Packages <- lock$Packages["dcZAfter"]
+  renv::lockfile_write(lock, file = first$lockfile)
+  hash <- tools::md5sum(first$lockfile)
+  locked <- run()
+  expect_identical(locked$status, "complete")
+  expect_identical(.pkg_installed_version("dcZAfter", lib), "1.0.0")
+  expect_identical(tools::md5sum(first$lockfile), hash)
+
+  writeLines(c("Package: initExample", "Version: 1.0.0",
+               "Imports: dcABefore (>= 9.0.0), dcZAfter"), desc)
+  unmet <- run()
+  expect_identical(unmet$status, "partial")
+  failed <- Filter(function(row) row$package == "dcABefore", unmet$packages)
+  expect_identical(failed[[1L]]$outcome, "failed")
+  expect_match(failed[[1L]]$reason, ">= 9.0.0")
+  expect_identical(tools::md5sum(first$lockfile), hash)
+})

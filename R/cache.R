@@ -186,7 +186,7 @@ renvvv_cache_purge <- function(lockfiles, keep = character(), dry_run = FALSE,
 # Newest cached version of each of `packages` and, recursively, of their
 # cached hard dependencies (other than base packages): a named character
 # vector of versions. Packages without a cache entry are omitted.
-.cache_closure <- function(packages) {
+.cache_closure <- function(packages, constraints = NULL) {
   entries <- renvvv_cache_list()
   base <- rownames(utils::installed.packages(lib.loc = .Library, priority = "base"))
   versions <- character()
@@ -195,7 +195,12 @@ renvvv_cache_purge <- function(lockfiles, keep = character(), dry_run = FALSE,
     pkg <- queue[[1L]]
     queue <- queue[-1L]
     rows <- entries[entries$package == pkg, , drop = FALSE]
-    if (pkg %in% c(names(versions), base) || !nrow(rows)) next
+    if (pkg %in% c(names(versions), base, constraints$retained)) next
+    if (!is.null(constraints$bounds[[pkg]])) {
+      keep <- vapply(rows$version, .init_satisfies, logical(1), bounds = constraints$bounds[[pkg]])
+      rows <- rows[keep, , drop = FALSE]
+    }
+    if (!nrow(rows)) next
     # order(): which.max() does not accept numeric_version on older R (<= 4.4).
     newest <- rows[order(numeric_version(rows$version, strict = FALSE), decreasing = TRUE)[1L], ]
     if (!length(newest$version) || is.na(newest$version)) next

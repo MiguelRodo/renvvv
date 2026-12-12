@@ -702,11 +702,12 @@
       stop("Cache installation cancelled.")
     }
   }
-  cached <- .renv_install_cached_attempt(pkg_names, library, report)
+  constraints <- attr(packages, "init_constraints")
+  cached <- .renv_install_cached_attempt(pkg_names, library, report, constraints)
   if (is.null(cached)) {
     cached <- if (length(pkg_names) < 2L) character() else {
       unique(c(character(), unlist(lapply(pkg_names, function(pkg) {
-        .renv_install_cached_attempt(pkg, library, report)
+        .renv_install_cached_attempt(pkg, library, report, constraints)
       }), use.names = FALSE)))
     }
   }
@@ -717,7 +718,8 @@
 .renv_cache_rename <- function(from, to) file.rename(from, to)
 
 
-.renv_install_cached_attempt <- function(pkg_names, library = NULL, report = NULL) {
+.renv_install_cached_attempt <- function(pkg_names, library = NULL, report = NULL,
+                                         constraints = NULL) {
   if (is.null(library)) library <- .libPaths()[1L]
   old_libpaths <- .libPaths()
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
@@ -732,7 +734,7 @@
   # The newest cached version of each package and of its cached hard
   # dependencies, requested explicitly so renv installs them from the cache
   # without querying repositories (works with any renv version).
-  versions <- .cache_closure(pkg_names)
+  versions <- .cache_closure(pkg_names, constraints)
   if (!length(versions)) return(character())
   linked <- tryCatch(
     .provision_attempt(report, pkg_names, library, "renv-cache", "cache", {

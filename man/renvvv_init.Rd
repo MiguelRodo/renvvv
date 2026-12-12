@@ -19,7 +19,10 @@ renvvv_init(
 \item{packages}{Character vector of packages to install, with the references
 accepted by \code{\link[=renvvv_install]{renvvv_install()}}. \code{NULL} (default) installs the packages
 that \code{renv::dependencies()} finds in the project, other than base
-packages and renv. \code{character(0)} installs nothing.}
+packages and renv. Discovery keeps installed versions satisfying hard
+DESCRIPTION requirements and uses existing lockfile versions as minimums.
+For exact versions and source identities use \code{\link[=renvvv_restore]{renvvv_restore()}}.
+\code{character(0)} installs nothing.}
 
 \item{prefer_cache}{Logical. Prefer the newest cached version of each
 package, downloading only on a cache miss; see \code{\link[=renvvv_install]{renvvv_install()}}.
