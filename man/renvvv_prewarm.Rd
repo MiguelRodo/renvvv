@@ -31,13 +31,11 @@ to skip splitting and use individual native recovery.}
 \item{project}{Project whose renv settings apply. Defaults to the active
 project, or a disposable directory.}
 
-\item{binary_policy}{Optional explicit staged policy. \code{"exact"} requires
-locked versions. \code{"exact_or_newer"} permits compatible newer installed,
-cached or binary versions from the same origin. Git pins remain exact.
-With either policy, \code{prefer_binaries = FALSE} skips binary discovery.
-The policy takes precedence over \code{prefer_cache} and \code{relaxed}. Leave
-\code{NULL} to preserve the original restore routes and their defaults.
-Requires native renv with \code{restore(strict, retry)}.}
+\item{binary_policy}{Leave \code{NULL} for the default two passes. Set
+\code{"exact"} to request locked versions only or \code{"exact_or_newer"} to
+permit compatible newer same-origin binaries or cache entries from
+the start. Both explicit policies require native renv with
+\code{restore(strict, retry)} and keep Git pins exact.}
 
 \item{prefer_binaries}{Logical. If \code{TRUE} (default), temporarily configures
 binary package repositories (Posit Package Manager on supported Linux
@@ -76,4 +74,10 @@ disposable libraries. Mixed Bioconductor and Git lockfiles use the native
 identity checks of the staged binary policy. Unsupported lockfiles and
 versions of renv without \code{restore(strict, retry)} use a standard locked
 restore into a disposable library without a second pass.
+
+When a pin is unavailable, pak may build a different version in the
+disposable library despite receiving an exact request. It can leave
+that version in the cache. Verification never counts it as exact.
+For strict cache preparation use \code{backend = "native"} and
+\code{binary_policy = "exact"}.
 }

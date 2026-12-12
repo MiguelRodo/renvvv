@@ -1505,6 +1505,17 @@
 #' versions of renv without `restore(strict, retry)` use a standard locked
 #' restore into a disposable library without a second pass.
 #'
+#' When a pin is unavailable, pak may build a different version in the
+#' disposable library despite receiving an exact request. It can leave
+#' that version in the cache. Verification never counts it as exact.
+#' For strict cache preparation use `backend = "native"` and
+#' `binary_policy = "exact"`.
+#'
+#' @param binary_policy Leave `NULL` for the default two passes. Set
+#'   `"exact"` to request locked versions only or `"exact_or_newer"` to
+#'   permit compatible newer same-origin binaries or cache entries from
+#'   the start. Both explicit policies require native renv with
+#'   `restore(strict, retry)` and keep Git pins exact.
 #' @param relaxed Whether to try a newer binary or cache entry for missing
 #'   packages. Defaults to `TRUE` unless `RENVVV_PREWARM_RELAXED=false`.
 #'   An explicit `binary_policy` always selects its own single policy instead.
