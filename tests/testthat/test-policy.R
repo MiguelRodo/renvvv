@@ -212,6 +212,8 @@ test_that("a verified external archive wins even if the locked source also exist
     expect_identical(row$usability$loadability, "loadable")
   }
   fallback <- rows$testMirror
+  # One failed binary and one locked source, regardless of dependent count.
+  expect_identical(fallback$attempts, 2L)
   expect_identical(fallback$acquisition, "source")
   expect_identical(fallback$usability$loadability, "loadable")
   expect_false(file.exists("recovered/testMirror/transport"))

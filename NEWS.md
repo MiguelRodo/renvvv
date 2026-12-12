@@ -1,3 +1,10 @@
+# renvvv 0.10.3
+
+* Reuse successfully published dependencies during native policy recovery.
+  A binary that fails its load test now waits for the locked-source retry
+  instead of being installed again for each dependent. Verification and
+  lockfile requirements are unchanged.
+
 # renvvv 0.10.2
 
 * Verify exact official Bioconductor release archives that retain the
