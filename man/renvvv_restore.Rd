@@ -133,9 +133,9 @@ absent cached package whose hard dependencies are incompatible in the
 final library. This changes publication only, not what is built or
 cached, and never removes existing packages. Default is \code{FALSE}.}
 
-\item{split_depth}{Integer from 0 to 3. How many times a failed pak batch
-may be partitioned (using repository metadata) or bisected per branch
-before native fallback. Default is \code{3}.}
+\item{split_depth}{Integer from 0 to 3. Maximum splits per branch after
+a recoverable native or pak batch failure. Default is \code{3}. Set to \code{0}
+to skip splitting and use individual native recovery.}
 
 \item{retain_installed}{Logical. Staged exact restore only. If \code{FALSE}
 (default), installed packages that are not exact (wrong version or
@@ -180,11 +180,11 @@ Repository labels are not compared (the same build may be recorded as
 \code{CRAN} or \code{RSPM}). Without a backend the legacy best-effort behaviour is
 unchanged. The staged restore:
 \itemize{
-\item restores the locked records into a staging library (with pak, the whole
-request first; after a pak solver failure it retries the requests whose
-repository metadata does not contradict a locked dependency, otherwise it
-bisects, at most \code{split_depth} times per branch), then falls back to
-native renv per remaining package;
+\item attempts the locked records in bulk in a staging library. Native recovery
+defers named failures and their dependents and retries independent work
+together. Pak can partition by repository metadata after solver failure.
+Otherwise unfinished batches are bisected up to \code{split_depth} times per
+branch before individual native recovery.
 \item publishes packages whose staged closure is at the locked
 versions, from the locked repository, dependency-compatible and loadable
 in a fresh R process, dependencies first, rolling back on failure;

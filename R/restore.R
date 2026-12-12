@@ -62,9 +62,9 @@
 #'   through staging, verification and rollback. If `TRUE`, they are kept and
 #'   reported, as in a best-effort development environment. A relaxed restore
 #'   always keeps installed packages.
-#' @param split_depth Integer from 0 to 3. How many times a failed pak batch
-#'   may be partitioned (using repository metadata) or bisected per branch
-#'   before native fallback. Default is `3`.
+#' @param split_depth Integer from 0 to 3. Maximum splits per branch after
+#'   a recoverable native or pak batch failure. Default is `3`. Set to `0`
+#'   to skip splitting and use individual native recovery.
 #' @param prefer_cache Logical. If `TRUE`, avoid downloads by using the renv
 #'   cache: a locked version that is in the cache (with the locked hash, when
 #'   recorded) is restored as usual, linked from the cache; for a package
@@ -88,11 +88,11 @@
 #' `CRAN` or `RSPM`). Without a backend the legacy best-effort behaviour is
 #' unchanged. The staged restore:
 #'
-#' * restores the locked records into a staging library (with pak, the whole
-#'   request first; after a pak solver failure it retries the requests whose
-#'   repository metadata does not contradict a locked dependency, otherwise it
-#'   bisects, at most `split_depth` times per branch), then falls back to
-#'   native renv per remaining package;
+#' * attempts the locked records in bulk in a staging library. Native recovery
+#'   defers named failures and their dependents and retries independent work
+#'   together. Pak can partition by repository metadata after solver failure.
+#'   Otherwise unfinished batches are bisected up to `split_depth` times per
+#'   branch before individual native recovery.
 #' * publishes packages whose staged closure is at the locked
 #'   versions, from the locked repository, dependency-compatible and loadable
 #'   in a fresh R process, dependencies first, rolling back on failure;

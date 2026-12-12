@@ -52,7 +52,8 @@ test_that("exact native recovery installs independent packages around a conflict
   expect_identical(rows$dcLeft$outcome, "missing")
   expect_false(file.exists(file.path(sb$library, "dcLeft")))
   strategies <- vapply(result$attempt_log, `[[`, "", "strategy")
-  expect_identical(strategies, c("batch", "native_fallback"))
+  # The conflict is named and the other packages are already verified.
+  expect_identical(strategies, "batch")
   expect_identical(unname(tools::md5sum(lock_path)), before)
   expect_identical(.libPaths(), old_libpaths)
   expect_identical(getOption("renv.config.pak.enabled"), old_pak)

@@ -77,6 +77,21 @@ overall status partial. Only exact, verified non-skipped requests count
 toward a complete result. Check skipped packages, R, system libraries,
 input data and the project's renv pin separately for reproduction.
 
+### Recovering an interrupted batch
+
+Staged restore and prewarm try a bulk install first. After a recoverable
+native package error, the worker sets aside named failures and their
+dependents and retries unfinished independent packages together. When
+the installer reports a package failure without identifying a blocker,
+the worker bisects the remaining request. Each group keeps its locked
+dependencies. Verified installations can be linked into later stages.
+
+`split_depth` applies to both native and pak recovery, including explicit
+binary policies. The default depth of three allows up to 14 additional
+batch calls before individual recovery. Set it to zero to disable
+splitting. The attempt log distinguishes `partition`, `bisection` and
+`native_fallback`. Configuration and integrity errors stop the operation.
+
 ### Failed source installs
 
 During a staged policy restore, a source failure postpones its dependents
