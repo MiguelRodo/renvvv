@@ -52,6 +52,27 @@
   ), url))
 }
 
+# Official release tarballs can retain the development branch from the day
+# the release was cut. Only the exact locked upstream revision is equivalent.
+.policy_bioc_branch <- function(desc, record, repository, bioc) {
+  branch <- unname(desc["git_branch"])
+  if (is.na(branch) || identical(branch, paste0("RELEASE_", sub(".", "_", bioc, fixed = TRUE)))) {
+    return(TRUE)
+  }
+  branch %in% c("master", "devel") &&
+    identical(repository, paste0("https://bioconductor.org/packages/", bioc, "/bioc")) &&
+    identical(record$Source, "Bioconductor") &&
+    (is.null(record$Repository) || identical(record$Repository, paste("Bioconductor", bioc))) &&
+    (is.null(record$RemoteRepos) || identical(record$RemoteRepos, repository)) &&
+    (!identical(record$Package, "BiocVersion") || startsWith(record$Version, paste0(bioc, "."))) &&
+    identical(unname(desc["Version"]), record$Version) &&
+    identical(record$git_url, paste0("https://git.bioconductor.org/packages/", record$Package)) &&
+    identical(unname(desc["git_url"]), record$git_url) &&
+    identical(branch, record$git_branch) &&
+    isTRUE(grepl("^[[:xdigit:]]{7,40}$", record$git_last_commit)) &&
+    identical(unname(desc["git_last_commit"]), record$git_last_commit)
+}
+
 .policy_origin <- function(desc, record, repository, bioc, path = NULL) {
   if (!identical(unname(desc["Package"]), record$Package) ||
       !.policy_built(desc, .policy_installed_files(path))) return(FALSE)
@@ -72,10 +93,7 @@
   if (!is.na(desc["RemoteSha"]) && desc["RemoteSha"] != desc["Version"]) return(FALSE)
   if (!is.null(bioc) && !is.na(repository) &&
       startsWith(repository, paste0("https://bioconductor.org/packages/", bioc, "/"))) {
-    branch <- unname(desc["git_branch"])
-    if (!is.na(branch) && branch != paste0("RELEASE_", sub(".", "_", bioc, fixed = TRUE))) {
-      return(FALSE)
-    }
+    if (!.policy_bioc_branch(desc, record, repository, bioc)) return(FALSE)
     if (is.na(desc["RemoteRepos"]) && identical(unname(desc["Repository"]),
                                                paste("Bioconductor", bioc))) return(TRUE)
   }
@@ -179,9 +197,8 @@
     desc <- archive$desc
     if (!is.na(desc["RemoteRepos"]) && !.recovery_url(desc["RemoteRepos"]) %in%
         c(origin, .recovery_url(provider$url))) next
-    if (!is.null(bioc) && !is.na(desc["git_branch"]) &&
-        startsWith(origin, "https://bioconductor.org/") &&
-        desc["git_branch"] != paste0("RELEASE_", sub(".", "_", bioc, fixed = TRUE))) next
+    if (!is.null(bioc) && startsWith(origin, "https://bioconductor.org/") &&
+        !.policy_bioc_branch(desc, record, origin, bioc)) next
     return(archive)
   }
   NULL
@@ -321,7 +338,7 @@
         discover <- getOption("renvvv.providers", function() renvvv_providers(repositories, bioc))
         providers <- discover()
       }
-      archive <- .policy_binary(rec, origin, providers, acceptable, compatible, dir, bioc)
+      archive <- .policy_binary(records[[pkg]], origin, providers, acceptable, compatible, dir, bioc)
       if (!is.null(archive)) {
         desc <- archive$desc
         # A Repository record makes renv 1.3 resolve the URL again before
