@@ -4,18 +4,10 @@ The public CRAN package, archive and check-result pages returned HTTP 404 on
 2026-12-11. The earlier repository issues contain public preparation work.
 Local incoming checks report `New submission`.
 
-The final 0.9.0 source archive built with its vignette on Linux R-devel
-(2026-12-10 r91052) using released renv 1.3.1 and cli 3.6.6. It completed
-`R CMD check --as-cran` with `NOT_CRAN` unset, zero errors, zero check
-warnings and two notes. The Docker run had networking disabled and set
-`_R_CHECK_CRAN_INCOMING_REMOTE_=false` for the remote incoming metadata
-check. The notes reported that the check could not verify the clock or
-reach the repository index. The tests took 374 seconds wall time. Testthat
-reported 838 passes, 49 skips, seven fixture warnings and zero failures.
-The PDF and HTML manuals, examples and vignette checks passed. The same
-archive installed and loaded offline using only its Imports and standard R
-packages. The CPU regression checks a real isolated worker with and without
-the check-time limit.
+The [0.11.0 version branch](https://github.com/MiguelRodo/renvvv/actions/runs/49012768227/job/150755753413)
+built and passed R-devel `R CMD check --as-cran` on Linux. The only note was
+`New submission`. The package is not on CRAN. This result predates the last
+NFS and test fixture changes. Repeat on the final submission archive.
 
 The Linux R-devel job builds the source archive, unsets `NOT_CRAN`, runs
 `R CMD check --as-cran` and uploads the archive and results. The release
@@ -36,8 +28,7 @@ requested or approved. Project init and cache purge are explicit operations
 that write to the project or cache the caller selects. Implicit activation
 requires a lockfile within the working project, following #87.
 
-The R API and source archive are distributed independently of the planned Go
-CLI and its binaries.
+The source archive contains the R package only.
 
 ## Pre-submission checklist
 

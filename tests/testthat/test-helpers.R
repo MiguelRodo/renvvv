@@ -811,3 +811,15 @@ test_that(".is_blocked_by_failed_deps returns TRUE when blocked", {
     lockfile_deps = list(pkgA = c("pkgB"))
   ))
 })
+
+test_that("optional lock records respect absent and explicit lockfiles", {
+  path <- tempfile("optional-", fileext = ".lock")
+  on.exit(unlink(path), add = TRUE)
+  local_mocked_bindings(.renv_paths_lockfile = function() path)
+  expect_no_warning(expect_null(.renv_optional_records()))
+  record <- list(Package = "example", Version = "1.0", Source = "Repository",
+                 Repository = "CRAN")
+  renv::lockfile_write(list(R = list(Version = as.character(getRversion())),
+                            Packages = list(example = record)), path)
+  expect_identical(.renv_optional_records()$example$Version, "1.0")
+})

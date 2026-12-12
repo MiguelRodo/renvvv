@@ -197,11 +197,17 @@ test_that("relaxed restore substitutes a same-repository version and says so", {
   lock_path <- file.path(sb$project, "renv.lock")
   before <- .recovery_write_lock(fx$cases$unavailable, lock_path)
 
-  exact <- .recovery_restore_public(sb, lock_path, backend = "native")
+  exact <- .fixture_diagnostics(
+    .recovery_restore_public(sb, lock_path, backend = "native"),
+    "could not resolve dependencies for dcABefore 9.0.0; using dependencies from the latest version (1.0.0)"
+  )
   expect_identical(exact$status, "failed")
   expect_false(file.exists(file.path(sb$library, "dcABefore")))
 
-  relaxed <- .recovery_restore_public(sb, lock_path, backend = "native", relaxed = TRUE)
+  relaxed <- .fixture_diagnostics(
+    .recovery_restore_public(sb, lock_path, backend = "native", relaxed = TRUE),
+    "could not resolve dependencies for dcABefore 9.0.0; using dependencies from the latest version (1.0.0)"
+  )
   rows <- .recovery_rows(relaxed)
   expect_identical(relaxed$status, "partial")
   expect_identical(rows$dcABefore$recovery$state, "different@1.0.0")
@@ -299,9 +305,12 @@ test_that("skip_incompatible changes publication only, offline over a shared cac
     desc$Repository <- desc$RemoteRepos <- "file:///wrong-probe-origin"
     write.dcf(desc, path)
     Sys.setenv(DC_PROBE_MARKER = marker)
-    results[[policy]] <- .recovery_restore_public(
-      sb, fx$cases$policy, backend = "native", relaxed = TRUE,
-      skip_incompatible = policy == "skip"
+    results[[policy]] <- .fixture_diagnostics(
+      .recovery_restore_public(
+        sb, fx$cases$policy, backend = "native", relaxed = TRUE,
+        skip_incompatible = policy == "skip"
+      ),
+      "/repo/src/contrib/PACKAGES"
     )
     results[[paste0(policy, "_library")]] <- sb$library
   }
@@ -738,10 +747,13 @@ test_that("a backend restore through the standard path is exact", {
     options(old_repos)
   }, add = TRUE)
   # transactional = TRUE routes to the standard restore.
-  result <- suppressMessages(renvvv_restore(
-    args_restore = list(project = sb$project, library = sb$library), transactional = TRUE,
-    prefer_binaries = FALSE, backend = "native", details = TRUE
-  ))
+  result <- .fixture_diagnostics(
+    suppressMessages(renvvv_restore(
+      args_restore = list(project = sb$project, library = sb$library), transactional = TRUE,
+      prefer_binaries = FALSE, backend = "native", details = TRUE
+    )),
+    "could not resolve dependencies for dcUp 1.0.0; using dependencies from the latest version (2.0.0)"
+  )
   rows <- .recovery_rows(result)
   expect_identical(.recovery_run_fixture(sb$library, "dcStay"), "1.0.0")
   expect_identical(rows$dcStay$after$version, "1.0.0")
