@@ -293,6 +293,24 @@ test_that("the worker provisions all four modes without sourcing project startup
   offline <- file.path(project, "offline-library")
   renvvv_provision(engine, "restore", project, offline)
   check(offline, "1.0.0")
+  if (all(c("strict", "retry") %in% names(formals(renv::restore)))) {
+    # Even with a Bioconductor section the isolated worker must reach the
+    # cache before trying to bootstrap BiocManager or consult a repository.
+    mixed <- renv::lockfile_read(lock)
+    mixed$Bioconductor <- list(Version = "3.20")
+    mixed_lock <- file.path(project, "mixed.lock")
+    renv::lockfile_write(mixed, mixed_lock)
+    checksum <- tools::md5sum(mixed_lock)
+    Sys.setenv(RENV_PATHS_LOCKFILE = mixed_lock)
+    fresh <- file.path(project, "policy-library")
+    policy <- run("restore", fresh, staged = TRUE, details = TRUE, binary_policy = "exact_or_newer")
+    expect_identical(policy$result$packages[[1L]]$acquisition, "cache")
+    check(fresh, "1.0.0")
+    expect_error(run("restore", fresh, staged = TRUE, binary_policy = "exact",
+                     repos = c(CRAN = "file:///other-origin")), "exclude a locked package origin")
+    expect_identical(tools::md5sum(mixed_lock), checksum)
+    Sys.unsetenv("RENV_PATHS_LOCKFILE")
+  }
   expect_identical(tools::md5sum(files), before)
   expect_identical(load_pin(), pin)
   if (linked) expect_identical(fs::path_real(project_pin), fs::path_real(pin_path))

@@ -56,9 +56,9 @@ Use a separate library and matching R/Bioconductor image for historical
 analyses. Source installation can still require compilers and system libraries.
 
 Only explicit repository origins, known mirrors or a configured extra
-provider with a matching `SATVIOrigin` URL and SHA256 can supply a binary.
-Indexes requiring SHA256 are skipped on R versions without
-`tools::sha256sum()`. Git packages require the same pinned commit, package
+provider with a matching `BinaryOrigin` URL and SHA256 can supply a binary.
+SHA256 verification uses `tools::sha256sum()` on R 4.5 or newer. Older
+releases need `sha256sum` or `shasum` on PATH to use those indexes. Git packages require the same pinned commit, package
 version and remote identity. Unresolved sources remain missing. The project
 renv pin is managed separately. This operation restores R packages only.
 

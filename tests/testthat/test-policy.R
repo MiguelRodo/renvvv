@@ -91,7 +91,7 @@ test_that("real indexed binary, exact source, prewarm and offline cache preserve
 test_that("a verified external archive wins even if the locked source also exists", {
   skip_on_cran()
   skip_if_not(identical(Sys.info()[["sysname"]], "Linux"))
-  skip_if_not("sha256sum" %in% getNamespaceExports("tools"))
+  skip_if_not("sha256sum" %in% getNamespaceExports("tools") || nzchar(Sys.which("sha256sum")))
   skip_if_not("strict" %in% names(formals(renv::restore)))
   sb <- .recovery_sandbox()
   old <- setwd(sb$root)
@@ -118,7 +118,7 @@ test_that("a verified external archive wins even if the locked source also exist
   setwd("..")
   source_url <- .recovery_file_url(file.path(sb$root, "source"))
   index <- read.dcf("builder/testMirror/DESCRIPTION")
-  index <- cbind(index, SATVIOrigin = source_url, SHA256 = getExportedValue("tools", "sha256sum")(archive))
+  index <- cbind(index, BinaryOrigin = source_url, SHA256 = .policy_sha256(archive))
   write.dcf(index, "mirror/src/contrib/PACKAGES")
   lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = source_url)),
                Packages = list(testMirror = list(Package = "testMirror", Version = "1.0.0",

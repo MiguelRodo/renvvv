@@ -59,6 +59,21 @@
                              use.names = FALSE))
 }
 
+# tools gained SHA256 in R 4.5. Use the system utility when available
+# on older images. A missing verifier must never bypass a supplied hash.
+.policy_sha256 <- function(path) {
+  if ("sha256sum" %in% getNamespaceExports("tools")) {
+    return(unname(getExportedValue("tools", "sha256sum")(path)))
+  }
+  program <- Sys.which(c("sha256sum", "shasum"))
+  program <- program[nzchar(program)]
+  if (!length(program)) return(NULL)
+  args <- c(if (names(program)[1L] == "shasum") c("-a", "256"), shQuote(path))
+  output <- system2(program[[1L]], args, stdout = TRUE)
+  if (!is.null(attr(output, "status")) || length(output) != 1L) return(NULL)
+  sub("[[:space:]].*$", "", output)
+}
+
 .policy_archive <- function(row, provider, agent, dir) {
   package <- unname(row["Package"])
   version <- unname(row["Version"])
@@ -73,8 +88,9 @@
   on.exit(options(old))
   if (utils::download.file(url, path, mode = "wb", quiet = TRUE) != 0L) return(NULL)
   if (!is.na(row["SHA256"])) {
-    if (!"sha256sum" %in% getNamespaceExports("tools")) return(NULL)
-    if (getExportedValue("tools", "sha256sum")(path) != row["SHA256"]) {
+    sha <- .policy_sha256(path)
+    if (is.null(sha)) return(NULL)
+    if (sha != tolower(row["SHA256"])) {
       stop("SHA256 checksum mismatch for ", package)
     }
   } else if (!is.na(row["MD5sum"]) && tools::md5sum(path) != row["MD5sum"]) {
@@ -105,7 +121,7 @@
     for (j in which(index[, "Package"] == record$Package)) {
       row <- index[j, ]
       if (!identical(p$origin[i], origin) &&
-          (!identical(.recovery_url(unname(row["SATVIOrigin"])), origin) ||
+          (!identical(.recovery_url(unname(row["BinaryOrigin"])), origin) ||
            !isTRUE(grepl("^[[:xdigit:]]{64}$", row["SHA256"])))) next
       version <- unname(row["Version"])
       if (acceptable(version)) {
@@ -204,6 +220,14 @@
     more <- intersect(setdiff(c(needed, pending_deps), pending), names(records))
     if (!length(more)) break
     pending <- c(pending, more)
+  }
+  permitted <- getOption("renvvv.provision.allowed_repos")
+  if (!is.null(permitted)) {
+    if (any(!is.na(repo_of[pending]) & !repo_of[pending] %in% permitted)) {
+      stop("Explicit repos exclude a locked package origin under binary_policy.", call. = FALSE)
+    }
+    repositories <- repositories[repositories %in% permitted]
+    if (!length(repositories)) repositories <- getOption("repos")
   }
   for (pkg in pending) {
     rec <- records[[pkg]]
