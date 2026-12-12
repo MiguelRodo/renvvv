@@ -13,9 +13,8 @@ test_that("native policy retries reuse only successful publications from this li
   )
   rows <- stats::setNames(result$packages, vapply(result$packages, `[[`, "", "package"))
   expect_identical(result$status, "partial")
-  expect_true(any(vapply(result$attempt_log, function(event) {
-    event$strategy == "native_fallback" && "dcLeft" %in% event$packages
-  }, FALSE)))
+  # Retrying dcLeft against the very same incompatible pin cannot help.
+  expect_identical(rows$dcLeft$attempts, 1L)
   expect_identical(rows$dcDep$attempts, 1L)
   expect_identical(rows$dcDep$acquisition, "source")
   expect_identical(rows$dcDep$recovery$publication, "installed")

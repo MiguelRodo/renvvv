@@ -77,6 +77,18 @@ overall status partial. Only exact, verified non-skipped requests count
 toward a complete result. Check skipped packages, R, system libraries,
 input data and the project's renv pin separately for reproduction.
 
+### Failed source installs
+
+During a staged policy restore, a source failure postpones its dependents
+while independent packages continue. If the installer names a missing
+namespace and this run publishes that locked package, the worker can retry
+the failed source once in a clean stage with the verified prerequisite and
+its dependencies. It never adds a pin or looks up an unrecorded package.
+An unchanged failure stays unresolved. Permission and integrity errors stop
+recovery. Check `attempt_log` for `deferred_source` and each package's
+`recovery$blocked_by` for direct and indirect source blockers. Correct the
+upstream metadata before relying on the package in a new environment.
+
 ## Combine lockfiles
 
 In renvvv 0.9.0, `renvvv_unify()` builds a disposable library from ordered

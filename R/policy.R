@@ -464,6 +464,7 @@
   on.exit(.recovery_cleanup(dir))
   plan <- .policy_plan(lock, library, binary_policy, prefer_binaries, skip, dir)
   warming <- is.null(library)
+  if (!warming) plan$sources <- new.env(parent = emptyenv())
   # renv can infer Bioconductor from biocViews even for a local archive.
   # Supplying just the approved release origins prevents an implicit
   # BiocManager installation before offline verification.

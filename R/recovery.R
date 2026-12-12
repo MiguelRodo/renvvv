@@ -25,7 +25,9 @@
 # Authentication, server, integrity and filesystem errors: never recoverable.
 .recovery_fatal <- function(error) {
   grepl(paste0("HTTP (401|403|407|5[0-9]{2})|certificate verification|",
-               "checksum mismatch|permission denied|no space left"),
+               "checksum mismatch|permission denied|no space left|disk quota exceeded|",
+               "read-only file system|integrity check failed|operation not permitted|",
+               "access is denied|not writable|failed (MD5|SHA256) verification"),
         conditionMessage(error), ignore.case = TRUE)
 }
 
@@ -39,13 +41,56 @@
                 !is.null(.recovery_solver_report(error))))
   }
   # renv reports failed packages with an untyped condition. Accept only its exact list format.
+  length(.recovery_failed_packages(error, packages)) > 0L
+}
+
+.recovery_failed_packages <- function(error, packages) {
   message <- conditionMessage(error)
-  if (!startsWith(message, 'failed to install "')) return(FALSE)
+  if (!startsWith(message, 'failed to install "')) return(character())
   failed <- strsplit(sub('^failed to install "', "", sub('"$', "", message)),
                      '", "', fixed = TRUE)[[1L]]
-  length(failed) > 0L && all(failed %in% packages) &&
-    identical(message, paste0("failed to install ",
-                              paste0('"', failed, '"', collapse = ", ")))
+  expected <- paste0("failed to install ", paste0('"', failed, '"', collapse = ", "))
+  if (length(failed) && all(failed %in% packages) && identical(message, expected)) {
+    failed
+  } else character()
+}
+
+# renv's final error lists failed packages and skipped dependents together.
+# Keep native install diagnostics private to this stage, including when the
+# caller has disabled verbose output. Read them only on failure.
+.recovery_install_log <- function(code, path) {
+  if (is.null(path)) return(force(code))
+  verbose <- getOption("renv.verbose", !identical(Sys.getenv("RENV_VERBOSE"), "FALSE"))
+  old <- options(renv.verbose = TRUE, renv.caution.verbose = TRUE,
+                 renv.pretty.print.emitter = NULL)
+  on.exit(options(old))
+  sink(path, split = isTRUE(verbose))
+  on.exit(sink(), add = TRUE, after = FALSE)
+  force(code)
+}
+
+.recovery_source_errors <- function(error, output, packages, edges) {
+  if (.recovery_fatal(simpleError(paste(output, collapse = "\n"))))
+    stop("Fatal infrastructure or integrity error during source installation.", call. = FALSE)
+  message <- conditionMessage(error)
+  failed <- .recovery_failed_packages(error, packages)
+  if (!length(failed)) {
+    failed <- packages[startsWith(message, paste0("error testing if '", packages, "' can be loaded"))]
+  }
+  direct <- Filter(function(p) !any(edges[[p]] %in% failed), intersect(failed, packages))
+  headers <- grep("^# [[:alnum:].]+ -+", output)
+  result <- list()
+  for (pkg in direct) {
+    start <- headers[startsWith(output[headers], paste0("# ", pkg, " "))]
+    lines <- if (length(start)) {
+      end <- min(c(headers[headers > start[1L]], length(output) + 1L))
+      output[start[1L]:(end - 1L)]
+    } else message
+    pattern <- "there is no package called .([[:alpha:]][[:alnum:].]*)."
+    matched <- regmatches(lines, regexec(pattern, lines))
+    result[[pkg]] <- unique(vapply(Filter(length, matched), `[[`, "", 2L))
+  }
+  result
 }
 
 .recovery_version_ok <- function(actual, operator, required) {
@@ -612,6 +657,8 @@
     lock$Bioconductor <- lock$Python <- NULL
   }
   requirements <- lapply(records, function(record) as.character(unlist(record$Requirements)))
+  sources <- policy$sources
+  for (p in names(sources$extra)) requirements[[p]] <- union(requirements[[p]], sources$extra[[p]])
   closure <- function(roots, edges = requirements) {
     repeat {
       deps <- intersect(unique(unlist(edges[roots])), names(edges))
@@ -748,6 +795,7 @@
     pins <- sort(paste(roots, versions, sep = "@"))
     cached_pins <- if (alternative) intersect(pins, variants)
     key <- paste(pak, paste(pins, collapse = ","), paste(cached_pins, collapse = ","))
+    if (strategy == "deferred_source") key <- paste("late", key)
     if (key %in% names(attempted)) return(attempted[[key]])
     stage <- tempfile("library-", tmpdir = guard)
     if (!dir.create(stage, mode = "0700")) {
@@ -776,6 +824,8 @@
     } else {
       cli::cli_alert_info("Recovery {label} ({strategy}): {.pkg {roots}}")
     }
+    log <- if (!is.null(sources)) tempfile(tmpdir = guard)
+    if (!is.null(log)) on.exit(unlink(log), add = TRUE)
     conflicts <- tryCatch({
       needed <- setdiff(roots, c(reuse, policy$blocked))
       if (!is.null(policy)) {
@@ -785,14 +835,14 @@
         if (length(filtered)) repositories <- filtered
         plan$R$Repositories <- as.list(repositories)
       }
-      if (length(needed)) .provision_attempt(
+      if (length(needed)) .recovery_install_log(.provision_attempt(
         report, needed, if (prewarm) stage else library, if (pak) "pak" else "renv",
         "restore", strategy = if (alternative) "relaxed" else strategy,
         renv::restore(project = project, lockfile = plan, repos = repositories,
                       library = c(stage, if (!"pak" %in% roots) bootstrap),
                       packages = needed, exclude = c(reuse, policy$blocked), strict = TRUE, retry = FALSE,
                       transactional = FALSE, prompt = FALSE)
-      )
+      ), log)
       character()
     }, error = function(e) {
       failed_load <- character()
@@ -805,6 +855,13 @@
         failed_binary <<- union(failed_binary, broken)
       }
       if (!length(failed_load) && !.recovery_package_error(e, pak, roots)) stop(e)
+      if (!is.null(sources)) {
+        failed <- .recovery_source_errors(e, readLines(log, warn = FALSE), needed, requirements)
+        for (p in names(failed)) {
+          if (policy$acquisition[[p]] != "source") next
+          sources$failed[[p]] <- setdiff(failed[[p]], closure(p))
+        }
+      }
       cli::cli_alert_warning("Package restore attempt failed: {conditionMessage(e)}")
       if (!pak || !split_depth || is.null(.recovery_solver_report(e))) return(character())
       if (is.null(incompatible)) {
@@ -901,6 +958,7 @@
         # Subsequent policy attempts may share these dependencies. Link them
         # into the fresh stage and run the usual verification there again.
         if (!is.null(policy)) policy$reuse[ordered] <<- file.path(library, ordered)
+        if (!is.null(sources)) sources$published <- union(sources$published, ordered)
         cli::cli_alert_success("Published after {label}: {.pkg {ordered}}")
       }
     }
@@ -1002,7 +1060,9 @@
     }
   }
   if (relaxed) publish_cached(FALSE)
+  blocked <- function(pkg) any(closure(pkg) %in% c(failed_binary, names(sources$failed)))
   pending <- missing(packages)
+  if (length(sources$failed)) pending <- Filter(Negate(blocked), pending)
   if (use_pak && "pak" %in% packages) {
     # The upstream pak backend ignores pak itself: keep these closures native,
     # where the provisioning pak cannot satisfy the project's pin.
@@ -1014,9 +1074,33 @@
     conflicts <- attempt(pending, use_pak)
     if (use_pak) split_pak(pending, split_depth, conflicts)
   }
-  for (pkg in missing(packages)) {
-    if (length(failed_binary) && any(closure(pkg) %in% failed_binary)) next
-    if (length(missing(pkg))) attempt(pkg, FALSE, strategy = "native_fallback")
+  fallback <- function() {
+    for (pkg in missing(packages)) {
+      if (!blocked(pkg) && length(missing(pkg))) attempt(pkg, FALSE, strategy = "native_fallback")
+    }
+  }
+  fallback()
+  # A missing namespace can be a separately locked package whose publication
+  # followed the failed build. Add just its verified closure to the stage.
+  # The session is shared with the policy's binary-to-source fallback pass.
+  repeat {
+    ready <- Filter(function(p) {
+      needed <- sources$failed[[p]]
+      inputs <- closure(needed)
+      length(needed) && all(needed %in% sources$published) &&
+        all(inputs %in% names(policy$reuse)) && all(state(inputs) == "exact")
+    }, setdiff(names(sources$failed), sources$tried))
+    if (!length(ready)) break
+    for (p in ready) {
+      sources$tried <- c(sources$tried, p)
+      sources$extra[[p]] <- sources$failed[[p]]
+      requirements[[p]] <- union(requirements[[p]], sources$extra[[p]])
+      attempt(p, FALSE, strategy = "deferred_source")
+      # A rollback also leaves a package at this path. Only a verified
+      # publication releases dependents.
+      if (p %in% sources$published) sources$failed[[p]] <- NULL
+    }
+    fallback()
   }
   if (is.null(policy) && (prewarm || relaxed)) {
     index <- NULL
@@ -1112,6 +1196,7 @@
     ))
   }
   list(states = states, rows = rows, variants = variants, repositories = repositories,
+       source_failures = names(sources$failed),
        closures = lapply(stats::setNames(packages, packages), closure))
 }
 
@@ -1213,6 +1298,8 @@
     row$recovery <- list(state = ev$state, publication = ev$publication, origin = ev$origin,
                          cached_versions = ev$cached_versions, candidate = ev$candidate)
     if (row$outcome == "skipped") return(row)
+    row$recovery$blocked_by <- intersect(setdiff(run$closures[[row$package]], row$package),
+                                         run$source_failures)
     state <- ev$state
     if (identical(state, "exact")) {
       # Version and the record's repository URL were verified on the installed
@@ -1243,6 +1330,11 @@
       } else {
         "No verified candidate could be installed."
       }
+    }
+    if (length(row$recovery$blocked_by)) {
+      row$reason <- paste("Blocked by failed source:", paste(row$recovery$blocked_by, collapse = ", "))
+    } else if (row$package %in% run$source_failures) {
+      row$reason <- "Source installation failed."
     }
     row
   })
