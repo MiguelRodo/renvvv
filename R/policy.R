@@ -73,9 +73,40 @@
     identical(unname(desc["git_last_commit"]), record$git_last_commit)
 }
 
+# URL records from explicit release installs are exact transport pins.
+# Never treat a repository label or upstream Git fields as a fallback.
+.policy_release_url <- function(record) {
+  identical(record$Source, "URL") && identical(record$RemoteType, "url") &&
+    is.null(record$Path) && is.null(record$RemoteSubdir) &&
+    .release_asset_url(record$RemoteUrl, record$Package, record$Version) &&
+    identical(record$RemotePkgRef, paste0("url::", record$RemoteUrl))
+}
+
+# Only the catalogue builder's standard Linux target suffix is interpretable.
+# Other publishers' filenames carry no target information we can rely on.
+.policy_release_target <- function(record, bioc) {
+  file <- basename(record$RemoteUrl)
+  pattern <- "-linux-([a-z0-9._]+)-([a-zA-Z0-9_]+)-R([0-9.]+)-(plain|Bioc[0-9.]+)[.]tar[.]gz$"
+  target <- regmatches(file, regexec(pattern, file))[[1L]]
+  if (!length(target)) return(TRUE)
+  platform <- .provider_platform(NULL, character())
+  releases <- unique(c(bioc, platform$bioc, Sys.getenv("R_BIOC_VERSION", unset = NA_character_)))
+  platform$os == "Linux" && identical(target[2L], platform$distro) &&
+    identical(target[3L], platform$arch) && identical(target[4L], as.character(getRversion())) &&
+    (target[5L] == "plain" || identical(releases[!is.na(releases)], sub("^Bioc", "", target[5L])))
+}
+
 .policy_origin <- function(desc, record, repository, bioc, path = NULL) {
   if (!identical(unname(desc["Package"]), record$Package) ||
       !.policy_built(desc, .policy_installed_files(path))) return(FALSE)
+  if (identical(record$Source, "URL")) {
+    fields <- c("Version", "RemoteType", "RemoteUrl", "RemotePkgRef",
+                "X-Binary-Source", "X-Binary-Revision", "X-Binary-Source-SHA256")
+    return(.policy_release_url(record) && .policy_release_target(record, bioc) &&
+             all(vapply(fields, function(key) {
+               !is.na(desc[key]) && (is.null(record[[key]]) || identical(record[[key]], unname(desc[key])))
+             }, FALSE)))
+  }
   # R supplies recommended packages without renv's RemoteRepos field.
   # A CRAN label alone never authenticates a cache or project entry.
   if (!is.null(path) && identical(record$Source, "Repository") &&
@@ -288,6 +319,10 @@
         length(rec$Version) != 1L || !grepl("^[0-9]+([.-][0-9]+)+$", rec$Version)) {
       stop("Invalid locked package or version: ", pkg)
     }
+    if (.policy_release_url(rec)) {
+      if (!.policy_release_target(rec, bioc)) return(NA_character_)
+      return(rec$RemoteUrl)
+    }
     if (.policy_git(rec) || !is.null(rec$Path)) return(NA_character_)
     if (identical(rec$Source, "Bioconductor") && !is.null(bioc)) {
       base <- paste0("https://bioconductor.org/packages/", bioc, "/")
@@ -354,11 +389,12 @@
     rec <- records[[pkg]]
     origin <- repo_of[[pkg]]
     git <- .policy_git(rec)
+    url <- .policy_release_url(rec)
     if (is.na(origin) && (!git || !isTRUE(grepl("^[[:xdigit:]]{40}$", rec$RemoteSha)))) next
     acceptable <- function(version) {
       if (!grepl("^[0-9]+([.-][0-9]+)+$", version)) return(FALSE)
       if (identical(version, rec$Version)) return(TRUE)
-      if (git || policy == "exact" || utils::compareVersion(version, rec$Version) <= 0L) return(FALSE)
+      if (git || url || policy == "exact" || utils::compareVersion(version, rec$Version) <= 0L) return(FALSE)
       if (length(followup) && !pkg %in% followup) return(FALSE)
       # Reverse constraints matter too: an upgrade can break an exact consumer.
       all(vapply(deps, function(d) {
@@ -415,6 +451,12 @@
         acquisition[pkg] <- "cache"
         break
       }
+    }
+    if (url) {
+      if (is.null(desc)) acquisition[pkg] <- "binary"
+      rec$Requirements <- unique(c(unlist(rec$Requirements), deps[[pkg]]$package))
+      choices[[pkg]] <- rec
+      next
     }
     if (!git) {
       rec$Source <- "Repository"
@@ -513,7 +555,7 @@
   # missing shared library). Retry failed alternatives once at locked source.
   failed <- names(run$states)[!grepl("^(exact|different@|substituted@)", run$states)]
   retry <- Filter(function(pkg) {
-    if (pkg %in% plan$binary_only) return(FALSE)
+    if (pkg %in% plan$binary_only || .policy_release_url(plan$records[[pkg]])) return(FALSE)
     # Keep a dependent's selected archive when only a prerequisite failed.
     if (length(intersect(setdiff(run$closures[[pkg]], pkg), failed))) return(FALSE)
     plan$acquisition[[pkg]] == "binary" ||

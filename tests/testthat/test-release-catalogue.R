@@ -92,3 +92,75 @@ test_that("both spellings expose the same release catalogue API", {
   expect_identical(renv3_install_github_release_binary, renvvv_install_github_release_binary)
   expect_identical(renv3_prewarm_github_release_binaries, renvvv_prewarm_github_release_binaries)
 })
+
+test_that("restore keeps versioned binary release URLs exact, including with an empty cache", {
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  fixture <- .release_fixture(file.path(sb$root, "fixture"))
+  asset <- fixture$asset
+  rec <- list(Package = asset$package, Version = asset$version, Source = "URL",
+              RemoteType = "url", RemoteUrl = asset$url, RemotePkgRef = paste0("url::", asset$url),
+              "X-Binary-Source" = asset$source, "X-Binary-Revision" = asset$revision,
+              "X-Binary-Source-SHA256" = asset$source_sha256)
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = .empty_repo())),
+               Packages = list(catalogueDemo = rec))
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  requests <- character()
+  old <- options(renv.download.override = function(url, destfile, ...) {
+    if (startsWith(url, "file://")) return(utils::download.file(url, destfile, mode = "wb", quiet = TRUE))
+    requests <<- c(requests, url)
+    stopifnot(identical(url, asset$url), file.copy(fixture$archive, destfile))
+    0L
+  }, renvvv.providers = function() stop("unexpected provider discovery"))
+  on.exit(options(old), add = TRUE)
+  local_mocked_bindings(.backend_delegate = function(...) stop("unexpected pak worker"))
+  first <- renv3_restore_exact(project = sb$project, library = sb$library)
+  expect_identical(first$status, "complete")
+  expect_identical(first$packages[[1L]]$origin, asset$url)
+  expect_identical(first$packages[[1L]]$acquisition, "binary")
+  expect_identical(requests, asset$url)
+  args <- list(project = sb$project, library = file.path(sb$root, "second"))
+  second <- renv3_restore(args_restore = args, details = TRUE)
+  expect_identical(second$status, "complete")
+  expect_identical(second$selected_backend, "native")
+  expect_identical(second$packages[[1L]]$acquisition, "cache")
+  expect_identical(requests, asset$url)
+  expect_identical(tools::md5sum(path), before)
+
+  # Repeat from cold caches with an ordinary repository package in the lock.
+  cold <- .recovery_sandbox()
+  mixed <- .recovery_fixture()$cases$consistent
+  mixed$Packages <- c(lock$Packages, mixed$Packages["dcABefore"])
+  args$library <- cold$library
+  args$lockfile <- mixed
+  ordinary <- renv3_restore(args_restore = args, details = TRUE, prefer_binaries = FALSE)
+  expect_identical(ordinary$status, "complete")
+  expect_identical(.pkg_installed_version("dcABefore", args$library), "1.0.0")
+  expect_identical(.pkg_installed_version(asset$package, args$library), asset$version)
+  expect_identical(requests, rep(asset$url, 2L))
+  expect_error(renv3_restore(args_restore = args, prefer_cache = TRUE), "Locked binary")
+  expect_error(renv3_restore(args_restore = args, relaxed = TRUE), "Locked binary")
+
+  modified <- rec
+  modified$RemoteUrl <- sub(paste0("-R", getRversion()), "-R0.0.1", asset$url, fixed = TRUE)
+  expect_false(.policy_release_target(modified, NULL))
+  modified$RemoteUrl <- sub("-plain", "-Bioc0.0", asset$url)
+  expect_false(.policy_release_target(modified, NULL))
+  expect_false(.policy_release_target(modified, "3.20"))
+  modified$RemoteUrl <- sub("-linux-.*", "-custom.tar.gz", asset$url)
+  expect_true(.policy_release_target(modified, NULL))
+  modified <- rec
+  modified$RemotePkgRef <- "url::https://example.org/foo"
+  expect_false(.policy_release_url(modified))
+  modified <- rec
+  modified$Path <- "local.tar.gz"
+  expect_false(.policy_release_url(modified))
+  modified <- rec
+  modified$Version <- "9.9.9"
+  expect_false(.policy_release_url(modified))
+  desc <- read.dcf(file.path(sb$library, asset$package, "DESCRIPTION"))[1L, ]
+  desc["X-Binary-Revision"] <- "other"
+  expect_false(.policy_origin(desc, rec, asset$url, NULL))
+})

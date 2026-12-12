@@ -83,6 +83,14 @@
 #' these defaults. Applies to ordinary restores only. Neither prewarming nor
 #' `renv::restore()` reads this setting.
 #'
+#' Lockfiles with versioned binary URLs from
+#' [renv3_install_github_release_binary()] use native staged recovery.
+#' These URLs remain exact even under the newer-version policy. The default
+#' for other packages in such a lockfile is exact. Use `binary_policy` instead
+#' of `prefer_cache` or `relaxed` with these pins. This requires a compatible
+#' machine and a trusted release host, as with native `renv::restore()`.
+#' The catalogue and archive checksum are not rechecked.
+#'
 #' @section Staged restore:
 #' Supplying `backend` (or `relaxed = TRUE`) selects the staged restore when
 #' every lockfile record is a repository package from a repository named in the
@@ -177,7 +185,21 @@ renv3_restore <- function(github = TRUE,
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   if ((isTRUE(relaxed) || !is.null(binary_policy)) && is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
-  if (!is.null(backend)) {
+  # Detect explicit binary URL pins before a pak worker can reinterpret the
+  # GitHub download path as a source repository and subdirectory.
+  lock <- tryCatch(.recovery_lock(args_restore), error = function(e) NULL)
+  active <- if (isTRUE(non_github)) setdiff(names(lock$Packages), skip)
+  release_urls <- any(vapply(lock$Packages[active], .policy_release_url, FALSE))
+  if (release_urls) {
+    if (isTRUE(prefer_cache) || isTRUE(relaxed) || isTRUE(skip_incompatible)) {
+      stop("Locked binary release URLs require binary_policy = 'exact' or 'exact_or_newer', ",
+           "not prefer_cache, relaxed or skip_incompatible.", call. = FALSE)
+    }
+    if (is.null(binary_policy)) binary_policy <- "exact"
+    if (is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
+    cli::cli_alert_info("Using native renv to preserve locked binary release URLs.")
+  }
+  if (!is.null(backend) && !release_urls) {
     delegated <- .backend_delegate("restore", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }
@@ -205,12 +227,15 @@ renv3_restore <- function(github = TRUE,
   # project in the working directory.
   explicit <- !is.null(args_restore$project) || !is.null(args_restore$lockfile)
   if (!explicit) .check_renv_activation()
+  if (release_urls) args_restore$lockfile <- lock
 
   selection <- NULL
   if (!is.null(backend)) {
     args_restore <- .provision_target_args(args_restore)
     lock_packages <- names(.recovery_lock(args_restore)$Packages)
-    selection <- .backend_select(backend, lock_packages)
+    selection <- if (release_urls) {
+      list(requested = backend, selected = "native", reason = "preserve locked binary release URLs")
+    } else .backend_select(backend, lock_packages)
     if (!is.null(binary_policy)) {
       if (!isTRUE(github)) {
         records <- .provision_lockfile(args_restore)
