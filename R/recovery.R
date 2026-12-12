@@ -871,6 +871,13 @@
           if (!.recovery_absent(to)) return(FALSE)
           if (is.null(.recovery_link_target(from))) return(file.rename(from, to))
           target <- cache_target(from)
+          # Only publish a non-cache link when planning selected this exact
+          # R installation and the verified staged link still points there.
+          bundled <- file.path(.Library, basename(from))
+          if (is.null(target) && identical(unname(policy$reuse[basename(from)]), bundled) &&
+              identical(.recovery_link_target(from), normalizePath(bundled, winslash = "/"))) {
+            target <- bundled
+          }
           !is.null(target) && .recovery_link(target, to)
         }, backup = backup, verify = verify
       )
