@@ -1,3 +1,10 @@
+# The cache-aware renv tested with pak 0.11.2 (renv's GitHub main; unreleased).
+.renvvv_pak_renv_ref <- "1ca554e79ff7d075de9742ad777ce3f698098f6e"
+
+# Verified on upstream main with the pak cache fix. Only this digest-pinned
+# archive can skip live ancestry queries, which public runners may rate-limit.
+.renvvv_pak_renv_sha256 <- "f09bb38279a3e4c5a45233c378235442654975ecc9abbc622960d097fd2ca8f1"
+
 #' Select and Bootstrap an Isolated Provisioning Engine
 #'
 #' Use a verified installation from `tool_dir` if one is available. Otherwise
@@ -238,7 +245,8 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
 .provision_bootstrap <- function(store, ref, want_pak, fallback_native) {
   .provision_require("jsonlite")
   dev <- grepl("^[a-f0-9]{40}$", ref)
-  if (dev && !.provision_ancestor(ref, "main")) {
+  pinned <- identical(ref, .renvvv_pak_renv_ref)
+  if (dev && !pinned && !.provision_ancestor(ref, "main")) {
     stop("The pinned commit is not reachable from upstream renv main.")
   }
   if (!dev && ref != "stable") {
@@ -266,12 +274,15 @@ renvvv_provisioner <- function(tool_dir, ref = "stable",
       stop("Cannot verify upstream renv revision: ", candidate)
     }
     pak_cache <- (dev || numeric_version(sub("^v", "", candidate)) > "1.3.1") &&
-      .provision_ancestor(fix, commit)
+      (pinned || .provision_ancestor(fix, commit))
     if (want_pak && !pak_cache && (!fallback_native || !is.null(selected))) next
 
     source <- paste0("https://codeload.github.com/rstudio/renv/tar.gz/", commit)
     bundle <- file.path(stage, paste0("renv-", commit, ".tar.gz"))
     .provision_download(source, bundle)
+    if (pinned && !identical(.policy_sha256(bundle), .renvvv_pak_renv_sha256)) {
+      stop("Cannot verify SHA-256 of the pinned provisioning renv.")
+    }
     member <- paste0("renv-", commit, "/DESCRIPTION")
     tar <- unname(Sys.which("tar"))
     utils::untar(bundle, files = member, exdir = stage, tar = if (nzchar(tar)) tar else "internal")

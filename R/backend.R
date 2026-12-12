@@ -85,9 +85,6 @@
   result
 }
 
-# The cache-aware renv tested with pak 0.11.2 (renv's GitHub main; unreleased).
-.renvvv_pak_renv_ref <- "1ca554e79ff7d075de9742ad777ce3f698098f6e"
-
 .backend_tool_dir <- function() {
   dir <- getOption("renvvv.tool_dir")
   if (is.null(dir)) dir <- Sys.getenv("RENVVV_TOOL_DIR")

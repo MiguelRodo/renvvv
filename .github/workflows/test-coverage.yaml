@@ -46,6 +46,7 @@ jobs:
       - name: Prepare the verified engine for the cold-pak regression
         shell: Rscript {0}
         run: |
+          source("R/policy.R")
           source("R/provisioner.R")
           store <- file.path(Sys.getenv("RUNNER_TEMP"), "renvvv-pak-engine")
           renvvv_provisioner(
