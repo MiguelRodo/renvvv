@@ -168,3 +168,29 @@ test_that("backups are kept even when the keep marker cannot be written", {
   local_mocked_bindings(.recovery_cleanup = function(dir) stop("must not clean up"))
   expect_false(suppressMessages(.recovery_release(guard)))
 })
+
+test_that("busy NFS stage cleanup cannot block or delete the next recovery", {
+  skip_on_os("windows")
+  root <- tempfile("renvvv-nfs-")
+  dir.create(root)
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  guard <- file.path(root, ".renvvv-recovery")
+  dir.create(guard)
+  busy <- ".nfs00000001"
+  writeLines("open", file.path(guard, busy))
+  old <- NULL
+  # Model an open handle that NFS cannot unlink. Simulate another pass
+  # acquiring the lock while cleanup of the previous stage is in progress.
+  local_mocked_bindings(.recovery_cleanup = function(dir) {
+    old <<- dir
+    expect_true(file.exists(file.path(dir, busy)))
+    expect_true(dir.create(guard, showWarnings = FALSE))
+    writeLines("new owner", file.path(guard, "marker"))
+    FALSE
+  })
+  expect_false(.recovery_release(guard))
+  expect_identical(dirname(old), root)
+  expect_true(startsWith(basename(old), ".renvvv-cleanup-"))
+  expect_identical(readLines(file.path(guard, "marker")), "new owner")
+  expect_true(file.exists(file.path(old, busy)))
+})
