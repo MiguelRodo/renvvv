@@ -1,4 +1,4 @@
-test_that("sources retry once with a newly published locked import and unblock clients", {
+test_that("sources retry once with multiple newly published locked imports and unblock clients", {
   skip_if_not("strict" %in% names(formals(renv::restore)))
   # R CMD check hides undeclared imports even in the staged library. Model
   # ordinary R CMD INSTALL for these deliberately incomplete test packages.
@@ -49,14 +49,17 @@ test_that("sources retry once with a newly published locked import and unblock c
   on.exit(.libPaths(previous), add = TRUE)
   .libPaths(c(normalizePath("ambient"), previous))
   writeLines(character(), log)
-  records <- list(aEarly = make("aEarly", hidden = "zLate"),
+  # Lazy loading reports only the first missing namespace. The single retry
+  # must see both verified imports while the ambient namespace stays hidden.
+  records <- list(aEarly = make("aEarly", hidden = c("zLate", "zOther")),
+                  aAmbient = make("aAmbient", hidden = c("zLate", "neverLocked")),
                   aAgain = make("aAgain", hidden = "zLate"),
                   bBad = make("bBad", hidden = "neverLocked"),
                   bHeld = make("bHeld", "aAgain"),
                   cChild = make("cChild", "aEarly"),
                   dBlocked = make("dBlocked", "bBad"),
                   eIndirect = make("eIndirect", "dBlocked"),
-                  fFree = make("fFree"), zLate = make("zLate"))
+                  fFree = make("fFree"), zLate = make("zLate"), zOther = make("zOther"))
   tools::write_PACKAGES("repo/src/contrib", type = "source")
   lock <- list(R = list(Version = as.character(getRversion()),
                         Repositories = list(CRAN = .recovery_file_url("repo"))), Packages = records)
@@ -71,11 +74,14 @@ test_that("sources retry once with a newly published locked import and unblock c
   expect_identical(bytes(), before)
   expect_identical(result$status, "partial")
   expect_equal(sort(readLines(log)), sort(c("aAgain", "aAgain", "aEarly", "aEarly",
-                                            "bBad", "cChild", "fFree", "zLate")))
-  for (p in c("aEarly", "cChild", "fFree", "zLate"))
+                                            "aAmbient", "aAmbient", "bBad", "cChild",
+                                            "fFree", "zLate", "zOther")))
+  for (p in c("aEarly", "cChild", "fFree", "zLate", "zOther"))
     expect_identical(.recovery_run_fixture(sb$library, p), "ok")
   retries <- Filter(function(x) x$strategy == "deferred_source", result$attempt_log)
-  expect_identical(sort(unname(unlist(lapply(retries, `[[`, "packages")))), c("aAgain", "aEarly"))
+  expect_identical(sort(unname(unlist(lapply(retries, `[[`, "packages")))),
+                   c("aAgain", "aAmbient", "aEarly"))
+  expect_identical(rows$aAmbient$recovery$state, "missing")
   expect_identical(rows$bHeld$recovery$blocked_by, "aAgain")
   expect_identical(rows$aAgain$reason, "Source installation failed.")
   expect_identical(rows$bBad$recovery$state, "missing")
