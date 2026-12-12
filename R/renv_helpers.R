@@ -1304,7 +1304,7 @@
   ver_id <- get_val("VERSION_ID")
 
   if (id %in% c("ubuntu", "debian")) {
-    supported <- c("focal", "jammy", "noble", "bullseye", "bookworm", "trixie")
+    supported <- c("focal", "jammy", "noble", "resolute", "bullseye", "bookworm", "trixie")
     if (codename %in% supported) return(codename)
   } else if (id %in% c("rhel", "rocky", "almalinux", "centos", "ol")) {
     major <- sub("\\..*$", "", ver_id)
@@ -1319,39 +1319,18 @@
                             repos = getOption("repos"),
                             user_agent = getOption("HTTPUserAgent")) {
   opts <- list()
-
   if (identical(sysname, "Linux")) {
-    opts$renv.config.ppm.enabled <- TRUE
-    codename <- .detect_linux_p3m_codename(os_release_path)
-    if (!is.null(codename)) {
-      cran_url <- if (is.character(repos) && "CRAN" %in% names(repos)) {
-        repos[["CRAN"]]
-      } else {
-        ""
-      }
-      already_p3m <- grepl(
-        "(packagemanager\\.(posit|rstudio)\\.co|p3m\\.dev).*/__linux__/",
-        cran_url
-      )
-      if (!already_p3m) {
-        new_repos <- if (is.character(repos)) repos else character(0)
-        new_repos[["CRAN"]] <- paste0(
-          "https://packagemanager.posit.co/cran/__linux__/",
-          codename,
-          "/latest"
-        )
-        opts$repos <- new_repos
-      }
-      if (is.null(user_agent) || !grepl("^R/", as.character(user_agent)[1L])) {
-        r_ver <- as.character(getRversion())
-        opts$HTTPUserAgent <- sprintf(
-          "R/%s R (%s %s %s %s)",
-          r_ver, r_ver, R.version$platform, R.version$arch, R.version$os
-        )
-      }
-    }
+    agent <- .provider_agent(user_agent)
+    if (!identical(agent, user_agent)) opts$HTTPUserAgent <- agent
   } else if (sysname %in% c("Darwin", "Windows")) {
     opts$pkgType <- "both"
+  }
+  if (!isTRUE(getOption("renvvv.provision.keep_repos"))) {
+    plan <- .binary_providers(repos, platform = .provider_platform(NULL, repos, sysname,
+                                                                  os_release_path))
+    if (any(grepl("^PPM", names(plan$indexes)))) opts$renv.config.ppm.enabled <- TRUE
+    if ((length(plan$indexes) || "extraSource" %in% names(plan$repos)) &&
+        !identical(plan$repos, repos)) opts$repos <- plan$repos
   }
 
   opts
@@ -1407,9 +1386,6 @@
 
   if (isTRUE(prefer_binaries)) {
     opts_new <- c(opts_new, .binary_options())
-    if (isTRUE(getOption("renvvv.provision.keep_repos"))) {
-      opts_new[c("repos", "renv.config.ppm.enabled")] <- NULL
-    }
   }
 
   resolved_ncpus <- .resolve_ncpus(ncpus)

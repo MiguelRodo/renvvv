@@ -16,6 +16,7 @@ R with, for example, `help("renvvv_unify", package = "renvvv")`.
 | `renvvv_prewarm()` | Build and verify lockfile packages in disposable libraries to populate the renv cache. |
 | `renvvv_cache_list()` | List package versions and entries in the configured renv cache. |
 | `renvvv_cache_purge()` | Preview or remove cache entries whose versions are absent from selected lockfiles. |
+| [`renvvv_providers()`](providers.qmd) | Check binary indexes and explain provider selection and source fallbacks. |
 | `renvvv_provisioner()` | Select, install, or reuse a verified renv in a dedicated tool library. |
 | `renvvv_provision()` | Run an operation in a separate R process using that renv. |
 | `provisioning_results` | Help topic for the machine-readable result schema. |

@@ -194,6 +194,8 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   if (operation %in% c("restore", "restore_and_update", "prewarm")) {
     .provision_check_sources(lock)
   }
+  explicit_repos <- !is.null(repos)
+  image_repos <- getOption("repos")
   if (is.null(repos)) repos <- lock$R$Repositories
   if (!length(repos)) repos <- getOption("repos")
 
@@ -258,7 +260,12 @@ renvvv_provision <- function(engine, operation, project, library, ...,
                  normalizePath(scratch, winslash = "/"))) {
     stop("The worker did not load its scratch project.")
   }
-  options(repos = repos, renv.config.repos.override = repos)
+  # Resolve only after a cache miss. Preserve image defaults across renv::load()
+  # without replacing the lockfile's origins or an explicit repository choice.
+  providers <- function() {
+    .binary_providers(repos, lock$Bioconductor$Version, image_repos, explicit_repos)
+  }
+  options(repos = repos, renv.config.repos.override = repos, renvvv.providers = providers)
   if (operation == "install") {
     packages <- args$packages
     if (!is.character(packages) || !length(packages) || anyNA(packages)) {
