@@ -171,6 +171,8 @@ renvvv_provision <- function(engine, operation, project, library, ...,
 
 .provision_execute <- function(engine, operation, project, library, cache, profile,
                                repos, args, protected, scratch, root) {
+  # Force getwd() before changing directory. Otherwise staging can rewrite the project lock.
+  force(scratch)
   setwd(project)
   if (is.null(profile)) {
     profile <- Sys.getenv("RENV_PROFILE")
