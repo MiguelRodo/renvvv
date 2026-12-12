@@ -1,9 +1,9 @@
 #' Structured provisioning results
 #'
-#' Use `details = TRUE` with [renvvv_install()], [renvvv_restore()],
-#' [renvvv_update()] or [renvvv_restore_and_update()] to receive an invisible
+#' Use `details = TRUE` with [renv3_install()], [renv3_restore()],
+#' [renv3_update()] or [renv3_restore_and_update()] to receive an invisible
 #' plain list rather than the legacy invisible `TRUE`. The same option is
-#' supported by the `renv3_*` aliases.
+#' supported by the `renvvv_*` aliases.
 #'
 #' @section Result fields:
 #' - `operation` and `status`: `complete` when all non-skipped requests
@@ -35,7 +35,7 @@
 #'   `dependency_blocked` and it does not count as complete. Compatibility uses
 #'   the libraries visible to the target and does not verify binaries or
 #'   system dependencies.
-#' - Staged restores (see [renvvv_restore()]) evaluate the final target
+#' - Staged restores (see [renv3_restore()]) evaluate the final target
 #'   library itself. `usability` also has `dependency_origins` (`verified`,
 #'   `unverified` or `n/a`) and `issues`, one per dependency problem, with the
 #'   `dependency`, `operator`, `required_version`, `actual_version`, `reason`
@@ -123,7 +123,7 @@
 #' @examples
 #' \dontrun{
 #' # In renv-cache, use the result instead of interpreting console output.
-#' result <- renvvv_restore(prefer_cache = TRUE, details = TRUE)
+#' result <- renv3_restore(prefer_cache = TRUE, details = TRUE)
 #' if (result$status != "complete") {
 #'   message("Some requested packages were not provisioned.")
 #' }

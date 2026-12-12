@@ -157,13 +157,18 @@
 #'   including source fallbacks, and the `user_agent` used for PPM.
 #'   Discovery checks indexes. PPM may still serve source for individual packages.
 #' @examples
-#' renvvv_providers(repos = character(), bioc = NA_character_, profile = "none")$platform
+#' renv3_providers(repos = character(), bioc = NA_character_, profile = "none")$platform
 #' @export
-renvvv_providers <- function(repos = getOption("repos"), bioc = NULL,
+#' @rdname renvvv_providers
+#' @aliases renvvv_providers
+renv3_providers <- function(repos = getOption("repos"), bioc = NULL,
                              profile = Sys.getenv("RENVVV_PROVIDER_PROFILE", "auto"),
                              urls = Sys.getenv("RENVVV_PROVIDER_URLS")) {
   .binary_providers(repos, bioc, extra = .provider_urls(profile, urls))
 }
+
+#' @export
+renvvv_providers <- renv3_providers
 
 .binary_providers <- function(repos, bioc = NULL, image = getOption("repos"),
                               explicit = FALSE, platform = .provider_platform(bioc, repos),

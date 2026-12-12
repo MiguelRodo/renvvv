@@ -85,18 +85,19 @@
 #' @examples
 #' \dontrun{
 #' # Install multiple packages robustly
-#' renvvv_install(c("dplyr", "ggplot2", "example/project@dev"))
+#' renv3_install(c("dplyr", "ggplot2", "example/project@dev"))
 #'
 #' # Pass arbitrary parameters down to renv::install
-#' renvvv_install(c("dplyr"), args_install = list(rebuild = TRUE))
+#' renv3_install(c("dplyr"), args_install = list(rebuild = TRUE))
 #'
 #' # Prefer a cached version, downloading only on a cache miss
-#' renvvv_install("dplyr", prefer_cache = TRUE)
+#' renv3_install("dplyr", prefer_cache = TRUE)
 #' }
 #'
 #' @export
-#' @aliases renv3_install
-renvvv_install <- function(packages,
+#' @rdname renvvv_install
+#' @aliases renvvv_install
+renv3_install <- function(packages,
                            prompt = FALSE,
                            args_install = list(),
                            prefer_binaries = TRUE,
@@ -173,6 +174,9 @@ renvvv_install <- function(packages,
   invisible(if (is.null(report)) result else
     .backend_record(.provision_result(report), selection))
 }
+
+#' @export
+renvvv_install <- renv3_install
 
 .renv_install_robust_impl <- function(packages, prompt, args_install, report = NULL,
                                       selection = NULL, split_depth = 3L) {
@@ -337,6 +341,3 @@ renvvv_install <- function(packages,
   cli::cli_h1("Robust package installation completed")
   invisible(TRUE)
 }
-
-#' @export
-renv3_install <- renvvv_install

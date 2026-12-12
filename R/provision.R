@@ -9,11 +9,11 @@
 #' concurrent writers against the same target. Process termination cannot
 #' guarantee rollback or cleanup.
 #'
-#' @param engine A descriptor returned by [renvvv::renvvv_provisioner()].
+#' @param engine A descriptor returned by [renvvv::renv3_provisioner()].
 #' @param operation One of `"install"`, `"restore"`, `"update"`,
 #'   `"restore_and_update"` or `"prewarm"`. Prewarming builds the project
 #'   lockfile's packages into the cache in disposable libraries (see
-#'   [renvvv_prewarm()]); it requires `staged = TRUE` and ignores `library`.
+#'   [renv3_prewarm()]); it requires `staged = TRUE` and ignores `library`.
 #' @param project Path to the project root.
 #' @param library Explicit project package library, not the provisioning
 #'   library. Use the path expected by the project's pinned renv. `NULL` is
@@ -29,7 +29,7 @@
 #'   With an explicit `binary_policy`, `repos` restricts permitted source URLs.
 #'   Use the provider profile to add verified binary mirrors.
 #'   Pass `binary_policy = "exact"` or `"exact_or_newer"` through `...` to
-#'   `"restore"` or `"prewarm"` with `staged = TRUE`. See [renvvv_restore()].
+#'   `"restore"` or `"prewarm"` with `staged = TRUE`. See [renv3_restore()].
 #' @param backend Backend for this attempt. Defaults to the engine's selected
 #'   backend. Use `"native"` to retry a subset without pak, without changing
 #'   the selected renv. `"pak"` requires an engine selected with pak available.
@@ -45,7 +45,9 @@
 #' @return Invisibly, a list with the effective `engine` and the operation's
 #'   `result`. A `TRUE` result does not imply every package was provisioned.
 #' @export
-renvvv_provision <- function(engine, operation, project, library, ...,
+#' @rdname renvvv_provision
+#' @aliases renvvv_provision
+renv3_provision <- function(engine, operation, project, library, ...,
                               cache = NULL, profile = NULL, repos = NULL,
                               backend = engine$backend, staged = FALSE) {
   tool_paths <- c(callr = .provision_require("callr"),
@@ -122,6 +124,9 @@ renvvv_provision <- function(engine, operation, project, library, ...,
           tool_paths[c("cli", "fs")], as.character(getNamespaceVersion("renvvv")), probe, protected),
   show = TRUE, isolate_site = TRUE))
 }
+
+#' @export
+renvvv_provision <- renv3_provision
 
 .provision_path <- function(path) {
   path <- as.character(fs::path_abs(path))

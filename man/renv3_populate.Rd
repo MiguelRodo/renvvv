@@ -76,19 +76,6 @@ requires the default project library.}
 \item{lockfile}{Optional lockfile path or parsed lockfile. Defaults to
 the project's active profile.}
 
-\item{prefer_binaries}{Logical. If \code{TRUE} (default), temporarily configures
-binary package repositories (Posit Package Manager on supported Linux
-distros, \code{pkgType = "both"} on macOS/Windows) and enables
-\code{renv.config.ppm.enabled} for faster installations.}
-
-\item{ncpus}{Integer or \code{NULL}. Number of CPUs for parallel source builds.
-When \code{NULL} (default), respects any existing \code{getOption("Ncpus")},
-otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
-\code{PBS_NP}, \code{NSLOTS}, \code{MC_CORES}) or caps at \code{min(4L, cores - 1L)}.}
-
-\item{details}{Logical. If \code{TRUE}, return a machine-readable
-\link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}
-
 \item{scan}{Discover dependencies absent from the lockfile using
 \code{\link[renv:dependencies]{renv::dependencies()}}. Use \code{FALSE} to limit restoration to the lockfile
 or initialise a bare project when there is none. Newly discovered

@@ -1504,14 +1504,14 @@
 #' disposable library, and linked to the configured cache. Other lockfiles
 #' (for example with GitHub or Bioconductor records), or a renv whose
 #' `restore()` lacks `strict` and `retry`, use the standard best-effort
-#' restore of [renvvv_restore()] into a disposable library instead; there a
+#' restore of [renv3_restore()] into a disposable library instead; there a
 #' package counts as cached when its installed version is in the renv cache.
 #'
-#' @inheritParams renvvv_restore
+#' @inheritParams renv3_restore
 #' @param lockfile Path to a lockfile, or a lockfile list. Defaults to the
 #'   active project's lockfile.
 #' @param backend `"auto"` (default), `"pak"` or `"native"`, with the
-#'   capability rules and isolated engine described in [renvvv_install()]. In
+#'   capability rules and isolated engine described in [renv3_install()]. In
 #'   the isolated engine, prewarming uses the project's lockfile, so supply
 #'   `project` rather than `lockfile`.
 #' @param project Project whose renv settings apply. Defaults to the active
@@ -1527,7 +1527,9 @@
 #'   versions such as conflicting dependency variants), backend fields and
 #'   the `attempt_log`.
 #' @export
-renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
+#' @rdname renvvv_prewarm
+#' @aliases renvvv_prewarm
+renv3_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
                            project = NULL, binary_policy = NULL, prefer_binaries = TRUE) {
   .policy_validate(binary_policy)
   .check_renv()
@@ -1587,6 +1589,9 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
   )
   invisible(.backend_record(result, selection))
 }
+
+#' @export
+renvvv_prewarm <- renv3_prewarm
 
 # Best-effort standard restore of a lockfile into a disposable library, for
 # lockfiles or renv versions outside the staged engine. A package counts as
