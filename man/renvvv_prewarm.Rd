@@ -22,8 +22,9 @@ capability rules and isolated engine described in \code{\link[=renvvv_install]{r
 the isolated engine, prewarming uses the project's lockfile, so supply
 \code{project} rather than \code{lockfile}.}
 
-\item{split_depth}{Integer from 0 to 3: how many times a failed pak batch
-may be partitioned or bisected per branch before native fallback.}
+\item{split_depth}{Integer from 0 to 3. Maximum splits per branch after
+a recoverable native or pak batch failure. Default is \code{3}. Set to \code{0}
+to skip splitting and use individual native recovery.}
 
 \item{project}{Project whose renv settings apply. Defaults to the active
 project, or a disposable directory.}
@@ -47,7 +48,8 @@ Invisibly, a list with \code{operation = "prewarm"}, \code{strategy}
 (\code{complete} if every locked identity is cached at its locked version,
 \code{partial} if some identity is cached, otherwise \code{failed}), \code{packages}
 (rows with \code{package}, \code{requested} and \code{state}: \code{exact},
-\verb{substituted@<version>} or \code{missing}), \code{additional_records} (extra cached
+\verb{substituted@<version>} or \code{missing}, with \code{blocked_by} for missing
+dependents of named failures), \code{additional_records} (extra cached
 versions such as conflicting dependency variants), backend fields and
 the \code{attempt_log}.
 }

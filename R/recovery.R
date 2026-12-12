@@ -738,7 +738,8 @@
   observed <- stats::setNames(rep("missing", length(packages)), packages)
   variants <- character()
   attempted <- list()
-  failed_binary <- character()
+  failed_binary <- native_failed <- character()
+  reuse_paths <- policy$reuse
   metadata <- function() {
     value <- tryCatch(getExportedValue("pak", "meta_list")(packages), error = function(e) {
       cli::cli_alert_info("No pak metadata hint available; using bounded bisection.")
@@ -805,13 +806,14 @@
       stop("Cannot create a staging library for recovery.", call. = FALSE)
     }
     on.exit(.recovery_cleanup(stage), add = TRUE)
-    reuse <- intersect(roots, names(policy$reuse))
+    native <- !pak && !alternative
+    reuse <- if (native) intersect(roots, names(reuse_paths)) else character()
     # Lazy loading stops at the first missing namespace. A late attempt can
     # also see other successful publications from this same policy run.
     # Keep them outside the install plan and the per-package load probes.
     imports <- NULL
     if (strategy == "deferred_source") {
-      auxiliary <- setdiff(intersect(sources$published, names(policy$reuse)), roots)
+      auxiliary <- setdiff(intersect(sources$published, names(reuse_paths)), roots)
       if (length(auxiliary)) {
         reuse <- c(reuse, auxiliary)
         imports <- tempfile(tmpdir = guard)
@@ -819,12 +821,12 @@
       }
     }
     if (length(reuse)) {
-      if (!all(.recovery_link(unname(policy$reuse[reuse]), file.path(stage, reuse)))) {
+      if (!all(.recovery_link(unname(reuse_paths[reuse]), file.path(stage, reuse)))) {
         stop("Cannot stage selected packages.", call. = FALSE)
       }
     }
     if (!warming && is.null(policy)) {
-      existing <- file.path(library, roots)
+      existing <- file.path(library, setdiff(roots, reuse))
       existing <- existing[file.exists(file.path(existing, "DESCRIPTION"))]
       existing <- Filter(function(path) is.null(cache_target(path)), existing)
       if (length(existing) && !all(file.copy(existing, stage, recursive = TRUE))) {
@@ -839,7 +841,7 @@
     } else {
       cli::cli_alert_info("Recovery {label} ({strategy}): {.pkg {roots}}")
     }
-    log <- if (!is.null(sources)) tempfile(tmpdir = guard)
+    log <- if (native) tempfile(tmpdir = guard)
     if (!is.null(log)) on.exit(unlink(log), add = TRUE)
     conflicts <- tryCatch({
       needed <- setdiff(roots, c(reuse, policy$blocked))
@@ -858,10 +860,12 @@
                       packages = needed, exclude = c(reuse, policy$blocked), strict = TRUE, retry = FALSE,
                       transactional = FALSE, prompt = FALSE)
       ), log)
-      character()
+      # For native recovery NULL means success, character(0) means an
+      # interrupted package batch without an identified blocker.
+      if (!native) character()
     }, error = function(e) {
       failed_load <- character()
-      if (!is.null(policy) && !.recovery_fatal(e)) {
+      if (native && !.recovery_fatal(e)) {
         failed_load <- roots[startsWith(conditionMessage(e),
                                        paste0("error testing if '", roots, "' can be loaded"))]
         # Retrying the same archive in every dependent's closure cannot
@@ -869,22 +873,29 @@
         broken <- failed_load[policy$acquisition[failed_load] == "binary"]
         failed_binary <<- union(failed_binary, broken)
       }
-      if (!length(failed_load) && !.recovery_package_error(e, pak, roots)) stop(e)
-      if (!is.null(sources)) {
+      unnamed <- native && identical(conditionMessage(e), "package installation failed")
+      if (!unnamed && !length(failed_load) && !.recovery_package_error(e, pak, roots)) stop(e)
+      cli::cli_alert_warning("Package restore attempt failed: {conditionMessage(e)}")
+      if (native) {
         failed <- .recovery_source_errors(e, readLines(log, warn = FALSE), needed, requirements)
-        for (p in names(failed)) {
+        if (!is.null(sources)) for (p in names(failed)) {
           if (policy$acquisition[[p]] != "source") next
           sources$failed[[p]] <- setdiff(failed[[p]], closure(p))
         }
+        blockers <- as.character(names(failed))
+        if (split_depth > 0L) {
+          # Source retries own their blockers until a verified late publication.
+          native_failed <<- union(native_failed, setdiff(blockers, names(sources$failed)))
+        }
+        return(blockers)
       }
-      cli::cli_alert_warning("Package restore attempt failed: {conditionMessage(e)}")
       if (!pak || !split_depth || is.null(.recovery_solver_report(e))) return(character())
       if (is.null(incompatible)) {
         incompatible <<- .recovery_pak_conflicts(records, requirements, repo_of, metadata())
       }
       intersect(roots, incompatible)
     })
-    attempted[[key]] <<- conflicts
+    attempted[key] <<- list(conflicts)
     # Only expose the verified pin after the installer has finished. Never
     # give it a writable path through the staging library to the project pin.
     if (!is.null(policy$pin) && !.recovery_link(policy$pin, file.path(stage, "renv"))) {
@@ -907,6 +918,9 @@
       }
       edges <- lapply(plan$Packages, `[[`, "Requirements")
       verified <- Filter(function(pkg) all(closure(pkg, edges) %in% cached), cached)
+      if (!alternative && length(verified)) {
+        reuse_paths[verified] <<- vapply(file.path(stage, verified), cache_target, "")
+      }
       new <- verified[observed[verified] != "exact"]
       if (length(new)) cli::cli_alert_success("Verified in cache after {label}: {.pkg {new}}")
       for (pkg in verified) {
@@ -977,9 +991,9 @@
       replaceable <<- setdiff(replaceable, ordered)
       if (published) {
         replaced <<- union(replaced, replacing)
-        # Subsequent policy attempts may share these dependencies. Link them
-        # into the fresh stage and run the usual verification there again.
-        if (!is.null(policy)) policy$reuse[ordered] <<- file.path(library, ordered)
+        # Later native attempts, including fallback after pak, can link
+        # these verified dependencies and check them again in their stage.
+        reuse_paths[ordered] <<- file.path(library, ordered)
         if (!is.null(sources)) sources$published <- union(sources$published, ordered)
         cli::cli_alert_success("Published after {label}: {.pkg {ordered}}")
       }
@@ -991,18 +1005,25 @@
     if (prewarm) return(roots[observed[roots] != "exact"])
     roots[.recovery_absent(file.path(library, roots)) | roots %in% replaceable]
   }
-  split_pak <- function(roots, remaining, conflicts) {
-    if (remaining == 0L) return(invisible())
-    roots <- missing(roots)
+  blocked <- function(pkg) {
+    any(closure(pkg) %in% c(failed_binary, native_failed, names(sources$failed)))
+  }
+  unfinished <- function(roots) {
+    pending <- missing(roots)
+    if (use_pak) pending else Filter(Negate(blocked), pending)
+  }
+  # Each failure produces at most two smaller batches. With depth <= 3
+  # this bounds the split phase at 14 calls after the initial bulk attempt.
+  split_batch <- function(roots, remaining, conflicts) {
+    if (remaining == 0L || is.null(conflicts)) return(invisible())
+    roots <- unfinished(roots)
     if (length(roots) < 2L) return(invisible())
-    blocked <- if (length(conflicts)) {
+    excluded <- if (use_pak && length(conflicts)) {
       Filter(function(pkg) any(closure(pkg) %in% conflicts), roots)
-    } else {
-      character()
-    }
-    if (length(blocked)) {
-      cli::cli_alert_info("Pak metadata contradicts locked dependencies for: {.pkg {conflicts}}")
-      batches <- list(setdiff(roots, blocked))
+    } else character()
+    if (length(excluded) || (!use_pak && length(conflicts))) {
+      if (use_pak) cli::cli_alert_info("Pak metadata contradicts locked dependencies for: {.pkg {conflicts}}")
+      batches <- list(setdiff(roots, excluded))
       strategy <- "partition"
     } else {
       half <- seq_len(length(roots) %/% 2L)
@@ -1010,10 +1031,10 @@
       strategy <- "bisection"
     }
     for (batch in batches) {
-      pending <- missing(batch)
+      pending <- unfinished(batch)
       if (length(pending)) {
-        hints <- attempt(pending, TRUE, strategy = strategy)
-        split_pak(pending, remaining - 1L, hints)
+        hints <- attempt(pending, use_pak, strategy = strategy)
+        split_batch(pending, remaining - 1L, hints)
       }
     }
   }
@@ -1082,7 +1103,6 @@
     }
   }
   if (relaxed) publish_cached(FALSE)
-  blocked <- function(pkg) any(closure(pkg) %in% c(failed_binary, names(sources$failed)))
   pending <- missing(packages)
   if (length(sources$failed)) pending <- Filter(Negate(blocked), pending)
   if (use_pak && "pak" %in% packages) {
@@ -1094,7 +1114,7 @@
   }
   if (length(pending)) {
     conflicts <- attempt(pending, use_pak)
-    if (use_pak) split_pak(pending, split_depth, conflicts)
+    split_batch(pending, split_depth, conflicts)
   }
   fallback <- function() {
     for (pkg in missing(packages)) {
@@ -1110,7 +1130,7 @@
       needed <- sources$failed[[p]]
       inputs <- closure(needed)
       length(needed) && all(needed %in% sources$published) &&
-        all(inputs %in% names(policy$reuse)) && all(state(inputs) == "exact")
+        all(inputs %in% names(reuse_paths)) && all(state(inputs) == "exact")
     }, setdiff(names(sources$failed), sources$tried))
     if (!length(ready)) break
     for (p in ready) {
@@ -1221,7 +1241,7 @@
     ))
   }
   list(states = states, rows = rows, variants = variants, repositories = repositories,
-       source_failures = names(sources$failed),
+       source_failures = union(names(sources$failed), intersect(native_failed, names(states)[states == "missing"])),
        closures = lapply(stats::setNames(packages, packages), closure))
 }
 
@@ -1449,7 +1469,7 @@
     run <- .with_fast_options(
       prefer_binaries = FALSE, ncpus = ncpus,
       code = .with_backend("native", .policy_run(lock, library, project, binary_policy,
-                                                  prefer_binaries, report, skip, replace))
+                                                  prefer_binaries, report, skip, replace, split_depth))
     )
     if (is.null(report)) return(TRUE)
     result <- .recovery_result(.provision_result(report), run, binary_policy)
@@ -1494,8 +1514,6 @@
 #'   capability rules and isolated engine described in [renvvv_install()]. In
 #'   the isolated engine, prewarming uses the project's lockfile, so supply
 #'   `project` rather than `lockfile`.
-#' @param split_depth Integer from 0 to 3: how many times a failed pak batch
-#'   may be partitioned or bisected per branch before native fallback.
 #' @param project Project whose renv settings apply. Defaults to the active
 #'   project, or a disposable directory.
 #'
@@ -1504,7 +1522,8 @@
 #'   (`complete` if every locked identity is cached at its locked version,
 #'   `partial` if some identity is cached, otherwise `failed`), `packages`
 #'   (rows with `package`, `requested` and `state`: `exact`,
-#'   `substituted@<version>` or `missing`), `additional_records` (extra cached
+#'   `substituted@<version>` or `missing`, with `blocked_by` for missing
+#'   dependents of named failures), `additional_records` (extra cached
 #'   versions such as conflicting dependency variants), backend fields and
 #'   the `attempt_log`.
 #' @export
@@ -1528,7 +1547,7 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
   run <- if (!is.null(binary_policy)) {
     selection <- .policy_backend(selection)
     .with_backend("native", .policy_run(lock, NULL, project, binary_policy,
-                                        prefer_binaries, report))
+                                        prefer_binaries, report, split_depth = split_depth))
   } else if (is.null(blocker)) {
     .with_backend(selection$selected, .recovery_run(
       lock, mode = "prewarm", backend = selection$selected, split_depth = split_depth,
@@ -1548,6 +1567,8 @@ renvvv_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
     strategy_reason = blocker, status = status,
     packages = lapply(names(states), function(pkg) {
       row <- list(package = pkg, requested = lock$Packages[[pkg]]$Version, state = states[[pkg]])
+      blockers <- intersect(setdiff(run$closures[[pkg]], pkg), run$source_failures)
+      if (row$state == "missing" && length(blockers)) row$blocked_by <- blockers
       if (!is.null(binary_policy)) {
         row$requested_version <- row$requested
         row$actual_version <- switch(row$state, exact = row$requested, missing = NA_character_,
