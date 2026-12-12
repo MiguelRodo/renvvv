@@ -229,6 +229,8 @@ test_that("the worker provisions all four modes without sourcing project startup
                               Source = "Repository", Repository = "CRAN")
     )
   ), lock)
+  # Detect a rewrite even if the records serialize to the same JSON.
+  cat("  \n", file = lock, append = TRUE)
   files <- c(lock, startup, file.path(library, "renv", "DESCRIPTION"))
   before <- tools::md5sum(files)
   environment_before <- Sys.getenv()
