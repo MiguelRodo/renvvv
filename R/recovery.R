@@ -286,7 +286,7 @@
   !file.exists(path) & (is.na(link) | link == "")
 }
 
-.recovery_loadable <- function(pkg, lib, script) {
+.recovery_loadable <- function(pkg, lib, script, imports = NULL) {
   # Point the child's ambient libraries at an empty path. Set them in this
   # process: system2(env = ) prefixes a Unix shell command and fails on Windows.
   variables <- c("R_LIBS", "R_LIBS_SITE", "R_LIBS_USER")
@@ -299,7 +299,8 @@
   do.call(Sys.setenv, as.list(stats::setNames(rep(empty, 3L), variables)))
   status <- system2(
     file.path(R.home("bin"), "Rscript"),
-    c("--vanilla", shQuote(script), shQuote(lib), shQuote(pkg)),
+    c("--vanilla", shQuote(script), shQuote(lib), shQuote(pkg),
+      if (!is.null(imports)) shQuote(imports)),
     stdout = FALSE, stderr = FALSE
   )
   if (!status %in% c(0L, 2L)) stop("Cannot verify ", pkg, ": Rscript exited ", status, call. = FALSE)
@@ -312,7 +313,8 @@
     "a <- commandArgs(TRUE)",
     "lib <- strsplit(a[1], .Platform$path.sep, fixed = TRUE)[[1L]]",
     ".libPaths(lib)",
-    "tryCatch(loadNamespace(a[2], lib.loc = lib), error = function(e) quit(status = 2L))"
+    "tryCatch(loadNamespace(a[2], lib.loc = lib), error = function(e) quit(status = 2L))",
+    "if (length(a) == 3L) writeLines(loadedNamespaces(), a[3])"
   ), script)
   script
 }
@@ -758,7 +760,7 @@
     .recovery_same_origin(description, pkg, unname(repo_of[pkg]))
   }
   if (!is.null(policy)) same_origin <- policy$matches
-  state <- function(roots, lib = library, expected = records) {
+  state <- function(roots, lib = library, expected = records, imports = NULL) {
     vapply(roots, function(pkg) {
       path <- file.path(lib, pkg, "DESCRIPTION")
       if (!file.exists(path)) {
@@ -771,7 +773,8 @@
       compatible <- .recovery_deps_ok(pkg, lib, allowed, base, origin = same_origin)
       if (is.na(compatible) || !attr(compatible, "verified")) return("unverified")
       if (!compatible) return("dependency-mismatch")
-      if (!.recovery_loadable(pkg, lib, probe)) return("unusable")
+      capture <- if (pkg == roots[1L]) imports
+      if (!.recovery_loadable(pkg, lib, probe, capture)) return("unusable")
       version <- unname(record["Version"])
       if (identical(version, expected[[pkg]]$Version)) "exact" else paste0("different@", version)
     }, "", USE.NAMES = TRUE)
@@ -803,6 +806,18 @@
     }
     on.exit(.recovery_cleanup(stage), add = TRUE)
     reuse <- intersect(roots, names(policy$reuse))
+    # Lazy loading stops at the first missing namespace. A late attempt can
+    # also see other successful publications from this same policy run.
+    # Keep them outside the install plan and the per-package load probes.
+    imports <- NULL
+    if (strategy == "deferred_source") {
+      auxiliary <- setdiff(intersect(sources$published, names(policy$reuse)), roots)
+      if (length(auxiliary)) {
+        reuse <- c(reuse, auxiliary)
+        imports <- tempfile(tmpdir = guard)
+        on.exit(unlink(imports), add = TRUE)
+      }
+    }
     if (length(reuse)) {
       if (!all(.recovery_link(unname(policy$reuse[reuse]), file.path(stage, reuse)))) {
         stop("Cannot stage selected packages.", call. = FALSE)
@@ -875,7 +890,14 @@
     if (!is.null(policy$pin) && !.recovery_link(policy$pin, file.path(stage, "renv"))) {
       stop("Cannot stage the project renv dependency.", call. = FALSE)
     }
-    staged <- state(roots, stage, plan$Packages)
+    staged <- state(roots, stage, plan$Packages, imports)
+    if (!is.null(imports) && staged[1L] == "exact") {
+      # Carry only namespaces loaded by the isolated probe into later
+      # dependent stages. The probe cannot introduce a new lockfile record.
+      pkg <- roots[1L]
+      used <- intersect(auxiliary, readLines(imports, warn = FALSE))
+      sources$extra[[pkg]] <- union(sources$extra[[pkg]], used)
+    }
     if (warming) {
       exact <- names(staged)[staged == "exact"]
       cached <- Filter(function(pkg) !is.null(cache_target(file.path(stage, pkg))), exact)
@@ -1081,7 +1103,7 @@
   }
   fallback()
   # A missing namespace can be a separately locked package whose publication
-  # followed the failed build. Add just its verified closure to the stage.
+  # followed the failed build. Require its verified closure before retrying.
   # The session is shared with the policy's binary-to-source fallback pass.
   repeat {
     ready <- Filter(function(p) {
@@ -1098,7 +1120,10 @@
       attempt(p, FALSE, strategy = "deferred_source")
       # A rollback also leaves a package at this path. Only a verified
       # publication releases dependents.
-      if (p %in% sources$published) sources$failed[[p]] <- NULL
+      if (p %in% sources$published) {
+        requirements[[p]] <- union(requirements[[p]], sources$extra[[p]])
+        sources$failed[[p]] <- NULL
+      }
     }
     fallback()
   }
