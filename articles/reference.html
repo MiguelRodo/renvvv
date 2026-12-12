@@ -46,7 +46,7 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-96e7cdb913fa55cb0816f9e453587b79.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -111,6 +111,10 @@ ul.task-list li input[type="checkbox"] {
 <span class="menu-text">Reference</span></a>
   </li>  
   <li class="nav-item">
+    <a class="nav-link" href="../articles/providers.html"> 
+<span class="menu-text">Providers</span></a>
+  </li>  
+  <li class="nav-item">
     <a class="nav-link" href="../articles/compatibility.html"> 
 <span class="menu-text">Compatibility</span></a>
   </li>  
@@ -164,10 +168,6 @@ ul.task-list li input[type="checkbox"] {
 
 <p>After installing renvvv, open the full argument and return-value reference in R with, for example, <code>help("renvvv_unify", package = "renvvv")</code>.</p>
 <table class="caption-top table">
-<colgroup>
-<col style="width: 50%">
-<col style="width: 50%">
-</colgroup>
 <thead>
 <tr class="header">
 <th>Function</th>
@@ -212,14 +212,18 @@ ul.task-list li input[type="checkbox"] {
 <td>Preview or remove cache entries whose versions are absent from selected lockfiles.</td>
 </tr>
 <tr class="even">
+<td><a href="../articles/providers.html"><code>renvvv_providers()</code></a></td>
+<td>Check binary indexes and explain provider selection and source fallbacks.</td>
+</tr>
+<tr class="odd">
 <td><code>renvvv_provisioner()</code></td>
 <td>Select, install, or reuse a verified renv in a dedicated tool library.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>renvvv_provision()</code></td>
 <td>Run an operation in a separate R process using that renv.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>provisioning_results</code></td>
 <td>Help topic for the machine-readable result schema.</td>
 </tr>

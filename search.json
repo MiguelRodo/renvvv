@@ -49,69 +49,6 @@
     "text": "Report provisioning results\nWith details = TRUE, use the overall status and package records to detect failed operations, cache substitutions and unresolved dependencies. An isolated operation returns the report in result and records backend choice and fallback separately in engine.\nresult &lt;- renvvv::renvvv_restore(backend = \"native\", details = TRUE)\nwriteLines(\n  jsonlite::toJSON(result, auto_unbox = TRUE, null = \"null\", na = \"null\"),\n  \"provisioning-result.json\"\n)\nWith these serialization settings, collections retain their JSON array shape. See help(\"provisioning_results\", package = \"renvvv\") for the schema."
   },
   {
-    "objectID": "articles/compatibility.html",
-    "href": "articles/compatibility.html",
-    "title": "Provisioning compatibility",
-    "section": "",
-    "text": "Native renv is the baseline for provisioning with released dependencies. The compatibility results are tied to the package commit and the installed versions. They cover the runtime R package. DevContainerFeatures separately checks image builds, startup, mounts, permissions and pinned project activation."
-  },
-  {
-    "objectID": "articles/compatibility.html#measured-combinations",
-    "href": "articles/compatibility.html#measured-combinations",
-    "title": "Provisioning compatibility",
-    "section": "Measured combinations",
-    "text": "Measured combinations\n\n\n\n\n\n\n\n\n\nPlatform\nR\nrenv\nEvidence\n\n\n\n\nLinux\n4.0.0\n1.0.0\nOffline native compatibility fixture and pinned workspace container checks\n\n\nLinux\n4.4.3\n1.1.2\nOffline native compatibility fixture\n\n\nLinux\n4.5.3, 4.6.2, 4.7.0 development\n1.3.1\nRelease package checks\n\n\nmacOS arm64, native Windows x64\n4.6.2\n1.3.1\nRelease package checks including native recovery and filesystem rollback\n\n\n\nThe version-specific release-matrix entries above come from the 0.8.0 checks. The 0.9.0 checks also passed on Linux (oldrel-1, release and devel), macOS (release) and Windows (release).\nThe legacy native fixture checks a cold source install, an exact cache restore, a compatible update alongside an intentional compilation failure, a repeat update, and combined restore and update. It verifies versions and loadability in the intended library and checks that the lockfile and caller settings survive. The broader suite also checks same-version Git commits, dependency-blocked updates and rollback. Older renv combinations on Windows and macOS, and HPC filesystems other than those exercised by the fixtures, remain untested."
-  },
-  {
-    "objectID": "articles/compatibility.html#isolated-worker-in-0.9.0",
-    "href": "articles/compatibility.html#isolated-worker-in-0.9.0",
-    "title": "Provisioning compatibility",
-    "section": "Isolated worker in 0.9.0",
-    "text": "Isolated worker in 0.9.0\nThe 0.9.0 worker fix covers native provisioning on Linux R 4.0.0 with renv 1.0.0. An activated caller can also use site-installed tools such as cli while the worker excludes the site library from project dependency resolution.\nWith renv 1.0.0, a native restore into an explicit alternate library can still fail when renv discovers R’s recommended packages and cannot see them in that library. The legacy native fixture uses the active project’s library."
-  },
-  {
-    "objectID": "articles/compatibility.html#cache-aware-pak",
-    "href": "articles/compatibility.html#cache-aware-pak",
-    "title": "Provisioning compatibility",
-    "section": "Cache-aware pak",
-    "text": "Cache-aware pak\nNative renv is the baseline. Cache-aware pak needs pak 0.11.2 or later and a version of renv containing rstudio/renv#2518. Released renv through 1.3.1 lacks that cache integration. The experimental combination below was tested on Linux R 4.6.2 with pak 0.11.2. Container verification\nengine &lt;- renvvv::renvvv_provisioner(\n  \"~/.cache/renvvv/tools\",\n  ref = \"f7cc5022e8d17558d9f4fa4840365e8339a11964\",\n  backend = \"pak\",\n  fallback_native = TRUE\n)\nInspect the engine field returned by provisioning to see whether pak ran or the worker used native fallback. With a compatible tool directory, set RENVVV_TEST_PAK_ENGINE to its path and run testthat::test_local(filter = \"provision\") to exercise cache switching."
-  },
-  {
-    "objectID": "articles/compatibility.html#reproduce",
-    "href": "articles/compatibility.html#reproduce",
-    "title": "Provisioning compatibility",
-    "section": "Reproduce",
-    "text": "Reproduce\nInstall renvvv and the intended released renv and cli into an isolated R_LIBS, then run the fixture.\ncd tests\nRscript --vanilla native-compat.R\nThe legacy Actions workflow runs R 4.0.0 and 4.4.3 in Docker. It fetches released dependencies first, then disables container networking for installation and tests. Dispatch it from Actions → Legacy native compatibility to exercise both combinations. The fixture prints elapsed seconds for cold installation, warm restore and update retry. Compare timings on the same runner under the same R and renv versions. Timing variation does not fail the test."
-  },
-  {
-    "objectID": "index.html",
-    "href": "index.html",
-    "title": "renvvv",
-    "section": "",
-    "text": "renvvv wraps renv to restore, install and update R packages even when individual packages fail. It retries failures and reports which packages are usable, including for shared caches and container builds."
-  },
-  {
-    "objectID": "index.html#installation",
-    "href": "index.html#installation",
-    "title": "renvvv",
-    "section": "Installation",
-    "text": "Installation\n# install.packages(\"devtools\")\ndevtools::install_github(\"MiguelRodo/renvvv@latest\")\nUse a release tag such as @v0.9.0 to pin the version."
-  },
-  {
-    "objectID": "index.html#guides",
-    "href": "index.html#guides",
-    "title": "renvvv",
-    "section": "Guides",
-    "text": "Guides\n\nGet started with restore, update and project initialization.\nProvision environments by combining lockfiles, prewarming caches or using an isolated renv.\nFind a function and open its installed R help.\nCheck compatibility for tested R, renv and backend combinations.\nRead the release notes for changes and upgrade details."
-  },
-  {
-    "objectID": "index.html#license",
-    "href": "index.html#license",
-    "title": "renvvv",
-    "section": "License",
-    "text": "License\nMIT"
-  },
-  {
     "objectID": "articles/getting-started.html",
     "href": "articles/getting-started.html",
     "title": "Getting started with renvvv",
@@ -147,10 +84,94 @@
     "text": "Start a new project from the cache\nFrom the new project directory:\nresult &lt;- renvvv_init(details = TRUE)\nresult$status\nresult$snapshot\nrenvvv_init() discovers the project’s dependencies, prefers packages already in the renv cache and writes a lockfile after installation. Check both the package status and whether the snapshot was written. For a restore, prefer_cache = TRUE prefers a cached locked build before trying a cached version that differs from the lockfile. Check lockfile_match in the package results before relying on exact versions."
   },
   {
+    "objectID": "index.html",
+    "href": "index.html",
+    "title": "renvvv",
+    "section": "",
+    "text": "renvvv wraps renv to restore, install and update R packages even when individual packages fail. It retries failures and reports which packages are usable, including for shared caches and container builds."
+  },
+  {
+    "objectID": "index.html#installation",
+    "href": "index.html#installation",
+    "title": "renvvv",
+    "section": "Installation",
+    "text": "Installation\n# install.packages(\"devtools\")\ndevtools::install_github(\"MiguelRodo/renvvv@latest\")\nUse a release tag such as @v0.9.0 to pin the version."
+  },
+  {
+    "objectID": "index.html#guides",
+    "href": "index.html#guides",
+    "title": "renvvv",
+    "section": "Guides",
+    "text": "Guides\n\nGet started with restore, update and project initialization.\nProvision environments by combining lockfiles, prewarming caches or using an isolated renv.\nFind a function and open its installed R help.\nCheck compatibility for tested R, renv and backend combinations.\nRead the release notes for changes and upgrade details."
+  },
+  {
+    "objectID": "index.html#license",
+    "href": "index.html#license",
+    "title": "renvvv",
+    "section": "License",
+    "text": "License\nMIT"
+  },
+  {
+    "objectID": "articles/compatibility.html",
+    "href": "articles/compatibility.html",
+    "title": "Provisioning compatibility",
+    "section": "",
+    "text": "Native renv is the baseline for provisioning with released dependencies. The compatibility results are tied to the package commit and the installed versions. They cover the runtime R package. DevContainerFeatures separately checks image builds, startup, mounts, permissions and pinned project activation."
+  },
+  {
+    "objectID": "articles/compatibility.html#measured-combinations",
+    "href": "articles/compatibility.html#measured-combinations",
+    "title": "Provisioning compatibility",
+    "section": "Measured combinations",
+    "text": "Measured combinations\n\n\n\n\n\n\n\n\n\nPlatform\nR\nrenv\nEvidence\n\n\n\n\nLinux\n4.0.0\n1.0.0\nOffline native compatibility fixture and pinned workspace container checks\n\n\nLinux\n4.4.3\n1.1.2\nOffline native compatibility fixture\n\n\nLinux\n4.5.3, 4.6.2, 4.7.0 development\n1.3.1\nRelease package checks\n\n\nmacOS arm64, native Windows x64\n4.6.2\n1.3.1\nRelease package checks including native recovery and filesystem rollback\n\n\n\nThe version-specific release-matrix entries above come from the 0.8.0 checks. The 0.9.0 checks also passed on Linux (oldrel-1, release and devel), macOS (release) and Windows (release).\nThe legacy native fixture checks a cold source install, an exact cache restore, a compatible update alongside an intentional compilation failure, a repeat update, and combined restore and update. It verifies versions and loadability in the intended library and checks that the lockfile and caller settings survive. The broader suite also checks same-version Git commits, dependency-blocked updates and rollback. Older renv combinations on Windows and macOS, and HPC filesystems other than those exercised by the fixtures, remain untested."
+  },
+  {
+    "objectID": "articles/compatibility.html#isolated-worker-in-0.9.0",
+    "href": "articles/compatibility.html#isolated-worker-in-0.9.0",
+    "title": "Provisioning compatibility",
+    "section": "Isolated worker in 0.9.0",
+    "text": "Isolated worker in 0.9.0\nThe 0.9.0 worker fix covers native provisioning on Linux R 4.0.0 with renv 1.0.0. An activated caller can also use site-installed tools such as cli while the worker excludes the site library from project dependency resolution.\nWith renv 1.0.0, a native restore into an explicit alternate library can still fail when renv discovers R’s recommended packages and cannot see them in that library. The legacy native fixture uses the active project’s library."
+  },
+  {
+    "objectID": "articles/compatibility.html#cache-aware-pak",
+    "href": "articles/compatibility.html#cache-aware-pak",
+    "title": "Provisioning compatibility",
+    "section": "Cache-aware pak",
+    "text": "Cache-aware pak\nNative renv is the baseline. Cache-aware pak needs pak 0.11.2 or later and a version of renv containing rstudio/renv#2518. Released renv through 1.3.1 lacks that cache integration. The experimental combination below was tested on Linux R 4.6.2 with pak 0.11.2. Container verification\nengine &lt;- renvvv::renvvv_provisioner(\n  \"~/.cache/renvvv/tools\",\n  ref = \"f7cc5022e8d17558d9f4fa4840365e8339a11964\",\n  backend = \"pak\",\n  fallback_native = TRUE\n)\nInspect the engine field returned by provisioning to see whether pak ran or the worker used native fallback. With a compatible tool directory, set RENVVV_TEST_PAK_ENGINE to its path and run testthat::test_local(filter = \"provision\") to exercise cache switching."
+  },
+  {
+    "objectID": "articles/compatibility.html#reproduce",
+    "href": "articles/compatibility.html#reproduce",
+    "title": "Provisioning compatibility",
+    "section": "Reproduce",
+    "text": "Reproduce\nInstall renvvv and the intended released renv and cli into an isolated R_LIBS, then run the fixture.\ncd tests\nRscript --vanilla native-compat.R\nThe legacy Actions workflow runs R 4.0.0 and 4.4.3 in Docker. It fetches released dependencies first, then disables container networking for installation and tests. Dispatch it from Actions → Legacy native compatibility to exercise both combinations. The fixture prints elapsed seconds for cold installation, warm restore and update retry. Compare timings on the same runner under the same R and renv versions. Timing variation does not fail the test."
+  },
+  {
+    "objectID": "articles/providers.html",
+    "href": "articles/providers.html",
+    "title": "Binary providers",
+    "section": "",
+    "text": "Use renvvv_providers() to see which repositories this R can use. It does not install packages, activate a project or edit the lockfile."
+  },
+  {
+    "objectID": "articles/providers.html#choose-an-optional-profile",
+    "href": "articles/providers.html#choose-an-optional-profile",
+    "title": "Binary providers",
+    "section": "Choose an optional profile",
+    "text": "Choose an optional profile\nSet these variables before launching R, or use Sys.setenv() in the current process. Isolated provisioning workers inherit the variables. The equivalent profile and urls arguments to renvvv_providers() apply to that call only. This profile selects download locations. The renv project profile still selects a lockfile and library.\n\n\n\nProfile\nExtra repositories\n\n\n\n\nauto (default)\nNone unless you supply URLs\n\n\nsatvi\nSATVILab’s R-universe\n\n\ncustom\nThe supplied URLs, in order\n\n\nnone\nIgnore optional providers, even inherited URLs\n\n\n\nSys.setenv(RENVVV_PROVIDER_PROFILE = \"satvi\")\nSys.setenv(RENVVV_PROVIDER_PROFILE = \"custom\",\n           RENVVV_PROVIDER_URLS = \"https://example.org/r,https://example.net/r\")\nSys.setenv(RENVVV_PROVIDER_PROFILE = \"none\")\nWhen an opted-in R-universe has no compatible binaries, the source repository is still available to direct installations. Trust a custom mirror only if you trust its operator. Binary policy may use an explicitly chosen mirror that declares the locked source in BinaryOrigin and supplies a SHA256 checksum. A checksum verifies the bytes against the index, not the operator.\nURLs replace the profile’s optional endpoints. Supply repository roots, without credentials, query strings or fragments. Use trusted HTTPS or local file:/// URLs. A Linux repository root needs src/contrib/PACKAGES with Built and platform metadata. For R-universe, supply the base URL. Native macOS and Windows use R’s standard binary paths.\nFor a direct, unlocked installation, pass the plan explicitly.\ninstall_from_plan &lt;- function(package) {\n  plan &lt;- renvvv::renvvv_providers()\n  old &lt;- options(HTTPUserAgent = plan$user_agent)\n  on.exit(options(old))\n  install.packages(package, repos = plan$repos)\n}"
+  },
+  {
+    "objectID": "articles/providers.html#selection-and-compatibility",
+    "href": "articles/providers.html#selection-and-compatibility",
+    "title": "Binary providers",
+    "section": "Selection and compatibility",
+    "text": "Selection and compatibility\n\nMatching official Bioconductor image binaries take precedence. A bioc-release R-universe index must advertise the requested BiocVersion. No automatic switch to development builds occurs. Pass bioc = \"3.20\" to inspect a historical release. A release without compatible binaries retains its source repository.\nFor standard CRAN mirrors on recognised x86-64 Linux distributions, discovery probes a distro-specific Posit Package Manager (PPM) index. Keep the R user agent when downloading. PPM can return source even when its index works. Discovery alone cannot establish a binary installation.\nLinux R-universe paths include distribution, architecture and R major.minor. A successful HTTP response can still contain only source packages. Discovery filters incompatible builds and reports empty or inaccessible indexes. Unsupported platforms fall back to the configured sources.\nA deliberate repository selection such as a snapshot stays in effect. Passing repos to renvvv_provision() disables automatic additions. Disabling optional endpoints does not remove URLs explicitly supplied through R options or already pinned in a lockfile. A same-name package from an arbitrary provider cannot prove the identity of a locked source. Git pins require their original revision or a verified cache entry.\n\nSee compatibility for the platform test matrix."
+  },
+  {
     "objectID": "articles/reference.html",
     "href": "articles/reference.html",
     "title": "Function reference",
     "section": "",
-    "text": "After installing renvvv, open the full argument and return-value reference in R with, for example, help(\"renvvv_unify\", package = \"renvvv\").\n\n\n\n\n\n\n\nFunction\nPurpose\n\n\n\n\nrenvvv_install()\nInstall package references and retry individual failures.\n\n\nrenvvv_restore()\nRestore packages selected by a lockfile.\n\n\nrenvvv_update()\nUpdate packages selected by a lockfile.\n\n\nrenvvv_restore_and_update()\nRun restore and update in sequence.\n\n\nrenvvv_init()\nSet up a project, install its dependencies from cache where possible, and snapshot.\n\n\nrenvvv_unify()\nCombine lockfiles and optional extra packages into a usable snapshot, with an optional updated snapshot.\n\n\nrenvvv_prewarm()\nBuild and verify lockfile packages in disposable libraries to populate the renv cache.\n\n\nrenvvv_cache_list()\nList package versions and entries in the configured renv cache.\n\n\nrenvvv_cache_purge()\nPreview or remove cache entries whose versions are absent from selected lockfiles.\n\n\nrenvvv_provisioner()\nSelect, install, or reuse a verified renv in a dedicated tool library.\n\n\nrenvvv_provision()\nRun an operation in a separate R process using that renv.\n\n\nprovisioning_results\nHelp topic for the machine-readable result schema.\n\n\n\nThe legacy renv3_install(), renv3_restore(), renv3_update(), and renv3_restore_and_update() names are aliases for their renvvv_* counterparts.\nSee Get started and Provisioning workflows for examples."
+    "text": "After installing renvvv, open the full argument and return-value reference in R with, for example, help(\"renvvv_unify\", package = \"renvvv\").\n\n\n\nFunction\nPurpose\n\n\n\n\nrenvvv_install()\nInstall package references and retry individual failures.\n\n\nrenvvv_restore()\nRestore packages selected by a lockfile.\n\n\nrenvvv_update()\nUpdate packages selected by a lockfile.\n\n\nrenvvv_restore_and_update()\nRun restore and update in sequence.\n\n\nrenvvv_init()\nSet up a project, install its dependencies from cache where possible, and snapshot.\n\n\nrenvvv_unify()\nCombine lockfiles and optional extra packages into a usable snapshot, with an optional updated snapshot.\n\n\nrenvvv_prewarm()\nBuild and verify lockfile packages in disposable libraries to populate the renv cache.\n\n\nrenvvv_cache_list()\nList package versions and entries in the configured renv cache.\n\n\nrenvvv_cache_purge()\nPreview or remove cache entries whose versions are absent from selected lockfiles.\n\n\nrenvvv_providers()\nCheck binary indexes and explain provider selection and source fallbacks.\n\n\nrenvvv_provisioner()\nSelect, install, or reuse a verified renv in a dedicated tool library.\n\n\nrenvvv_provision()\nRun an operation in a separate R process using that renv.\n\n\nprovisioning_results\nHelp topic for the machine-readable result schema.\n\n\n\nThe legacy renv3_install(), renv3_restore(), renv3_update(), and renv3_restore_and_update() names are aliases for their renvvv_* counterparts.\nSee Get started and Provisioning workflows for examples."
   }
 ]
