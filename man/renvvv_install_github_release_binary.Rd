@@ -29,6 +29,11 @@ The verified asset record, invisibly.
 Trust the catalogue publisher as you would trust a package repository.
 Requires jsonlite. Only the selected Linux binary is installed. Install
 prerequisites separately. The project lockfile is not changed.
+A subsequent \code{renv::snapshot()} records the versioned release asset URL.
+Native \code{renv::restore()} can download that binary again on a compatible
+target. It does not repeat catalogue compatibility or SHA256 checks.
+Use immutable release assets and retain the catalogue for verification.
+The installed DESCRIPTION retains the upstream X-Binary provenance.
 }
 \examples{
 \dontrun{

@@ -3,6 +3,11 @@
 #' Trust the catalogue publisher as you would trust a package repository.
 #' Requires jsonlite. Only the selected Linux binary is installed. Install
 #' prerequisites separately. The project lockfile is not changed.
+#' A subsequent `renv::snapshot()` records the versioned release asset URL.
+#' Native `renv::restore()` can download that binary again on a compatible
+#' target. It does not repeat catalogue compatibility or SHA256 checks.
+#' Use immutable release assets and retain the catalogue for verification.
+#' The installed DESCRIPTION retains the upstream X-Binary provenance.
 #'
 #' @param package Exact `"Name@version"` or explicit `"Name@latest"` for the newest
 #'   approved compatible binary. No prompts or source fallback.
@@ -31,12 +36,21 @@ renv3_install_github_release_binary <- function(package, repo = NULL, catalogue 
   dir <- .release_directory()
   on.exit(.recovery_cleanup(dir))
   path <- .release_fetch(asset, dir)
-  old <- options(renv.config.pak.enabled = FALSE, renv.config.install.shortcuts = FALSE)
+  # Path is only the transport. Installing the filename as a reference would
+  # make renv record a Local source that disappears when staging is cleaned up.
+  record <- list(Package = asset$package, Version = asset$version, Source = "URL",
+                 Path = path, RemoteType = "url", RemoteUrl = asset$url,
+                 RemotePkgRef = paste0("url::", asset$url))
+  old <- options(renv.config.pak.enabled = FALSE, renv.config.install.shortcuts = FALSE,
+                 renv.config.auto.snapshot = FALSE)
   on.exit(options(old), add = TRUE)
-  renv::install(path, library = library, dependencies = FALSE, prompt = FALSE,
-                rebuild = TRUE, transactional = TRUE, lock = FALSE)
+  renv::install(stats::setNames(list(record), asset$package), library = library,
+                dependencies = FALSE, prompt = FALSE, rebuild = TRUE,
+                transactional = TRUE, lock = FALSE)
   desc <- read.dcf(file.path(library, parts[1L], "DESCRIPTION"))[1L, ]
   if (!identical(unname(desc["Version"]), asset$version) ||
+      !identical(unname(desc["RemoteType"]), "url") ||
+      !identical(unname(desc["RemoteUrl"]), asset$url) ||
       !identical(unname(desc["X-Binary-Source-SHA256"]), asset$source_sha256))
     stop("Installed package does not match the selected release.")
   invisible(asset)
