@@ -7,9 +7,9 @@
   }
 }
 
-# NeedsCompilation describes the source tarball. Some packages (e.g.
-# tidyselect 1.2.1) compile only tests and ship no native library. A blank
-# Built platform is acceptable only for an inspected, platform-free payload.
+# NeedsCompilation describes the source tarball. A package can declare
+# "yes" and ship no native code (e.g. tidyselect 1.2.1). Only accept that
+# exception after inspecting the installed payload or binary archive.
 .policy_pure <- function(files) {
   all(c("DESCRIPTION", "Meta/package.rds") %in% files) &&
     !anyNA(files) &&
@@ -34,7 +34,8 @@
   abi <- function(x) sub("^x86_64-conda-linux-gnu$", "x86_64-pc-linux-gnu", x)
   length(parts) >= 4L && startsWith(parts[1L], paste0("R ", series, ".")) &&
     (abi(parts[2L]) == abi(R.version$platform) ||
-       (!nzchar(parts[2L]) && .policy_pure(files))) &&
+       (!nzchar(parts[2L]) &&
+        (!identical(unname(desc["NeedsCompilation"]), "yes") || .policy_pure(files)))) &&
     parts[4L] == .Platform$OS.type
 }
 
@@ -291,7 +292,8 @@
     desc <- NULL
     if (!is.null(library) && file.exists(file.path(library, pkg, "DESCRIPTION"))) {
       installed <- read.dcf(file.path(library, pkg, "DESCRIPTION"))[1L, ]
-      if (matches(installed, pkg, file.path(library, pkg)) && acceptable(unname(installed["Version"])) && compatible(installed)) {
+      if (matches(installed, pkg, file.path(library, pkg)) &&
+          acceptable(unname(installed["Version"])) && compatible(installed)) {
         desc <- installed
         reuse[pkg] <- file.path(library, pkg)
         acquisition[pkg] <- "installed"
