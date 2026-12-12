@@ -21,7 +21,8 @@ test_that("sources retry once with a newly published locked import and unblock c
     # Record real R CMD INSTALL invocations, including builds that fail.
     for (script in c("configure", "configure.win")) {
       path <- file.path(pkg, script)
-      writeLines(c("#!/bin/sh", paste("echo", pkg, ">>", shQuote(log, type = "sh"))), path)
+      command <- paste("echo", pkg, ">>", shQuote(log, type = "sh"))
+      writeBin(charToRaw(paste0("#!/bin/sh\n", command, "\n")), path)
       Sys.chmod(path, "0755")
     }
     utils::tar(file.path("repo/src/contrib", paste0(pkg, "_1.0.tar.gz")), pkg,
@@ -76,6 +77,18 @@ test_that("sources retry once with a newly published locked import and unblock c
 })
 
 test_that("a generic install summary cannot hide fatal source errors", {
+  old <- options(renv.verbose = FALSE, renv.caution.verbose = FALSE,
+                 renv.pretty.print.emitter = identity)
+  on.exit(options(old))
+  log <- tempfile()
+  on.exit(unlink(log), add = TRUE)
+  .recovery_install_log({
+    if (isTRUE(getOption("renv.caution.verbose")))
+      getOption("renv.pretty.print.emitter", writeLines)("Permission denied")
+  }, log)
+  expect_identical(readLines(log), "Permission denied")
+  expect_identical(getOption("renv.pretty.print.emitter"), identity)
+  expect_false(getOption("renv.caution.verbose"))
   e <- simpleError('failed to install "pkg"')
   for (line in c("Permission denied", "SHA256 checksum mismatch", "Read-only file system")) {
     expect_error(.recovery_source_errors(e, line, "pkg", list(pkg = character())), "Fatal")

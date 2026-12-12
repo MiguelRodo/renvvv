@@ -49,9 +49,10 @@
   if (!startsWith(message, 'failed to install "')) return(character())
   failed <- strsplit(sub('^failed to install "', "", sub('"$', "", message)),
                      '", "', fixed = TRUE)[[1L]]
-  if (length(failed) > 0L && all(failed %in% packages) &&
-    identical(message, paste0("failed to install ",
-                              paste0('"', failed, '"', collapse = ", ")))) failed else character()
+  expected <- paste0("failed to install ", paste0('"', failed, '"', collapse = ", "))
+  if (length(failed) && all(failed %in% packages) && identical(message, expected)) {
+    failed
+  } else character()
 }
 
 # renv's final error lists failed packages and skipped dependents together.
@@ -60,7 +61,8 @@
 .recovery_install_log <- function(code, path) {
   if (is.null(path)) return(force(code))
   verbose <- getOption("renv.verbose", !identical(Sys.getenv("RENV_VERBOSE"), "FALSE"))
-  old <- options(renv.verbose = TRUE)
+  old <- options(renv.verbose = TRUE, renv.caution.verbose = TRUE,
+                 renv.pretty.print.emitter = NULL)
   on.exit(options(old))
   sink(path, split = isTRUE(verbose))
   on.exit(sink(), add = TRUE, after = FALSE)
@@ -1094,7 +1096,9 @@
       sources$extra[[p]] <- sources$failed[[p]]
       requirements[[p]] <- union(requirements[[p]], sources$extra[[p]])
       attempt(p, FALSE, strategy = "deferred_source")
-      if (!length(missing(p))) sources$failed[[p]] <- NULL
+      # A rollback also leaves a package at this path. Only a verified
+      # publication releases dependents.
+      if (p %in% sources$published) sources$failed[[p]] <- NULL
     }
     fallback()
   }
