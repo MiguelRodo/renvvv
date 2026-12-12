@@ -113,3 +113,97 @@ test_that("image warming tries exact first and can disable the newer-binary pass
   expect_identical(warm$results[[1L]]$packages[[1L]]$acquisition, "binary")
   expect_identical(tools::md5sum(path), before)
 })
+
+test_that("explicit snapshots restore the versioned release URL into an empty cache", {
+  skip_if_not("lock" %in% names(formals(renv::install)))
+  sb <- .recovery_sandbox()
+  fixture <- .release_fixture(file.path(sb$root, "fixture"))
+  work <- file.path(sb$root, "fixture", "builder")
+  old <- setwd(work)
+  on.exit(setwd(old), add = TRUE, after = FALSE)
+  release <- "3.22"
+  # Use real renv URL resolution and installation, redirecting only the
+  # network transfer to the fixture standing in for the published asset.
+  requests <- character()
+  opts <- options(renv.config.auto.snapshot = TRUE, repos = c(CRAN = .empty_repo()),
+                  renv.config.repos.override = .empty_repo(),
+                  renv.bioconductor.repos = c(BioCsoft = .empty_repo()),
+                  renv.download.override = function(url, destfile, ...) {
+                    requests <<- c(requests, url)
+                    stopifnot(identical(url, asset$url))
+                    utils::download.file(.recovery_file_url(fixture$archive), destfile,
+                                         mode = "wb", quiet = TRUE)
+                  })
+  on.exit(options(opts), add = TRUE)
+  env <- Sys.getenv(c("BIOCONDUCTOR_VERSION", "R_BIOC_VERSION", "RENV_PATHS_SOURCE"), unset = NA_character_)
+  on.exit({
+    Sys.unsetenv(names(env)[is.na(env)])
+    if (any(!is.na(env))) do.call(Sys.setenv, as.list(env[!is.na(env)]))
+  }, add = TRUE)
+  local_mocked_bindings(.release_download = function(url, dest) {
+    stopifnot(file.copy(fixture$archive, dest))
+  })
+  sha <- strrep("b", 40)
+  pkg <- fixture$asset$package
+  file <- file.path(pkg, "DESCRIPTION")
+  base <- as.list(read.dcf(file)[1L, ])
+  for (source in c("Repository", "GitHub", "Bioconductor")) {
+    asset <- fixture$asset
+    asset$url <- sub("community/builds", paste0("community/builds-", source), asset$url)
+    desc <- base
+    if (source == "GitHub") {
+      asset$source <- paste0("owner/mono@", sha)
+      asset$revision <- sha
+      asset$source_url <- paste0("https://codeload.github.com/owner/mono/tar.gz/", sha)
+      desc <- c(desc, list(RemoteType = "github", RemoteUsername = "owner",
+                           RemoteRepo = "mono", RemoteSha = sha))
+    }
+    if (source == "Bioconductor") {
+      Sys.setenv(BIOCONDUCTOR_VERSION = release, R_BIOC_VERSION = release)
+      asset$bioc <- release
+      asset$source <- "Bioconductor"
+      desc$biocViews <- "Software"
+      desc$Repository <- paste("Bioconductor", release)
+    }
+    desc[["X-Binary-Source"]] <- asset$source
+    desc[["X-Binary-Revision"]] <- asset$revision
+    write.dcf(desc, file)
+    utils::tar(fixture$archive, pkg, compression = "gzip", tar = "internal")
+    asset$sha256 <- .policy_sha256(fixture$archive)
+    jsonlite::write_json(list(schema = 1L, assets = list(asset)), fixture$catalogue,
+                         auto_unbox = TRUE, null = "null")
+    project <- file.path(sb$project, source)
+    lib <- file.path(project, "library")
+    dir.create(lib, recursive = TRUE)
+    install <- if (source == "GitHub") renvvv_install_github_release_binary else
+      renv3_install_github_release_binary
+    requests <- character()
+    install("catalogueDemo@1.0.0", catalogue = fixture$catalogue, library = lib)
+    expect_length(requests, 0L)
+    lock <- file.path(project, "renv.lock")
+    expect_false(file.exists(lock))
+    renv::snapshot(project = project, library = lib, packages = pkg, prompt = FALSE, force = TRUE)
+    record <- renv::lockfile_read(lock)$Packages[[pkg]]
+    expect_identical(record$Source, "URL")
+    expect_identical(record$Version, "1.0.0")
+    expect_identical(record$RemoteType, "url")
+    expect_identical(record$RemoteUrl, asset$url)
+    expect_identical(record$RemotePkgRef, paste0("url::", asset$url))
+    expect_null(record$Path)
+    cache <- file.path(project, "cold-cache")
+    dir.create(cache)
+    Sys.setenv(RENV_PATHS_CACHE = cache, RENV_PATHS_SOURCE = file.path(project, "cold-source"))
+    restored <- file.path(project, "restored")
+    dir.create(restored)
+    renv::restore(project = project, library = restored, lockfile = lock, packages = pkg,
+                  prompt = FALSE)
+    expect_identical(requests, asset$url)
+    expect_identical(.pkg_installed_version(pkg, restored), "1.0.0")
+    restored_desc <- read.dcf(file.path(restored, pkg, "DESCRIPTION"))[1L, ]
+    expect_identical(unname(restored_desc["X-Binary-Source"]), asset$source)
+    expect_identical(unname(restored_desc["X-Binary-Revision"]), asset$revision)
+    expect_identical(unname(restored_desc["RemoteUrl"]), asset$url)
+    expect_identical(unname(restored_desc["RemoteType"]), "url")
+    expect_identical(unname(restored_desc["X-Binary-Source-SHA256"]), asset$source_sha256)
+  }
+})
