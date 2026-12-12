@@ -15,7 +15,38 @@ development environment and check which packages still need attention.
 devtools::install_github("MiguelRodo/renvvv@latest")
 ```
 
-Use `@v0.9.0` to pin this release.
+Pin a specific release with a tag such as `@v0.10.3`. The examples use
+the current source API. Version 0.10.3 has `renv3_restore()` but lacks
+the three helpers below and uses `renvvv_*` for many other functions.
+
+## Populate a development project
+
+Run this in the project directory with a version that exports
+`renv3_populate()`. To check, run `getNamespaceExports("renvvv")`.
+
+```r
+result <- renvvv::renv3_populate()
+result$status
+result$packages
+result$scan$unresolved
+```
+
+With a lockfile, population allows compatible upgrades, keeps Git pins
+and scans for dependencies missing from the lock. The extra pass leaves
+installed packages in place. Review unresolved requirements, including
+any missing remote pins. Without a lockfile, population initializes the
+default project library and may add renv startup files. Neither path
+takes a snapshot.
+
+`renv3_restore_relaxed()` is another name for `renv3_populate()`.
+Use `scan = FALSE` to restore only locked packages or initialize a bare
+project when no lock exists. Explicit lockfile paths must exist.
+
+For a locked analysis use `renvvv::renv3_restore_exact()` in a separate
+library. It requires a lockfile, skips discovery and can downgrade
+packages. All three helpers return a detailed report by default. Check
+the [verification limits](provisioning.qmd#verification-and-limits)
+before treating a run as reproducible.
 
 ## Restore, update or install
 
@@ -23,7 +54,7 @@ Use `@v0.9.0` to pin this release.
 library(renvvv)
 
 # Restore lockfile versions and check the outcome.
-result <- renv3_restore(backend = "native", details = TRUE)
+result <- renv3_restore(binary_policy = "exact", details = TRUE)
 result$status
 result$packages
 
@@ -38,7 +69,7 @@ renv3_install(c("cli", "jsonlite"), details = TRUE)
 Use `details = TRUE` in automation. Check the overall status
 (`complete`, `partial` or `failed`) and the package-level results.
 The default invisible `TRUE` also occurs after recoverable package failures.
-With `backend = "native"`, restore attempts exact locked records and reports
+With `binary_policy = "exact"`, restore attempts locked records and reports
 unresolved packages. For restore and updates, use `github`, `non_github` and
 `skip` to control the requested set. Set `biocmanager_install = TRUE` to
 use BiocManager for Bioconductor installations.

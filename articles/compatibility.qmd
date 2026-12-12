@@ -30,6 +30,21 @@ The broader suite also checks same-version Git commits, dependency-blocked
 updates and rollback. Older renv combinations on Windows and macOS, and HPC
 filesystems other than those exercised by the fixtures, remain untested.
 
+## Automatic selection in the development build
+
+The [automatic selection probe](https://github.com/MiguelRodo/renvvv/actions/runs/48999185359)
+for [#117](https://github.com/MiguelRodo/renvvv/pull/117) exercised the native
+fallback with pak absent. Both Linux combinations above with R 4.0.0 and 4.4.3
+restored offline after the local repository was removed. An independent update
+succeeded alongside a deliberately broken one. The working sibling, lockfile
+bytes, library paths and pak settings were preserved.
+
+The [UCT Apptainer 1.5.5 smoke test](https://github.com/MiguelRodo/DevContainerFeatures/pull/359#issuecomment-7655846897)
+used R 4.5.3 and renv 1.3.1 with pak disabled. A new project populated from
+a local source package reactivated on a second launch with the repository
+removed. The package loaded from scratch storage without a lockfile. Remote
+downloads and pak on that cluster remain unverified.
+
 ## Isolated worker in 0.9.0
 
 The [0.9.0 worker fix](https://github.com/MiguelRodo/renvvv/pull/85) covers
@@ -51,7 +66,7 @@ combination below was tested on Linux R 4.6.2 with pak 0.11.2.
 [Container verification](https://github.com/MiguelRodo/DevContainerFeatures/pull/325)
 
 ```r
-engine <- renvvv::renvvv_provisioner(
+engine <- renvvv::renv3_provisioner(
   "~/.cache/renvvv/tools",
   ref = "1ca554e79ff7d075de9742ad777ce3f698098f6e",
   backend = "pak",

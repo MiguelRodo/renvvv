@@ -12,9 +12,10 @@
 
 ## Code and documentation
 
-- Current exported functions: `renvvv_install()`, `renvvv_restore()`, `renvvv_update()`, `renvvv_restore_and_update()`, plus legacy `renv3_*` aliases. Consult NAMESPACE and DESCRIPTION for the actual API/dependencies.
-- Main source: `R/install.R`, `R/restore.R`, `R/update.R`, `R/restore_and_update.R`, `R/renv_helpers.R`. Use existing lockfile/profile and activation helpers. Respect interactive confirmation before project activation.
-- Use 2-space indentation, `<-` for assignment, snake_case, `renvvv_` for new public functions, and a leading dot for private helpers. Prefer namespace-qualified calls; guard optional Suggests with `requireNamespace()`. Use cli alerts for user-facing diagnostics.
+- Prefer `renv3_*` in new examples. The package is still `renvvv`. Keep `renvvv_*` aliases callable with identical arguments, defaults and behavior. Check both names through installed help and test exports against NAMESPACE. Verify that the target release provides an entry point before recommending it.
+- Keep development population and exact restoration distinct. Test new projects, stale locks, missing dependencies, minimum versions and pinned Git origins. Population must not snapshot. An exact restore must require a lock and exclude newly discovered packages.
+- Main source: `R/install.R`, `R/restore.R`, `R/explicit_restore.R`, `R/update.R`, `R/restore_and_update.R`, `R/renv_helpers.R`. Use existing lockfile/profile and activation helpers. Respect interactive confirmation before project activation.
+- Use 2-space indentation, `<-` for assignment, snake_case, `renv3_` for new public functions, and a leading dot for private helpers. Prefer namespace-qualified calls; guard optional Suggests with `requireNamespace()`. Use cli alerts for user-facing diagnostics.
 - Document public API changes with roxygen2 and regenerate NAMESPACE/man pages with `devtools::document()`. Do not hand-edit generated files. Keep examples safe and avoid automatic dependency installation from ordinary package code.
 
 ## Development and validation

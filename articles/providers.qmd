@@ -2,11 +2,11 @@
 title: Binary providers
 ---
 
-Use `renvvv_providers()` to see which repositories this R can use. It does
+Use `renv3_providers()` to see which repositories this R can use. It does
 not install packages, activate a project or edit the lockfile.
 
 ```r
-plan <- renvvv::renvvv_providers()
+plan <- renvvv::renv3_providers()
 plan$platform
 plan$providers[, c("name", "selected", "reason")]
 plan$repos
@@ -17,7 +17,7 @@ lapply(plan$indexes, function(index) index[index[, "Package"] == "flowCore", ])
 
 Set these variables before launching R, or use `Sys.setenv()` in the current
 process. Isolated provisioning workers inherit the variables. The equivalent
-`profile` and `urls` arguments to `renvvv_providers()` apply to that call only.
+`profile` and `urls` arguments to `renv3_providers()` apply to that call only.
 This profile selects download locations. The renv project profile still
 selects a lockfile and library.
 
@@ -52,7 +52,7 @@ For a direct, unlocked installation, pass the plan explicitly.
 
 ```r
 install_from_plan <- function(package) {
-  plan <- renvvv::renvvv_providers()
+  plan <- renvvv::renv3_providers()
   old <- options(HTTPUserAgent = plan$user_agent)
   on.exit(options(old))
   install.packages(package, repos = plan$repos)
@@ -75,7 +75,7 @@ install_from_plan <- function(package) {
   Discovery filters incompatible builds and reports empty or inaccessible
   indexes. Unsupported platforms fall back to the configured sources.
 * A deliberate repository selection such as a snapshot stays in effect.
-  Passing `repos` to `renvvv_provision()` disables automatic additions.
+  Passing `repos` to `renv3_provision()` disables automatic additions.
   Disabling optional endpoints does not remove URLs explicitly supplied
   through R options or already pinned in a lockfile. A same-name package
   from an arbitrary provider cannot prove the identity of a locked source.
