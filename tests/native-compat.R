@@ -46,8 +46,9 @@ local({
   # Cold install guarantees a source acquisition. Repeat with a fresh project
   # library and a missing repository to measure an offline cache restore.
   cold <- elapsed("Cold install:", renvvv_install(
-    pkgs, args_install = target, backend = "native", details = TRUE, prefer_binaries = FALSE
+    pkgs, args_install = target, details = TRUE, prefer_binaries = FALSE
   ))
+  stopifnot(cold$requested_backend == "auto", cold$selected_backend == "native")
   stopifnot(cold$status == "complete", version("dcUp") == "1.0.0")
   lock <- renv::lockfile_read(lockfile)
   lock$Bioconductor <- NULL
@@ -67,24 +68,24 @@ local({
   offline <- fx$old
   options(repos = c(CRAN = offline), renv.config.repos.override = offline)
   warm <- elapsed("Warm restore:", renvvv_restore(
-    backend = "native", details = TRUE, prefer_cache = TRUE,
+    details = TRUE, prefer_cache = TRUE,
     prefer_binaries = FALSE
   ))
   if (warm$status != "complete") str(warm$packages, max.level = 3)
   stopifnot(warm$status == "complete", version("dcUp") == "1.0.0")
   options(repos = new, renv.config.repos.override = new)
   update <- elapsed("Update with failed sibling:", renvvv_update(
-    args_update = target, backend = "native", details = TRUE, prefer_binaries = FALSE
+    args_update = target, details = TRUE, prefer_binaries = FALSE
   ))
   stopifnot(update$status == "partial", version("dcUp") == "2.0.0", version("dcFail") == "1.0.0",
             version("dcStay") == "1.0.0")
   repeat_update <- elapsed("Repeat update:", renvvv_update(
-    args_update = target, backend = "native", details = TRUE, prefer_binaries = FALSE
+    args_update = target, details = TRUE, prefer_binaries = FALSE
   ))
   stopifnot(repeat_update$status == "partial", version("dcUp") == "2.0.0")
   unlink(file.path(sb$library, "dcUp"), recursive = TRUE)
   combined <- elapsed("Combined restore and update:", renvvv_restore_and_update(
-    args_update = target, backend = "native", details = TRUE,
+    args_update = target, details = TRUE,
     prefer_binaries = FALSE
   ))
   stopifnot(combined$phases$restore$status == "complete", combined$phases$update$status == "partial",
