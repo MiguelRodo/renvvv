@@ -27,7 +27,7 @@
 #'   indexes. A project DESCRIPTION declaring Remotes requires explicit
 #'   pins for missing dependencies. The additional pass never replaces an
 #'   installed package, even if its version is incompatible.
-#' @inheritParams renvvv_restore
+#' @inheritParams renv3_restore
 #' @return Invisibly, a provisioning result by default. For a scanned
 #'   lockfile, `scan$requested` lists additional direct dependencies,
 #'   `scan$planned` lists provisional records including transitive dependencies
