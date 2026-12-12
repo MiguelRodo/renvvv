@@ -149,7 +149,8 @@ packages absent from the target library, and:
 \item \code{renv::update()} runs once for outstanding requests with the selected
 backend. Outstanding means absent, or a repository package older than
 the candidate advertised by the queried repositories. Already-current or
-newer packages are never requested, so nothing is downgraded.
+newer repository packages are not requested. Remotes are checked
+against the recorded source, including same-version commit changes.
 \item With pak, still-outstanding requests are retried as bounded halves
 (\code{split_depth}), keeping each successful update.
 \item Native \code{renv::update()} retries what remains, then package by package.
@@ -173,10 +174,18 @@ consistently.
 Publication replaces entries with backup and rollback; if the rollback
 itself fails, the backups are moved beside the library and named in the
 error. A failed upgrade
-retains the previous installation (\code{failed_retained}). Installed GitHub,
-Bioconductor and other remote packages are updated with native renv from
-their recorded remote (including same-version commit changes), because pak
-would resolve a bare package name from the repositories.
+retains the previous installation (\code{failed_retained}).
+
+For GitHub, pak uses the recorded owner, repository, subdirectory and
+ref on api.github.com. Branches may advance without a version change.
+Tags and commits are requested by their recorded ref. Other hosts and
+incomplete records use native renv. For Bioconductor, pak runs in an
+isolated process with the lockfile release and a \verb{bioc::} reference.
+The staged source must match the resolution and the requested target.
+Unverified results are discarded before native retry. Without a project
+lockfile, the staged updater uses native renv on installed records only.
+An explicitly supplied lockfile path must exist.
+
 The project's renv pin is never updated, a lockfile pinning pak uses native
 renv, the lockfile is not written (\code{lock = FALSE} unless supplied in
 \code{args_update}) and no automatic snapshot is taken. With \code{details = TRUE},

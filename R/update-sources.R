@@ -1,0 +1,137 @@
+# Only pass references to pak when the lock identifies their source. In
+# particular, pak's user/repo syntax always means the public GitHub API.
+.update_pak_reason <- function(record, name, bioc) {
+  if (!identical(record$Package, name)) return("missing or inconsistent package identity")
+  if (identical(record$Source, "Repository") && is.null(record$RemoteUsername) &&
+      is.null(record$RemoteType) && !grepl("bioc", tolower(c(record$Repository, "")[1L]))) {
+    return(NULL)
+  }
+  if (identical(record$Source, "Bioconductor") && is.null(record$RemoteUsername) &&
+      (is.null(record$RemoteType) || identical(record$RemoteType, "bioc"))) {
+    if (!isTRUE(grepl("^[0-9]+[.][0-9]+$", bioc))) return("unknown Bioconductor release")
+    if (!requireNamespace("callr", quietly = TRUE)) return("cannot isolate pak's Bioconductor release")
+    return(NULL)
+  }
+  .update_github_reason(record, public = TRUE)
+}
+
+.update_github_reason <- function(record, public = FALSE) {
+  scalar <- function(x, pattern) is.character(x) && length(x) == 1L &&
+    !is.na(x) && grepl(pattern, x)
+  if (!identical(record$Source, "GitHub") ||
+      !identical(record$RemoteType, "github") ||
+      !scalar(record$RemoteHost, "^[a-zA-Z0-9.-]+(:[0-9]+)?$") ||
+      (public && !identical(record$RemoteHost, "api.github.com"))) return("unsupported or ambiguous remote source")
+  if (!scalar(record$RemoteUsername, "^[A-Za-z0-9-]+$") ||
+      !scalar(record$RemoteRepo, "^[A-Za-z0-9_.-]+$") ||
+      (!is.null(record$RemoteSubdir) &&
+       !scalar(record$RemoteSubdir, "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$")) ||
+      !scalar(record$RemoteRef, "^[A-Za-z0-9_][A-Za-z0-9_./-]*$") ||
+      !scalar(record$RemoteSha, "^[[:xdigit:]]{40}$")) return("incomplete or ambiguous GitHub metadata")
+  if (isTRUE(grepl("@[*]", record$RemotePkgRef))) return("ambiguous GitHub release alias")
+  if (grepl("^[[:xdigit:]]{7,40}$", record$RemoteRef) &&
+      !startsWith(record$RemoteSha, record$RemoteRef)) return("conflicting GitHub commit")
+  NULL
+}
+
+# pak keeps a persistent helper process. Changing R_BIOC_VERSION in the
+# caller and unsetting it later can leave the helper on the wrong release.
+.update_pak_bioc <- function(args, bioc) {
+  callr::r(function(args, bioc, mirror) {
+    Sys.setenv(R_BIOC_VERSION = bioc, PKG_USE_BIOCONDUCTOR = "true")
+    options(pkg.use_bioconductor = TRUE, BioC_mirror = mirror,
+            renv.config.pak.enabled = TRUE, renv.config.auto.snapshot = FALSE)
+    do.call(renv::update, args)
+  }, args = list(args, bioc, getOption("BioC_mirror", "https://bioconductor.org")),
+  repos = getOption("repos"), user_profile = FALSE, system_profile = FALSE)
+}
+
+# Verify pak's direct resolution against both the lock and the installed
+# DESCRIPTION. A bioc:: request alone does not disambiguate a name collision.
+.update_pak_verified <- function(result, name, record, stage, bioc) {
+  if (!is.list(result)) return(FALSE)
+  i <- which(result$direct & result$package == name)
+  path <- file.path(stage, name, "DESCRIPTION")
+  if (length(i) != 1L || length(result$metadata) < i || length(result$version) < i ||
+      !file.exists(path)) return(FALSE)
+  d <- as.list(read.dcf(path)[1L, ])
+  meta <- as.list(result$metadata[[i]])
+  if (!identical(d$Package, name) || !identical(d$Version, result$version[[i]])) return(FALSE)
+  if (identical(record$Source, "Bioconductor")) {
+    if (!is.null(result$mirror) && !identical(result$mirror[[i]], d$RemoteRepos)) return(FALSE)
+    if (!is.null(result$repotype) && !identical(result$repotype[[i]], "bioc")) return(FALSE)
+    return(identical(meta$RemoteType, "bioc") && identical(d$RemoteType, "bioc") &&
+           identical(meta$RemoteRepos, d$RemoteRepos) && .update_bioc_url(d$RemoteRepos, bioc))
+  }
+  fields <- c("RemoteType", "RemoteHost", "RemoteUsername", "RemoteRepo", "RemoteSubdir",
+              "RemoteRef", "RemoteSha")
+  all(vapply(fields, function(key) identical(meta[[key]], d[[key]]), TRUE)) &&
+    .update_source_matches(dirname(path), record, bioc) && .update_branch_tip(record, d$RemoteSha)
+}
+
+.update_bioc_url <- function(url, bioc) {
+  root <- sub("/+$", "", getOption("BioC_mirror", "https://bioconductor.org"))
+  urls <- paste0(root, "/packages/", bioc, "/", c("bioc", "data/annotation",
+                                                    "data/experiment", "workflows", "books"))
+  isTRUE(url %in% urls)
+}
+
+# With no project lockfile, native update can still consult installed
+# records. Never substitute another library or an absent explicit file.
+.update_installed_records <- function(args) {
+  lib <- .provision_library(.provision_target_args(args)$library)
+  names <- list.files(lib)
+  files <- file.path(lib, names, "DESCRIPTION")
+  present <- file.exists(files)
+  stats::setNames(lapply(files[present], function(path) {
+    d <- as.list(read.dcf(path)[1L, ])
+    d$Source <- switch(.recovery_origin(dirname(path)), repository = "Repository",
+                       bioconductor = "Bioconductor", d$RemoteType)
+    if (identical(d$RemoteType, "github")) d$Source <- "GitHub"
+    d
+  }), names[present])
+}
+
+# Native retries and transitive changes must not circumvent the source checks
+# on a direct request. Native renv may only record Repository or git_branch.
+.update_source_matches <- function(path, record, bioc) {
+  if (is.null(record$Source) || !record$Source %in% c("Bioconductor", "GitHub")) return(TRUE)
+  d <- as.list(read.dcf(file.path(path, "DESCRIPTION"))[1L, ])
+  if (identical(record$Source, "Bioconductor")) {
+    if (.recovery_origin(path) != "bioconductor") return(FALSE)
+    if (is.null(bioc)) return(TRUE)
+    if (!is.null(d$git_branch) && startsWith(d$git_branch, "RELEASE_") &&
+        !identical(d$git_branch, paste0("RELEASE_", chartr(".", "_", bioc)))) return(FALSE)
+    if (!is.null(d$RemoteRepos)) {
+      if (!.update_bioc_url(d$RemoteRepos, bioc)) return(FALSE)
+    } else if (!identical(d$Repository, paste("Bioconductor", bioc)) &&
+               !identical(d$git_branch, paste0("RELEASE_", chartr(".", "_", bioc)))) return(FALSE)
+    return(is.null(d$Repository) || !startsWith(d$Repository, "Bioconductor ") ||
+           identical(d$Repository, paste("Bioconductor", bioc)))
+  }
+  if (isTRUE(grepl("@[*]", record$RemotePkgRef)) &&
+      !identical(d$RemoteSha, record$RemoteSha)) return(FALSE)
+  keys <- c("RemoteUsername", "RemoteRepo", "RemoteHost", "RemoteRef", "RemoteSubdir")
+  all(vapply(keys, function(k) identical(d[[k]], record[[k]]), TRUE)) &&
+    identical(d$RemoteType, "github") && isTRUE(grepl("^[[:xdigit:]]{40}$", d$RemoteSha)) &&
+    (!isTRUE(grepl("^[[:xdigit:]]{7,40}$|^refs/tags/", record$RemoteRef)) ||
+       identical(d$RemoteSha, record$RemoteSha))
+}
+
+# An unqualified GitHub ref may name either a tag or a branch. Only
+# consult git if pak resolved a different SHA. Do not guess from the name.
+.update_branch_tip <- function(record, sha) {
+  ref <- record$RemoteRef
+  if (identical(sha, record$RemoteSha) || identical(ref, "HEAD") ||
+      startsWith(ref, "refs/heads/")) return(TRUE)
+  if (startsWith(ref, "refs/") || grepl("^[[:xdigit:]]{7,40}$", ref)) return(FALSE)
+  git <- Sys.which("git")
+  if (!nzchar(git)) return(FALSE)
+  url <- paste0("https://github.com/", record$RemoteUsername, "/", record$RemoteRepo, ".git")
+  head <- paste0("refs/heads/", ref)
+  lines <- tryCatch(suppressWarnings(system2(git, c("ls-remote", "--refs",
+    shQuote(url), shQuote(head), shQuote(paste0("refs/tags/", ref))),
+    env = "GIT_TERMINAL_PROMPT=0", stdout = TRUE, stderr = FALSE, timeout = 15)),
+    error = function(e) character())
+  identical(lines, paste(sha, head, sep = "\t"))
+}
