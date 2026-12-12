@@ -134,7 +134,7 @@
   sub("[[:space:]].*$", "", output)
 }
 
-.policy_archive <- function(row, provider, agent, dir) {
+.policy_archive <- function(row, provider, agent, dir, git_record = NULL) {
   package <- unname(row["Package"])
   version <- unname(row["Version"])
   ext <- switch(provider$type, source = ".tar.gz", win.binary = ".zip", ".tgz")
@@ -173,7 +173,8 @@
   desc <- read.dcf(file.path(tmp, member))[1L, ]
   if (!identical(unname(desc["Package"]), package) || !identical(unname(desc["Version"]), version) ||
       !.policy_built(desc, contents()) || (!is.na(desc["RemoteType"]) &&
-        !desc["RemoteType"] %in% c("standard", "cran", "bioc"))) return(NULL)
+        !desc["RemoteType"] %in% c("standard", "cran", "bioc") &&
+        (is.null(git_record) || !.policy_origin(desc, git_record, NA_character_, NULL)))) return(NULL)
   list(path = path, desc = desc)
 }
 
@@ -198,7 +199,8 @@
   versions <- vapply(candidates, function(x) x$version, "")
   for (candidate in candidates[order(numeric_version(versions))]) {
     provider <- p[candidate$i, ]
-    archive <- tryCatch(.policy_archive(candidate$row, provider, providers$user_agent, dir),
+    archive <- tryCatch(.policy_archive(candidate$row, provider, providers$user_agent, dir,
+                                       if (.policy_git(record)) record),
                         error = function(e) {
       if (.recovery_fatal(e)) stop(e)
       cli::cli_alert_info("Binary unavailable for {record$Package}: {conditionMessage(e)}")
@@ -329,6 +331,8 @@
   acquisition <- stats::setNames(rep("unknown", length(records)), names(records))
   reuse <- character()
   providers <- NULL
+  releases <- if (is.null(library)) getOption("renvvv.release_provider")
+  binary_only <- union(binary_only, names(releases$assets))
   pending <- setdiff(names(records), skip)
   repeat {
     needed <- unique(unlist(lapply(records[pending], "[[", "Requirements")))
@@ -415,8 +419,12 @@
       rec$Repository <- origin
       rec[grepl("^Remote", names(rec))] <- NULL
     }
-    if (is.null(desc) && prefer_binaries && !git) {
-      if (pkg %in% binary_only) {
+    release <- releases$assets[[pkg]]
+    if (is.null(desc) && prefer_binaries && (!git || !is.null(release))) {
+      if (!is.null(release)) {
+        selected <- releases$provider
+        origin <- releases$origins[[pkg]]
+      } else if (pkg %in% binary_only) {
         pak_index <- .policy_pak_index(origin)
         selected <- pak_index
       } else {
@@ -427,15 +435,18 @@
         selected <- providers
       }
       archive <- .policy_binary(records[[pkg]], origin, selected, acceptable, compatible, dir, bioc)
+      if (is.null(archive) && !is.null(release)) stop("Rejected staged release for ", pkg)
       if (!is.null(archive)) {
         desc <- archive$desc
         # A Repository record makes renv 1.3 resolve the URL again before
         # consulting Path. Use the verified local archive as the transport.
         rec$Source <- "Local"
         rec$Path <- archive$path
-        rec$RemoteRepos <- origin
-        rec$RemoteReposName <- origin
-        rec$RemoteType <- "standard"
+        if (!git) {
+          rec$RemoteRepos <- origin
+          rec$RemoteReposName <- origin
+          rec$RemoteType <- "standard"
+        }
         acquisition[pkg] <- "binary"
       }
     }

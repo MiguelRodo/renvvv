@@ -1,0 +1,40 @@
+test_that("manual install and image prewarm use only the selected exact binary", {
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  fixture <- .release_fixture(file.path(sb$root, "fixture"))
+  requests <- character()
+  local_mocked_bindings(.release_download = function(url, dest) {
+    requests <<- c(requests, url)
+    file.copy(fixture$archive, dest)
+  })
+  path <- file.path(sb$project, "renv.lock")
+  rec <- list(Package = "catalogueDemo", Version = "1.0.0", Source = "Repository",
+              Repository = "CRAN", Requirements = "R")
+  lock <- list(R = list(Version = as.character(getRversion()),
+                        Repositories = list(CRAN = "https://cloud.r-project.org")),
+               Packages = list(catalogueDemo = rec))
+  renv::lockfile_write(lock, path)
+  original <- readBin(path, "raw", file.size(path))
+  old <- setwd(sb$project)
+  on.exit(setwd(old), add = TRUE, after = FALSE)
+  manual <- file.path(sb$root, "manual")
+  dir.create(manual)
+  expect_error(renvvv_install_github_release_binary("catalogueDemo", fixture$catalogue), "exact")
+  asset <- renvvv_install_github_release_binary("catalogueDemo@1.0.0", fixture$catalogue, manual)
+  expect_identical(asset$url, fixture$asset$url)
+  expect_identical(unname(read.dcf(file.path(manual, "catalogueDemo", "DESCRIPTION"))[1L, "Version"]), "1.0.0")
+  cache <- file.path(sb$root, "baked")
+  warm <- renvvv_prewarm_github_release_binaries(c(path, path), fixture$catalogue, cache)
+  expect_identical(warm$results[[1L]]$status, "complete")
+  expect_identical(warm$results[[1L]]$packages[[1L]]$acquisition, "binary")
+  expect_identical(requests, rep(asset$url, 2L))
+  expect_identical(Sys.getenv("RENV_PATHS_CACHE"), sb$cache)
+  Sys.setenv(RENV_PATHS_CACHE = cache)
+  opts <- options(renvvv.providers = function() stop("unexpected network request"))
+  on.exit(options(opts), add = TRUE)
+  restored <- renvvv_restore(args_restore = list(lockfile = path, project = sb$project,
+                                                  library = sb$library),
+                             binary_policy = "exact", details = TRUE)
+  expect_identical(restored$packages[[1L]]$acquisition, "cache")
+  expect_identical(readBin(path, "raw", file.size(path)), original)
+})
