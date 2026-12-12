@@ -50,7 +50,8 @@
 #' 1. `renv::update()` runs once for outstanding requests with the selected
 #'    backend. Outstanding means absent, or a repository package older than
 #'    the candidate advertised by the queried repositories. Already-current or
-#'    newer packages are never requested, so nothing is downgraded.
+#'    newer repository packages are not requested. Remotes are checked
+#'    against the recorded source, including same-version commit changes.
 #' 2. With pak, still-outstanding requests are retried as bounded halves
 #'    (`split_depth`), keeping each successful update.
 #' 3. Native `renv::update()` retries what remains, then package by package.
@@ -73,10 +74,18 @@
 #' Publication replaces entries with backup and rollback; if the rollback
 #' itself fails, the backups are moved beside the library and named in the
 #' error. A failed upgrade
-#' retains the previous installation (`failed_retained`). Installed GitHub,
-#' Bioconductor and other remote packages are updated with native renv from
-#' their recorded remote (including same-version commit changes), because pak
-#' would resolve a bare package name from the repositories.
+#' retains the previous installation (`failed_retained`).
+#'
+#' For GitHub, pak uses the recorded owner, repository, subdirectory and
+#' ref on api.github.com. Branches may advance without a version change.
+#' Tags and commits are requested by their recorded ref. Other hosts and
+#' incomplete records use native renv. For Bioconductor, pak runs in an
+#' isolated process with the lockfile release and a `bioc::` reference.
+#' The staged source must match the resolution and the requested target.
+#' Unverified results are discarded before native retry. Without a project
+#' lockfile, the staged updater uses native renv on installed records only.
+#' An explicitly supplied lockfile path must exist.
+#'
 #' The project's renv pin is never updated, a lockfile pinning pak uses native
 #' renv, the lockfile is not written (`lock = FALSE` unless supplied in
 #' `args_update`) and no automatic snapshot is taken. With `details = TRUE`,
@@ -107,10 +116,6 @@ renv3_update <- function(github = TRUE,
                           split_depth = 3L) {
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
-  if (!is.null(backend)) {
-    delegated <- .backend_delegate("update", backend, environment())
-    if (!is.null(delegated)) return(invisible(delegated))
-  }
   if (isTRUE(prefer_cache)) {
     .check_cache_options(
       transactional = transactional,
@@ -126,7 +131,6 @@ renv3_update <- function(github = TRUE,
   if (is.null(args_update$library)) args_update$library <- args_install$library
   # The lockfile specifies which packages to update.
   lock_args <- list(project = args_update$project, lockfile = args_update$lockfile)
-  args_update$lockfile <- NULL
 
   .check_renv()
   .ensure_cli()
@@ -134,7 +138,27 @@ renv3_update <- function(github = TRUE,
   # project in the working directory.
   explicit <- !is.null(lock_args$project) || !is.null(lock_args$lockfile)
   if (!explicit) .check_renv_activation()
-  lock_packages <- if (!is.null(backend) || isTRUE(details) || explicit) {
+  bioc <- NULL
+  path <- lock_args$lockfile
+  if (is.null(path)) path <- renv::paths$lockfile(project = lock_args$project)
+  missing_lock <- !is.null(backend) && is.null(lock_args$lockfile) &&
+    !nzchar(Sys.getenv("RENV_PATHS_LOCKFILE")) && !file.exists(path)
+  if (!is.null(backend) && !missing_lock) {
+    delegated <- .backend_delegate("update", backend, environment())
+    if (!is.null(delegated)) return(invisible(delegated))
+  }
+  args_update$lockfile <- NULL
+  lock_packages <- if (missing_lock) {
+    if (is.null(args_update$project)) args_update$project <- renv::project(default = NULL)
+    if (is.null(args_update$project) && is.null(args_update$library)) {
+      stop("No lockfile or active project. Specify a project or target library.", call. = FALSE)
+    }
+    .update_installed_records(args_update)
+  } else if (!is.null(backend) || isTRUE(details) || explicit) {
+    if (is.list(path) || file.exists(path)) {
+      lock_args$lockfile <- if (is.list(path)) path else renv::lockfile_read(path)
+      bioc <- lock_args$lockfile$Bioconductor$Version
+    }
     .provision_lockfile(lock_args)
   } else {
     .renv_lockfile_read_pkgs()
@@ -143,7 +167,11 @@ renv3_update <- function(github = TRUE,
   selection <- NULL
   if (!is.null(backend)) {
     .recovery_check_args(split_depth, "exact", FALSE)
-    selection <- .backend_select(backend, names(lock_packages))
+    selection <- if (missing_lock) {
+      reason <- "no project lockfile, using installed package records"
+      cli::cli_alert_info("Using native renv: {reason}.")
+      list(requested = backend, selected = "native", reason = reason)
+    } else .backend_select(backend, names(lock_packages))
     if (selection$selected == "pak" && "pak" %in% names(lock_packages)) {
       selection$selected <- "native"
       selection$reason <- "the project pins pak, which must not replace the provisioning tool"
@@ -151,7 +179,7 @@ renv3_update <- function(github = TRUE,
     }
     if (!isTRUE(prefer_cache) && !isTRUE(biocmanager_install)) {
       return(invisible(.renv_update_recover(
-        lock_packages, selection, split_depth = split_depth, github = github,
+        lock_packages, selection, split_depth = split_depth, github = github, bioc = bioc,
         non_github = non_github, skip = skip, args_update = args_update,
         args_install = args_install, prefer_binaries = prefer_binaries,
         ncpus = ncpus, details = details
@@ -215,7 +243,7 @@ renvvv_update <- renv3_update
 .recovery_update_reference <- function(record, name) {
   field <- function(x) {
     value <- record[[x]]
-    if (is.null(value) || !nzchar(value)) NULL else value
+    if (length(value) != 1L || is.na(value) || !nzchar(value)) NULL else value
   }
   ref <- field("RemoteRef")
   at <- if (!is.null(ref) && ref != "HEAD") paste0("@", ref) else ""
@@ -223,7 +251,9 @@ renvvv_update <- renv3_update
   if (!is.null(field("RemoteUsername"))) {
     repo <- c(field("RemoteRepo"), name)[[1L]]
     subdir <- field("RemoteSubdir")
-    return(paste0(field("RemoteUsername"), "/", repo, if (!is.null(subdir)) paste0("/", subdir), at))
+    host <- field("RemoteHost")
+    prefix <- if (!is.null(host) && host != "api.github.com") paste0("github@", host, "::")
+    return(paste0(prefix, field("RemoteUsername"), "/", repo, if (!is.null(subdir)) paste0("/", subdir), at))
   }
   if (grepl("bioc", tolower(c(field("Source"), "")[[1L]]))) return(paste0("bioc::", name))
   if (type == "git" && !is.null(field("RemoteUrl"))) return(paste0("git::", field("RemoteUrl"), at))
@@ -233,7 +263,7 @@ renvvv_update <- renv3_update
 
 .renv_update_recover <- function(lock_packages, selection, split_depth, github, non_github,
                                  skip, args_update, args_install, prefer_binaries, ncpus,
-                                 details) {
+                                 details, bioc = NULL) {
   args <- c(args_update, args_install)
   args <- args[!duplicated(names(args))]
   args[c("packages", "prompt")] <- NULL
@@ -264,15 +294,20 @@ renvvv_update <- renv3_update
   references <- references[!names %in% skip]
   .provision_ensure_library(report, library)
   old <- options(renv.config.auto.snapshot = FALSE)
+  if (!is.null(bioc)) {
+    release <- options(renv.settings.bioconductor.version = bioc, renv.bioconductor.version = bioc)
+    on.exit(options(release), add = TRUE)
+  }
   on.exit(options(old), add = TRUE)
   cli::cli_h1("Starting renv environment update")
   .with_fast_options(
     prefer_binaries = prefer_binaries, ncpus = ncpus,
     code = .recovery_update(references, selection, split_depth, library = library, args = args,
-                     report = report, lockfile_packages = lock_packages, skip = skip)
+                     report = report, lockfile_packages = lock_packages, skip = skip, bioc = bioc)
   )
   cli::cli_h1("renv environment update completed")
   if (is.null(report)) return(TRUE)
   result <- .recovery_probe_rows(.provision_result(report), report$library)
+  if (length(report$native_reasons)) result$native_reasons <- report$native_reasons
   .backend_record(result, selection)
 }

@@ -1656,15 +1656,15 @@ renvvv_prewarm <- renv3_prewarm
 # Outstanding: absent; a repository package older than the repository's
 # candidate; or an installed GitHub/Bioconductor/remote package that no
 # completed update call has confirmed (renv checks its remote, including
-# same-version commits). Remote packages are updated natively: pak would
-# resolve a bare name from the repositories instead of the recorded remote.
+# same-version commits). For pak, pass the recorded reference and verify
+# the resolved source before confirming a remote update.
 # Before publication every changed package, and every previously usable
 # package that depends on one, must still be usable (compatible hard
 # dependencies and a loadable namespace); changes that break them are held
 # back. Skipped packages and the renv pin are never changed, even
 # transitively. Publication swaps entries in with backup and rollback.
 .recovery_update <- function(references, selection, split_depth, library, args,
-                             report, lockfile_packages, skip = character()) {
+                             report, lockfile_packages, skip = character(), bioc = NULL) {
   .recovery_check_args(split_depth, "exact", FALSE)
   # Named references (package names) keep remote specs unambiguous.
   names <- names(references)
@@ -1719,6 +1719,36 @@ renvvv_prewarm <- renv3_prewarm
       !is.na(candidate) && utils::compareVersion(version, candidate) < 0L
     }, logical(1))]
   }
+  # Verify, hold back what breaks previously usable packages, then publish.
+  same <- function(p) {
+    !.recovery_absent(file.path(library, p)) && file.exists(file.path(stage, p)) &&
+      identical(normalizePath(file.path(stage, p), winslash = "/"),
+                normalizePath(file.path(library, p), winslash = "/"))
+  }
+  changes <- function() {
+    entries <- list.files(stage)
+    entries[!vapply(entries, same, FALSE)]
+  }
+  # Put the installed entry back in the stage. If that fails, stop before
+  # anything is published: the target library has not been changed.
+  revert <- function(packages, reason = NULL) {
+    for (p in packages) {
+      ok <- .recovery_cleanup(file.path(stage, p))
+      if (ok && !.recovery_absent(file.path(library, p))) {
+        ok <- .recovery_link(file.path(library, p), file.path(stage, p))
+      }
+      if (!isTRUE(ok) || p %in% changes()) {
+        stop("Cannot hold back ", p, " in the staging library; nothing was published.",
+             call. = FALSE)
+      }
+      if (!is.null(reason)) held[[p]] <<- reason
+    }
+    if (length(packages) && !is.null(reason)) cli::cli_alert_warning("Held back: {.pkg {packages}} ({reason})")
+  }
+  fallback <- function(name, reason) {
+    if (!is.null(report)) report$native_reasons[[name]] <- reason
+    cli::cli_alert_info("Using native renv for {name}: {reason}.")
+  }
   call <- function(fun, batch, backend, kind, strategy, packages = batch) {
     if (!length(batch)) return(invisible())
     call_args <- c(list(packages = packages, prompt = FALSE), args)
@@ -1727,10 +1757,19 @@ renvvv_prewarm <- renv3_prewarm
     call_args <- call_args[!duplicated(names(call_args))]
     call_args <- call_args[names(call_args) %in% names(formals(fun))]
     before <- vapply(batch, commit, "")
+    if (!is.null(report)) {
+      event <- length(report$events) + 1L
+      on.exit({
+        if (length(report$events) >= event) report$events[[event]]$packages <- I(unname(batch))
+      })
+    }
+    remote <- batch[!repository[batch]]
+    bioc_batch <- backend == "pak" && any(startsWith(packages, "bioc::"))
+    result <- NULL
     completed <- tryCatch({
-      .with_backend(backend, .provision_attempt(
+      result <- .with_backend(backend, .provision_attempt(
         report, packages, library, if (backend == "pak") "pak" else "renv", kind,
-        strategy = strategy, do.call(fun, call_args)
+        strategy = strategy, if (bioc_batch) .update_pak_bioc(call_args, bioc) else do.call(fun, call_args)
       ))
       TRUE
     }, error = function(e) {
@@ -1738,21 +1777,48 @@ renvvv_prewarm <- renv3_prewarm
       cli::cli_alert_warning("Update attempt failed for {.pkg {batch}}: {conditionMessage(e)}")
       FALSE
     })
-    remote <- batch[!repository[batch]]
+    if (backend == "pak") {
+      if (length(remote) && is.list(result)) {
+        unexpected <- setdiff(result$package[result$direct %in% TRUE], batch)
+        revert(intersect(unexpected, changes()), "unexpected direct package in pak resolution")
+      }
+      for (name in remote) {
+        if (!completed || !.update_pak_verified(result, name, lockfile_packages[[name]], stage, bioc)) {
+          revert(intersect(name, changes()))
+          fallback(name, "pak could not verify the recorded target")
+          next
+        }
+        confirmed <<- union(confirmed, name)
+        if (identical(.provision_installed(name, library), .provision_installed(name, stage))) {
+          revert(intersect(name, changes()))
+          .provision_note(report, name, "current", TRUE)
+        }
+      }
+      return(invisible())
+    }
     changed <- remote[!mapply(identical, vapply(remote, commit, ""), before[remote])]
-    confirmed <<- union(confirmed, if (completed) remote[vapply(remote, present, FALSE)] else changed)
+    checked <- if (completed) remote[vapply(remote, present, FALSE)] else changed
+    for (name in checked) {
+      if (.update_source_matches(file.path(stage, name), lockfile_packages[[name]], bioc)) {
+        confirmed <<- union(confirmed, name)
+      } else {
+        held[[name]] <<- "native update could not verify the recorded source"
+      }
+    }
   }
-  remote_installed <- function(batch) batch[!repository[batch] & vapply(batch, present, FALSE)]
-  # Absent remote identities keep their recorded reference; renv::update()
-  # would resolve them from the repositories instead.
   updatable <- function(batch) batch[repository[batch] | vapply(batch, present, FALSE)]
 
-  pending <- updatable(outstanding(names))
   if (selection$selected == "pak") {
-    call(renv::update, intersect(pending, names[repository]), "pak", "update", "batch")
-    .recovery_bisect(intersect(updatable(outstanding(names)), names[repository]), split_depth,
-                     function(batch) call(renv::update, batch, "pak", "update", "bisection"),
-                     function(batch) intersect(updatable(outstanding(batch)), names[repository]))
+    eligible <- Filter(function(name) {
+      reason <- .update_pak_reason(lockfile_packages[[name]], name, bioc)
+      if (!is.null(reason)) fallback(name, reason)
+      is.null(reason)
+    }, outstanding(names))
+    attempt <- function(batch, strategy = "bisection") {
+      call(renv::update, batch, "pak", "update", strategy, references[match(batch, names)])
+    }
+    attempt(eligible, "batch")
+    .recovery_bisect(eligible, split_depth, attempt, outstanding)
   }
   pending <- updatable(outstanding(names))
   if (length(pending)) {
@@ -1766,37 +1832,22 @@ renvvv_prewarm <- renv3_prewarm
     }
   }
   for (i in which(names %in% outstanding(names) & !vapply(names, present, FALSE))) {
-    call(renv::install, names[[i]], "native", "install", "native_fallback",
-         packages = references[[i]])
+    name <- names[[i]]
+    record <- lockfile_packages[[name]]
+    if ((!is.null(record$RemoteUsername) || identical(record$Source, "GitHub")) &&
+        !is.null(.update_github_reason(record))) {
+      held[[name]] <- "cannot install an absent remote without an unambiguous source"
+      next
+    }
+    call(renv::install, name, "native", "install", "native_fallback", packages = references[[i]])
   }
 
-  # Verify, hold back what breaks previously usable packages, then publish.
-  same <- function(p) {
-    !.recovery_absent(file.path(library, p)) && file.exists(file.path(stage, p)) &&
-      identical(normalizePath(file.path(stage, p), winslash = "/"),
-                normalizePath(file.path(library, p), winslash = "/"))
-  }
-  changes <- function() {
-    entries <- list.files(stage)
-    entries[!vapply(entries, same, FALSE)]
-  }
-  # Put the installed entry back in the stage. If that fails, stop before
-  # anything is published: the target library has not been changed.
-  revert <- function(packages, reason) {
-    for (p in packages) {
-      ok <- .recovery_cleanup(file.path(stage, p))
-      if (ok && !.recovery_absent(file.path(library, p))) {
-        ok <- .recovery_link(file.path(library, p), file.path(stage, p))
-      }
-      if (!isTRUE(ok) || p %in% changes()) {
-        stop("Cannot hold back ", p, " in the staging library; nothing was published.",
-             call. = FALSE)
-      }
-      held[[p]] <<- reason
-    }
-    if (length(packages)) cli::cli_alert_warning("Held back: {.pkg {packages}} ({reason})")
-  }
   revert(intersect(changes(), c(skip, "renv")), "skipped packages and the renv pin are not changed")
+  for (p in intersect(changes(), names(lockfile_packages))) {
+    if (!.update_source_matches(file.path(stage, p), lockfile_packages[[p]], bioc)) {
+      revert(p, "could not verify the recorded remote or Bioconductor release")
+    }
+  }
   # Check every final change, requested or transitive, against what it replaces.
   for (p in intersect(changes(), installed)) {
     old <- file.path(library, p)
