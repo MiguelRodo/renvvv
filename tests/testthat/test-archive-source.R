@@ -52,3 +52,30 @@ test_that("a label-only cache prompts one verified archive retry without cache r
   record$MD5sum <- strrep("b", 32)
   expect_error(.policy_archive_retry(record, origin, sb$root), "checksum mismatch")
 })
+
+test_that("archive retry rejects failed downloads, mismatched checksums and incorrect metadata", {
+  sb <- .recovery_sandbox()
+  old <- setwd(sb$root)
+  on.exit(setwd(old), add = TRUE, after = FALSE)
+  record <- list(Package = "dcArchive", Version = "1.0.0", Source = "Repository",
+                 Repository = "CRAN")
+  retry <- function(rec = record) .policy_archive_retry(rec, "https://cloud.r-project.org", sb$root)
+  download <- .policy_archive_download
+  result <- function(path) stop("connection lost")
+  testthat::local_mocked_bindings(
+    .recovery_cache_entries = function(...) "unlabelled",
+    .policy_archive_download = function(url, path) result(path)
+  )
+  expect_null(retry())
+  result <- function(path) 1L
+  expect_null(retry())
+
+  dir.create("dcArchive")
+  writeLines(c("Package: dcArchive", "Version: 2.0.0", "Repository: CRAN"),
+             "dcArchive/DESCRIPTION")
+  archive <- file.path(sb$root, "dcArchive_1.0.0.tar.gz")
+  utils::tar(archive, "dcArchive", compression = "gzip", tar = "internal")
+  result <- function(path) download(.recovery_file_url(archive), path)
+  expect_error(retry(c(record, list(SHA256 = strrep("a", 64)))), "SHA256 checksum mismatch")
+  expect_null(retry())
+})
