@@ -266,6 +266,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <li>A deliberate repository selection such as a snapshot stays in effect. Passing <code>repos</code> to <code>renvvv_provision()</code> disables automatic additions. Disabling optional endpoints does not remove URLs explicitly supplied through R options or already pinned in a lockfile. A same-name package from an arbitrary provider cannot prove the identity of a locked source. Git pins require their original revision or a verified cache entry.</li>
 </ul>
 <p>See <a href="../articles/compatibility.html">compatibility</a> for the platform test matrix.</p>
+<p>A source package can declare <code>NeedsCompilation: yes</code> yet ship no native library. When its installed <code>Built</code> metadata omits a platform, the policy checks the package contents before reuse. A native library, unknown payload, mismatched R series or incompatible OS rules out that exception.</p>
 
 
 </section>
