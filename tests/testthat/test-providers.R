@@ -60,3 +60,20 @@ test_that("image repositories precede the matching release and never use devel",
     expect_identical(plan$providers$type, p$type)
   }
 })
+
+test_that("unavailable R-universe binaries retain source and preserve a named PPM lock", {
+  platform <- list(os = "Linux", arch = "x86_64", distro = "jammy",
+                   r = "4.3", bioc = NA_character_, type = "source")
+  testthat::local_mocked_bindings(.provider_index = function(url, platform) {
+    if (grepl("r-universe", url)) return(NULL)
+    rbind(pkg = c(Package = "pkg", Version = "1.0", Built = NA_character_, Platform = NA_character_))
+  })
+  ppm <- c(PPM = "https://packagemanager.posit.co/cran/latest")
+  extra <- "https://example.r-universe.dev"
+  plan <- .binary_providers(ppm, platform = platform, extra = extra)
+  expect_identical(plan$repos[["PPM"]], unname(ppm))
+  expect_identical(plan$providers$origin[1L], unname(ppm))
+  expect_identical(plan$repos[["extraSource"]], extra)
+  expect_false(anyDuplicated(names(plan$repos)) > 0L)
+  expect_match(plan$providers$reason[2L], "unavailable")
+})

@@ -4,7 +4,7 @@
                                os_release_path = "/etc/os-release") {
   series <- function(x) sub("^([0-9]+[.][0-9]+).*", "\\1", as.character(x))
   if (is.null(bioc)) {
-    urls <- grep("/packages/[0-9]+[.][0-9]+/", repos, value = TRUE)
+    urls <- grep("^https://bioconductor[.]org/packages/[0-9]+[.][0-9]+/", repos, value = TRUE)
     bioc <- if (length(urls)) {
       sub("^.*/packages/([0-9]+[.][0-9]+)/.*", "\\1", unname(urls[1L]))
     } else {
@@ -37,6 +37,12 @@
     stop("Use HTTP(S) or file:/// provider URLs without credentials, queries or fragments.")
   }
   unique(sub("/+$", "", urls))
+}
+
+.provider_agent <- function(agent) {
+  if (isTRUE(startsWith(as.character(agent), "R/"))) return(agent)
+  sprintf("R/%s R (%s %s %s %s)", getRversion(), getRversion(),
+          R.version$platform, R.version$arch, R.version$os)
 }
 
 .provider_index <- function(url, platform) {
@@ -99,7 +105,6 @@
     }
   }
   for (url in unique(repos)) {
-    if (url == "@CRAN@") next
     if (grepl("^https://(packagemanager[.](posit|rstudio)[.]co|p3m[.]dev)/cran/__linux__/", url)) {
       if (linux) {
         compatible <- !is.null(distro) && grepl(paste0("/__linux__/", distro, "/"), url)
@@ -118,8 +123,19 @@
       universe("repository", url)
     }
   }
-  if (!explicit) for (url in extra) universe("extra", url)
+  if (!explicit) {
+    for (url in extra) {
+      universe("extra", url)
+      # A universe has a separate source root even when the platform path
+      # is missing or returns only sources. Never treat an arbitrary custom
+      # URL that failed validation as a usable source mirror.
+      if (grepl("^https://[a-zA-Z0-9.-]+[.]r-universe[.]dev$", url) && !url %in% repos) {
+        repos <- c(repos, extraSource = url)
+      }
+    }
+  }
   providers$name <- make.unique(providers$name)
+  if (!is.null(names(repos))) names(repos) <- make.unique(names(repos))
   list(providers = providers, sources = repos)
 }
 
@@ -155,10 +171,7 @@ renvvv_providers <- function(repos = getOption("repos"), bioc = NULL,
   providers <- candidates$providers
   indexes <- list()
   agent <- getOption("HTTPUserAgent")
-  if (platform$os == "Linux" && !isTRUE(startsWith(as.character(agent), "R/"))) {
-    agent <- sprintf("R/%s R (%s %s %s %s)", getRversion(), getRversion(),
-                     R.version$platform, R.version$arch, R.version$os)
-  }
+  if (platform$os == "Linux") agent <- .provider_agent(agent)
   old <- options(HTTPUserAgent = agent, timeout = min(getOption("timeout", 60), 10))
   on.exit(options(old))
   for (i in seq_len(nrow(providers))) {

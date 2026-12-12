@@ -612,7 +612,12 @@ test_that(".binary_options configures P3M on Linux and pkgType on macOS", {
   writeLines(c('ID=ubuntu', 'VERSION_CODENAME=jammy'), tmp_ubuntu)
   on.exit(unlink(tmp_ubuntu), add = TRUE)
 
-  testthat::local_mocked_bindings(.provider_index = function(url, platform) {
+  detect <- .provider_platform
+  testthat::local_mocked_bindings(.provider_platform = function(...) {
+    platform <- detect(...)
+    platform$arch <- "x86_64"
+    platform
+  }, .provider_index = function(url, platform) {
     rbind(fixture = c(Package = "fixture", Version = "1.0",
                       Built = NA_character_, Platform = NA_character_))
   })

@@ -35,6 +35,12 @@ Sys.setenv(RENVVV_PROVIDER_PROFILE = "custom",
 Sys.setenv(RENVVV_PROVIDER_PROFILE = "none")
 ```
 
+When an opted-in R-universe has no compatible binaries, the source
+repository is still available to direct installations. Trust a custom mirror
+only if you trust its operator. Binary policy may use an explicitly chosen
+mirror that declares the locked source in `SATVIOrigin` and supplies a SHA256
+checksum. A checksum verifies the bytes against the index, not the operator.
+
 URLs replace the profile's optional endpoints. Supply repository roots,
 without credentials, query strings or fragments. Use trusted HTTPS or
 local `file:///` URLs. A Linux repository root needs `src/contrib/PACKAGES`

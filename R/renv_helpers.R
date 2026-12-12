@@ -1320,10 +1320,8 @@
                             user_agent = getOption("HTTPUserAgent")) {
   opts <- list()
   if (identical(sysname, "Linux")) {
-    if (is.null(user_agent) || !isTRUE(startsWith(as.character(user_agent), "R/"))) {
-      opts$HTTPUserAgent <- sprintf("R/%s R (%s %s %s %s)", getRversion(), getRversion(),
-                                    R.version$platform, R.version$arch, R.version$os)
-    }
+    agent <- .provider_agent(user_agent)
+    if (!identical(agent, user_agent)) opts$HTTPUserAgent <- agent
   } else if (sysname %in% c("Darwin", "Windows")) {
     opts$pkgType <- "both"
   }
@@ -1331,7 +1329,8 @@
     plan <- .binary_providers(repos, platform = .provider_platform(NULL, repos, sysname,
                                                                   os_release_path))
     if (any(grepl("^PPM", names(plan$indexes)))) opts$renv.config.ppm.enabled <- TRUE
-    if (length(plan$indexes) && !identical(plan$repos, repos)) opts$repos <- plan$repos
+    if ((length(plan$indexes) || "extraSource" %in% names(plan$repos)) &&
+        !identical(plan$repos, repos)) opts$repos <- plan$repos
   }
 
   opts
