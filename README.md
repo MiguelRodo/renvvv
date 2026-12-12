@@ -72,6 +72,44 @@ Starting in 0.9.0, `RENV_PATHS_LOCKFILE` can select package records without
 activating an unrelated working directory. Use `args_restore` or
 `args_update` to supply an explicit `project` or `lockfile`.
 
+### Install a binary and record it for later
+
+Use a trusted publisher with a schema 1 `releases.json` on its default
+branch. Replace the example names below and install prerequisites first.
+The list is sorted newest first and only includes compatible approved builds.
+
+```r
+repo <- "example/binaries"
+available <- renvvv::renv3_github_release_binaries("examplePkg", repo = repo)
+available[c("version", "source", "revision", "url")]
+
+# Select an exact version, or use @latest to request the newest compatible build.
+asset <- renvvv::renv3_install_github_release_binary("examplePkg@1.2.3", repo = repo)
+```
+
+For a ceiling, select the first matching version before calling the installer.
+
+```r
+versions <- available$version
+eligible <- versions[numeric_version(versions) <= numeric_version("1.2.3")]
+if (!length(eligible)) stop("No compatible binary within the limit")
+asset <- renvvv::renv3_install_github_release_binary(
+  paste0("examplePkg@", eligible[[1L]]), repo = repo
+)
+```
+
+The installer checks the target, upstream identity and SHA-256. It leaves
+the lockfile alone. Once the project uses the package, run
+`renv::snapshot()` and review the diff. The package record should have
+`Source` set to `URL` and `RemoteUrl` equal to `asset$url`, even if you
+selected `@latest`. Check the recorded version before committing.
+
+Use `renv::restore()` on a compatible machine to fetch that exact asset.
+Native renv trusts the URL and skips the catalogue checks. Prefer immutable
+assets. A lockfile pointing to a Linux binary is platform-specific. For
+a portable project, retain the original source pins and use
+`renv3_prewarm_github_release_binaries()` to warm a compatible cache.
+
 ### Combine lockfiles for a new environment
 
 ```r
