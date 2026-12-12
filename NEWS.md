@@ -1,3 +1,20 @@
+# renvvv 0.11.0
+
+* Use `renv3_populate()` to fill missing dependencies in new or existing
+  projects. Use `renv3_restore_exact()` to enforce lockfile pins and
+  `renv3_restore_relaxed()` for development. The corresponding `renvvv_*`
+  functions remain aliases with searchable help.
+* Ordinary restores prefer cache-aware pak where supported. Provisioning
+  tools stay separate from pinned project packages. Independent installs
+  can continue after a package fails. A failed source install gets one
+  retry when newly verified locked packages become available.
+* `renv3_update()` can use pak for recorded Bioconductor and GitHub sources
+  when it can preserve their identity. Check the update report for
+  fallback reasons and branch revisions.
+* Discover and install approved GitHub release binaries from a trusted
+  catalogue. Explicit snapshots retain the release URL. For image
+  prewarming, keep project source pins and use the separate cache helper.
+
 # renvvv 0.10.3
 
 * Reuse successfully published dependencies during native policy recovery.
