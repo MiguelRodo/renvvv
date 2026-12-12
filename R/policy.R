@@ -344,7 +344,10 @@
     selected <- plan$repo_of[plan$acquisition != "unknown"]
     bioc <- urls[urls %in% selected]
   }
+  # Snapshotting a linked prerequisite also needs the release setting.
+  # The separate restore override would bootstrap BiocManager unconditionally.
   old <- options(pkgType = "source", renv.config.install.shortcuts = FALSE,
+                 renv.settings.bioconductor.version = lock$Bioconductor$Version,
                  renv.bioconductor.version = NULL, renv.bioconductor.repos = bioc)
   on.exit(options(old), add = TRUE)
   attempt <- function() {
@@ -384,8 +387,10 @@
     if (!warming) {
       # Failed packages may pull successful dependencies back into the stage.
       # Link the verified entries instead of acquiring them again.
-      ready <- names(run$states)[grepl("^(exact$|different@)", run$states)]
-      plan$reuse[ready] <- file.path(library, ready)
+      ready <- Filter(function(pkg) {
+        identical(first[[pkg]]$version, plan$records[[pkg]]$Version)
+      }, setdiff(names(run$states), failed))
+      plan$reuse[ready] <- file.path(normalizePath(library), ready)
     }
     run <- attempt()
     # A retry sees the first publication as pre-existing. Keep the new

@@ -138,6 +138,7 @@ test_that("a verified external archive wins even if the locked source also exist
   lock$Bioconductor <- list(Version = "3.20")
   prior <- c(BioCsoft = "file:///unrelated")
   opt <- options(renv.bioconductor.version = "3.19", renv.bioconductor.repos = prior,
+                 renv.settings.bioconductor.version = "3.18",
                  renvvv.providers = function() renvvv_providers(
     repos = c(CRAN = source_url), profile = "custom",
     urls = .recovery_file_url(file.path(sb$root, "mirror"))))
@@ -149,6 +150,7 @@ test_that("a verified external archive wins even if the locked source also exist
   expect_identical(request(sb$library)$acquisition, "binary")
   expect_true(file.exists(file.path(sb$library, "testMirror/transport")))
   expect_identical(getOption("renv.bioconductor.version"), "3.19")
+  expect_identical(getOption("renv.settings.bioconductor.version"), "3.18")
   expect_identical(getOption("renv.bioconductor.repos"), prior)
   expect_true(file.rename("mirror", "offline"))
   expect_identical(request("other")$acquisition, "cache")
@@ -158,17 +160,58 @@ test_that("a verified external archive wins even if the locked source also exist
   # install a broken build from a separate mirror and recover from source.
   Sys.setenv(RENV_PATHS_CACHE = file.path(sb$root, "fresh-cache"))
   dir.create("broken/src/contrib", recursive = TRUE)
+  # Two independent packages should keep their original acquisition.
+  # A client of the broken package should still use its selected archive.
+  for (pkg in c("testBinary", "testSource", "testClient")) {
+    dir.create(file.path(pkg, "R"), recursive = TRUE)
+    desc <- read.dcf("testMirror/DESCRIPTION")
+    desc[1L, "Package"] <- pkg
+    if (pkg == "testClient") desc <- cbind(desc, Imports = "testMirror, testBinary")
+    write.dcf(desc, file.path(pkg, "DESCRIPTION"))
+    writeLines(c("export(value)", if (pkg == "testClient") "importFrom(testMirror, value)"),
+               file.path(pkg, "NAMESPACE"))
+    if (pkg != "testClient") writeLines("value <- function() 1", file.path(pkg, "R/value.R"))
+    lock$Packages[[pkg]] <- list(Package = pkg, Version = "1.0.0",
+                                 Source = "Repository", Repository = "CRAN")
+    name <- paste0(pkg, "_1.0.0.tar.gz")
+    if (pkg == "testSource") {
+      utils::tar(file.path("source/src/contrib", name), pkg, compression = "gzip", tar = "internal")
+      next
+    }
+    expect_equal(system2(file.path(R.home("bin"), "R"),
+                         c("CMD", "INSTALL", "-l", "builder", pkg),
+                         stdout = FALSE, stderr = FALSE), 0L)
+    setwd("builder")
+    target <- file.path(sb$root, "broken/src/contrib", name)
+    utils::tar(target, pkg, compression = "gzip", tar = "internal")
+    built <- read.dcf(file.path(pkg, "DESCRIPTION"))
+    write.dcf(cbind(built, BinaryOrigin = source_url, SHA256 = .policy_sha256(target)),
+              file.path(sb$root, "broken/src/contrib/PACKAGES"), append = TRUE)
+    cat("\n", file = file.path(sb$root, "broken/src/contrib/PACKAGES"), append = TRUE)
+    setwd("..")
+  }
+  tools::write_PACKAGES("source/src/contrib", type = "source")
   setwd("builder")
   writeLines("stop('unloadable test build')", "testMirror/R/testMirror")
   broken <- file.path(sb$root, "broken/src/contrib", filename)
   utils::tar(broken, "testMirror", compression = "gzip", tar = "internal")
   setwd("..")
   index[1L, "SHA256"] <- .policy_sha256(broken)
-  write.dcf(index, "broken/src/contrib/PACKAGES")
+  write.dcf(index, "broken/src/contrib/PACKAGES", append = TRUE)
   options(renvvv.providers = function() renvvv_providers(
     repos = c(CRAN = source_url), profile = "custom",
     urls = .recovery_file_url(file.path(sb$root, "broken"))))
-  fallback <- request("recovered")
+  rows <- renvvv_restore(args_restore = list(lockfile = lock, project = sb$project,
+                                            library = "recovered"),
+                         binary_policy = "exact", details = TRUE)$packages
+  names(rows) <- vapply(rows, `[[`, "", "package")
+  for (pkg in c("testBinary", "testSource", "testClient")) {
+    row <- rows[[pkg]]
+    expect_identical(row$acquisition, if (pkg == "testSource") "source" else "binary")
+    expect_identical(row$recovery$publication, "installed")
+    expect_identical(row$usability$loadability, "loadable")
+  }
+  fallback <- rows$testMirror
   expect_identical(fallback$acquisition, "source")
   expect_identical(fallback$usability$loadability, "loadable")
   expect_false(file.exists("recovered/testMirror/transport"))
