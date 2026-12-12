@@ -612,6 +612,10 @@ test_that(".binary_options configures P3M on Linux and pkgType on macOS", {
   writeLines(c('ID=ubuntu', 'VERSION_CODENAME=jammy'), tmp_ubuntu)
   on.exit(unlink(tmp_ubuntu), add = TRUE)
 
+  testthat::local_mocked_bindings(.provider_index = function(url, platform) {
+    rbind(fixture = c(Package = "fixture", Version = "1.0",
+                      Built = NA_character_, Platform = NA_character_))
+  })
   linux_opts <- .binary_options(
     sysname = "Linux",
     os_release_path = tmp_ubuntu,
@@ -620,9 +624,10 @@ test_that(".binary_options configures P3M on Linux and pkgType on macOS", {
   )
   expect_true(linux_opts$renv.config.ppm.enabled)
   expect_equal(
-    linux_opts$repos[["CRAN"]],
+    linux_opts$repos[["PPM"]],
     "https://packagemanager.posit.co/cran/__linux__/jammy/latest"
   )
+  expect_identical(linux_opts$repos[["CRAN"]], "https://cloud.r-project.org")
   expect_true(grepl("^R/", linux_opts$HTTPUserAgent))
 
   # Does not overwrite an existing P3M Linux binary repo

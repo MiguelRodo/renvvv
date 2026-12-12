@@ -1,0 +1,77 @@
+---
+title: Binary providers
+---
+
+Use `renvvv_providers()` to see which repositories this R can use. It does
+not install packages, activate a project or edit the lockfile.
+
+```r
+plan <- renvvv::renvvv_providers()
+plan$platform
+plan$providers[, c("name", "selected", "reason")]
+plan$repos
+lapply(plan$indexes, function(index) index[index[, "Package"] == "flowCore", ])
+```
+
+## Choose an optional profile
+
+Set these variables before launching R, or use `Sys.setenv()` in the current
+process. Isolated provisioning workers inherit the variables. The equivalent
+`profile` and `urls` arguments to `renvvv_providers()` apply to that call only.
+This profile selects download locations. The renv project profile still
+selects a lockfile and library.
+
+| Profile | Extra repositories |
+| --- | --- |
+| `auto` (default) | None unless you supply URLs |
+| `satvi` | SATVILab's R-universe |
+| `custom` | The supplied URLs, in order |
+| `none` | Ignore optional providers, even inherited URLs |
+
+```r
+Sys.setenv(RENVVV_PROVIDER_PROFILE = "satvi")
+Sys.setenv(RENVVV_PROVIDER_PROFILE = "custom",
+           RENVVV_PROVIDER_URLS = "https://example.org/r,https://example.net/r")
+Sys.setenv(RENVVV_PROVIDER_PROFILE = "none")
+```
+
+URLs replace the profile's optional endpoints. Supply repository roots,
+without credentials, query strings or fragments. Use trusted HTTPS or
+local `file:///` URLs. A Linux repository root needs `src/contrib/PACKAGES`
+with `Built` and platform metadata. For R-universe, supply the base URL.
+Native macOS and Windows use R's standard binary paths.
+
+For a direct, unlocked installation, pass the plan explicitly.
+
+```r
+install_from_plan <- function(package) {
+  plan <- renvvv::renvvv_providers()
+  old <- options(HTTPUserAgent = plan$user_agent)
+  on.exit(options(old))
+  install.packages(package, repos = plan$repos)
+}
+```
+
+## Selection and compatibility
+
+* Matching official Bioconductor image binaries take precedence. A
+  `bioc-release` R-universe index must advertise the requested BiocVersion.
+  No automatic switch to development builds occurs. Pass `bioc = "3.20"`
+  to inspect a historical release. A release without compatible binaries
+  retains its source repository.
+* For standard CRAN mirrors on recognised x86-64 Linux distributions,
+  discovery probes a distro-specific Posit Package Manager (PPM) index.
+  Keep the R user agent when downloading. PPM can return source even when
+  its index works. Discovery alone cannot establish a binary installation.
+* Linux R-universe paths include distribution, architecture and R major.minor.
+  A successful HTTP response can still contain only source packages.
+  Discovery filters incompatible builds and reports empty or inaccessible
+  indexes. Unsupported platforms fall back to the configured sources.
+* A deliberate repository selection such as a snapshot stays in effect.
+  Passing `repos` to `renvvv_provision()` disables automatic additions.
+  Disabling optional endpoints does not remove URLs explicitly supplied
+  through R options or already pinned in a lockfile. A same-name package
+  from an arbitrary provider cannot prove the identity of a locked source.
+  Git pins require their original revision or a verified cache entry.
+
+See [compatibility](compatibility.qmd) for the platform test matrix.

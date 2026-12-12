@@ -21,6 +21,8 @@ website:
         text: Provisioning
       - href: articles/reference.qmd
         text: Reference
+      - href: articles/providers.qmd
+        text: Providers
       - href: articles/compatibility.qmd
         text: Compatibility
       - href: NEWS.md
