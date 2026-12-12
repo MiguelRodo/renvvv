@@ -2,6 +2,74 @@
 title: "Provisioning workflows"
 ---
 
+## Choose a restore policy {#binary-policy}
+
+Keep the lockfile under version control. Use an explicit policy for staged
+restores with a recent renv that exposes both `strict` and `retry` on
+`renv::restore()`. Start a new R session after changing a project's library.
+
+```r
+# Development startup
+dev <- renvvv::renvvv_restore(binary_policy = "exact_or_newer", details = TRUE)
+dev$status
+lapply(dev$packages, function(p) p[c(
+  "package", "requested_version", "actual_version",
+  "origin", "acquisition", "outcome", "reason"
+)])
+
+# CI or a locked analysis
+locked <- renvvv::renvvv_restore(binary_policy = "exact", details = TRUE)
+stopifnot(identical(locked$status, "complete"))
+
+# Image build, with no project library changes
+warm <- renvvv::renvvv_prewarm("renv.lock", binary_policy = "exact")
+```
+
+Both policies start with a suitable installation, then the exact same-origin
+cache entry, including its hash when recorded. Development also accepts a
+newer compatible cache entry. On a miss, [provider discovery](providers.qmd)
+looks for an exact binary, then a newer compatible binary in development.
+Within each tier the smallest suitable upgrade wins. Source fallback targets
+the locked version. Development keeps a newer installation in preference
+to downgrading it. An explicit exact restore can downgrade with a diagnostic.
+Neither policy writes the lockfile.
+
+A policy selects native staged recovery so the selected archive can be
+checked before installation. Use `prefer_binaries = FALSE` to skip discovery.
+An explicit policy takes precedence over the legacy `prefer_cache`, `relaxed`
+and `skip_incompatible` flags. Without a policy the original APIs retain
+their behavior, including relaxed prewarming, newest-cache substitution
+with `prefer_cache`, and best-effort retries on the legacy restore route.
+For the isolated worker, pass `staged = TRUE` and `binary_policy` to
+`renvvv_provision()` with operation `"restore"` or `"prewarm"`.
+
+### Verification and limits
+
+Keep the first cache root writable and put compatible read-only image caches
+after it. Preserve renv's R series, distribution and platform path separation.
+Avoid sharing a writable cache with untrusted users. Builds must match the
+R series and OS, and compiled packages must match the target platform.
+For x86-64 glibc Linux the `pc` and `conda` vendor tags are equivalent within
+the selected distribution. The engine checks dependency constraints,
+repository origin and loadability in a fresh process before publication.
+Use a separate library and matching R/Bioconductor image for historical
+analyses. Source installation can still require compilers and system libraries.
+
+Only explicit repository origins, known mirrors or a configured extra
+provider with a matching `BinaryOrigin` URL and SHA256 can supply a binary.
+SHA256 verification uses `tools::sha256sum()` on R 4.5 or newer. Older
+releases need `sha256sum` or `shasum` on PATH to use those indexes. Git packages require the same pinned commit, package
+version and remote identity. Unresolved sources remain missing. The project
+renv pin is managed separately. This operation restores R packages only.
+
+`acquisition` records installed reuse, cache reuse, binary or source routes,
+or an unknown, missing or skipped package. A source route does not prove
+that a compiler ran. Inspect the attempt log and installation output for
+build failures. A usable version change is `substituted` and keeps the
+overall status partial. Only exact, verified non-skipped requests count
+toward a complete result. Check skipped packages, R, system libraries,
+input data and the project's renv pin separately for reproduction.
+
 ## Combine lockfiles
 
 In renvvv 0.9.0, `renvvv_unify()` builds a disposable library from ordered

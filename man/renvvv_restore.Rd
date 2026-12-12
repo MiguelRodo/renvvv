@@ -23,7 +23,8 @@ renvvv_restore(
   relaxed = FALSE,
   skip_incompatible = FALSE,
   split_depth = 3L,
-  retain_installed = FALSE
+  retain_installed = FALSE,
+  binary_policy = NULL
 )
 }
 \arguments{
@@ -142,6 +143,14 @@ repository, incompatible dependencies or not loadable) are replaced
 through staging, verification and rollback. If \code{TRUE}, they are kept and
 reported, as in a best-effort development environment. A relaxed restore
 always keeps installed packages.}
+
+\item{binary_policy}{Optional explicit staged policy. \code{"exact"} requires
+locked versions. \code{"exact_or_newer"} permits compatible newer installed,
+cached or binary versions from the same origin. Git pins remain exact.
+With either policy, \code{prefer_binaries = FALSE} skips binary discovery.
+The policy takes precedence over \code{prefer_cache} and \code{relaxed}. Leave
+\code{NULL} to preserve the original restore routes and their defaults.
+Requires native renv with \code{restore(strict, retry)}.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package

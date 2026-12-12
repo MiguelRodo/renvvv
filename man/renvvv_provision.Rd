@@ -45,7 +45,11 @@ are not supported in this worker.}
 \item{repos}{Named repository URLs for all attempts. This explicitly
 overrides lockfile repositories. \code{NULL} uses the lockfile repositories
 when available and the caller's repositories otherwise. Ambient renv
-overrides and binary preferences never replace the selected URLs.}
+overrides and binary preferences never replace the selected URLs.
+With an explicit \code{binary_policy}, \code{repos} restricts permitted source URLs.
+Use the provider profile to add verified binary mirrors.
+Pass \code{binary_policy = "exact"} or \code{"exact_or_newer"} through \code{...} to
+\code{"restore"} or \code{"prewarm"} with \code{staged = TRUE}. See \code{\link[=renvvv_restore]{renvvv_restore()}}.}
 
 \item{backend}{Backend for this attempt. Defaults to the engine's selected
 backend. Use \code{"native"} to retry a subset without pak, without changing

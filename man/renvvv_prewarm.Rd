@@ -8,7 +8,9 @@ renvvv_prewarm(
   lockfile = NULL,
   backend = "auto",
   split_depth = 3L,
-  project = NULL
+  project = NULL,
+  binary_policy = NULL,
+  prefer_binaries = TRUE
 )
 }
 \arguments{
@@ -25,6 +27,19 @@ may be partitioned or bisected per branch before native fallback.}
 
 \item{project}{Project whose renv settings apply. Defaults to the active
 project, or a disposable directory.}
+
+\item{binary_policy}{Optional explicit staged policy. \code{"exact"} requires
+locked versions. \code{"exact_or_newer"} permits compatible newer installed,
+cached or binary versions from the same origin. Git pins remain exact.
+With either policy, \code{prefer_binaries = FALSE} skips binary discovery.
+The policy takes precedence over \code{prefer_cache} and \code{relaxed}. Leave
+\code{NULL} to preserve the original restore routes and their defaults.
+Requires native renv with \code{restore(strict, retry)}.}
+
+\item{prefer_binaries}{Logical. If \code{TRUE} (default), temporarily configures
+binary package repositories (Posit Package Manager on supported Linux
+distros, \code{pkgType = "both"} on macOS/Windows) and enables
+\code{renv.config.ppm.enabled} for faster installations.}
 }
 \value{
 Invisibly, a list with \code{operation = "prewarm"}, \code{strategy}

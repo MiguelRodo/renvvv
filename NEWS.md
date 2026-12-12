@@ -1,3 +1,14 @@
+# renvvv 0.10.0
+
+* `renvvv_providers()` checks binary indexes against the host platform,
+  R series and Bioconductor release. It reports provider choices and
+  fallback reasons, and keeps source repositories available (#91).
+* `renvvv_restore()` and `renvvv_prewarm()` accept `binary_policy = "exact"`
+  or `"exact_or_newer"`, including in isolated provisioning workers.
+  Staged restores verify origins, dependencies and loadability, preserve
+  Git pins and the lockfile, and report acquisition methods and version
+  deviations. Existing calls keep their previous defaults (#92).
+
 # renvvv 0.9.0
 
 * `renvvv_restore()` and `renvvv_update()` can read a lockfile selected by

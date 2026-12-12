@@ -26,6 +26,10 @@
 #'   overrides lockfile repositories. `NULL` uses the lockfile repositories
 #'   when available and the caller's repositories otherwise. Ambient renv
 #'   overrides and binary preferences never replace the selected URLs.
+#'   With an explicit `binary_policy`, `repos` restricts permitted source URLs.
+#'   Use the provider profile to add verified binary mirrors.
+#'   Pass `binary_policy = "exact"` or `"exact_or_newer"` through `...` to
+#'   `"restore"` or `"prewarm"` with `staged = TRUE`. See [renvvv_restore()].
 #' @param backend Backend for this attempt. Defaults to the engine's selected
 #'   backend. Use `"native"` to retry a subset without pak, without changing
 #'   the selected renv. `"pak"` requires an engine selected with pak available.
@@ -251,11 +255,22 @@ renvvv_provision <- function(engine, operation, project, library, ...,
   }
   if (!is.null(lock)) {
     lock$Python <- NULL
-    renv::lockfile_write(lock, Sys.getenv("RENV_PATHS_LOCKFILE"))
+    # Loading a lock with a Bioconductor section bootstraps BiocManager
+    # before the policy can try the offline cache. Hide that section during
+    # scratch activation only, then restore it for the policy's origin checks.
+    bootstrap <- lock
+    if (!is.null(args$binary_policy)) bootstrap$Bioconductor <- NULL
+    renv::lockfile_write(bootstrap, Sys.getenv("RENV_PATHS_LOCKFILE"))
   }
 
   setwd(scratch)
   renv::load(project = scratch, quiet = TRUE)
+  if (!is.null(args$binary_policy) && explicit_repos) {
+    options(renvvv.provision.allowed_repos = unname(.recovery_url(unlist(repos))))
+  }
+  if (!is.null(args$binary_policy) && !is.null(lock$Bioconductor)) {
+    renv::lockfile_write(lock, Sys.getenv("RENV_PATHS_LOCKFILE"))
+  }
   if (!identical(normalizePath(renv::project(), winslash = "/"),
                  normalizePath(scratch, winslash = "/"))) {
     stop("The worker did not load its scratch project.")
