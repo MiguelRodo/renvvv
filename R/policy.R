@@ -344,7 +344,10 @@
     selected <- plan$repo_of[plan$acquisition != "unknown"]
     bioc <- urls[urls %in% selected]
   }
+  # Snapshotting a linked prerequisite also needs the release setting.
+  # The separate restore override would bootstrap BiocManager unconditionally.
   old <- options(pkgType = "source", renv.config.install.shortcuts = FALSE,
+                 renv.settings.bioconductor.version = lock$Bioconductor$Version,
                  renv.bioconductor.version = NULL, renv.bioconductor.repos = bioc)
   on.exit(options(old), add = TRUE)
   attempt <- function() {
@@ -357,6 +360,8 @@
   # missing shared library). Retry failed alternatives once at locked source.
   failed <- names(run$states)[!grepl("^(exact|different@|substituted@)", run$states)]
   retry <- Filter(function(pkg) {
+    # Keep a dependent's selected archive when only a prerequisite failed.
+    if (length(intersect(setdiff(run$closures[[pkg]], pkg), failed))) return(FALSE)
     plan$acquisition[[pkg]] == "binary" ||
       (plan$acquisition[[pkg]] %in% c("cache", "installed") &&
        !.policy_git(plan$records[[pkg]]) && !warming)
@@ -378,7 +383,23 @@
       plan$acquisition[pkg] <- "source"
     }
     plan$reuse <- plan$reuse[!names(plan$reuse) %in% retry]
+    first <- run$rows
+    if (!warming) {
+      # Failed packages may pull successful dependencies back into the stage.
+      # Link the verified entries instead of acquiring them again.
+      ready <- Filter(function(pkg) {
+        identical(first[[pkg]]$version, plan$records[[pkg]]$Version)
+      }, setdiff(names(run$states), failed))
+      plan$reuse[ready] <- file.path(normalizePath(library), ready)
+    }
     run <- attempt()
+    # A retry sees the first publication as pre-existing. Keep the new
+    # verification evidence but report publication relative to the caller.
+    for (pkg in intersect(names(first), names(run$rows))) {
+      if (run$rows[[pkg]]$publication == "retained") {
+        run$rows[[pkg]]$publication <- first[[pkg]]$publication
+      }
+    }
   }
   run$providers <- plan$providers
   run$acquisition <- plan$acquisition
