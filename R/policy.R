@@ -333,7 +333,19 @@
   on.exit(.recovery_cleanup(dir))
   plan <- .policy_plan(lock, library, binary_policy, prefer_binaries, skip, dir)
   warming <- is.null(library)
-  old <- options(pkgType = "source", renv.config.install.shortcuts = FALSE)
+  # renv can infer Bioconductor from biocViews even for a local archive.
+  # Supplying just the approved release origins prevents an implicit
+  # BiocManager installation before offline verification.
+  bioc <- character()
+  if (!is.null(lock$Bioconductor$Version)) {
+    base <- paste0("https://bioconductor.org/packages/", lock$Bioconductor$Version, "/")
+    urls <- paste0(base, c("bioc", "data/annotation", "data/experiment", "workflows", "books"))
+    names(urls) <- c("BioCsoft", "BioCann", "BioCexp", "BioCworkflows", "BioCbooks")
+    selected <- plan$repo_of[plan$acquisition != "unknown"]
+    bioc <- urls[urls %in% selected]
+  }
+  old <- options(pkgType = "source", renv.config.install.shortcuts = FALSE,
+                 renv.bioconductor.version = NULL, renv.bioconductor.repos = bioc)
   on.exit(options(old), add = TRUE)
   attempt <- function() {
     .recovery_run(lock, library, if (warming) "prewarm" else "exact", "native",

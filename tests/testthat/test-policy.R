@@ -104,7 +104,7 @@ test_that("a verified external archive wins even if the locked source also exist
   old <- setwd(sb$root)
   on.exit(setwd(old), add = TRUE, after = FALSE)
   dir.create("testMirror/R", recursive = TRUE)
-  writeLines(c("Package: testMirror", "Version: 1.0.0",
+  writeLines(c("Package: testMirror", "Version: 1.0.0", "biocViews: Software",
                "Title: Policy Test", "Description: Policy fixture.",
                "Author: Test", "Maintainer: Test <test@example.invalid>", "License: MIT"),
              "testMirror/DESCRIPTION")
@@ -130,7 +130,10 @@ test_that("a verified external archive wins even if the locked source also exist
   lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = source_url)),
                Packages = list(testMirror = list(Package = "testMirror", Version = "1.0.0",
                                                   Source = "Repository", Repository = "CRAN")))
-  opt <- options(renvvv.providers = function() renvvv_providers(
+  lock$Bioconductor <- list(Version = "3.20")
+  prior <- c(BioCsoft = "file:///unrelated")
+  opt <- options(renv.bioconductor.version = "3.19", renv.bioconductor.repos = prior,
+                 renvvv.providers = function() renvvv_providers(
     repos = c(CRAN = source_url), profile = "custom",
     urls = .recovery_file_url(file.path(sb$root, "mirror"))))
   on.exit(options(opt), add = TRUE)
@@ -140,6 +143,8 @@ test_that("a verified external archive wins even if the locked source also exist
   }
   expect_identical(request(sb$library)$acquisition, "binary")
   expect_true(file.exists(file.path(sb$library, "testMirror/transport")))
+  expect_identical(getOption("renv.bioconductor.version"), "3.19")
+  expect_identical(getOption("renv.bioconductor.repos"), prior)
   expect_true(file.rename("mirror", "offline"))
   expect_identical(request("other")$acquisition, "cache")
   expect_true(file.exists("other/testMirror/transport"))
@@ -162,4 +167,27 @@ test_that("a verified external archive wins even if the locked source also exist
   expect_identical(fallback$acquisition, "source")
   expect_identical(fallback$usability$loadability, "loadable")
   expect_false(file.exists("recovered/testMirror/transport"))
+})
+
+test_that("development restores a pinned Git revision after its branch moves", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  remote <- .recovery_git_fixture()
+  remote$advance()
+  lock <- list(
+    R = list(Version = as.character(getRversion()),
+             Repositories = list(CRAN = "file:///nonexistent-renvvv-repo")),
+    Packages = list(dcRemote = list(
+      Package = "dcRemote", Version = "1.0.0", Source = "git", RemoteType = "git",
+      RemoteUrl = remote$url, RemoteSha = remote$first
+    ))
+  )
+  result <- renvvv_restore(
+    args_restore = list(lockfile = lock, project = sb$project, library = sb$library),
+    binary_policy = "exact_or_newer", details = TRUE
+  )
+  expect_identical(result$status, "complete")
+  expect_identical(result$packages[[1L]]$origin, remote$first)
+  expect_identical(.recovery_run_fixture(sb$library, "dcRemote"), "A")
 })
