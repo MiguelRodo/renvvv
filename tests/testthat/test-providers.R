@@ -12,7 +12,7 @@ test_that("probe real indexes and retain the origin when a binary is unavailable
   old <- options()[c("repos", "HTTPUserAgent", "timeout")]
   expect_false(probe()$providers$selected)
   writeLines(c("Package: fixture", "Version: 1.0", "Built: R 4.3.2; ; ; unix",
-               "Platform: x86_64-pc-linux-gnu", "",
+               "Platform: x86_64-pc-linux-gnu", "BinaryOrigin: https://example.org", "",
                "Package: wrong", "Version: 1.0", "Built: R 4.2.0; ; ; unix", "",
                "Package: arch", "Version: 1.0", "Built: R 4.3.0; ; ; unix",
                "Platform: aarch64-pc-linux-gnu", "",
@@ -21,6 +21,7 @@ test_that("probe real indexes and retain the origin when a binary is unavailable
   expect_identical(plan$providers$origin, url)
   expect_identical(plan$repos, c(extra = url, source))
   expect_identical(unname(plan$indexes$extra[, "Package"]), "fixture")
+  expect_identical(unname(plan$indexes$extra[, "BinaryOrigin"]), "https://example.org")
   expect_identical(options()[names(old)], old)
   expect_identical(.binary_providers(source, explicit = TRUE, platform = platform,
                                      extra = url)$repos, source)
