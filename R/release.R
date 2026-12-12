@@ -6,16 +6,18 @@
 #'
 #' @param package Exact `"Name@version"` or explicit `"Name@latest"` for the newest
 #'   approved compatible binary. No prompts or source fallback.
-#' @inheritParams renvvv_github_release_binaries
+#' @inheritParams renv3_github_release_binaries
 #' @param catalogue An explicitly trusted schema 1 JSON file or HTTPS URL.
 #' @param library Existing writable installation library.
 #' @return The verified asset record, invisibly.
 #' @examples
 #' \dontrun{
-#' renvvv_install_github_release_binary("examplePkg@1.0", repo = "example/binaries")
+#' renv3_install_github_release_binary("examplePkg@1.0", repo = "example/binaries")
 #' }
 #' @export
-renvvv_install_github_release_binary <- function(package, repo = NULL, catalogue = NULL,
+#' @rdname renvvv_install_github_release_binary
+#' @aliases renvvv_install_github_release_binary
+renv3_install_github_release_binary <- function(package, repo = NULL, catalogue = NULL,
                                                   library = .libPaths()[1L]) {
   if (!is.character(package) || length(package) != 1L || is.na(package) ||
       !grepl("^[A-Za-z][A-Za-z0-9.]*@(latest|[0-9]+([.-][0-9]+)+)$", package))
@@ -105,17 +107,19 @@ renvvv_install_github_release_binary <- function(package, repo = NULL, catalogue
 #' usual exact prewarm policy, which may require source builds. Inspect each
 #' result before committing a layer. No lockfiles or projects are rewritten.
 #' @param lockfiles Paths to one or more existing lockfiles.
-#' @inheritParams renvvv_install_github_release_binary
+#' @inheritParams renv3_install_github_release_binary
 #' @param cache Writable cache directory for the image build.
 #' @param relaxed Try compatible newer binaries for unresolved packages after
 #'   exact warming. Defaults to true. Set RENVVV_PREWARM_RELAXED=false to opt out.
 #' @return Invisibly, a list of per-lock results and selected asset records.
 #' @examples
 #' \dontrun{
-#' renvvv_prewarm_github_release_binaries("renv.lock", "releases.json", "/renv/cache")
+#' renv3_prewarm_github_release_binaries("renv.lock", "releases.json", "/renv/cache")
 #' }
 #' @export
-renvvv_prewarm_github_release_binaries <- function(lockfiles, catalogue = NULL, cache,
+#' @rdname renvvv_prewarm_github_release_binaries
+#' @aliases renvvv_prewarm_github_release_binaries
+renv3_prewarm_github_release_binaries <- function(lockfiles, catalogue = NULL, cache,
                                                     relaxed = NULL) {
   if (is.null(relaxed)) {
     value <- tolower(Sys.getenv("RENVVV_PREWARM_RELAXED", "true"))
@@ -158,3 +162,9 @@ renvvv_prewarm_github_release_binaries <- function(lockfiles, catalogue = NULL, 
   invisible(list(exact = lapply(passes, `[[`, "exact"), results = lapply(passes, `[[`, "result"),
                  assets = lapply(as.list(downloads), `[[`, "asset")))
 }
+
+#' @export
+renvvv_install_github_release_binary <- renv3_install_github_release_binary
+
+#' @export
+renvvv_prewarm_github_release_binaries <- renv3_prewarm_github_release_binaries

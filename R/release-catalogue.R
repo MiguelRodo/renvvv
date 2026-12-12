@@ -173,10 +173,12 @@
 #' @return A data frame sorted by decreasing package version.
 #' @examples
 #' \dontrun{
-#' renvvv_github_release_binaries("examplePkg", repo = "example/binaries")
+#' renv3_github_release_binaries("examplePkg", repo = "example/binaries")
 #' }
 #' @export
-renvvv_github_release_binaries <- function(package, repo = NULL, catalogue = NULL,
+#' @rdname renvvv_github_release_binaries
+#' @aliases renvvv_github_release_binaries
+renv3_github_release_binaries <- function(package, repo = NULL, catalogue = NULL,
                                            compatible_only = TRUE) {
   if (!is.character(package) || length(package) != 1L || !grepl("^[A-Za-z][A-Za-z0-9.]*$", package))
     stop("Supply one package name without a version.")
@@ -251,3 +253,6 @@ renvvv_github_release_binaries <- function(package, repo = NULL, catalogue = NUL
   if (!.recovery_absent(dest) || !file.rename(archive, dest)) stop("Cannot stage verified local archive.")
   dest
 }
+
+#' @export
+renvvv_github_release_binaries <- renv3_github_release_binaries

@@ -86,3 +86,9 @@ test_that("verified acquisition checks actual installed bytes and never overwrit
   expect_identical(.policy_sha256(file), asset$sha256)
   expect_error(.release_fetch(asset, sb$library), "Cannot stage")
 })
+
+test_that("both spellings expose the same release catalogue API", {
+  expect_identical(renv3_github_release_binaries, renvvv_github_release_binaries)
+  expect_identical(renv3_install_github_release_binary, renvvv_install_github_release_binary)
+  expect_identical(renv3_prewarm_github_release_binaries, renvvv_prewarm_github_release_binaries)
+})

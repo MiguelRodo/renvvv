@@ -120,9 +120,9 @@ source fallback.
 ```r
 #| eval: false
 repo <- "example/binaries"
-renvvv::renvvv_github_release_binaries("examplePkg", repo = repo)
-asset <- renvvv::renvvv_install_github_release_binary("examplePkg@1.2.3", repo = repo)
-renvvv::renvvv_install_github_release_binary("examplePkg@latest", repo = repo)
+renvvv::renv3_github_release_binaries("examplePkg", repo = repo)
+asset <- renvvv::renv3_install_github_release_binary("examplePkg@1.2.3", repo = repo)
+renvvv::renv3_install_github_release_binary("examplePkg@latest", repo = repo)
 print(asset[c("source", "revision", "url", "sha256")])
 ```
 
@@ -132,7 +132,7 @@ a SHA-256 verifier and renv with strict restore support in the builder.
 
 ```r
 #| eval: false
-report <- renvvv::renvvv_prewarm_github_release_binaries(
+report <- renvvv::renv3_prewarm_github_release_binaries(
   c("analysis/renv.lock", "report/renv.lock"), "releases.json", "/renv/cache"
 )
 print(vapply(report$results, function(x) x$status, ""))
