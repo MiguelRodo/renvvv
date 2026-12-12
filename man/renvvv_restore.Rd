@@ -129,10 +129,13 @@ through staging, verification and rollback. If \code{TRUE}, they are kept and
 reported, as in a best-effort development environment. A relaxed restore
 always keeps installed packages.}
 
-\item{binary_policy}{Optional explicit staged policy. \code{"exact"} requires
+\item{binary_policy}{Staged policy. The default \code{"exact_then_newer"} first
+attempts the locked set with normal splitting and recovery. Only unresolved
+packages may then use a compatible newer installed, cached or binary
+version from the same origin. \code{"exact"} requires
 locked versions. \code{"exact_or_newer"} permits compatible newer installed,
 cached or binary versions from the same origin. Git pins remain exact.
-With either policy, \code{prefer_binaries = FALSE} skips binary discovery.
+With these policies, \code{prefer_binaries = FALSE} skips binary discovery.
 The policy takes precedence over \code{prefer_cache} and \code{relaxed}. Leave
 \code{NULL} to preserve the original restore routes and their defaults.
 Requires native renv with \code{restore(strict, retry)}.}
@@ -155,15 +158,15 @@ sessions, activation occurs automatically.
 
 Set \code{options(renvvv.restore_policy = "prefer_cache")} or set
 \code{RENVVV_RESTORE_POLICY=prefer_cache} before starting R. The option wins.
-Choose \code{"exact"} (default), \code{"exact_or_newer"} or \code{"prefer_cache"}.
+Choose \code{"exact_then_newer"} (default), \code{"exact"}, \code{"exact_or_newer"} or \code{"prefer_cache"}.
 Explicit \code{binary_policy}, \code{relaxed} or \code{prefer_cache} arguments override
 these defaults. Applies to ordinary restores only. Neither prewarming nor
 \code{renv::restore()} reads this setting.
 
 Lockfiles with versioned binary URLs from
 \code{\link[=renv3_install_github_release_binary]{renv3_install_github_release_binary()}} use native staged recovery.
-These URLs remain exact even under the newer-version policy. The default
-for other packages in such a lockfile is exact. Use \code{binary_policy} instead
+These URLs remain exact even under the newer-version policy. Other
+packages retain the selected policy. Use \code{binary_policy} instead
 of \code{prefer_cache} or \code{relaxed} with these pins. This requires a compatible
 machine and a trusted release host, as with native \code{renv::restore()}.
 The catalogue and archive checksum are not rechecked.

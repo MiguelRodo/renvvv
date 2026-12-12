@@ -1,0 +1,42 @@
+test_that("ordinary restore tries exact first and relaxes only unresolved versions upwards", {
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  f <- .release_fixture(sb$root)
+  repo <- file.path(sb$root, "repo")
+  contrib <- file.path(repo, "src", "contrib")
+  dir.create(contrib, recursive = TRUE)
+  file.copy(f$archive, file.path(contrib, "catalogueDemo_1.0.0.tar.gz"))
+  tools::write_PACKAGES(contrib, type = "source", fields = "Built")
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  lock$R$Repositories$other <- .recovery_file_url(repo)
+  lock$Packages$catalogueDemo <- list(Package = "catalogueDemo", Version = "0.9.0",
+    Source = "Repository", Repository = "other", Requirements = "R")
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  previous <- Sys.getenv("RENVVV_RESTORE_POLICY", unset = NA_character_)
+  Sys.unsetenv("RENVVV_RESTORE_POLICY")
+  on.exit(if (!is.na(previous)) Sys.setenv(RENVVV_RESTORE_POLICY = previous), add = TRUE)
+  opts <- options(renvvv.restore_policy = NULL)
+  on.exit(options(opts), add = TRUE)
+  result <- suppressWarnings(renv3_restore(args_restore = list(project = sb$project,
+    lockfile = path, library = sb$library), details = TRUE))
+  expect_identical(result$status, "partial")
+  rows <- stats::setNames(result$packages, vapply(result$packages, `[[`, "", "package"))
+  expect_identical(rows$dcABefore$recovery$state, "exact")
+  expect_identical(rows$dcABefore$recovery$publication, "installed")
+  expect_identical(rows$catalogueDemo$outcome, "substituted")
+  expect_identical(rows$catalogueDemo$actual_version, "1.0.0")
+  expect_identical(rows$catalogueDemo$acquisition, "binary")
+  expect_identical(tools::md5sum(path), before)
+  strict <- suppressWarnings(renv3_restore_exact(sb$project, file.path(sb$root, "strict"), path))
+  expect_identical(strict$status, "partial")
+  expect_false(file.exists(file.path(sb$root, "strict", "catalogueDemo")))
+  lock$Packages$catalogueDemo$Version <- "1.1.0"
+  lib <- file.path(sb$root, "later")
+  later <- suppressWarnings(renvvv_restore(args_restore = list(project = sb$project,
+    lockfile = lock, library = lib), details = TRUE))
+  expect_identical(later$status, "partial")
+  expect_false(file.exists(file.path(lib, "catalogueDemo")))
+})

@@ -92,7 +92,14 @@ snapshots describe the actual packages installed in their respective phases.
 
 ### Choose a restore default
 
-Ordinary calls prefer cache-aware pak and use exact versions for restores.
+Ordinary restores try the lockfile as a set first, with cache-aware pak and
+batch splitting where supported. After recovery, only unresolved packages
+can use newer, compatible installations, cache entries or binaries. An
+exact source install takes priority over a newer cached build. Git commits
+and release URLs stay pinned. Use `renv3_restore_exact()` for a strict run.
+A report with substitutions is partial. Inspect `result$packages` before
+deciding whether to take a new snapshot.
+
 A compatible installed engine is reused first. With installed renvvv, callr,
 fs, jsonlite and pak 0.11.2, a missing cache-aware renv can be bootstrapped
 from a verified upstream main revision in a temporary directory. Cleanup runs
@@ -120,7 +127,9 @@ renvvv::renv3_restore(prefer_cache = FALSE, details = TRUE) # exact for this cal
   relying on results.
 * `exact_or_newer` allows eligible newer binaries or cached versions while
   preserving Git pins. Verified archive policies use native renv.
-* `exact` is the ordinary default. Missing pins are reported.
+* `exact_then_newer` is the ordinary default. It tries upgrades only after
+  the exact pass leaves unresolved packages.
+* `exact` disables the newer-version follow-up.
 
 Explicit restore choices win. These settings leave plain `renv::restore()`,
 image prewarming and the lockfile alone.

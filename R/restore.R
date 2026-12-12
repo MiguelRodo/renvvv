@@ -31,10 +31,13 @@
 #'   binary package repositories (Posit Package Manager on supported Linux
 #'   distros, `pkgType = "both"` on macOS/Windows) and enables
 #'   `renv.config.ppm.enabled` for faster installations.
-#' @param binary_policy Optional explicit staged policy. `"exact"` requires
+#' @param binary_policy Staged policy. The default `"exact_then_newer"` first
+#'   attempts the locked set with normal splitting and recovery. Only unresolved
+#'   packages may then use a compatible newer installed, cached or binary
+#'   version from the same origin. `"exact"` requires
 #'   locked versions. `"exact_or_newer"` permits compatible newer installed,
 #'   cached or binary versions from the same origin. Git pins remain exact.
-#'   With either policy, `prefer_binaries = FALSE` skips binary discovery.
+#'   With these policies, `prefer_binaries = FALSE` skips binary discovery.
 #'   The policy takes precedence over `prefer_cache` and `relaxed`. Leave
 #'   `NULL` to preserve the original restore routes and their defaults.
 #'   Requires native renv with `restore(strict, retry)`.
@@ -78,15 +81,15 @@
 #' @section Development defaults:
 #' Set `options(renvvv.restore_policy = "prefer_cache")` or set
 #' `RENVVV_RESTORE_POLICY=prefer_cache` before starting R. The option wins.
-#' Choose `"exact"` (default), `"exact_or_newer"` or `"prefer_cache"`.
+#' Choose `"exact_then_newer"` (default), `"exact"`, `"exact_or_newer"` or `"prefer_cache"`.
 #' Explicit `binary_policy`, `relaxed` or `prefer_cache` arguments override
 #' these defaults. Applies to ordinary restores only. Neither prewarming nor
 #' `renv::restore()` reads this setting.
 #'
 #' Lockfiles with versioned binary URLs from
 #' [renv3_install_github_release_binary()] use native staged recovery.
-#' These URLs remain exact even under the newer-version policy. The default
-#' for other packages in such a lockfile is exact. Use `binary_policy` instead
+#' These URLs remain exact even under the newer-version policy. Other
+#' packages retain the selected policy. Use `binary_policy` instead
 #' of `prefer_cache` or `relaxed` with these pins. This requires a compatible
 #' machine and a trusted release host, as with native `renv::restore()`.
 #' The catalogue and archive checksum are not rechecked.
@@ -166,19 +169,24 @@ renv3_restore <- function(github = TRUE,
                            split_depth = 3L,
                            retain_installed = FALSE,
                            binary_policy = NULL) {
-  if (missing(binary_policy) && missing(prefer_cache) && missing(relaxed) &&
+  defaults <- missing(binary_policy) && missing(prefer_cache) && missing(relaxed) &&
       missing(use_pak) && !isTRUE(transactional) && !isTRUE(biocmanager_install) &&
-      isTRUE(non_github) && !isTRUE(getOption("renvvv.provision.keep_repos"))) {
-    policy <- getOption("renvvv.restore_policy", Sys.getenv("RENVVV_RESTORE_POLICY", "exact"))
+      isTRUE(non_github) && (missing(backend) || !is.null(backend))
+  if (defaults) {
+    policy <- getOption("renvvv.restore_policy", Sys.getenv("RENVVV_RESTORE_POLICY", "exact_then_newer"))
     if (identical(policy, "prefer_cache")) {
       prefer_cache <- TRUE
+    } else if (identical(policy, "exact_then_newer")) {
+      if (!length(setdiff(names(args_restore), c("project", "library", "lockfile"))))
+        binary_policy <- policy
     } else if (identical(policy, "exact_or_newer")) {
       binary_policy <- policy
     } else if (!identical(policy, "exact")) {
-      stop("renvvv.restore_policy / RENVVV_RESTORE_POLICY must be exact, exact_or_newer or prefer_cache.")
+      stop("renvvv.restore_policy / RENVVV_RESTORE_POLICY must be exact_then_newer, exact, exact_or_newer or prefer_cache.")
     }
   }
-  .policy_validate(binary_policy)
+  first <- identical(binary_policy, "exact_then_newer")
+  if (!first) .policy_validate(binary_policy)
   if (!is.null(binary_policy)) {
     prefer_cache <- relaxed <- skip_incompatible <- FALSE
   }
@@ -188,6 +196,15 @@ renv3_restore <- function(github = TRUE,
   # Detect explicit binary URL pins before a pak worker can reinterpret the
   # GitHub download path as a source repository and subdirectory.
   lock <- tryCatch(.recovery_lock(args_restore), error = function(e) NULL)
+  # Keep native support for local projects and other original renv sources
+  # outside the binary planner. Explicit policies retain their own checks.
+  if (defaults && first && any(vapply(lock$Packages, function(rec) {
+    !is.null(rec$Path) || !(isTRUE(rec$Source %in% c("Repository", "Bioconductor")) ||
+                            .policy_git(rec) || .policy_release_url(rec))
+  }, FALSE))) {
+    binary_policy <- NULL
+    first <- FALSE
+  }
   active <- if (isTRUE(non_github)) setdiff(names(lock$Packages), skip)
   release_urls <- any(vapply(lock$Packages[active], .policy_release_url, FALSE))
   if (release_urls) {
@@ -241,7 +258,9 @@ renv3_restore <- function(github = TRUE,
         records <- .provision_lockfile(args_restore)
         skip <- union(skip, names(Filter(.policy_git, records)))
       }
-      selection <- .policy_backend(selection)
+      if (!first || !is.null(.recovery_blocker(.recovery_lock(args_restore)))) {
+        selection <- .policy_backend(selection)
+      }
     }
     staged <- .recovery_restore(
       selection, relaxed = relaxed, skip_incompatible = skip_incompatible,
