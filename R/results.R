@@ -522,22 +522,7 @@ NULL
          backends = I(unique(vapply(events, `[[`, character(1), "backend"))))
   })
   rows <- .provision_probe_cached(rows, report$libraries)
-  outcomes <- vapply(rows, `[[`, character(1), "outcome")
-  # update_unavailable is only recorded when the repository index was read
-  # successfully and has no candidate: the package is unchanged, not failed.
-  success <- outcomes %in% c("installed", "updated", "already_satisfied",
-                             "already_current", "update_unavailable", "cache_hit_exact",
-                             "cache_hit_alternative", "cache_hit_unverified")
-  success <- success & vapply(rows, function(row) {
-    row$usability$dependencies == "compatible"
-  }, logical(1))
-  status <- if (all(success | outcomes == "skipped")) {
-    "complete"
-  } else if (any(success)) {
-    "partial"
-  } else {
-    "failed"
-  }
+  status <- .provision_status(rows)
   list(
     operation = report$operation, status = status, packages = rows,
     requested_backend = report$requested_backend,
@@ -568,4 +553,23 @@ NULL
     }
   }
   rows
+}
+
+.provision_status <- function(rows) {
+  outcomes <- vapply(rows, `[[`, character(1), "outcome")
+  # update_unavailable is only recorded when the repository index was read
+  # successfully and has no candidate: the package is unchanged, not failed.
+  success <- outcomes %in% c("installed", "updated", "already_satisfied",
+                             "already_current", "update_unavailable", "cache_hit_exact",
+                             "cache_hit_alternative", "cache_hit_unverified")
+  success <- success & vapply(rows, function(row) {
+    row$usability$dependencies == "compatible"
+  }, logical(1))
+  if (all(success | outcomes == "skipped")) {
+    "complete"
+  } else if (any(success)) {
+    "partial"
+  } else {
+    "failed"
+  }
 }
