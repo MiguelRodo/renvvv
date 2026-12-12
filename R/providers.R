@@ -214,6 +214,10 @@ renvvv_providers <- function(repos = getOption("repos"), bioc = NULL,
     length(names(sources)) + seq_along(binaries)
   ]
   repos <- c(binaries, sources)
+  # Keep configured labels when an image binary URL is already present,
+  # but search it before its source and any fallback providers.
+  priority <- match(selected$url, repos)
+  repos <- repos[c(priority, setdiff(seq_along(repos), priority))]
   list(platform = platform, providers = providers, indexes = indexes, repos = repos,
        user_agent = agent)
 }

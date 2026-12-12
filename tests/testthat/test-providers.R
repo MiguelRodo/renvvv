@@ -45,6 +45,9 @@ test_that("image repositories precede the matching release and never use devel",
   expect_identical(unname(probe()$repos), c(container,
     "https://bioc-release.r-universe.dev/bin/linux/resolute-x86_64/4.6",
     "https://bioconductor.org/packages/3.24/bioc"))
+  image <- c(BioCsoft = "https://bioconductor.org/packages/3.24/bioc", BioCcontainers = container)
+  configured <- .binary_providers(image, platform = p, extra = character(), image = image)
+  expect_identical(names(configured$repos), c("BioCcontainers", "BioCrelease", "BioCsoft"))
   p$bioc <- "3.25"
   expect_match(probe()$providers$reason, "does not match")
   expect_identical(probe()$repos, c(BioCsoft = "https://bioconductor.org/packages/3.25/bioc"))
