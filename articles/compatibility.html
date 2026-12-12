@@ -182,6 +182,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
    
   <ul>
   <li><a href="#measured-combinations" id="toc-measured-combinations" class="nav-link active" data-scroll-target="#measured-combinations">Measured combinations</a></li>
+  <li><a href="#automatic-selection-in-the-development-build" id="toc-automatic-selection-in-the-development-build" class="nav-link" data-scroll-target="#automatic-selection-in-the-development-build">Automatic selection in the development build</a></li>
   <li><a href="#isolated-worker-in-0.9.0" id="toc-isolated-worker-in-0.9.0" class="nav-link" data-scroll-target="#isolated-worker-in-0.9.0">Isolated worker in 0.9.0</a></li>
   <li><a href="#cache-aware-pak" id="toc-cache-aware-pak" class="nav-link" data-scroll-target="#cache-aware-pak">Cache-aware pak</a></li>
   <li><a href="#reproduce" id="toc-reproduce" class="nav-link" data-scroll-target="#reproduce">Reproduce</a></li>
@@ -258,6 +259,11 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <p>The version-specific release-matrix entries above come from the <a href="https://github.com/MiguelRodo/renvvv/actions/runs/48551703982">0.8.0 checks</a>. The <a href="https://github.com/MiguelRodo/renvvv/actions/runs/48638608326">0.9.0 checks</a> also passed on Linux (oldrel-1, release and devel), macOS (release) and Windows (release).</p>
 <p>The legacy native fixture checks a cold source install, an exact cache restore, a compatible update alongside an intentional compilation failure, a repeat update, and combined restore and update. It verifies versions and loadability in the intended library and checks that the lockfile and caller settings survive. The broader suite also checks same-version Git commits, dependency-blocked updates and rollback. Older renv combinations on Windows and macOS, and HPC filesystems other than those exercised by the fixtures, remain untested.</p>
 </section>
+<section id="automatic-selection-in-the-development-build" class="level2">
+<h2 class="anchored" data-anchor-id="automatic-selection-in-the-development-build">Automatic selection in the development build</h2>
+<p>The <a href="https://github.com/MiguelRodo/renvvv/actions/runs/48999185359">automatic selection probe</a> for <a href="https://github.com/MiguelRodo/renvvv/pull/117">#117</a> exercised the native fallback with pak absent. Both Linux combinations above with R 4.0.0 and 4.4.3 restored offline after the local repository was removed. An independent update succeeded alongside a deliberately broken one. The working sibling, lockfile bytes, library paths and pak settings were preserved.</p>
+<p>The <a href="https://github.com/MiguelRodo/DevContainerFeatures/pull/359#issuecomment-7655846897">UCT Apptainer 1.5.5 smoke test</a> used R 4.5.3 and renv 1.3.1 with pak disabled. A new project populated from a local source package reactivated on a second launch with the repository removed. The package loaded from scratch storage without a lockfile. Remote downloads and pak on that cluster remain unverified.</p>
+</section>
 <section id="isolated-worker-in-0.9.0" class="level2">
 <h2 class="anchored" data-anchor-id="isolated-worker-in-0.9.0">Isolated worker in 0.9.0</h2>
 <p>The <a href="https://github.com/MiguelRodo/renvvv/pull/85">0.9.0 worker fix</a> covers native provisioning on Linux R 4.0.0 with renv 1.0.0. An activated caller can also use site-installed tools such as cli while the worker excludes the site library from project dependency resolution.</p>
@@ -266,7 +272,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="cache-aware-pak" class="level2">
 <h2 class="anchored" data-anchor-id="cache-aware-pak">Cache-aware pak</h2>
 <p>Native renv is the baseline. Cache-aware pak needs pak 0.11.2 or later and a version of renv containing <a href="https://github.com/rstudio/renv/pull/2518">rstudio/renv#2518</a>. Released renv through 1.3.1 lacks that cache integration. The experimental combination below was tested on Linux R 4.6.2 with pak 0.11.2. <a href="https://github.com/MiguelRodo/DevContainerFeatures/pull/325">Container verification</a></p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>engine <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_provisioner</span>(</span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>engine <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_provisioner</span>(</span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>  <span class="st">"~/.cache/renvvv/tools"</span>,</span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">ref =</span> <span class="st">"1ca554e79ff7d075de9742ad777ce3f698098f6e"</span>,</span>
 <span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">backend =</span> <span class="st">"pak"</span>,</span>

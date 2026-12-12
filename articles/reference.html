@@ -176,52 +176,76 @@ ul.task-list li input[type="checkbox"] {
 </thead>
 <tbody>
 <tr class="odd">
+<td><code>renv3_populate()</code></td>
+<td>Populate a project and scan for missing dependencies without taking a snapshot.</td>
+</tr>
+<tr class="even">
+<td><code>renv3_restore_relaxed()</code></td>
+<td>Alias for population. Set <code>scan = FALSE</code> to skip dependency discovery.</td>
+</tr>
+<tr class="odd">
+<td><code>renv3_restore_exact()</code></td>
+<td>Require a lockfile and request its pins without scanning.</td>
+</tr>
+<tr class="even">
 <td><code>renv3_install()</code></td>
 <td>Install package references and retry individual failures.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>renv3_restore()</code></td>
 <td>Restore packages selected by a lockfile.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>renv3_update()</code></td>
 <td>Update packages selected by a lockfile.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>renv3_restore_and_update()</code></td>
 <td>Run restore and update in sequence.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>renv3_init()</code></td>
 <td>Set up a project, install its dependencies from cache where possible, and snapshot.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>renv3_unify()</code></td>
 <td>Combine lockfiles and optional extra packages into a usable snapshot, with an optional updated snapshot.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>renv3_prewarm()</code></td>
 <td>Build and verify lockfile packages in disposable libraries to populate the renv cache.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>renv3_cache_list()</code></td>
 <td>List package versions and entries in the configured renv cache.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>renv3_cache_purge()</code></td>
 <td>Preview or remove cache entries whose versions are absent from selected lockfiles.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><a href="../articles/providers.html"><code>renv3_providers()</code></a></td>
 <td>Check binary indexes and explain provider selection and source fallbacks.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>renv3_provisioner()</code></td>
 <td>Select, install, or reuse a verified renv in a dedicated tool library.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>renv3_provision()</code></td>
 <td>Run an operation in a separate R process using that renv.</td>
+</tr>
+<tr class="even">
+<td><a href="../articles/providers.html#publish-or-use-a-release-catalogue"><code>renv3_github_release_binaries()</code></a></td>
+<td>List approved release binaries from a trusted catalogue.</td>
+</tr>
+<tr class="odd">
+<td><code>renv3_install_github_release_binary()</code></td>
+<td>Install a selected, verified Linux binary.</td>
+</tr>
+<tr class="even">
+<td><code>renv3_prewarm_github_release_binaries()</code></td>
+<td>Prewarm a cache from original lockfiles using a trusted catalogue.</td>
 </tr>
 <tr class="odd">
 <td><code>provisioning_results</code></td>

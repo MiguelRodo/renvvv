@@ -241,15 +241,15 @@ window.Quarto = {
 </header>
 
 
-<p>Use <code>renvvv_providers()</code> to see which repositories this R can use. It does not install packages, activate a project or edit the lockfile.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>plan <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_providers</span>()</span>
+<p>Use <code>renv3_providers()</code> to see which repositories this R can use. It does not install packages, activate a project or edit the lockfile.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>plan <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_providers</span>()</span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>plan<span class="sc">$</span>platform</span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>plan<span class="sc">$</span>providers[, <span class="fu">c</span>(<span class="st">"name"</span>, <span class="st">"selected"</span>, <span class="st">"reason"</span>)]</span>
 <span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>plan<span class="sc">$</span>repos</span>
 <span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="fu">lapply</span>(plan<span class="sc">$</span>indexes, <span class="cf">function</span>(index) index[index[, <span class="st">"Package"</span>] <span class="sc">==</span> <span class="st">"flowCore"</span>, ])</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <section id="choose-an-optional-profile" class="level2">
 <h2 class="anchored" data-anchor-id="choose-an-optional-profile">Choose an optional profile</h2>
-<p>Set these variables before launching R, or use <code>Sys.setenv()</code> in the current process. Isolated provisioning workers inherit the variables. The equivalent <code>profile</code> and <code>urls</code> arguments to <code>renvvv_providers()</code> apply to that call only. This profile selects download locations. The renv project profile still selects a lockfile and library.</p>
+<p>Set these variables before launching R, or use <code>Sys.setenv()</code> in the current process. Isolated provisioning workers inherit the variables. The equivalent <code>profile</code> and <code>urls</code> arguments to <code>renv3_providers()</code> apply to that call only. This profile selects download locations. The renv project profile still selects a lockfile and library.</p>
 <table class="caption-top table">
 <colgroup>
 <col style="width: 50%">
@@ -289,7 +289,7 @@ window.Quarto = {
 <p>URLs replace the profile’s optional endpoints. Supply repository roots, without credentials, query strings or fragments. Use trusted HTTPS or local <code>file:///</code> URLs. A Linux repository root needs <code>src/contrib/PACKAGES</code> with <code>Built</code> and platform metadata. For R-universe, supply the base URL. Native macOS and Windows use R’s standard binary paths.</p>
 <p>For a direct, unlocked installation, pass the plan explicitly.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>install_from_plan <span class="ot">&lt;-</span> <span class="cf">function</span>(package) {</span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>  plan <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renvvv_providers</span>()</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>  plan <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_providers</span>()</span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>  old <span class="ot">&lt;-</span> <span class="fu">options</span>(<span class="at">HTTPUserAgent =</span> plan<span class="sc">$</span>user_agent)</span>
 <span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">on.exit</span>(<span class="fu">options</span>(old))</span>
 <span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>  <span class="fu">install.packages</span>(package, <span class="at">repos =</span> plan<span class="sc">$</span>repos)</span>
@@ -301,7 +301,7 @@ window.Quarto = {
 <li>Matching official Bioconductor image binaries take precedence. A <code>bioc-release</code> R-universe index must advertise the requested BiocVersion. No automatic switch to development builds occurs. Pass <code>bioc = "3.20"</code> to inspect a historical release. A release without compatible binaries retains its source repository.</li>
 <li>For standard CRAN mirrors on recognised x86-64 Linux distributions, discovery probes a distro-specific Posit Package Manager (PPM) index. Keep the R user agent when downloading. PPM can return source even when its index works. Discovery alone cannot establish a binary installation.</li>
 <li>Linux R-universe paths include distribution, architecture and R major.minor. A successful HTTP response can still contain only source packages. Discovery filters incompatible builds and reports empty or inaccessible indexes. Unsupported platforms fall back to the configured sources.</li>
-<li>A deliberate repository selection such as a snapshot stays in effect. Passing <code>repos</code> to <code>renvvv_provision()</code> disables automatic additions. Disabling optional endpoints does not remove URLs explicitly supplied through R options or already pinned in a lockfile. A same-name package from an arbitrary provider cannot prove the identity of a locked source. Git pins require their original revision or a verified cache entry.</li>
+<li>A deliberate repository selection such as a snapshot stays in effect. Passing <code>repos</code> to <code>renv3_provision()</code> disables automatic additions. Disabling optional endpoints does not remove URLs explicitly supplied through R options or already pinned in a lockfile. A same-name package from an arbitrary provider cannot prove the identity of a locked source. Git pins require their original revision or a verified cache entry.</li>
 </ul>
 <p>See <a href="../articles/compatibility.html">compatibility</a> for the platform test matrix.</p>
 <p>A source package can declare <code>NeedsCompilation: yes</code> yet ship no native library. When its installed <code>Built</code> metadata omits a platform, the policy checks the package contents before reuse. A native library, unknown payload, mismatched R series or incompatible OS rules out that exception.</p>
