@@ -1,3 +1,5 @@
+# renvvv 0.10.1
+
 # renvvv 0.10.0
 
 * `renvvv_providers()` checks binary indexes against the host platform,
