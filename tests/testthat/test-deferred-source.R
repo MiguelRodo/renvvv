@@ -1,5 +1,12 @@
 test_that("sources retry once with a newly published locked import and unblock clients", {
   skip_if_not("strict" %in% names(formals(renv::restore)))
+  # R CMD check hides undeclared imports even in the staged library. Model
+  # ordinary R CMD INSTALL for these deliberately incomplete test packages.
+  check <- Sys.getenv("_R_CHECK_INSTALL_DEPENDS_", unset = NA_character_)
+  if (!is.na(check)) {
+    Sys.unsetenv("_R_CHECK_INSTALL_DEPENDS_")
+    on.exit(Sys.setenv(`_R_CHECK_INSTALL_DEPENDS_` = check), add = TRUE)
+  }
   sb <- .recovery_sandbox()
   old <- setwd(sb$root)
   on.exit(setwd(old), add = TRUE, after = FALSE)
