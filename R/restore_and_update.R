@@ -72,6 +72,7 @@ renvvv_restore_and_update <- function(github = TRUE,
                                       backend = NULL,
                                       split_depth = 3L,
                                       retain_installed = FALSE) {
+  if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   if (!is.null(backend)) {
     delegated <- .backend_delegate("restore_and_update", backend, environment())

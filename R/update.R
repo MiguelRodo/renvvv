@@ -104,6 +104,7 @@ renvvv_update <- function(github = TRUE,
                           details = FALSE,
                           backend = NULL,
                           split_depth = 3L) {
+  if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   if (!is.null(backend)) {
     delegated <- .backend_delegate("update", backend, environment())

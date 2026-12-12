@@ -77,36 +77,65 @@ test_that("the scoped backend is restored after success and error", {
   env
 }
 
-test_that("without the opt-in nothing is installed; auto continues, pak stops", {
-  skip_if_not_installed("pak")
+test_that("automatic tools are scoped to the operation, including errors", {
+  skip_if_not_installed("callr")
+  skip_if_not_installed("fs")
+  skip_if_not_installed("jsonlite")
+  sb <- .recovery_sandbox()
+  old <- options(renvvv.provision_renv = NULL, renv.config.pak.enabled = NULL)
+  on.exit(options(old), add = TRUE)
+  previous <- Sys.getenv("RENVVV_PROVISION_RENV", unset = NA)
+  Sys.unsetenv("RENVVV_PROVISION_RENV")
+  on.exit(if (!is.na(previous)) Sys.setenv(RENVVV_PROVISION_RENV = previous), add = TRUE)
+  path <- NULL
+  fail <- FALSE
   testthat::local_mocked_bindings(
-    .backend_pak_problem = function(renv_only = FALSE) "renv lacks it",
-    renvvv_provisioner = function(...) stop("must not be called")
+    .backend_pak_problem = function(renv_only = FALSE) "no cache support",
+    .backend_engine = function(scratch) {
+      path <<- scratch
+      dir.create(path)
+      list(library = path, version = "1.3.1.9000", commit = "fixture", backend = "pak")
+    },
+    renvvv_provision = function(engine, ...) {
+      expect_true(dir.exists(engine$library))
+      if (fail) stop("worker interrupted")
+      list(engine = engine, result = list(status = "complete"))
+    }
   )
-  tool_dir <- tempfile("renvvv-tools-")
-  old <- options(renvvv.tool_dir = tool_dir, renvvv.provision_renv = NULL,
+  run <- function() renvvv_install("fixture", args_install = list(project = sb$project),
+                                    details = TRUE)
+  expect_identical(run()$requested_backend, "auto")
+  expect_false(dir.exists(path))
+  fail <- TRUE
+  expect_error(run(), "worker interrupted")
+  expect_false(dir.exists(path))
+  options(renvvv.provision_renv = FALSE)
+  expect_null(.backend_delegate("restore", "auto", .backend_test_env("auto", list())))
+  options(renvvv.provision_renv = TRUE, renv.consent = FALSE)
+  on.exit(options(renv.consent = NULL), add = TRUE)
+  expect_error(run(), "withdrawn")
+})
+
+test_that("default restore separates the provisioner's pak from a project pin", {
+  store <- Sys.getenv("RENVVV_TEST_PAK_ENGINE")
+  skip_if(!nzchar(store), "No verified upstream pak engine was supplied")
+  sb <- .recovery_sandbox()
+  old <- options(renvvv.tool_dir = store, renvvv.provision_renv = NULL,
                  renv.config.pak.enabled = NULL)
   on.exit(options(old), add = TRUE)
-  old_env <- Sys.getenv("RENVVV_PROVISION_RENV", unset = NA)
-  Sys.unsetenv("RENVVV_PROVISION_RENV")
-  on.exit(if (!is.na(old_env)) Sys.setenv(RENVVV_PROVISION_RENV = old_env), add = TRUE)
-  args_restore <- list(project = tempdir())
-  # auto stays in the session (native) unless the experimental engine is opted in.
-  expect_null(.backend_delegate("restore", "auto", .backend_test_env("auto", args_restore)))
-  if (length(find.package("renvvv", quiet = TRUE))) {
-    expect_error(
-      .backend_delegate("restore", "pak", .backend_test_env("pak", args_restore)),
-      "not approved"
-    )
-    options(renvvv.provision_renv = FALSE)
-    expect_null(.backend_delegate("restore", "auto", .backend_test_env("auto", args_restore)))
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(.recovery_fixture()$cases$project_pak, path)
+  cat("  \n", file = path, append = TRUE)
+  before <- tools::md5sum(path)
+  result <- renvvv_restore(args_restore = list(project = sb$project, library = sb$library),
+                            details = TRUE)
+  expect_identical(result$status, "complete")
+  expect_identical(result$versions$pak, "0.11.2")
+  expect_setequal(as.character(result$effective_backends), c("pak", "renv"))
+  for (pkg in c("pak", "dcPakClient", "dcPakIndependent")) {
+    expect_identical(.recovery_run_fixture(sb$library, pkg), "1.0.0")
   }
-  expect_false(dir.exists(tool_dir))
-  # Unapproved in a non-interactive session unless explicitly allowed.
-  options(renvvv.provision_renv = NULL)
-  expect_false(.backend_consent("ref", tool_dir, ask = TRUE))
-  options(renvvv.provision_renv = TRUE)
-  expect_true(.backend_consent("ref", tool_dir))
+  expect_identical(tools::md5sum(path), before)
 })
 
 # End to end with the network: opt in, install the pinned cache-aware renv into
@@ -239,4 +268,28 @@ test_that("condition messages include their parents", {
                      list(message = "outer", call = NULL, parent = parent))
   expect_identical(.condition_message(child), "outer\nCaused by: root cause")
   expect_identical(.condition_message(parent), "root cause")
+})
+
+test_that("restore defaults apply only when no explicit policy is supplied", {
+  old <- options(renvvv.restore_policy = NULL)
+  on.exit(options(old), add = TRUE)
+  previous <- Sys.getenv("RENVVV_RESTORE_POLICY", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENVVV_RESTORE_POLICY") else
+    Sys.setenv(RENVVV_RESTORE_POLICY = previous), add = TRUE)
+  testthat::local_mocked_bindings(
+    .backend_delegate = function(operation, backend, env) {
+      list(binary = env$binary_policy, cache = env$prefer_cache, backend = backend)
+    }
+  )
+  Sys.setenv(RENVVV_RESTORE_POLICY = "exact_or_newer")
+  expect_identical(renvvv_restore()$binary, "exact_or_newer")
+  expect_null(renvvv_restore(prefer_cache = TRUE)$binary)
+  options(renvvv.restore_policy = "prefer_cache")
+  expect_true(renvvv_restore()$cache)
+  expect_false(renvvv_restore(prefer_cache = FALSE)$cache)
+  expect_false(renvvv_restore(binary_policy = "exact")$cache)
+  options(renvvv.restore_policy = "exact")
+  expect_identical(renvvv_restore(), list(binary = NULL, cache = FALSE, backend = "auto"))
+  options(renvvv.restore_policy = "unexpected")
+  expect_error(renvvv_restore(), "RENVVV_RESTORE_POLICY")
 })

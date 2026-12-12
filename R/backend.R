@@ -86,7 +86,7 @@
 }
 
 # The cache-aware renv tested with pak 0.11.2 (renv's GitHub main; unreleased).
-.renvvv_pak_renv_ref <- "f7cc5022e8d17558d9f4fa4840365e8339a11964"
+.renvvv_pak_renv_ref <- "1ca554e79ff7d075de9742ad777ce3f698098f6e"
 
 .backend_tool_dir <- function() {
   dir <- getOption("renvvv.tool_dir")
@@ -106,23 +106,9 @@
   if (is.null(setting)) flag(Sys.getenv("RENVVV_PROVISION_RENV")) else flag(setting)
 }
 
-# TRUE only with consent: the explicit opt-in, or, for an explicit pak request
-# in an interactive session, an answer. Nothing is installed otherwise.
-.backend_consent <- function(ref, tool_dir, ask = FALSE) {
-  setting <- .backend_opt_in()
-  if (!is.na(setting)) return(setting)
-  if (!ask || !interactive()) return(FALSE)
-  cli::cli_alert_info(paste0(
-    "The loaded renv's pak backend does not use the renv cache. renvvv can install ",
-    "renv {.val {ref}} from GitHub into {.path {tool_dir}} and run this operation ",
-    "in a separate R process. Your session and the project's renv pin are not changed."
-  ))
-  isTRUE(utils::askYesNo("Install it now?", default = FALSE))
-}
-
-# A verified cache-aware engine, reusing an installed one first (offline);
-# otherwise a list with only a `reason`.
-.backend_engine <- function(ask = FALSE) {
+# Prefer a verified installed tool. A default bootstrap lives only for this
+# call. Persistent writes require the existing explicit provisioning setting.
+.backend_engine <- function(scratch) {
   for (package in c("callr", "fs", "jsonlite")) {
     if (!requireNamespace(package, quietly = TRUE)) {
       return(list(reason = paste0("isolated provisioning requires '", package, "'")))
@@ -140,32 +126,21 @@
   }
   engine <- if (dir.exists(tool_dir)) select(offline = TRUE)
   if (!is.null(engine$library)) return(engine)
-  if (!.backend_consent(ref, tool_dir, ask)) {
-    return(list(reason = paste0(
-      "installing the cache-aware renv was not approved (set ",
-      "options(renvvv.provision_renv = TRUE) to allow it)"
-    )))
+  setting <- .backend_opt_in()
+  if (identical(setting, FALSE)) {
+    return(list(reason = "installing the cache-aware renv was not approved"))
   }
+  if (is.na(setting)) tool_dir <- scratch
   select(offline = FALSE)
 }
 
-# Run the operation in the isolated worker with a cache-aware renv when the
-# loaded renv cannot preserve the renv cache under pak. NULL means "continue
-# in this session". `env` is the calling operation's frame.
-#
-# auto delegates only after the explicit opt-in (renvvv.provision_renv), so
-# by default it works with released dependencies and selects native renv.
-# An explicit pak request delegates whenever the loaded renv lacks the
-# integration and errors if no isolated engine can be used: it never falls
-# back to an uncached pak or silently to native renv.
+# A failed bootstrap can fall back before the operation starts. Never replay
+# an operation after the worker has started modifying the target.
 .backend_delegate <- function(operation, backend, env) {
   if (backend == "native" || isTRUE(getOption("renvvv.provision.keep_repos")) ||
+      (backend == "auto" && (!is.null(env$binary_policy) || .backend_opted_out() ||
+                             identical(.backend_opt_in(), FALSE))) ||
       is.null(.backend_pak_problem(renv_only = TRUE))) {
-    return(NULL)
-  }
-  if (backend == "auto" &&
-      (.backend_opted_out() || !isTRUE(.backend_opt_in()) ||
-       !requireNamespace("pak", quietly = TRUE))) {
     return(NULL)
   }
   explicit <- backend == "pak"
@@ -200,12 +175,25 @@
   if (is.null(project)) project <- renv::project()
   if (is.null(blocker) && is.null(project)) blocker <- "no renv project is active or supplied"
   if (!is.null(blocker)) return(give_up(blocker))
-  engine <- .backend_engine(ask = explicit)
+  if (identical(getOption("renv.consent"), FALSE)) stop("renv consent has been withdrawn")
+  if (!explicit && operation != "install" && !file.exists(renv::paths$lockfile(project = project))) {
+    return(give_up("no project lockfile is available to the worker"))
+  }
+  if (!explicit && length(renv::settings$external.libraries(project = project))) {
+    return(give_up("the project uses external libraries"))
+  }
+  scratch <- tempfile("renvvv-tools-")
+  on.exit(unlink(scratch, recursive = TRUE), add = TRUE)
+  engine <- .backend_engine(scratch)
   if (is.null(engine$library) || !identical(engine$backend, "pak")) {
     reason <- engine$reason
     if (is.null(reason)) reason <- "the provisioner did not select a verified pak backend"
     return(give_up(reason))
   }
+  if (!explicit) engine$fallback_native <- TRUE
+  if (interactive() && is.null(getOption("renv.consent")) &&
+      !nzchar(Sys.getenv("RENV_PATHS_ROOT")) && !nzchar(Sys.getenv("RENV_PATHS_CACHE")) &&
+      !dir.exists(renv::paths$root())) renv::consent()
   if (is.null(library) && operation != "prewarm") {
     library <- renv::paths$library(project = project)
   }
@@ -220,6 +208,7 @@
   result <- run$result
   if (is.list(result)) {
     result$requested_backend <- backend
+    if (!is.null(run$engine$fallback_reason)) result$backend_reason <- run$engine$fallback_reason
     result$provisioner <- run$engine[c("version", "commit", "backend")]
   }
   result

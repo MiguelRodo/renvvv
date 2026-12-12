@@ -78,6 +78,37 @@ requested in the inputs. If a preferred record cannot be restored safely,
 the package report shows the retained version or the missing package. Both
 snapshots describe the actual packages installed in their respective phases.
 
+### Choose a restore default
+
+Ordinary calls prefer cache-aware pak and use exact versions for restores.
+A compatible installed engine is reused first. With installed renvvv, callr,
+fs, jsonlite and pak 0.11.2, a missing cache-aware renv can be bootstrapped
+from a verified upstream main revision in a temporary directory. Cleanup runs
+on return and on error. Set `RENVVV_PROVISION_RENV=false` to prevent automatic
+bootstrap or `true` to keep reusable tools in `RENVVV_TOOL_DIR` (by default
+the renvvv user cache). Use `backend = "native"` to avoid pak entirely.
+Explicit `backend = NULL` or an explicit `use_pak` preserves legacy behaviour.
+
+For a shared development cache, set `RENVVV_RESTORE_POLICY=prefer_cache` in
+the environment or choose a default in R. The R option takes precedence.
+
+```r
+options(renvvv.restore_policy = "prefer_cache")
+report <- renvvv::renvvv_restore(details = TRUE)
+report$packages
+renvvv::renvvv_restore(prefer_cache = FALSE, details = TRUE) # exact for this call
+```
+
+* `prefer_cache` uses a cached pin first, otherwise the newest cached copy,
+  even an older version, then restores misses. Inspect substitutions before
+  relying on results.
+* `exact_or_newer` allows eligible newer binaries or cached versions while
+  preserving Git pins. Verified archive policies use native renv.
+* `exact` is the ordinary default. Missing pins are reported.
+
+Explicit restore choices win. These settings leave plain `renv::restore()`,
+image prewarming and the lockfile alone.
+
 ### Use a separate renv for provisioning
 
 For image builds, HPC, or older pinned projects, opt in to a separate
@@ -131,7 +162,7 @@ rate-limited; repeated cached selections do not need the API. `offline`
 does not prevent package operations from accessing
 their configured repositories.
 
-Native renv is the default. Pak needs released **pak 0.11.2** already
+The low-level `renvvv_provisioner()` defaults to native renv. Pak needs released **pak 0.11.2** already
 installed in a library visible to the launcher and an upstream renv
 revision containing the cache fix from rstudio/renv#2518. No stable
 release through renv 1.3.1 has that fix. For the experimental revision
@@ -139,7 +170,7 @@ tested by [MiguelRodo/DevContainerFeatures#325](https://github.com/MiguelRodo/De
 
 ```r
 engine <- renvvv::renvvv_provisioner(
-  "~/.cache/renvvv/tools", ref = "f7cc5022e8d17558d9f4fa4840365e8339a11964",
+  "~/.cache/renvvv/tools", ref = "1ca554e79ff7d075de9742ad777ce3f698098f6e",
   backend = "pak", fallback_native = TRUE
 )
 # Run a caller-selected retry with the same renv, but without pak:
