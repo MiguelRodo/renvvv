@@ -110,6 +110,35 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   }
 }</script>
 
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
 
 </head>
 
@@ -183,6 +212,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <ul>
   <li><a href="#choose-an-optional-profile" id="toc-choose-an-optional-profile" class="nav-link active" data-scroll-target="#choose-an-optional-profile">Choose an optional profile</a></li>
   <li><a href="#selection-and-compatibility" id="toc-selection-and-compatibility" class="nav-link" data-scroll-target="#selection-and-compatibility">Selection and compatibility</a></li>
+  <li><a href="#publish-or-use-a-release-catalogue" id="toc-publish-or-use-a-release-catalogue" class="nav-link" data-scroll-target="#publish-or-use-a-release-catalogue">Publish or use a release catalogue</a>
+  <ul class="collapse">
+  <li><a href="#start-a-catalogue-for-your-own-organisation" id="toc-start-a-catalogue-for-your-own-organisation" class="nav-link" data-scroll-target="#start-a-catalogue-for-your-own-organisation">Start a catalogue for your own organisation</a></li>
+  </ul></li>
   </ul>
 </nav>
     </div>
@@ -218,6 +251,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <h2 class="anchored" data-anchor-id="choose-an-optional-profile">Choose an optional profile</h2>
 <p>Set these variables before launching R, or use <code>Sys.setenv()</code> in the current process. Isolated provisioning workers inherit the variables. The equivalent <code>profile</code> and <code>urls</code> arguments to <code>renvvv_providers()</code> apply to that call only. This profile selects download locations. The renv project profile still selects a lockfile and library.</p>
 <table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
 <thead>
 <tr class="header">
 <th>Profile</th>
@@ -230,8 +267,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <td>None unless you supply URLs</td>
 </tr>
 <tr class="even">
-<td><code>satvi</code></td>
-<td>SATVILab’s R-universe</td>
+<td>Named alias such as <code>community</code></td>
+<td>Operator-defined <code>RENVVV_PROVIDER_COMMUNITY_URLS</code></td>
 </tr>
 <tr class="odd">
 <td><code>custom</code></td>
@@ -243,10 +280,11 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </tr>
 </tbody>
 </table>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Sys.setenv</span>(<span class="at">RENVVV_PROVIDER_PROFILE =</span> <span class="st">"satvi"</span>)</span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="fu">Sys.setenv</span>(<span class="at">RENVVV_PROVIDER_PROFILE =</span> <span class="st">"custom"</span>,</span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>           <span class="at">RENVVV_PROVIDER_URLS =</span> <span class="st">"https://example.org/r,https://example.net/r"</span>)</span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="fu">Sys.setenv</span>(<span class="at">RENVVV_PROVIDER_PROFILE =</span> <span class="st">"none"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="fu">Sys.setenv</span>(<span class="at">RENVVV_PROVIDER_COMMUNITY_URLS =</span> <span class="st">"https://example.r-universe.dev"</span>,</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>           <span class="at">RENVVV_PROVIDER_PROFILE =</span> <span class="st">"community"</span>)</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="fu">Sys.setenv</span>(<span class="at">RENVVV_PROVIDER_PROFILE =</span> <span class="st">"custom"</span>,</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>           <span class="at">RENVVV_PROVIDER_URLS =</span> <span class="st">"https://example.org/r,https://example.net/r"</span>)</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="fu">Sys.setenv</span>(<span class="at">RENVVV_PROVIDER_PROFILE =</span> <span class="st">"none"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>When an opted-in R-universe has no compatible binaries, the source repository is still available to direct installations. Trust a custom mirror only if you trust its operator. Binary policy may use an explicitly chosen mirror that declares the locked source in <code>BinaryOrigin</code> and supplies a SHA256 checksum. A checksum verifies the bytes against the index, not the operator.</p>
 <p>URLs replace the profile’s optional endpoints. Supply repository roots, without credentials, query strings or fragments. Use trusted HTTPS or local <code>file:///</code> URLs. A Linux repository root needs <code>src/contrib/PACKAGES</code> with <code>Built</code> and platform metadata. For R-universe, supply the base URL. Native macOS and Windows use R’s standard binary paths.</p>
 <p>For a direct, unlocked installation, pass the plan explicitly.</p>
@@ -268,8 +306,53 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <p>See <a href="../articles/compatibility.html">compatibility</a> for the platform test matrix.</p>
 <p>A source package can declare <code>NeedsCompilation: yes</code> yet ship no native library. When its installed <code>Built</code> metadata omits a platform, the policy checks the package contents before reuse. A native library, unknown payload, mismatched R series or incompatible OS rules out that exception.</p>
 <p>Some release archives preserve the branch name used before the release was cut. For example, BiocVersion 3.16.0 records <code>master</code> and 3.20.0 records <code>devel</code>. These markers are accepted only for an exact match to the locked version, canonical Bioconductor source, branch and Git revision at the release’s official software repository. This does not enable development repositories or permit an upgrade from an unverified branch.</p>
+</section>
+<section id="publish-or-use-a-release-catalogue" class="level2">
+<h2 class="anchored" data-anchor-id="publish-or-use-a-release-catalogue">Publish or use a release catalogue</h2>
+<p>A catalogue is an explicit trust decision. Only use one from an organisation whose code you would install. Pin the JSON file or a commit-specific HTTPS URL for reproducible builds. No account, owner, release or catalogue is discovered automatically. To migrate a previously built-in profile, set <code>RENVVV_PROVIDER_&lt;UPPERCASE_NAME&gt;_URLS</code> in your image or use <code>custom</code> with <code>RENVVV_PROVIDER_URLS</code>. An explicit URL list wins.</p>
+<p>Put schema 1 in releases.json at the root of the default branch of the GitHub repository that owns the assets. Listing reads only that file. The default list includes approved, compatible builds newest first. Use compatible_only = FALSE to diagnose rejected targets. A private or unpublished repository cannot be read anonymously. Use a reviewed local catalogue copy for offline discovery.</p>
+<p>Install prerequisites first. The installer requires an exact version or explicit <span class="citation" data-cites="latest">@latest</span> and never prompts. <span class="citation" data-cites="latest">@latest</span> means the highest approved package version compatible with this target, independent of tag dates. Ambiguous origins fail. Neither option snapshots the project or compiles a source fallback.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co">#| eval: false</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>repo <span class="ot">&lt;-</span> <span class="st">"example/binaries"</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>renvvv<span class="sc">::</span><span class="fu">renv3_github_release_binaries</span>(<span class="st">"examplePkg"</span>, <span class="at">repo =</span> repo)</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>asset <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_install_github_release_binary</span>(<span class="st">"examplePkg@1.2.3"</span>, <span class="at">repo =</span> repo)</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>renvvv<span class="sc">::</span><span class="fu">renv3_install_github_release_binary</span>(<span class="st">"examplePkg@latest"</span>, <span class="at">repo =</span> repo)</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(asset[<span class="fu">c</span>(<span class="st">"source"</span>, <span class="st">"revision"</span>, <span class="st">"url"</span>, <span class="st">"sha256"</span>)])</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>For a build, mount the locks and catalogue read-only, use a fresh writable cache and run the helper during one image layer. Include jsonlite, tar, a SHA-256 verifier and renv with strict restore support in the builder.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="co">#| eval: false</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>report <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_prewarm_github_release_binaries</span>(</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>  <span class="fu">c</span>(<span class="st">"analysis/renv.lock"</span>, <span class="st">"report/renv.lock"</span>), <span class="st">"releases.json"</span>, <span class="st">"/renv/cache"</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(<span class="fu">vapply</span>(report<span class="sc">$</span>results, <span class="cf">function</span>(x) x<span class="sc">$</span>status, <span class="st">""</span>))</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="fu">print</span>(report<span class="sc">$</span>assets)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The helper tries exact pins first. If packages remain missing it looks for compatible newer cache entries or ordinary provider binaries for those gaps. It never uses <span class="citation" data-cites="latest">@latest</span> on a lock, changes Git pins or installs anything into a project. Use relaxed = FALSE or set RENVVV_PREWARM_RELAXED=false to disable the second pass. Check report<span class="math inline">\(exact for the first pass and report\)</span>results for final coverage and version differences. A partial cache is usable. Each project still chooses its restore policy.</p>
+<p>The helper reads original records and creates a temporary indexed repository per lock. It reuses downloads across locks and deletes the indexes and archives afterwards. An invalid selected asset stops the build. Unmatched records use the existing exact policy, which can build sources. Check <code>acquisition</code> on each package, save the report outside the image and repeat the restore offline. Only copy the verified cache into the compatible runtime. Omit the helper entirely to disable release downloads.</p>
+<section id="start-a-catalogue-for-your-own-organisation" class="level3">
+<h3 class="anchored" data-anchor-id="start-a-catalogue-for-your-own-organisation">Start a catalogue for your own organisation</h3>
+<ol type="1">
+<li>Check existing binary repositories. If any index is unavailable, investigate before commissioning a build. Review source identity, licensing, attribution, builder digest, dependencies and the requested target.</li>
+<li>Build the exact source in a matching Linux image. Preserve the original metadata. Add X-Binary-Source, X-Binary-Revision and X-Binary-Source-SHA256 to the installed DESCRIPTION and Meta/package.rds. Use the repository version or source digest for CRAN, a verified commit for a pinned Bioconductor build, or owner/repo@fullsha and the complete GitHub commit for Git sources. Preserve Git remote fields. Tar the installed package directory without links. Check a clean install and namespace load before redistribution.</li>
+<li>Have a reviewer approve redistribution. Create a versioned release tagged Package-Version. Upload a new target-specific archive without overwriting any earlier archive. If immutable, use Package-Version-r2, then -r3 and so on. Download the public bytes anonymously and verify them.</li>
+<li>Append one record to the assets array. Publish the catalogue under your own control. Replace example values and hashes below. Use null for plain R and a release string such as “3.20” for Bioconductor. Exact R patch, distro codename, architecture and Bioconductor must all match.</li>
+</ol>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode json code-with-copy"><code class="sourceCode json"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">"schema"</span><span class="fu">:</span> <span class="dv">1</span><span class="fu">,</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">"assets"</span><span class="fu">:</span> <span class="ot">[</span><span class="fu">{</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    <span class="dt">"package"</span><span class="fu">:</span> <span class="st">"examplePkg"</span><span class="fu">,</span> <span class="dt">"version"</span><span class="fu">:</span> <span class="st">"1.2.3"</span><span class="fu">,</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">"source"</span><span class="fu">:</span> <span class="st">"CRAN"</span><span class="fu">,</span> <span class="dt">"revision"</span><span class="fu">:</span> <span class="st">"1.2.3"</span><span class="fu">,</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">"source_url"</span><span class="fu">:</span> <span class="st">"https://cran.r-project.org/src/contrib/examplePkg_1.2.3.tar.gz"</span><span class="fu">,</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">"source_sha256"</span><span class="fu">:</span> <span class="st">"&lt;64 hex digits for the original source&gt;"</span><span class="fu">,</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>    <span class="dt">"os"</span><span class="fu">:</span> <span class="st">"linux"</span><span class="fu">,</span> <span class="dt">"distro"</span><span class="fu">:</span> <span class="st">"noble"</span><span class="fu">,</span> <span class="dt">"arch"</span><span class="fu">:</span> <span class="st">"x86_64"</span><span class="fu">,</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    <span class="dt">"r_patch"</span><span class="fu">:</span> <span class="st">"4.5.3"</span><span class="fu">,</span> <span class="dt">"bioc"</span><span class="fu">:</span> <span class="kw">null</span><span class="fu">,</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    <span class="dt">"status"</span><span class="fu">:</span> <span class="st">"published"</span><span class="fu">,</span> <span class="dt">"redistribution_approved"</span><span class="fu">:</span> <span class="kw">true</span><span class="fu">,</span> <span class="dt">"reviewer"</span><span class="fu">:</span> <span class="st">"reviewer-name"</span><span class="fu">,</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">"url"</span><span class="fu">:</span> <span class="st">"https://github.com/example/binaries/releases/download/examplePkg-1.2.3/examplePkg_1.2.3-linux-noble-x86_64-R4.5.3-plain.tar.gz"</span><span class="fu">,</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">"sha256"</span><span class="fu">:</span> <span class="st">"&lt;64 hex digits for the approved archive&gt;"</span></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>  <span class="fu">}</span><span class="ot">]</span></span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The catalogue authenticates the expected bytes only to the extent that its publisher is trusted. The consumer checks the recorded build and source identity against the archive. It does not independently rebuild the source.</p>
 
 
+</section>
 </section>
 
 </main> <!-- /main -->

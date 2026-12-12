@@ -166,7 +166,7 @@ ul.task-list li input[type="checkbox"] {
 </header>
 
 
-<p>After installing renvvv, open the full argument and return-value reference in R with, for example, <code>help("renvvv_unify", package = "renvvv")</code>.</p>
+<p>After installing renvvv, open the full argument and return-value reference in R with, for example, <code>help("renv3_unify", package = "renvvv")</code>.</p>
 <table class="caption-top table">
 <thead>
 <tr class="header">
@@ -176,51 +176,51 @@ ul.task-list li input[type="checkbox"] {
 </thead>
 <tbody>
 <tr class="odd">
-<td><code>renvvv_install()</code></td>
+<td><code>renv3_install()</code></td>
 <td>Install package references and retry individual failures.</td>
 </tr>
 <tr class="even">
-<td><code>renvvv_restore()</code></td>
+<td><code>renv3_restore()</code></td>
 <td>Restore packages selected by a lockfile.</td>
 </tr>
 <tr class="odd">
-<td><code>renvvv_update()</code></td>
+<td><code>renv3_update()</code></td>
 <td>Update packages selected by a lockfile.</td>
 </tr>
 <tr class="even">
-<td><code>renvvv_restore_and_update()</code></td>
+<td><code>renv3_restore_and_update()</code></td>
 <td>Run restore and update in sequence.</td>
 </tr>
 <tr class="odd">
-<td><code>renvvv_init()</code></td>
+<td><code>renv3_init()</code></td>
 <td>Set up a project, install its dependencies from cache where possible, and snapshot.</td>
 </tr>
 <tr class="even">
-<td><code>renvvv_unify()</code></td>
+<td><code>renv3_unify()</code></td>
 <td>Combine lockfiles and optional extra packages into a usable snapshot, with an optional updated snapshot.</td>
 </tr>
 <tr class="odd">
-<td><code>renvvv_prewarm()</code></td>
+<td><code>renv3_prewarm()</code></td>
 <td>Build and verify lockfile packages in disposable libraries to populate the renv cache.</td>
 </tr>
 <tr class="even">
-<td><code>renvvv_cache_list()</code></td>
+<td><code>renv3_cache_list()</code></td>
 <td>List package versions and entries in the configured renv cache.</td>
 </tr>
 <tr class="odd">
-<td><code>renvvv_cache_purge()</code></td>
+<td><code>renv3_cache_purge()</code></td>
 <td>Preview or remove cache entries whose versions are absent from selected lockfiles.</td>
 </tr>
 <tr class="even">
-<td><a href="../articles/providers.html"><code>renvvv_providers()</code></a></td>
+<td><a href="../articles/providers.html"><code>renv3_providers()</code></a></td>
 <td>Check binary indexes and explain provider selection and source fallbacks.</td>
 </tr>
 <tr class="odd">
-<td><code>renvvv_provisioner()</code></td>
+<td><code>renv3_provisioner()</code></td>
 <td>Select, install, or reuse a verified renv in a dedicated tool library.</td>
 </tr>
 <tr class="even">
-<td><code>renvvv_provision()</code></td>
+<td><code>renv3_provision()</code></td>
 <td>Run an operation in a separate R process using that renv.</td>
 </tr>
 <tr class="odd">
@@ -229,7 +229,7 @@ ul.task-list li input[type="checkbox"] {
 </tr>
 </tbody>
 </table>
-<p>The legacy <code>renv3_install()</code>, <code>renv3_restore()</code>, <code>renv3_update()</code>, and <code>renv3_restore_and_update()</code> names are aliases for their <code>renvvv_*</code> counterparts.</p>
+<p>Each <code>renv3_*</code> function also has an identical <code>renvvv_*</code> alias. For example, <code>renvvv::renv3_init()</code> and <code>renvvv::renvvv_init()</code> share the same arguments, defaults and help page.</p>
 <p>See <a href="../articles/getting-started.html">Get started</a> and <a href="../articles/provisioning.html">Provisioning workflows</a> for examples.</p>
 
 
