@@ -86,3 +86,10 @@ A source package can declare `NeedsCompilation: yes` yet ship no native
 library. When its installed `Built` metadata omits a platform, the policy
 checks the package contents before reuse. A native library, unknown payload,
 mismatched R series or incompatible OS rules out that exception.
+
+Some release archives preserve the branch name used before the release
+was cut. For example, BiocVersion 3.16.0 records `master` and 3.20.0
+records `devel`. These markers are accepted only for an exact match to
+the locked version, canonical Bioconductor source, branch and Git revision
+at the release's official software repository. This does not enable
+development repositories or permit an upgrade from an unverified branch.

@@ -54,6 +54,13 @@ unresolved packages. For restore and updates, use `github`, `non_github` and
 `skip` to control the requested set. Set `biocmanager_install = TRUE` to
 use BiocManager for Bioconductor installations.
 
+With an explicit `binary_policy`, an exact recommended package already
+supplied by R can satisfy a public CRAN pin. The staged restore checks
+its origin, version, build, dependencies and loadability before linking
+the project library to R's installation. The result reports `installed`.
+This does not add a cache entry. Recheck the library after replacing R,
+even when the R version number stays the same.
+
 ## Projects and lockfiles
 
 From an inactive project directory with a lockfile for the current
