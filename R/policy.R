@@ -76,6 +76,17 @@
 .policy_origin <- function(desc, record, repository, bioc, path = NULL) {
   if (!identical(unname(desc["Package"]), record$Package) ||
       !.policy_built(desc, .policy_installed_files(path))) return(FALSE)
+  # R supplies recommended packages without renv's RemoteRepos field.
+  # A CRAN label alone never authenticates a cache or project entry.
+  if (!is.null(path) && identical(record$Source, "Repository") &&
+      .policy_cran_mirror(repository) && identical(unname(desc["Repository"]), "CRAN") &&
+      identical(unname(desc["Priority"]), "recommended") &&
+      identical(unname(desc["Version"]), record$Version) &&
+      !any(startsWith(names(desc), "Remote")) && !any(startsWith(names(record), "Remote")) &&
+      dir.exists(file.path(.Library, record$Package)) &&
+      identical(normalizePath(path), normalizePath(file.path(.Library, record$Package)))) {
+    return(TRUE)
+  }
   if (.policy_git(record)) {
     sha <- record$RemoteSha
     fields <- intersect(names(record), c("RemoteUrl", "RemoteHost", "RemoteRepo",
@@ -338,6 +349,20 @@
           acceptable(unname(installed["Version"])) && compatible(installed)) {
         desc <- installed
         reuse[pkg] <- file.path(library, pkg)
+        acquisition[pkg] <- "installed"
+      }
+    }
+    # renv::restore() includes .Library in its snapshot and does nothing
+    # when a bundled package already matches, even with rebuild = TRUE.
+    bundled <- file.path(.Library, pkg)
+    if (is.null(desc) && !is.null(library) && !git && .policy_cran_mirror(origin) &&
+        pkg %in% base && file.exists(file.path(bundled, "DESCRIPTION"))) {
+      installed <- read.dcf(file.path(bundled, "DESCRIPTION"))[1L, ]
+      if (identical(unname(installed["Priority"]), "recommended") &&
+          identical(unname(installed["Version"]), rec$Version) &&
+          matches(installed, pkg, bundled) && compatible(installed)) {
+        desc <- installed
+        reuse[pkg] <- bundled
         acquisition[pkg] <- "installed"
       }
     }
