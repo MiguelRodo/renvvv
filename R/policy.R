@@ -7,7 +7,24 @@
   }
 }
 
-.policy_built <- function(desc) {
+# NeedsCompilation describes the source tarball. Some packages (e.g.
+# tidyselect 1.2.1) compile only tests and ship no native library. A blank
+# Built platform is acceptable only for an inspected, platform-free payload.
+.policy_pure <- function(files) {
+  all(c("DESCRIPTION", "Meta/package.rds") %in% files) &&
+    !anyNA(files) &&
+    !any(grepl("(^|/)(libs|bin|exec|[.][.])(/|$)|[.](so([.][0-9]+)*|dll|dylib|o|a|exe)$",
+               files, ignore.case = TRUE))
+}
+
+.policy_installed_files <- function(path) {
+  if (is.null(path) || !dir.exists(path)) return(NULL)
+  files <- list.files(path, all.files = TRUE, recursive = TRUE, include.dirs = TRUE, no.. = TRUE)
+  if (any(nzchar(Sys.readlink(file.path(path, files)), keepNA = TRUE), na.rm = TRUE)) return(NULL)
+  files
+}
+
+.policy_built <- function(desc, files = NULL) {
   built <- unname(desc["Built"])
   if (is.na(built)) return(FALSE)
   parts <- trimws(strsplit(built, ";", fixed = TRUE)[[1L]])
@@ -17,7 +34,7 @@
   abi <- function(x) sub("^x86_64-conda-linux-gnu$", "x86_64-pc-linux-gnu", x)
   length(parts) >= 4L && startsWith(parts[1L], paste0("R ", series, ".")) &&
     (abi(parts[2L]) == abi(R.version$platform) ||
-       (!nzchar(parts[2L]) && !identical(unname(desc["NeedsCompilation"]), "yes"))) &&
+       (!nzchar(parts[2L]) && .policy_pure(files))) &&
     parts[4L] == .Platform$OS.type
 }
 
@@ -34,8 +51,9 @@
   ), url))
 }
 
-.policy_origin <- function(desc, record, repository, bioc) {
-  if (!identical(unname(desc["Package"]), record$Package) || !.policy_built(desc)) return(FALSE)
+.policy_origin <- function(desc, record, repository, bioc, path = NULL) {
+  if (!identical(unname(desc["Package"]), record$Package) ||
+      !.policy_built(desc, .policy_installed_files(path))) return(FALSE)
   if (.policy_git(record)) {
     sha <- record$RemoteSha
     fields <- intersect(names(record), c("RemoteUrl", "RemoteHost", "RemoteRepo",
@@ -117,9 +135,14 @@
   } else {
     utils::untar(path, files = member, exdir = tmp)
   }
+  contents <- function() {
+    files <- if (ext == ".zip") utils::unzip(path, list = TRUE)$Name else utils::untar(path, list = TRUE)
+    if (!all(startsWith(files, paste0(package, "/"))) || any(grepl("\\\\", files))) return(NULL)
+    substring(files, nchar(package) + 2L)
+  }
   desc <- read.dcf(file.path(tmp, member))[1L, ]
   if (!identical(unname(desc["Package"]), package) || !identical(unname(desc["Version"]), version) ||
-      !.policy_built(desc) || (!is.na(desc["RemoteType"]) &&
+      !.policy_built(desc, contents()) || (!is.na(desc["RemoteType"]) &&
         !desc["RemoteType"] %in% c("standard", "cran", "bioc"))) return(NULL)
   list(path = path, desc = desc)
 }
@@ -210,8 +233,8 @@
         !(.policy_cran_mirror(url) && .policy_cran_mirror(rec$RemoteRepos))) return(NA_character_)
     url
   }, "")
-  matches <- function(desc, pkg) {
-    !is.null(records[[pkg]]) && .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc)
+  matches <- function(desc, pkg, path) {
+    !is.null(records[[pkg]]) && .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path)
   }
   deps <- lapply(records, .policy_deps)
   locked <- vapply(records, "[[", "", "Version")
@@ -268,7 +291,7 @@
     desc <- NULL
     if (!is.null(library) && file.exists(file.path(library, pkg, "DESCRIPTION"))) {
       installed <- read.dcf(file.path(library, pkg, "DESCRIPTION"))[1L, ]
-      if (matches(installed, pkg) && acceptable(unname(installed["Version"])) && compatible(installed)) {
+      if (matches(installed, pkg, file.path(library, pkg)) && acceptable(unname(installed["Version"])) && compatible(installed)) {
         desc <- installed
         reuse[pkg] <- file.path(library, pkg)
         acquisition[pkg] <- "installed"

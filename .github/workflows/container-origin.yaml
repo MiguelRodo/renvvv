@@ -17,8 +17,11 @@ jobs:
             echo "$root"
             curl -fsSL --retry 2 "$root/src/contrib/PACKAGES.gz" > PACKAGES.gz
             gzip -dc PACKAGES.gz | awk 'BEGIN { RS="" } /^Package: tidyselect\n/ {print}'
-            if curl -fsSL "$root/src/contrib/tidyselect_1.2.1.tar.gz" > package.tar.gz; then
-              tar -xzOf package.tar.gz tidyselect/DESCRIPTION
-              md5sum package.tar.gz
+            archive=tidyselect_1.2.1.tar.gz
+            if [[ $root == *container-binaries* ]]; then
+              archive=tidyselect_1.2.1_R_x86_64-pc-linux-gnu.tar.gz
             fi
+            curl -fsSL "$root/src/contrib/$archive" > package.tar.gz
+            tar -xzOf package.tar.gz tidyselect/DESCRIPTION
+            md5sum package.tar.gz
           done
