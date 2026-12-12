@@ -31,6 +31,13 @@
 #'   binary package repositories (Posit Package Manager on supported Linux
 #'   distros, `pkgType = "both"` on macOS/Windows) and enables
 #'   `renv.config.ppm.enabled` for faster installations.
+#' @param binary_policy Optional explicit staged policy. `"exact"` requires
+#'   locked versions. `"exact_or_newer"` permits compatible newer installed,
+#'   cached or binary versions from the same origin. Git pins remain exact.
+#'   With either policy, `prefer_binaries = FALSE` skips binary discovery.
+#'   The policy takes precedence over `prefer_cache` and `relaxed`. Leave
+#'   `NULL` to preserve the original restore routes and their defaults.
+#'   Requires native renv with `restore(strict, retry)`.
 #' @param ncpus Integer or `NULL`. Number of CPUs for parallel source builds.
 #'   When `NULL` (default), respects any existing `getOption("Ncpus")`,
 #'   otherwise uses scheduler environment variables (`SLURM_CPUS_PER_TASK`,
@@ -140,9 +147,14 @@ renvvv_restore <- function(github = TRUE,
                            relaxed = FALSE,
                            skip_incompatible = FALSE,
                            split_depth = 3L,
-                           retain_installed = FALSE) {
+                           retain_installed = FALSE,
+                           binary_policy = NULL) {
+  .policy_validate(binary_policy)
+  if (!is.null(binary_policy)) {
+    prefer_cache <- relaxed <- skip_incompatible <- FALSE
+  }
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
-  if (isTRUE(relaxed) && is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
+  if ((isTRUE(relaxed) || !is.null(binary_policy)) && is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
   if (!is.null(backend)) {
     delegated <- .backend_delegate("restore", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
@@ -177,12 +189,20 @@ renvvv_restore <- function(github = TRUE,
     args_restore <- .provision_target_args(args_restore)
     lock_packages <- names(.recovery_lock(args_restore)$Packages)
     selection <- .backend_select(backend, lock_packages)
+    if (!is.null(binary_policy)) {
+      if (!isTRUE(github)) {
+        records <- .provision_lockfile(args_restore)
+        skip <- union(skip, names(Filter(.policy_git, records)))
+      }
+      selection <- .policy_backend(selection)
+    }
     staged <- .recovery_restore(
       selection, relaxed = relaxed, skip_incompatible = skip_incompatible,
       split_depth = split_depth, skip = skip, non_github = non_github,
       prefer_cache = prefer_cache, transactional = transactional,
       args_restore = args_restore, ncpus = ncpus, details = details,
-      retain_installed = retain_installed
+      retain_installed = retain_installed, binary_policy = binary_policy,
+      prefer_binaries = prefer_binaries
     )
     if (!is.null(staged)) return(invisible(staged))
     if (selection$selected == "pak" && "pak" %in% lock_packages) {
