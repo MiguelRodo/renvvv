@@ -1,0 +1,101 @@
+test_that("development scan extends only the in-memory request and reuses cached additions", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  fixture <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  path <- file.path(sb$project, "renv.lock")
+  lock <- fixture$cases$left
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  script <- file.path(sb$project, "analysis.R")
+  writeLines(c("library(dcLeft)", "library(dcProbeUser)", "library(dcABefore)"), script)
+
+  exact <- renv3_restore_exact(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_identical(exact$status, "complete")
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
+  expect_false(dir.exists(file.path(sb$library, "dcABefore")))
+  renvvv_restore_relaxed(sb$project, sb$library, prefer_binaries = FALSE, scan = FALSE)
+  expect_false(dir.exists(file.path(sb$library, "dcABefore")))
+
+  run <- renv3_populate(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_setequal(run$scan$planned, c("dcProbeUser", "dcProbe", "dcABefore"))
+  expect_false(anyDuplicated(vapply(run$attempt_log, `[[`, "", "id")) > 0L)
+  fresh_rows <- Filter(function(row) row$package %in% run$scan$planned, run$packages)
+  expect_length(fresh_rows, 3L)
+  expect_true(all(vapply(fresh_rows, function(row) is.null(row$lockfile_match), FALSE)))
+  expect_identical(.recovery_run_fixture(sb$library, "dcProbeUser"), "1.0.0")
+  expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
+  expect_identical(tools::md5sum(path), before)
+
+  # Check the cache-first path without a usable source index or library.
+  index <- file.path(fixture$workspace, "repo", "src", "contrib")
+  offline <- paste0(index, "-offline")
+  stopifnot(file.rename(index, offline))
+  on.exit(file.rename(offline, index), add = TRUE)
+  fresh <- file.path(sb$root, "fresh")
+  warm <- renvvv_restore_relaxed(sb$project, fresh, prefer_binaries = FALSE)
+  expect_setequal(warm$scan$planned, run$scan$planned)
+  expect_identical(.recovery_run_fixture(fresh, "dcProbeUser"), "1.0.0")
+  expect_identical(tools::md5sum(path), before)
+})
+
+test_that("a scan cannot replace Git records, alter pinned dependencies or mask missing records", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  fixture <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  lock <- fixture$cases$left
+  lock$Packages$dcABefore <- list(Package = "dcABefore", Source = "GitHub",
+                                 RemoteSha = strrep("a", 40L), Version = "1.0.0")
+  writeLines(c("library(dcABefore)", "library(dcRight)", "library(dcMissing)"),
+             file.path(sb$project, "analysis.R"))
+  extra <- .restore_scan(sb$project, lock, sb$library)
+  expect_length(extra$records, 0L)
+  expect_setequal(names(extra$unresolved), c("dcRight", "dcMissing"))
+  lock$Packages$dcABefore <- NULL
+  run <- renvvv_restore_relaxed(sb$project, sb$library, lock, prefer_binaries = FALSE)
+  expect_identical(run$status, "partial")
+  expect_setequal(names(run$scan$unresolved), c("dcRight", "dcMissing"))
+  expect_identical(.recovery_run_fixture(sb$library, "dcLeft"), "1.0.0")
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
+  expect_false(dir.exists(file.path(sb$library, "dcRight")))
+  expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+  expect_false(file.exists(file.path(sb$project, "renv.lock")))
+})
+
+test_that("only implicit no-lock relaxed requests initialise a project", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  path <- renv::paths$lockfile(project = sb$project)
+  expect_error(renvvv_restore_exact(sb$project), "lockfile")
+  expect_error(renvvv_restore_relaxed(sb$project, lockfile = path), "lockfile")
+  expect_error(renvvv_restore_relaxed(sb$project, sb$library), "default project library")
+  expect_identical(renv3_populate, renv3_restore_relaxed)
+  expect_identical(renvvv_populate, renv3_populate)
+  expect_identical(renvvv_restore_relaxed, renv3_restore_relaxed)
+  expect_identical(renvvv_restore_exact, renv3_restore_exact)
+  result <- renvvv_populate(sb$project, scan = FALSE)
+  expect_identical(result$operation, "init")
+  expect_false(result$snapshot)
+  expect_false(file.exists(path))
+})
+
+
+test_that("relaxed restoration repairs an older library and never downgrades a newer one", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  lock <- .recovery_fixture()$cases$left
+  lock$Packages$dcLeft <- NULL
+  restore <- function(version) {
+    lock$Packages$dcDep$Version <- version
+    renvvv_restore_relaxed(sb$project, sb$library, lock, prefer_binaries = FALSE, scan = FALSE)
+  }
+  expect_identical(restore("1.0.0")$status, "complete")
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
+  expect_identical(restore("2.0.0")$status, "complete")
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
+  expect_identical(restore("1.0.0")$packages[[1L]]$outcome, "substituted")
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
+})
