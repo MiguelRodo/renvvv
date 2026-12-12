@@ -24,11 +24,15 @@
 
 .provider_urls <- function(profile, urls) {
   if (!is.character(profile) || length(profile) != 1L ||
-      !profile %in% c("auto", "none", "satvi", "custom")) stop("Invalid provider profile.")
+      !grepl("^[a-z][a-z0-9_]*$", profile)) stop("Invalid provider profile.")
   if (profile == "none") return(character())
+  if (!profile %in% c("auto", "custom")) {
+    key <- paste0("RENVVV_PROVIDER_", toupper(profile), "_URLS")
+    if (!length(urls) || identical(urls, "")) urls <- Sys.getenv(key)
+    if (!nzchar(urls[1L])) stop("Unconfigured provider profile. Set ", key, " or RENVVV_PROVIDER_URLS.")
+  }
   if (!length(urls) || identical(urls, "")) {
     if (profile == "custom") stop("The custom provider profile requires URLs.")
-    if (profile == "satvi") return("https://satvilab.r-universe.dev")
     return(character())
   }
   urls <- trimws(unlist(strsplit(urls, ",", fixed = TRUE)))
@@ -145,7 +149,7 @@
 #' @param bioc Bioconductor release string. By default use the repository
 #'   version, image configuration or installed BiocVersion, when available.
 #' @param profile One of `auto` (generic), `none` (ignore additional providers),
-#'   `satvi` (SATVILab R-universe) or `custom` (requires `urls`).
+#'   `custom` (requires `urls`) or an alias configured via `RENVVV_PROVIDER_NAME_URLS`.
 #' @param urls Additional repository roots, as a vector or comma-separated.
 #'   Explicit URLs replace the profile's additional repositories.
 #' @return A list with `platform`, a `providers` data frame of decisions and

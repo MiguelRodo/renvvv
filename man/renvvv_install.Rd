@@ -114,7 +114,7 @@ one failing package does not prevent the installation of others.
 \examples{
 \dontrun{
 # Install multiple packages robustly
-renvvv_install(c("dplyr", "ggplot2", "SATVILab/projr@dev"))
+renvvv_install(c("dplyr", "ggplot2", "example/project@dev"))
 
 # Pass arbitrary parameters down to renv::install
 renvvv_install(c("dplyr"), args_install = list(rebuild = TRUE))
