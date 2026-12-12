@@ -28,6 +28,13 @@
     "text": "Prewarm and inspect a shared cache\nwarm &lt;- renvvv::renvvv_prewarm(\"analysis-a/renv.lock\", backend = \"native\")\nwarm$status\nwarm$packages\n\nrenvvv::renvvv_cache_list()\nrenvvv::renvvv_cache_purge(\n  c(\"analysis-a/renv.lock\", \"analysis-b/renv.lock\"),\n  dry_run = TRUE\n)\nPrewarming fills the configured cache from disposable libraries. A cached package can still be incompatible with other packages in a particular project library. Before purging, preview removals against all lockfiles that use the cache. Removing a cache entry also makes it unavailable to projects linked to that entry."
   },
   {
+    "objectID": "articles/provisioning.html#verify-a-container-restore",
+    "href": "articles/provisioning.html#verify-a-container-restore",
+    "title": "Provisioning workflows",
+    "section": "Verify a container restore",
+    "text": "Verify a container restore\nThe renv-cache feature uses renvvv to prepare packages during an image build. The production R and Bioconductor image includes the feature. Its small test lockfile only verifies the image.\nFor an offline project, prewarm the intended lockfile and exact renv version. Test with the network disabled and a fresh writable runtime. From the project root inside the container, check the active profile before invoking the image CLI.\nRscript -e 'p &lt;- renv::paths$lockfile(project = getwd()); print(p); stopifnot(file.exists(p))' &&\n  renv-cache-restore --restore\nKeep the project’s activation files and writable /renv/runtime directory. Reopen the project in a second container with the same image and storage. Run renv::status() and exercise a compiled package that the analysis uses. This tests whether the library links still resolve to the baked or writable cache."
+  },
+  {
     "objectID": "articles/provisioning.html#use-a-separate-renv-for-provisioning",
     "href": "articles/provisioning.html#use-a-separate-renv-for-provisioning",
     "title": "Provisioning workflows",
