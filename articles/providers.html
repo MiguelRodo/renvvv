@@ -267,6 +267,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </ul>
 <p>See <a href="../articles/compatibility.html">compatibility</a> for the platform test matrix.</p>
 <p>A source package can declare <code>NeedsCompilation: yes</code> yet ship no native library. When its installed <code>Built</code> metadata omits a platform, the policy checks the package contents before reuse. A native library, unknown payload, mismatched R series or incompatible OS rules out that exception.</p>
+<p>Some release archives preserve the branch name used before the release was cut. For example, BiocVersion 3.16.0 records <code>master</code> and 3.20.0 records <code>devel</code>. These markers are accepted only for an exact match to the locked version, canonical Bioconductor source, branch and Git revision at the release’s official software repository. This does not enable development repositories or permit an upgrade from an unverified branch.</p>
 
 
 </section>
