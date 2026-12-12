@@ -309,3 +309,14 @@
   do.call(on.exit, list(as.call(list(cleanup)), add = TRUE, after = FALSE), envir = env)
   list(url = "https://fixture.invalid/org/dcRemote.git", first = first, advance = advance)
 }
+
+# Different versions of renv may warn more than once (or not at all)
+# when deliberately requesting a version absent from a fixture repository.
+# Check each diagnostic. Any unrelated warning fails the assertion.
+.fixture_diagnostics <- function(code, pattern) {
+  withCallingHandlers(code, warning = function(w) {
+    message <- conditionMessage(w)
+    testthat::expect_match(message, pattern, fixed = TRUE)
+    invokeRestart("muffleWarning")
+  })
+}
