@@ -10,19 +10,30 @@ development environment and check which packages still need attention.
 
 ## Installation
 
+Install from [MiguelRodo’s R-universe](https://miguelrodo.r-universe.dev/renvvv)
+and check the version available to your R session.
+
 ```r
-# install.packages("devtools")
-devtools::install_github("MiguelRodo/renvvv@latest")
+install.packages("renvvv", repos = c(
+  "https://miguelrodo.r-universe.dev",
+  "https://cloud.r-project.org"
+))
+packageVersion("renvvv")
 ```
 
-Pin a specific release with a tag such as `@v0.10.3`. The examples use
-the current source API. Version 0.10.3 has `renv3_restore()` but lacks
-the three helpers below and uses `renvvv_*` for many other functions.
+To install [0.12.0](https://github.com/MiguelRodo/renvvv/releases/tag/v0.12.0)
+directly from GitHub, pin the release tag.
+
+```r
+# install.packages("devtools")
+devtools::install_github("MiguelRodo/renvvv@v0.12.0")
+```
+
+The three restore helpers below are available from version 0.11.0.
 
 ## Populate a development project
 
-Run this in the project directory with a version that exports
-`renv3_populate()`. To check, run `getNamespaceExports("renvvv")`.
+Run this in the project directory.
 
 ```r
 result <- renvvv::renv3_populate()
