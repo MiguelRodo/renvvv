@@ -1,5 +1,8 @@
 # renvvv 0.12.0
 
+* Update the maintainer name and contact email for R-universe attribution.
+  Package functions are unchanged from 0.11.0.
+
 # renvvv 0.11.0
 
 * Use `renv3_populate()` to fill missing dependencies in new or existing
