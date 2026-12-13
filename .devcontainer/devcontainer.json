@@ -1,5 +1,5 @@
 {
-  "image": "ghcr.io/miguelrodo/devcontainers-main:v1.13.1",
+  "image": "ghcr.io/miguelrodo/devcontainers-main@sha256:615ab3d212b00977847d3703068eb3187f97416113fc6a3a4f35df0420e939ff",
   "customizations": {
     "vscode": {
       "extensions": [
