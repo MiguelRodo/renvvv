@@ -67,14 +67,14 @@
     "href": "articles/getting-started.html#installation",
     "title": "Getting started with renvvv",
     "section": "Installation",
-    "text": "Installation\n# install.packages(\"devtools\")\ndevtools::install_github(\"MiguelRodo/renvvv@latest\")\nPin a specific release with a tag such as @v0.10.3. The examples use the current source API. Version 0.10.3 has renv3_restore() but lacks the three helpers below and uses renvvv_* for many other functions."
+    "text": "Installation\nInstall from MiguelRodo’s R-universe and check the version available to your R session.\ninstall.packages(\"renvvv\", repos = c(\n  \"https://miguelrodo.r-universe.dev\",\n  \"https://cloud.r-project.org\"\n))\npackageVersion(\"renvvv\")\nTo install 0.12.0 directly from GitHub, pin the release tag.\n# install.packages(\"devtools\")\ndevtools::install_github(\"MiguelRodo/renvvv@v0.12.0\")\nThe three restore helpers below are available from version 0.11.0."
   },
   {
     "objectID": "articles/getting-started.html#populate-a-development-project",
     "href": "articles/getting-started.html#populate-a-development-project",
     "title": "Getting started with renvvv",
     "section": "Populate a development project",
-    "text": "Populate a development project\nRun this in the project directory with a version that exports renv3_populate(). To check, run getNamespaceExports(\"renvvv\").\nresult &lt;- renvvv::renv3_populate()\nresult$status\nresult$packages\nresult$scan$unresolved\nWith a lockfile, population allows compatible upgrades, keeps Git pins and scans for dependencies missing from the lock. The extra pass leaves installed packages in place. Review unresolved requirements, including any missing remote pins. Without a lockfile, population initializes the default project library and may add renv startup files. Neither path takes a snapshot.\nrenv3_restore_relaxed() is another name for renv3_populate(). Use scan = FALSE to restore only locked packages or initialize a bare project when no lock exists. Explicit lockfile paths must exist.\nFor a locked analysis use renvvv::renv3_restore_exact() in a separate library. It requires a lockfile, skips discovery and can downgrade packages. All three helpers return a detailed report by default. Check the verification limits before treating a run as reproducible."
+    "text": "Populate a development project\nRun this in the project directory.\nresult &lt;- renvvv::renv3_populate()\nresult$status\nresult$packages\nresult$scan$unresolved\nWith a lockfile, population allows compatible upgrades, keeps Git pins and scans for dependencies missing from the lock. The extra pass leaves installed packages in place. Review unresolved requirements, including any missing remote pins. Without a lockfile, population initializes the default project library and may add renv startup files. Neither path takes a snapshot.\nrenv3_restore_relaxed() is another name for renv3_populate(). Use scan = FALSE to restore only locked packages or initialize a bare project when no lock exists. Explicit lockfile paths must exist.\nFor a locked analysis use renvvv::renv3_restore_exact() in a separate library. It requires a lockfile, skips discovery and can downgrade packages. All three helpers return a detailed report by default. Check the verification limits before treating a run as reproducible."
   },
   {
     "objectID": "articles/getting-started.html#restore-update-or-install",
@@ -109,14 +109,14 @@
     "href": "index.html#installation",
     "title": "renvvv",
     "section": "Installation",
-    "text": "Installation\n# install.packages(\"devtools\")\ndevtools::install_github(\"MiguelRodo/renvvv@latest\")\nUse a full release tag such as @v0.10.3 to pin the version."
+    "text": "Installation\nInstall from MiguelRodo’s R-universe and check the version available to your R session.\ninstall.packages(\"renvvv\", repos = c(\n  \"https://miguelrodo.r-universe.dev\",\n  \"https://cloud.r-project.org\"\n))\npackageVersion(\"renvvv\")\nTo install 0.12.0 directly from GitHub, pin the release tag.\n# install.packages(\"devtools\")\ndevtools::install_github(\"MiguelRodo/renvvv@v0.12.0\")"
   },
   {
     "objectID": "index.html#choose-a-restore",
     "href": "index.html#choose-a-restore",
     "title": "renvvv",
     "section": "Choose a restore",
-    "text": "Choose a restore\nThe package is named renvvv. Prefer the renv3_* spelling when available. Existing renvvv_* names remain supported. Check which functions are installed before using a development example.\npackageVersion(\"renvvv\")\ngrep(\"^renv3_\", getNamespaceExports(\"renvvv\"), value = TRUE)\n\n\n\n\n\n\n\nGoal\nEntry point\n\n\n\n\nPopulate a new project or fill gaps in a stale lock\nrenvvv::renv3_populate()\n\n\nAllow compatible upgrades for locked packages without scanning\nrenvvv::renv3_restore_relaxed(scan = FALSE)\n\n\nRequest just the locked versions\nrenvvv::renv3_restore_exact()\n\n\n\nThese three entry points are described in #115. They are absent from 0.10.3. In that release use renvvv::renv3_restore(binary_policy = \"exact\", details = TRUE) for a lockfile or explicitly choose \"exact_or_newer\" for development. Inspect the status and package results. Keep snapshots separate from restores and check the analysis before relying on a recovered environment."
+    "text": "Choose a restore\nThe package is named renvvv. Prefer the renv3_* spelling when available. Existing renvvv_* names remain supported. Check which functions are installed before using a development example.\npackageVersion(\"renvvv\")\ngrep(\"^renv3_\", getNamespaceExports(\"renvvv\"), value = TRUE)\n\n\n\n\n\n\n\nGoal\nEntry point\n\n\n\n\nPopulate a new project or fill gaps in a stale lock\nrenvvv::renv3_populate()\n\n\nAllow compatible upgrades for locked packages without scanning\nrenvvv::renv3_restore_relaxed(scan = FALSE)\n\n\nRequest just the locked versions\nrenvvv::renv3_restore_exact()\n\n\n\nThese helpers are available from 0.11.0. For 0.10.3, use renvvv::renv3_restore(binary_policy = \"exact\", details = TRUE) for a lockfile or explicitly choose \"exact_or_newer\" for development. Inspect the status and package results. Keep snapshots separate from restores and check the analysis before relying on a recovered environment."
   },
   {
     "objectID": "index.html#guides",
