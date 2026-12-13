@@ -17,15 +17,27 @@ are usable, including for shared caches and container builds.
 
 ## Installation
 
-To install the latest release, run:
+Install from [MiguelRodo’s R-universe](https://miguelrodo.r-universe.dev/renvvv)
+and check the version available to your R session.
 
-``` r
-# install.packages("devtools")
-devtools::install_github("MiguelRodo/renvvv@latest")
+```r
+install.packages("renvvv", repos = c(
+  "https://miguelrodo.r-universe.dev",
+  "https://cloud.r-project.org"
+))
+packageVersion("renvvv")
 ```
 
-Use a full tag (for example, `v0.10.3`) to pin a release, or a floating
-minor or major tag (`v0.10` or `v0`).
+To install [0.12.0](https://github.com/MiguelRodo/renvvv/releases/tag/v0.12.0)
+directly from GitHub, pin the release tag.
+
+```r
+# install.packages("devtools")
+devtools::install_github("MiguelRodo/renvvv@v0.12.0")
+```
+
+Use `@latest` for the latest GitHub release or `@v0.12` for the latest
+release in the 0.12 series.
 
 To install the latest development version, run:
 
@@ -45,7 +57,7 @@ restores an existing lockfile and scans for missing dependencies. Use
 `renvvv::renv3_restore_relaxed(scan = FALSE)` to skip the scan or
 `renvvv::renv3_restore_exact()` to require a lockfile and request its pins.
 All three return a report by default and leave lockfiles untouched. They
-are absent from 0.10.3. See [Getting started](articles/getting-started.qmd)
+are available from 0.11.0. See [Getting started](articles/getting-started.qmd)
 for version checks and the distinction between population and snapshotting.
 
 ``` r
