@@ -15,12 +15,24 @@ are usable, including for shared caches and container builds.
 
 ## Installation
 
+Install from [MiguelRodo’s R-universe](https://miguelrodo.r-universe.dev/renvvv)
+and check the version available to your R session.
+
 ```r
-# install.packages("devtools")
-devtools::install_github("MiguelRodo/renvvv@latest")
+install.packages("renvvv", repos = c(
+  "https://miguelrodo.r-universe.dev",
+  "https://cloud.r-project.org"
+))
+packageVersion("renvvv")
 ```
 
-Use a full release tag such as `@v0.10.3` to pin the version.
+To install [0.12.0](https://github.com/MiguelRodo/renvvv/releases/tag/v0.12.0)
+directly from GitHub, pin the release tag.
+
+```r
+# install.packages("devtools")
+devtools::install_github("MiguelRodo/renvvv@v0.12.0")
+```
 
 ## Choose a restore
 
@@ -39,8 +51,7 @@ grep("^renv3_", getNamespaceExports("renvvv"), value = TRUE)
 | Allow compatible upgrades for locked packages without scanning | `renvvv::renv3_restore_relaxed(scan = FALSE)` |
 | Request just the locked versions | `renvvv::renv3_restore_exact()` |
 
-These three entry points are described in [#115](https://github.com/MiguelRodo/renvvv/pull/115).
-They are absent from 0.10.3. In that release use
+These helpers are available from 0.11.0. For 0.10.3, use
 `renvvv::renv3_restore(binary_policy = "exact", details = TRUE)`
 for a lockfile or explicitly choose `"exact_or_newer"` for development.
 Inspect the status and package results. Keep snapshots separate from
