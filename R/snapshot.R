@@ -45,12 +45,12 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     base <- utils::installed.packages(lib.loc = .Library, priority = "base")[, "Version"]
     base <- c(base, R = as.character(getRversion()))
     type <- if (is.null(packages)) renv::settings$snapshot.type(project = project) else "packages"
-    desc <- .snapshot_description(project)
+    desc <- .snapshot_description(project, type)
     ignored <- c(renv::settings$ignored.packages(project = project), .snapshot_self(project, desc))
-    selection <- .snapshot_requests(project, library, packages, type)
-    requested <- setdiff(selection$packages, c(names(base), ignored))
+    requested <- .snapshot_requests(project, library, packages, type)
+    requested <- setdiff(requested, c(names(base), ignored))
     dependencies <- list()
-    if (selection$description && length(desc)) {
+    if (type %in% c("explicit", "implicit", "packrat") && length(desc)) {
       dependencies$DESCRIPTION <- .recovery_hard_deps(desc[c("Depends", "Imports", "LinkingTo")])
     }
     # renv preserves platform-specific records from the previous lockfile.
@@ -115,9 +115,17 @@ renvvv_snapshot <- renv3_snapshot
 
 # renv can silently skip malformed DESCRIPTION lines during discovery.
 # Validate the file and mirror its exclusion of the package under development.
-.snapshot_description <- function(project) {
+.snapshot_description <- function(project, type) {
   path <- file.path(project, "DESCRIPTION")
   if (!file.exists(path)) return(NULL)
+  # dependencies() reports no source row for an R-only DESCRIPTION. Use
+  # renv's own ignore matcher rather than guessing from the returned rows.
+  if (type %in% c("implicit", "packrat") &&
+      any(file.exists(file.path(project, c(".renvignore", ".gitignore"))))) {
+    ignored <- get0("renv_renvignore_exec", asNamespace("renv"), inherits = FALSE)
+    if (!is.function(ignored)) stop("Cannot determine whether renv ignores DESCRIPTION.")
+    if (ignored(project, project, path)) return(NULL)
+  }
   dcf <- read.dcf(path)
   if (nrow(dcf) != 1L) stop("Expected one project DESCRIPTION record.")
   dcf[1L, ]
@@ -136,7 +144,6 @@ renvvv_snapshot <- renv3_snapshot
 }
 
 .snapshot_requests <- function(project, library, packages, type) {
-  description <- type == "explicit"
   if (is.null(packages)) {
     packages <- switch(type,
       all = .unify_installed(library),
@@ -153,8 +160,6 @@ renvvv_snapshot <- renv3_snapshot
           renv::settings$snapshot.dev(project = project)
         deps <- renv::dependencies(path, root = project, errors = "fatal",
                                    progress = FALSE, dev = dev)
-        # Use renv's discovery results to respect .renvignore and .gitignore.
-        description <- description || file.path(project, "DESCRIPTION") %in% deps$Source
         # A lockfile itself adds a synthetic renv dependency on a second scan.
         # Keep explicit uses and avoid dropping an existing project pin.
         synthetic <- deps$Package == "renv" & basename(deps$Source) == "renv.lock"
@@ -172,7 +177,7 @@ renvvv_snapshot <- renv3_snapshot
     if (dir.exists(file.path(library, "renv"))) packages <- c(packages, "renv")
   }
   .unify_validate_strings(packages, "Packages")
-  list(packages = packages, description = description)
+  packages
 }
 
 .snapshot_recover <- function(take, requested) {

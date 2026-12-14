@@ -251,3 +251,22 @@ test_that("whitespace around a dependency constraint preserves the bound", {
   expect_match(result$unresolved$DESCRIPTION, "cli >= 99.0")
   expect_identical(tools::md5sum(result$lockfile), before)
 })
+
+test_that("implicit discovery distinguishes R-only and ignored descriptions", {
+  sb <- .snapshot_fixture()
+  desc <- file.path(sb$project, "DESCRIPTION")
+  ignore <- file.path(sb$project, ".renvignore")
+  writeLines("other.R", ignore)
+  lock <- renv3_snapshot(sb$project, sb$library)$lockfile
+  before <- tools::md5sum(lock)
+  writeLines("Depends: R (>= 99.0)", desc)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "partial")
+  expect_match(result$unresolved$DESCRIPTION, "R >= 99.0")
+  expect_identical(tools::md5sum(lock), before)
+
+  other <- .snapshot_fixture()
+  writeLines("DESCRIPTION", file.path(other$project, ".renvignore"))
+  writeLines("Imports cli", file.path(other$project, "DESCRIPTION"))
+  expect_identical(renv3_snapshot(other$project, other$library)$status, "complete")
+})
