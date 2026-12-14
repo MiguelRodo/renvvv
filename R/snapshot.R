@@ -43,7 +43,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   tryCatch({
     base <- utils::installed.packages(lib.loc = .Library, priority = "base")[, "Version"]
     base <- c(base, R = as.character(getRversion()))
-    ignored <- renv::settings$ignored.packages(project = project)
+    ignored <- c(renv::settings$ignored.packages(project = project), .snapshot_self(project))
     requested <- setdiff(.snapshot_requests(project, library, packages), c(names(base), ignored))
     # renv preserves platform-specific records from the previous lockfile.
     if (file.exists(target) && !file.copy(target, path, copy.mode = FALSE)) {
@@ -106,6 +106,24 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
 #' @export
 renvvv_snapshot <- renv3_snapshot
 
+# renv can silently skip malformed DESCRIPTION lines during discovery.
+# Validate the file and mirror its exclusion of the package under development.
+.snapshot_self <- function(project) {
+  path <- file.path(project, "DESCRIPTION")
+  if (!file.exists(path)) return(NULL)
+  dcf <- read.dcf(path)
+  if (nrow(dcf) != 1L) stop("Expected one project DESCRIPTION record.")
+  desc <- as.list(dcf[1L, ])
+  pkg <- desc[["Package"]]
+  type <- desc[["Type"]]
+  if (is.null(pkg) || (!is.null(type) && tolower(type) != "package")) return(NULL)
+  ignore <- getOption("renv.snapshot.ignore.self")
+  if (!is.null(ignore)) return(if (isTRUE(ignore)) pkg)
+  include <- desc[["Config/renv/snapshot/include-self"]]
+  if (!is.null(include)) return(if (!include %in% c("TRUE", "True", "true", "T", "1")) pkg)
+  if (pkg != "renv" && !file.exists(file.path(project, "inst", "golem-config.yml"))) pkg
+}
+
 .snapshot_requests <- function(project, library, packages) {
   if (is.null(packages)) {
     type <- renv::settings$snapshot.type(project = project)
@@ -120,9 +138,20 @@ renvvv_snapshot <- renv3_snapshot
       implicit = , packrat = , explicit = {
         path <- if (type == "explicit") file.path(project, "DESCRIPTION") else project
         if (!file.exists(path)) stop("Missing project DESCRIPTION.")
-        renv::dependencies(path, root = project, errors = "fatal", progress = FALSE,
-                           dev = is.function(renv::settings$snapshot.dev) &&
-                             renv::settings$snapshot.dev(project = project))$Package
+        dev <- is.function(renv::settings$snapshot.dev) &&
+          renv::settings$snapshot.dev(project = project)
+        deps <- renv::dependencies(path, root = project, errors = "fatal",
+                                   progress = FALSE, dev = dev)
+        # A lockfile itself adds a synthetic renv dependency on a second scan.
+        # Keep explicit uses and avoid dropping an existing project pin.
+        synthetic <- deps$Package == "renv" & basename(deps$Source) == "renv.lock"
+        if (any(synthetic)) {
+          lock <- renv::paths$lockfile(project = project)
+          if (!file.exists(lock) || is.null(renv::lockfile_read(lock)$Packages$renv)) {
+            deps <- deps[!synthetic, ]
+          }
+        }
+        deps$Package
       },
       stop("Unsupported snapshot type: ", type)
     )

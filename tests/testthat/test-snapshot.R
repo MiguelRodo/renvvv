@@ -174,3 +174,35 @@ test_that("broken DCF and unknown sources preserve the previous lock", {
     expect_false(getOption("renv.config.snapshot.validate"))
   }
 })
+
+test_that("malformed explicit metadata cannot publish an empty lockfile", {
+  sb <- .snapshot_fixture()
+  desc <- file.path(sb$project, "DESCRIPTION")
+  renv::settings$snapshot.type("explicit", project = sb$project)
+  writeLines("Imports: cli", desc)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "complete")
+  before <- tools::md5sum(result$lockfile)
+  writeLines(c("Package: demo", "Version: 1.0", "Imports cli"), desc)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "failed")
+  expect_true(nzchar(result$snapshot_error))
+  expect_identical(tools::md5sum(result$lockfile), before)
+})
+
+test_that("implicit snapshots honour renv self exclusion and opt-in", {
+  sb <- .snapshot_fixture()
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: cli"),
+             file.path(sb$project, "DESCRIPTION"))
+  dir.create(file.path(sb$project, "tests"))
+  writeLines("library(demo)", file.path(sb$project, "tests", "testthat.R"))
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "complete", info = result$snapshot_error)
+  expect_named(result$packages, "cli")
+  expect_identical(renv3_snapshot(sb$project, sb$library)$status, "complete")
+  old <- options(renv.snapshot.ignore.self = FALSE)
+  on.exit(options(old), add = TRUE)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "partial")
+  expect_named(result$omitted, "demo")
+})
