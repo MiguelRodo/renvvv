@@ -1,4 +1,4 @@
-# renvvv (development version)
+# renvvv 0.13.0
 
 * `renv3_snapshot()` and `renvvv_snapshot()` record dependencies from an existing
   renv library or an ordinary R project’s library search path. The report
