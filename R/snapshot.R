@@ -86,6 +86,9 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       destination <- tempfile("renvvv-snapshot-")
       if (!dir.create(destination)) stop("Cannot create temporary snapshot project.")
       on.exit(unlink(destination, recursive = TRUE), add = TRUE)
+      if (length(ignored)) {
+        renv::settings$ignored.packages(ignored, project = destination, persist = FALSE)
+      }
     }
     take <- function(pkgs, file = NULL) {
       renv::snapshot(project = destination, library = library, packages = pkgs,

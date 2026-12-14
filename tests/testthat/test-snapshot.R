@@ -472,3 +472,20 @@ test_that("a broken earlier link does not obscure an attached package", {
   expect_identical(result$locations$cli$version, as.character(utils::packageVersion("cli")))
   expect_true(result$locations$cli$attached)
 })
+
+test_that("ordinary packages exclude installed copies reached through imports", {
+  sb <- .snapshot_fixture()
+  writeLines(c("Package: cli", "Version: 99.0", "Imports: consumer"),
+             file.path(sb$project, "DESCRIPTION"))
+  dir.create(file.path(sb$library, "consumer"))
+  writeLines(c("Package: consumer", "Version: 1.0", "Repository: CRAN", "Imports: cli"),
+             file.path(sb$library, "consumer", "DESCRIPTION"))
+  old <- .libPaths()
+  on.exit(.libPaths(old), add = TRUE)
+  .libPaths(c(sb$library, old))
+  result <- renv3_snapshot(sb$project)
+  expect_identical(result$status, "complete", info = result$snapshot_error)
+  expect_named(result$packages, "consumer")
+  expect_false(file.exists(file.path(sb$project, ".Rbuildignore")))
+  expect_false(dir.exists(file.path(sb$project, "renv")))
+})
