@@ -84,6 +84,25 @@ Starting in 0.9.0, `RENV_PATHS_LOCKFILE` can select package records without
 activating an unrelated working directory. Use `args_restore` or
 `args_update` to supply an explicit `project` or `lockfile`.
 
+### Snapshot an ordinary R project
+
+In the development version, run this from a package or analysis directory.
+You need renv installed, but you can leave the project uninitialised.
+
+```r
+result <- renvvv::renv3_snapshot()
+result$status
+result$packages$cli    # Version, source and other metadata recorded by renv
+result$locations$cli   # Installed and loaded versions, paths and attachment
+```
+
+Without a project library or renv setup, the snapshot uses `.libPaths()`
+in order. A package already loaded in R can differ from the first installation
+on that path. Attaching a package alone adds it to the report without making
+it a project dependency. Only a complete snapshot replaces `renv.lock`.
+Inspect `result$candidate`, `result$omitted` and `result$unresolved` for a
+partial snapshot. A configured renv project still uses its own library.
+
 ### Install a binary and record it for later
 
 Use a trusted publisher with a schema 1 `releases.json` on its default

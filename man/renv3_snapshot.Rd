@@ -22,7 +22,10 @@ renvvv_snapshot(
 \arguments{
 \item{project}{Existing project directory.}
 
-\item{library}{Existing library to inspect. Defaults to the profile library.}
+\item{library}{Existing libraries in search order. Defaults to the selected
+renv library. Ordinary projects without renv setup use \code{.libPaths()}.
+A lockfile alone does not initialise renv. A configured project with a
+missing library requires an explicit library.}
 
 \item{packages}{Optional character vector of package names to snapshot
 with their dependencies. Defaults to the project's snapshot strategy.}
@@ -33,8 +36,11 @@ with their dependencies. Defaults to the project's snapshot strategy.}
 \value{
 Invisibly, a list with \code{status} (\code{complete}, \code{partial} or \code{failed}),
 \code{lockfile} (target), \code{candidate} (published path, separate incomplete
-file or NULL), \code{packages} (recorded package metadata), \code{omitted} (named
-reasons), \code{unresolved} (missing or incompatible dependencies by package
+file or NULL), \code{packages} (renv records including Version and Source),
+\code{libraries} (search order), \code{locations} (library, installed version,
+loaded version and path, and attachment status for selected packages
+and other attached non-base packages), \code{omitted} (named reasons),
+\code{unresolved} (missing or incompatible dependencies by package
 or under \code{DESCRIPTION} for the project)
 and \code{snapshot_error} (NULL or diagnostic).
 }
@@ -49,5 +55,7 @@ caller's setting afterwards. It does not install packages or initialise a librar
 \dontrun{
 result <- renv3_snapshot()
 result$status
+result$packages$cli$Version
+result$locations$cli
 }
 }

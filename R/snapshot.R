@@ -7,24 +7,34 @@
 #' caller's setting afterwards. It does not install packages or initialise a library.
 #'
 #' @param project Existing project directory.
-#' @param library Existing library to inspect. Defaults to the profile library.
+#' @param library Existing libraries in search order. Defaults to the selected
+#'   renv library. Ordinary projects without renv setup use `.libPaths()`.
+#'   A lockfile alone does not initialise renv. A configured project with a
+#'   missing library requires an explicit library.
 #' @param packages Optional character vector of package names to snapshot
 #'   with their dependencies. Defaults to the project's snapshot strategy.
 #' @inheritParams renv3_provision
 #' @return Invisibly, a list with `status` (`complete`, `partial` or `failed`),
 #'   `lockfile` (target), `candidate` (published path, separate incomplete
-#'   file or NULL), `packages` (recorded package metadata), `omitted` (named
-#'   reasons), `unresolved` (missing or incompatible dependencies by package
+#'   file or NULL), `packages` (renv records including Version and Source),
+#'   `libraries` (search order), `locations` (library, installed version,
+#'   loaded version and path, and attachment status for selected packages
+#'   and other attached non-base packages), `omitted` (named reasons),
+#'   `unresolved` (missing or incompatible dependencies by package
 #'   or under `DESCRIPTION` for the project)
 #'   and `snapshot_error` (NULL or diagnostic).
 #' @examples
 #' \dontrun{
 #' result <- renv3_snapshot()
 #' result$status
+#' result$packages$cli$Version
+#' result$locations$cli
 #' }
 #' @export
 renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
                            profile = NULL) {
+  loaded <- loadedNamespaces()
+  attached <- sub("^package:", "", grep("^package:", search(), value = TRUE))
   .provision_project(project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
   profile <- .provision_profile(project, profile)
@@ -32,11 +42,17 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   on.exit(if (is.na(old)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = old))
   Sys.setenv(RENV_PROFILE = profile)
   target <- renv::paths$lockfile(project = project)
-  library <- .provision_target_args(list(project = project, library = library))$library
-  if (length(library) != 1L || !dir.exists(library)) stop("Expected one existing library: ", library)
-  library <- .provision_library(library)
+  default <- renv::paths$library(project = project)
+  managed <- nzchar(profile) || identical(project, renv::project()) ||
+    nzchar(Sys.getenv("RENV_PATHS_LIBRARY")) || !.recovery_absent(default) ||
+    !.recovery_absent(file.path(project, "renv"))
+  if (is.null(library)) library <- if (managed) default else .libPaths()
+  .unify_validate_strings(library, "Library")
+  if (!length(library) || any(!dir.exists(library))) stop("Expected existing snapshot libraries.")
+  library <- unique(normalizePath(library, winslash = "/", mustWork = TRUE))
   if (dir.exists(target) || .recovery_is_link(target)) stop("Unsafe lockfile destination.")
   result <- list(status = "failed", lockfile = target, candidate = NULL,
+                 libraries = library, locations = list(),
                  packages = list(), omitted = character(), unresolved = list(),
                  snapshot_error = NULL)
   path <- tempfile("renv-incomplete-", dirname(target), ".lock")
@@ -49,6 +65,9 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     ignored <- c(renv::settings$ignored.packages(project = project), .snapshot_self(project, desc))
     dev <- is.function(renv::settings$snapshot.dev) && renv::settings$snapshot.dev(project = project)
     requested <- .snapshot_requests(project, library, packages, type, dev)
+    if (is.null(packages) && managed && any(dir.exists(file.path(library, "renv")))) {
+      requested <- c(requested, "renv")
+    }
     requested <- setdiff(requested, c(names(base), ignored))
     dependencies <- list()
     if (type %in% c("explicit", "implicit", "packrat") && length(desc)) {
@@ -60,8 +79,16 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     if (file.exists(target) && !file.copy(target, path, copy.mode = FALSE)) {
       stop("Cannot stage the existing lockfile.")
     }
+    # A file snapshot can rewrite .Rbuildignore. Discover against the real
+    # project, but keep renv's infrastructure writes out of ordinary projects.
+    destination <- project
+    if (!managed) {
+      destination <- tempfile("renvvv-snapshot-")
+      if (!dir.create(destination)) stop("Cannot create temporary snapshot project.")
+      on.exit(unlink(destination, recursive = TRUE), add = TRUE)
+    }
     take <- function(pkgs, file = NULL) {
-      renv::snapshot(project = project, library = library, packages = pkgs,
+      renv::snapshot(project = destination, library = library, packages = pkgs,
                      lockfile = file, prompt = FALSE)
     }
     previous <- options(renv.config.snapshot.validate = TRUE)
@@ -73,8 +100,12 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       result$omitted <- recovery$omitted
       snapshot <- recovery$snapshot
     }
-    for (pkg in names(snapshot$Packages)) {
-      deps <- tryCatch(.snapshot_dependencies(pkg, snapshot$Packages[[pkg]], library),
+    reported <- union(union(requested, names(snapshot$Packages)), setdiff(attached, names(base)))
+    for (pkg in reported) {
+      location <- .snapshot_location(pkg, library, loaded, attached)
+      result$locations[[pkg]] <- location
+      if (is.null(snapshot$Packages[[pkg]])) next
+      deps <- tryCatch(.snapshot_dependencies(pkg, snapshot$Packages[[pkg]], location$library),
                        error = identity)
       if (inherits(deps, "error")) {
         result$omitted[pkg] <- conditionMessage(deps)
@@ -156,15 +187,15 @@ renvvv_snapshot <- renv3_snapshot
 .snapshot_requests <- function(project, library, packages, type, dev) {
   if (is.null(packages)) {
     packages <- switch(type,
-      all = {
+      all = unlist(lapply(library, function(lib) {
         # list.files() can silently return an empty vector on access failure.
         mode <- if (.Platform$OS.type == "windows") 4L else 5L
-        if (file.access(library, mode) != 0L) stop("Cannot read the snapshot library.")
-        entries <- list.files(library, pattern = "^[A-Za-z][A-Za-z0-9.]*$")
-        paths <- file.path(library, entries)
+        if (file.access(lib, mode) != 0L) stop("Cannot read the snapshot library.")
+        entries <- list.files(lib, pattern = "^[A-Za-z][A-Za-z0-9.]*$")
+        paths <- file.path(lib, entries)
         entries[file.exists(file.path(paths, "DESCRIPTION")) |
                 file.exists(file.path(paths, "Meta", "package.rds")) | !file.exists(paths)]
-      },
+      }), use.names = FALSE),
       custom = {
         filter <- getOption("renv.snapshot.filter")
         if (is.character(filter)) filter <- eval(parse(text = filter), envir = baseenv())
@@ -190,7 +221,6 @@ renvvv_snapshot <- renv3_snapshot
       stop("Unsupported snapshot type: ", type)
     )
     if (is.null(packages)) stop("Could not determine the requested packages.")
-    if (dir.exists(file.path(library, "renv"))) packages <- c(packages, "renv")
   }
   .unify_validate_strings(packages, "Packages")
   packages
@@ -215,6 +245,18 @@ renvvv_snapshot <- renv3_snapshot
   list(snapshot = snapshot, omitted = omitted)
 }
 
+# Keep session state separate from the records used to restore the project.
+.snapshot_location <- function(pkg, library, loaded, attached) {
+  selected <- library[!.recovery_absent(file.path(library, pkg))][1L]
+  list(
+    library = selected,
+    version = if (is.na(selected)) NA_character_ else .pkg_installed_version(pkg, selected),
+    attached = pkg %in% attached,
+    loaded_version = if (pkg %in% loaded) as.character(getNamespaceVersion(pkg)),
+    loaded_path = if (pkg %in% loaded) getNamespaceInfo(pkg, "path")
+  )
+}
+
 .snapshot_dependencies <- function(pkg, record, library) {
   if (!identical(pkg, record$Package) || !grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", pkg)) {
     stop("Invalid or mismatched package name")
@@ -224,7 +266,7 @@ renvvv_snapshot <- renv3_snapshot
   }
   # Platform-specific records preserved by renv may have no local installation.
   path <- file.path(library, pkg, "DESCRIPTION")
-  if (!file.exists(path)) return(NULL)
+  if (is.na(library) || !file.exists(path)) return(NULL)
   fields <- read.dcf(path, fields = c("Depends", "Imports", "LinkingTo"))
   .recovery_hard_deps(fields[1L, ])
 }

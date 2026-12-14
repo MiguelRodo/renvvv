@@ -1,6 +1,8 @@
 # renvvv (development version)
 
-* `renv3_snapshot()` and `renvvv_snapshot()` record an existing library.
+* `renv3_snapshot()` and `renvvv_snapshot()` record dependencies from an existing
+  renv library or an ordinary R project’s library search path. The report
+  distinguishes installed versions from packages loaded in the session.
   Partial snapshots report omissions and unresolved dependencies in a
   separate result and leave the project lockfile untouched.
 
