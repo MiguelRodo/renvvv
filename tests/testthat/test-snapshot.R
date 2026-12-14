@@ -154,3 +154,23 @@ test_that("invalid records and incompatible versions never replace a good lock",
                ignore.order = TRUE)
   expect_identical(tools::md5sum(lock), before)
 })
+
+test_that("broken DCF and unknown sources preserve the previous lock", {
+  sb <- .snapshot_fixture()
+  old <- options(renv.config.snapshot.validate = FALSE)
+  on.exit(options(old), add = TRUE)
+  lock <- renv3_snapshot(sb$project, sb$library)$lockfile
+  before <- tools::md5sum(lock)
+  for (pkg in c("brokenDcf", "unknownOrigin")) {
+    dir.create(file.path(sb$library, pkg))
+    writeLines(c(paste("Package:", pkg), "Version: 1.0",
+                 if (pkg == "brokenDcf") c("Repository: CRAN", "bad DCF")),
+               file.path(sb$library, pkg, "DESCRIPTION"))
+    result <- renv3_snapshot(sb$project, sb$library, c("cli", pkg))
+    expect_identical(result$status, "partial", info = result$snapshot_error)
+    expect_true("cli" %in% names(renv::lockfile_read(result$candidate)$Packages))
+    if (pkg == "brokenDcf") expect_named(result$omitted, pkg)
+    expect_identical(tools::md5sum(lock), before)
+    expect_false(getOption("renv.config.snapshot.validate"))
+  }
+})

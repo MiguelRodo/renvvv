@@ -41,7 +41,8 @@ and \code{snapshot_error} (NULL or diagnostic).
 Only a complete snapshot replaces the active lockfile. Inspect partial
 candidates before use. They can contain records with missing dependencies
 and do not guarantee a reproducible restore. Remove them when no longer needed.
-This operation does not install packages or initialise a library.
+This operation enables renv validation for the snapshot and restores the
+caller's setting afterwards. It does not install packages or initialise a library.
 }
 \examples{
 \dontrun{

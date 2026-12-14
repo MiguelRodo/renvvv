@@ -3,7 +3,8 @@
 #' Only a complete snapshot replaces the active lockfile. Inspect partial
 #' candidates before use. They can contain records with missing dependencies
 #' and do not guarantee a reproducible restore. Remove them when no longer needed.
-#' This operation does not install packages or initialise a library.
+#' This operation enables renv validation for the snapshot and restores the
+#' caller's setting afterwards. It does not install packages or initialise a library.
 #'
 #' @param project Existing project directory.
 #' @param library Existing library to inspect. Defaults to the profile library.
@@ -52,6 +53,8 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       renv::snapshot(project = project, library = library, packages = pkgs,
                      lockfile = file, prompt = FALSE)
     }
+    previous <- options(renv.config.snapshot.validate = TRUE)
+    on.exit(options(previous), add = TRUE)
     snapshot <- tryCatch(take(requested, path), error = identity)
     if (inherits(snapshot, "error")) {
       result$snapshot_error <- conditionMessage(snapshot)
@@ -59,13 +62,14 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       result$omitted <- recovery$omitted
       snapshot <- recovery$snapshot
     }
+    dependencies <- list()
     for (pkg in names(snapshot$Packages)) {
-      record <- snapshot$Packages[[pkg]]
-      if (!identical(pkg, record$Package) || !grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", pkg)) {
-        result$omitted[pkg] <- "Invalid or mismatched package name"
-      } else if (length(record$Version) != 1L ||
-                 is.na(package_version(record$Version, strict = FALSE))) {
-        result$omitted[pkg] <- "Invalid package version"
+      deps <- tryCatch(.snapshot_dependencies(pkg, snapshot$Packages[[pkg]], library),
+                       error = identity)
+      if (inherits(deps, "error")) {
+        result$omitted[pkg] <- conditionMessage(deps)
+      } else {
+        dependencies[[pkg]] <- deps
       }
     }
     snapshot$Packages[names(result$omitted)] <- NULL
@@ -73,8 +77,8 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     missing <- setdiff(requested, c(names(records), names(result$omitted)))
     if (length(missing)) result$omitted[missing] <- "No installed record found"
     versions <- c(base, vapply(records, `[[`, character(1), "Version"))
-    for (pkg in names(records)) {
-      problems <- .snapshot_unresolved(file.path(library, pkg, "DESCRIPTION"), versions, ignored)
+    for (pkg in names(dependencies)) {
+      problems <- .snapshot_unresolved(dependencies[[pkg]], versions, ignored)
       if (length(problems)) result$unresolved[[pkg]] <- problems
     }
     incomplete <- length(result$omitted) || length(result$unresolved) ||
@@ -148,11 +152,21 @@ renvvv_snapshot <- renv3_snapshot
   list(snapshot = snapshot, omitted = omitted)
 }
 
-.snapshot_unresolved <- function(path, versions, ignored) {
+.snapshot_dependencies <- function(pkg, record, library) {
+  if (!identical(pkg, record$Package) || !grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", pkg)) {
+    stop("Invalid or mismatched package name")
+  }
+  if (length(record$Version) != 1L || is.na(package_version(record$Version, strict = FALSE))) {
+    stop("Invalid package version")
+  }
   # Platform-specific records preserved by renv may have no local installation.
-  if (!file.exists(path)) return(character())
+  path <- file.path(library, pkg, "DESCRIPTION")
+  if (!file.exists(path)) return(NULL)
   fields <- read.dcf(path, fields = c("Depends", "Imports", "LinkingTo"))
-  deps <- .recovery_hard_deps(fields[1L, ])
+  .recovery_hard_deps(fields[1L, ])
+}
+
+.snapshot_unresolved <- function(deps, versions, ignored) {
   problems <- character()
   for (i in seq_len(nrow(deps))) {
     name <- deps$package[i]
