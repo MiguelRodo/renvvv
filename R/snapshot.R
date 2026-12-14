@@ -124,7 +124,14 @@ renvvv_snapshot <- renv3_snapshot
       any(file.exists(file.path(project, c(".renvignore", ".gitignore"))))) {
     ignored <- get0("renv_renvignore_exec", asNamespace("renv"), inherits = FALSE)
     if (!is.function(ignored)) stop("Cannot determine whether renv ignores DESCRIPTION.")
-    if (ignored(project, project, path)) return(NULL)
+    if (ignored(project, project, path)) {
+      # Self exclusion still applies when dependencies are out of scope.
+      fields <- c("Package", "Type", "Config/renv/snapshot/include-self")
+      return(tryCatch({
+        identity <- read.dcf(path, fields = fields)[1L, ]
+        identity[!is.na(identity)]
+      }, error = function(e) NULL))
+    }
   }
   dcf <- read.dcf(path)
   if (nrow(dcf) != 1L) stop("Expected one project DESCRIPTION record.")
@@ -149,7 +156,7 @@ renvvv_snapshot <- renv3_snapshot
       all = .unify_installed(library),
       custom = {
         filter <- getOption("renv.snapshot.filter")
-        if (is.character(filter)) filter <- eval(str2lang(filter), baseenv())
+        if (is.character(filter)) filter <- eval(parse(text = filter), envir = baseenv())
         if (!is.function(filter)) stop("Expected a function in renv.snapshot.filter.")
         filter(project)
       },

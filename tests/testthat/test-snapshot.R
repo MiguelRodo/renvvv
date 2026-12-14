@@ -107,6 +107,8 @@ test_that("a custom filter may select nothing but cannot fail silently", {
   result <- renv3_snapshot(sb$project, sb$library)
   expect_identical(result$status, "complete")
   before <- tools::md5sum(result$lockfile)
+  options(renv.snapshot.filter = c("function(project) {", "'cli'", "}"))
+  expect_identical(renv3_snapshot(sb$project, sb$library)$status, "complete")
   options(renv.snapshot.filter = function(project) stop("cannot discover"))
   result <- renv3_snapshot(sb$project, sb$library)
   expect_identical(result$status, "failed")
@@ -231,7 +233,9 @@ test_that("project requirements are checked even when renv drops them", {
 test_that("implicit snapshots leave ignored project requirements out", {
   sb <- .snapshot_fixture()
   writeLines("DESCRIPTION", file.path(sb$project, ".renvignore"))
-  writeLines("Imports: missingPkg", file.path(sb$project, "DESCRIPTION"))
+  writeLines(c("Package: demoPkg", "Version: 1.0", "Imports: missingPkg"),
+             file.path(sb$project, "DESCRIPTION"))
+  writeLines(c("library(demoPkg)", "library(cli)"), file.path(sb$project, "analysis.R"))
   result <- renv3_snapshot(sb$project, sb$library)
   expect_identical(result$status, "complete", info = result$snapshot_error)
   expect_named(result$packages, "cli")
