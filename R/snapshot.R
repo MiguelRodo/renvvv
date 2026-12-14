@@ -45,7 +45,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   default <- renv::paths$library(project = project)
   managed <- nzchar(profile) || identical(project, renv::project()) ||
     nzchar(Sys.getenv("RENV_PATHS_LIBRARY")) || !.recovery_absent(default) ||
-    !.recovery_absent(file.path(project, "renv"))
+    !.recovery_absent(dirname(renv::paths$settings(project = project)))
   if (is.null(library)) library <- if (managed) default else .libPaths()
   .unify_validate_strings(library, "Library")
   if (!length(library) || any(!dir.exists(library))) stop("Expected existing snapshot libraries.")

@@ -435,3 +435,19 @@ test_that("missing managed libraries never fall back to the session", {
                "existing snapshot libraries")
   expect_false(file.exists(file.path(sb$project, "renv.lock")))
 })
+
+test_that("relocated renv settings keep missing project libraries isolated", {
+  sb <- .snapshot_fixture()
+  old <- Sys.getenv("RENV_PATHS_RENV", unset = NA)
+  on.exit(if (is.na(old)) Sys.unsetenv("RENV_PATHS_RENV") else Sys.setenv(RENV_PATHS_RENV = old),
+          add = TRUE)
+  Sys.setenv(RENV_PATHS_RENV = "local-renv")
+  renv::settings$snapshot.type("explicit", project = sb$project)
+  writeLines("Imports: cli", file.path(sb$project, "DESCRIPTION"))
+  lock <- renv::paths$lockfile(project = sb$project)
+  writeLines('{"R":{"Version":"4.0.0"},"Packages":{}}', lock)
+  before <- tools::md5sum(lock)
+  expect_true(file.exists(file.path(sb$project, "local-renv", "settings.json")))
+  expect_error(renv3_snapshot(sb$project), "existing snapshot libraries")
+  expect_identical(tools::md5sum(lock), before)
+})
