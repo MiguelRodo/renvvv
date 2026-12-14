@@ -10,7 +10,9 @@
 #' @param library Existing libraries in search order. Defaults to the selected
 #'   renv library. Ordinary projects without renv setup use `.libPaths()`.
 #'   A lockfile alone does not initialise renv. A configured project with a
-#'   missing library requires an explicit library.
+#'   missing library requires an explicit library. The startup check recognises
+#'   standard activation calls and literal renv activation paths without running
+#'   `.Rprofile`. For custom startup code, supply the intended library explicitly.
 #' @param packages Optional character vector of package names to snapshot
 #'   with their dependencies. Defaults to the project's snapshot strategy.
 #' @inheritParams renv3_provision
@@ -157,15 +159,15 @@ renvvv_snapshot <- renv3_snapshot
   path <- file.path(project, ".Rprofile")
   if (!file.exists(path)) return(FALSE)
   activates <- function(expr) {
+    if (is.character(expr)) return(grepl("(^|/)renv/activate[.]R$", chartr("\\", "/", expr)))
     if (!is.call(expr)) return(FALSE)
     fun <- expr[[1L]]
     if (identical(fun, quote(renv::load)) || identical(fun, quote(renv::activate))) return(TRUE)
     args <- as.list(expr)[-1L]
-    if (length(args) && (identical(fun, quote(source)) || identical(fun, quote(base::source)) ||
-                         identical(fun, quote(sys.source)) || identical(fun, quote(base::sys.source)))) {
-      file <- if ("file" %in% names(args)) args$file else args[[1L]]
-      if (identical(file, quote(file.path("renv", "activate.R"))) ||
-          (is.character(file) && file %in% c("renv/activate.R", "./renv/activate.R"))) return(TRUE)
+    # Recognise literal suffixes even when the prefix is dynamic or the
+    # activation path is assigned to a variable before source() is called.
+    if (identical(fun, quote(file.path)) || identical(fun, quote(base::file.path))) {
+      if (identical(unname(utils::tail(args, 2L)), list("renv", "activate.R"))) return(TRUE)
     }
     any(vapply(args, activates, logical(1)))
   }

@@ -25,7 +25,9 @@ renvvv_snapshot(
 \item{library}{Existing libraries in search order. Defaults to the selected
 renv library. Ordinary projects without renv setup use \code{.libPaths()}.
 A lockfile alone does not initialise renv. A configured project with a
-missing library requires an explicit library.}
+missing library requires an explicit library. The startup check recognises
+standard activation calls and literal renv activation paths without running
+\code{.Rprofile}. For custom startup code, supply the intended library explicitly.}
 
 \item{packages}{Optional character vector of package names to snapshot
 with their dependencies. Defaults to the project's snapshot strategy.}
