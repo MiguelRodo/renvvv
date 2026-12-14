@@ -157,9 +157,13 @@ renvvv_snapshot <- renv3_snapshot
   if (is.null(packages)) {
     packages <- switch(type,
       all = {
+        # list.files() can silently return an empty vector on access failure.
+        mode <- if (.Platform$OS.type == "windows") 4L else 5L
+        if (file.access(library, mode) != 0L) stop("Cannot read the snapshot library.")
         entries <- list.files(library, pattern = "^[A-Za-z][A-Za-z0-9.]*$")
         paths <- file.path(library, entries)
-        entries[file.exists(file.path(paths, "DESCRIPTION")) | !file.exists(paths)]
+        entries[file.exists(file.path(paths, "DESCRIPTION")) |
+                file.exists(file.path(paths, "Meta", "package.rds")) | !file.exists(paths)]
       },
       custom = {
         filter <- getOption("renv.snapshot.filter")

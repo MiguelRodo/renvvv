@@ -325,3 +325,32 @@ test_that("all-package snapshots preserve pins behind dangling links", {
   expect_identical(tools::md5sum(lock), before)
   expect_identical(Sys.readlink(link), target)
 })
+
+test_that("an unreadable library cannot produce a complete empty snapshot", {
+  skip_on_os("windows")
+  sb <- .snapshot_fixture()
+  renv::settings$snapshot.type("all", project = sb$project)
+  lock <- renv3_snapshot(sb$project, sb$library)$lockfile
+  before <- tools::md5sum(lock)
+  on.exit(Sys.chmod(sb$library, "0700"), add = TRUE, after = FALSE)
+  Sys.chmod(sb$library, "0111")
+  if (file.access(sb$library, 4L) == 0L) skip("User can still read the directory")
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "failed")
+  expect_match(result$snapshot_error, "Cannot read")
+  expect_identical(tools::md5sum(lock), before)
+})
+
+test_that("all-package snapshots report installations missing DESCRIPTION", {
+  sb <- .snapshot_fixture()
+  renv::settings$snapshot.type("all", project = sb$project)
+  lock <- renv3_snapshot(sb$project, sb$library)$lockfile
+  before <- tools::md5sum(lock)
+  stopifnot(file.copy(find.package("rlang"), sb$library, recursive = TRUE))
+  unlink(file.path(sb$library, "cli", "DESCRIPTION"))
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "partial", info = result$snapshot_error)
+  expect_named(result$omitted, "cli")
+  expect_true("rlang" %in% names(result$packages))
+  expect_identical(tools::md5sum(lock), before)
+})
