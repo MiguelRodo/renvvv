@@ -105,7 +105,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       location <- .snapshot_location(pkg, library, loaded, attached)
       result$locations[[pkg]] <- location
       if (is.null(snapshot$Packages[[pkg]])) next
-      deps <- tryCatch(.snapshot_dependencies(pkg, snapshot$Packages[[pkg]], location$library),
+      deps <- tryCatch(.snapshot_dependencies(pkg, snapshot$Packages[[pkg]], library),
                        error = identity)
       if (inherits(deps, "error")) {
         result$omitted[pkg] <- conditionMessage(deps)
@@ -247,7 +247,8 @@ renvvv_snapshot <- renv3_snapshot
 
 # Keep session state separate from the records used to restore the project.
 .snapshot_location <- function(pkg, library, loaded, attached) {
-  selected <- library[!.recovery_absent(file.path(library, pkg))][1L]
+  installed <- find.package(pkg, lib.loc = library, quiet = TRUE)
+  selected <- if (length(installed)) dirname(installed[1L]) else NA_character_
   list(
     library = selected,
     version = if (is.na(selected)) NA_character_ else .pkg_installed_version(pkg, selected),
@@ -265,8 +266,13 @@ renvvv_snapshot <- renv3_snapshot
     stop("Invalid package version")
   }
   # Platform-specific records preserved by renv may have no local installation.
-  path <- file.path(library, pkg, "DESCRIPTION")
-  if (is.na(library) || !file.exists(path)) return(NULL)
+  # renv stops at the first entry, including a damaged cache link. R's
+  # find.package() can skip that entry when reporting available versions.
+  paths <- file.path(library, pkg)
+  first <- paths[!.recovery_absent(paths)][1L]
+  if (is.na(first)) return(NULL)
+  path <- file.path(first, "DESCRIPTION")
+  if (!file.exists(path)) stop("Missing DESCRIPTION")
   fields <- read.dcf(path, fields = c("Depends", "Imports", "LinkingTo"))
   .recovery_hard_deps(fields[1L, ])
 }

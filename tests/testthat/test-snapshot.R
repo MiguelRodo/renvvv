@@ -451,3 +451,24 @@ test_that("relocated renv settings keep missing project libraries isolated", {
   expect_error(renv3_snapshot(sb$project), "existing snapshot libraries")
   expect_identical(tools::md5sum(lock), before)
 })
+
+test_that("a broken earlier link does not obscure an attached package", {
+  sb <- .snapshot_fixture()
+  if (!"package:cli" %in% search()) {
+    library("cli", character.only = TRUE)
+    on.exit(detach("package:cli"), add = TRUE)
+  }
+  first <- file.path(sb$root, "first")
+  dir.create(first)
+  link <- file.path(first, "cli")
+  if (!suppressWarnings(file.symlink(file.path(sb$cache, "missing"), link))) {
+    skip("Symlinks unavailable")
+  }
+  paths <- c(first, sb$library, .libPaths())
+  result <- renv3_snapshot(sb$project, library = paths, packages = "rlang")
+  expect_identical(result$status, "complete", info = result$snapshot_error)
+  expect_named(result$packages, "rlang")
+  expect_identical(result$locations$cli$library, normalizePath(sb$library, winslash = "/"))
+  expect_identical(result$locations$cli$version, as.character(utils::packageVersion("cli")))
+  expect_true(result$locations$cli$attached)
+})
