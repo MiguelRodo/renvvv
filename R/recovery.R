@@ -94,16 +94,20 @@
 }
 
 .recovery_version_ok <- function(actual, operator, required) {
-  diff <- utils::compareVersion(actual, required)
-  switch(operator, ">=" = diff >= 0L, "<=" = diff <= 0L, "==" = diff == 0L,
-         "!=" = diff != 0L, ">" = diff > 0L, "<" = diff < 0L)
+  # R treats trailing zero components as equal, including single-number bounds.
+  actual <- numeric_version(actual, strict = FALSE)
+  required <- numeric_version(required, strict = FALSE)
+  if (is.na(actual) || is.na(required)) return(FALSE)
+  switch(operator, ">=" = actual >= required, "<=" = actual <= required,
+         "==" = actual == required, "!=" = actual != required,
+         ">" = actual > required, "<" = actual < required)
 }
 
 .recovery_hard_deps <- function(fields) {
   entries <- trimws(unlist(strsplit(as.character(fields[!is.na(fields)]), ",", fixed = TRUE)))
   entries <- entries[nzchar(entries)]
   utils::strcapture(
-    "^([[:alnum:].]+)([[:space:]]*\\((>=|<=|==|!=|>|<)[[:space:]]*([0-9.\\-]+)\\))?$",
+    "^([[:alnum:].]+)([[:space:]]*\\([[:space:]]*(>=|<=|==|!=|>|<)[[:space:]]*([0-9.\\-]+)[[:space:]]*\\))?$",
     entries, list(package = "", condition = "", operator = "", version = "")
   )
 }

@@ -179,15 +179,7 @@ renvvv_provision <- renv3_provision
   # Force getwd() before changing directory. Otherwise staging can rewrite the project lock.
   force(scratch)
   setwd(project)
-  if (is.null(profile)) {
-    profile <- Sys.getenv("RENV_PROFILE")
-    path <- file.path(project, "renv", "profile")
-    if (!nzchar(profile) && file.exists(path)) profile <- readLines(path, n = 1L, warn = FALSE)
-  }
-  if (length(profile) == 0L) profile <- ""
-  if (length(profile) != 1L || is.na(profile) || !grepl("^[a-zA-Z0-9_-]*$", profile)) {
-    stop("Invalid renv profile name.")
-  }
+  profile <- .provision_profile(project, profile)
   Sys.setenv(RENV_PROFILE = profile)
   lockfile <- renv::paths$lockfile(project = project)
   lockfile <- .provision_path(lockfile)
@@ -467,4 +459,17 @@ renvvv_provision <- renv3_provision
     }
     force(code)
   }, error = function(e) failure <<- e)
+}
+
+.provision_profile <- function(project, profile) {
+  if (is.null(profile)) {
+    profile <- Sys.getenv("RENV_PROFILE")
+    path <- file.path(project, "renv", "profile")
+    if (!nzchar(profile) && file.exists(path)) profile <- readLines(path, n = 1L, warn = FALSE)
+  }
+  if (length(profile) == 0L) profile <- ""
+  if (length(profile) != 1L || is.na(profile) || !grepl("^[a-zA-Z0-9_-]*$", profile)) {
+    stop("Invalid renv profile name.")
+  }
+  profile
 }
