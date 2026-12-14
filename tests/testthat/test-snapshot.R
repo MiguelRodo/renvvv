@@ -206,3 +206,24 @@ test_that("implicit snapshots honour renv self exclusion and opt-in", {
   expect_identical(result$status, "partial")
   expect_named(result$omitted, "demo")
 })
+
+test_that("project requirements are checked even when renv drops them", {
+  sb <- .snapshot_fixture()
+  desc <- file.path(sb$project, "DESCRIPTION")
+  renv::settings$snapshot.type("explicit", project = sb$project)
+  writeLines("Imports: cli", desc)
+  lock <- renv3_snapshot(sb$project, sb$library)$lockfile
+  before <- tools::md5sum(lock)
+
+  writeLines(c("Imports: cli", "Depends: R (>= 99.0)"), desc)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "partial")
+  expect_match(result$unresolved$DESCRIPTION, "R >= 99.0")
+  expect_identical(tools::md5sum(lock), before)
+
+  writeLines(c("Imports: stats", "    cli"), desc)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_false(identical(result$status, "complete"))
+  expect_match(result$unresolved$DESCRIPTION, "Invalid dependency")
+  expect_identical(tools::md5sum(lock), before)
+})

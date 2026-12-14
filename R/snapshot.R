@@ -14,7 +14,8 @@
 #' @return Invisibly, a list with `status` (`complete`, `partial` or `failed`),
 #'   `lockfile` (target), `candidate` (published path, separate incomplete
 #'   file or NULL), `packages` (recorded package metadata), `omitted` (named
-#'   reasons), `unresolved` (missing or incompatible dependencies by package)
+#'   reasons), `unresolved` (missing or incompatible dependencies by package
+#'   or under `DESCRIPTION` for the project)
 #'   and `snapshot_error` (NULL or diagnostic).
 #' @examples
 #' \dontrun{
@@ -43,8 +44,15 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   tryCatch({
     base <- utils::installed.packages(lib.loc = .Library, priority = "base")[, "Version"]
     base <- c(base, R = as.character(getRversion()))
-    ignored <- c(renv::settings$ignored.packages(project = project), .snapshot_self(project))
-    requested <- setdiff(.snapshot_requests(project, library, packages), c(names(base), ignored))
+    type <- if (is.null(packages)) renv::settings$snapshot.type(project = project) else "packages"
+    desc <- .snapshot_description(project)
+    ignored <- c(renv::settings$ignored.packages(project = project), .snapshot_self(project, desc))
+    requested <- .snapshot_requests(project, library, packages, type)
+    requested <- setdiff(requested, c(names(base), ignored))
+    dependencies <- list()
+    if (type %in% c("explicit", "implicit", "packrat") && length(desc)) {
+      dependencies$DESCRIPTION <- .recovery_hard_deps(desc[c("Depends", "Imports", "LinkingTo")])
+    }
     # renv preserves platform-specific records from the previous lockfile.
     if (file.exists(target) && !file.copy(target, path, copy.mode = FALSE)) {
       stop("Cannot stage the existing lockfile.")
@@ -62,7 +70,6 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       result$omitted <- recovery$omitted
       snapshot <- recovery$snapshot
     }
-    dependencies <- list()
     for (pkg in names(snapshot$Packages)) {
       deps <- tryCatch(.snapshot_dependencies(pkg, snapshot$Packages[[pkg]], library),
                        error = identity)
@@ -108,12 +115,16 @@ renvvv_snapshot <- renv3_snapshot
 
 # renv can silently skip malformed DESCRIPTION lines during discovery.
 # Validate the file and mirror its exclusion of the package under development.
-.snapshot_self <- function(project) {
+.snapshot_description <- function(project) {
   path <- file.path(project, "DESCRIPTION")
   if (!file.exists(path)) return(NULL)
   dcf <- read.dcf(path)
   if (nrow(dcf) != 1L) stop("Expected one project DESCRIPTION record.")
-  desc <- as.list(dcf[1L, ])
+  dcf[1L, ]
+}
+
+.snapshot_self <- function(project, desc) {
+  desc <- as.list(desc)
   pkg <- desc[["Package"]]
   type <- desc[["Type"]]
   if (is.null(pkg) || (!is.null(type) && tolower(type) != "package")) return(NULL)
@@ -124,9 +135,8 @@ renvvv_snapshot <- renv3_snapshot
   if (pkg != "renv" && !file.exists(file.path(project, "inst", "golem-config.yml"))) pkg
 }
 
-.snapshot_requests <- function(project, library, packages) {
+.snapshot_requests <- function(project, library, packages, type) {
   if (is.null(packages)) {
-    type <- renv::settings$snapshot.type(project = project)
     packages <- switch(type,
       all = .unify_installed(library),
       custom = {
