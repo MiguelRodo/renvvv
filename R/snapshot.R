@@ -156,9 +156,20 @@ renvvv_snapshot <- renv3_snapshot
 .snapshot_activation <- function(project) {
   path <- file.path(project, ".Rprofile")
   if (!file.exists(path)) return(FALSE)
-  lines <- readLines(path, warn = FALSE)
-  hook <- r"(^\s*(base::)?source\s*\(\s*['"]([.]/)?renv/activate[.]R['"])"
-  any(grepl(hook, lines, perl = TRUE))
+  activates <- function(expr) {
+    if (!is.call(expr)) return(FALSE)
+    fun <- expr[[1L]]
+    if (identical(fun, quote(renv::load)) || identical(fun, quote(renv::activate))) return(TRUE)
+    args <- as.list(expr)[-1L]
+    if (length(args) && (identical(fun, quote(source)) || identical(fun, quote(base::source)) ||
+                         identical(fun, quote(sys.source)) || identical(fun, quote(base::sys.source)))) {
+      file <- if ("file" %in% names(args)) args$file else args[[1L]]
+      if (identical(file, quote(file.path("renv", "activate.R"))) ||
+          (is.character(file) && file %in% c("renv/activate.R", "./renv/activate.R"))) return(TRUE)
+    }
+    any(vapply(args, activates, logical(1)))
+  }
+  any(vapply(parse(file = path, keep.source = FALSE), activates, logical(1)))
 }
 
 # renv can silently skip malformed DESCRIPTION lines during discovery.

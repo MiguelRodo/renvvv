@@ -493,12 +493,18 @@ test_that("ordinary packages exclude installed copies reached through imports", 
 test_that("an activation hook protects the lock even if the renv directory is lost", {
   sb <- .snapshot_fixture()
   profile <- file.path(sb$project, ".Rprofile")
-  writeLines(c('stop("must not run")', 'source("renv/activate.R")'), profile)
   lock <- file.path(sb$project, "renv.lock")
   writeLines('{"R":{"Version":"4.0.0"},"Packages":{}}', lock)
-  before <- tools::md5sum(c(profile, lock))
-  expect_error(renv3_snapshot(sb$project), "existing snapshot libraries")
-  expect_identical(tools::md5sum(c(profile, lock)), before)
+  for (hook in c('source("renv/activate.R")',
+                 'if (file.exists("renv/activate.R")) source("renv/activate.R")',
+                 'base::source(\n  file = "renv/activate.R")',
+                 'sys.source(file.path("renv", "activate.R"), envir = globalenv())',
+                 'renv::load()')) {
+    writeLines(c('stop("must not run")', hook), profile)
+    before <- tools::md5sum(c(profile, lock))
+    expect_error(renv3_snapshot(sb$project), "existing snapshot libraries")
+    expect_identical(tools::md5sum(c(profile, lock)), before)
+  }
   writeLines('# source("renv/activate.R")', profile)
   expect_identical(renv3_snapshot(sb$project, packages = "cli")$status, "complete")
 })
