@@ -325,6 +325,7 @@ test_that("all-package snapshots preserve pins behind dangling links", {
   expect_named(result$packages, "cli")
   expect_identical(tools::md5sum(lock), before)
   expect_identical(Sys.readlink(link), original)
+  expect_true("lostPkg" %in% list.files(sb$library))
 })
 
 test_that("an unreadable library cannot produce a complete empty snapshot", {
@@ -504,6 +505,7 @@ test_that("an activation hook protects the lock even if the renv directory is lo
                  'hook <- file.path(getwd(), "renv", "activate.R"); source(hook)',
                  '(function() source("renv/activate.R"))()',
                  'source(file.path("renv", "activate.R", fsep = "/"))',
+                 'activate <- function(path = "renv/activate.R") source(path); activate()',
                  'renv::load()')) {
     writeLines(c('stop("must not run")', hook), profile)
     before <- tools::md5sum(c(profile, lock))

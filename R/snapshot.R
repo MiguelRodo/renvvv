@@ -160,6 +160,7 @@ renvvv_snapshot <- renv3_snapshot
   if (!file.exists(path)) return(FALSE)
   activates <- function(expr) {
     if (is.character(expr)) return(grepl("(^|/)renv/activate[.]R$", chartr("\\", "/", expr)))
+    if (is.pairlist(expr)) return(any(vapply(as.list(expr), activates, logical(1))))
     if (!is.call(expr)) return(FALSE)
     fun <- expr[[1L]]
     if (identical(fun, quote(renv::load)) || identical(fun, quote(renv::activate))) return(TRUE)
@@ -221,8 +222,18 @@ renvvv_snapshot <- renv3_snapshot
         if (file.access(lib, mode) != 0L) stop("Cannot read the snapshot library.")
         entries <- list.files(lib, pattern = "^[A-Za-z][A-Za-z0-9.]*$")
         paths <- file.path(lib, entries)
-        entries[file.exists(file.path(paths, "DESCRIPTION")) |
-                file.exists(file.path(paths, "Meta", "package.rds")) | !file.exists(paths)]
+        installed <- file.exists(file.path(paths, "DESCRIPTION")) |
+          file.exists(file.path(paths, "Meta", "package.rds"))
+        # On Windows even a dangling link can satisfy file.exists().
+        broken <- !file.exists(paths)
+        if (.Platform$OS.type == "windows" && any(!installed)) {
+          broken[!installed] <- if (requireNamespace("fs", quietly = TRUE)) {
+            broken[!installed] | fs::is_link(paths[!installed])
+          } else {
+            TRUE
+          }
+        }
+        entries[installed | broken]
       }), use.names = FALSE),
       custom = {
         filter <- getOption("renv.snapshot.filter")
