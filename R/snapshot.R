@@ -45,7 +45,8 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   default <- renv::paths$library(project = project)
   managed <- nzchar(profile) || identical(project, renv::project()) ||
     nzchar(Sys.getenv("RENV_PATHS_LIBRARY")) || !.recovery_absent(default) ||
-    !.recovery_absent(dirname(renv::paths$settings(project = project)))
+    !.recovery_absent(dirname(renv::paths$settings(project = project))) ||
+    .snapshot_activation(project)
   if (is.null(library)) library <- if (managed) default else .libPaths()
   .unify_validate_strings(library, "Library")
   if (!length(library) || any(!dir.exists(library))) stop("Expected existing snapshot libraries.")
@@ -149,6 +150,16 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
 #' @rdname renv3_snapshot
 #' @export
 renvvv_snapshot <- renv3_snapshot
+
+# A checkout may retain the startup hook but lack its renv directory.
+# Never source project code to decide which library to use.
+.snapshot_activation <- function(project) {
+  path <- file.path(project, ".Rprofile")
+  if (!file.exists(path)) return(FALSE)
+  lines <- readLines(path, warn = FALSE)
+  hook <- r"(^\s*(base::)?source\s*\(\s*['"]([.]/)?renv/activate[.]R['"])"
+  any(grepl(hook, lines, perl = TRUE))
+}
 
 # renv can silently skip malformed DESCRIPTION lines during discovery.
 # Validate the file and mirror its exclusion of the package under development.
