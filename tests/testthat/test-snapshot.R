@@ -502,6 +502,8 @@ test_that("an activation hook protects the lock even if the renv directory is lo
                  'source(file.path(".", "renv", "activate.R"))',
                  'if (interactive()) source(file.path(getwd(), "renv", "activate.R"))',
                  'hook <- file.path(getwd(), "renv", "activate.R"); source(hook)',
+                 '(function() source("renv/activate.R"))()',
+                 'source(file.path("renv", "activate.R", fsep = "/"))',
                  'renv::load()')) {
     writeLines(c('stop("must not run")', hook), profile)
     before <- tools::md5sum(c(profile, lock))

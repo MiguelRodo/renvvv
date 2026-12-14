@@ -163,13 +163,14 @@ renvvv_snapshot <- renv3_snapshot
     if (!is.call(expr)) return(FALSE)
     fun <- expr[[1L]]
     if (identical(fun, quote(renv::load)) || identical(fun, quote(renv::activate))) return(TRUE)
-    args <- as.list(expr)[-1L]
     # Recognise literal suffixes even when the prefix is dynamic or the
     # activation path is assigned to a variable before source() is called.
     if (identical(fun, quote(file.path)) || identical(fun, quote(base::file.path))) {
+      args <- as.list(expr)[-1L]
+      args$fsep <- NULL
       if (identical(unname(utils::tail(args, 2L)), list("renv", "activate.R"))) return(TRUE)
     }
-    any(vapply(args, activates, logical(1)))
+    any(vapply(as.list(expr), activates, logical(1)))
   }
   any(vapply(parse(file = path, keep.source = FALSE), activates, logical(1)))
 }
