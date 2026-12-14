@@ -47,11 +47,14 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     type <- if (is.null(packages)) renv::settings$snapshot.type(project = project) else "packages"
     desc <- .snapshot_description(project, type)
     ignored <- c(renv::settings$ignored.packages(project = project), .snapshot_self(project, desc))
-    requested <- .snapshot_requests(project, library, packages, type)
+    dev <- is.function(renv::settings$snapshot.dev) && renv::settings$snapshot.dev(project = project)
+    requested <- .snapshot_requests(project, library, packages, type, dev)
     requested <- setdiff(requested, c(names(base), ignored))
     dependencies <- list()
     if (type %in% c("explicit", "implicit", "packrat") && length(desc)) {
-      dependencies$DESCRIPTION <- .recovery_hard_deps(desc[c("Depends", "Imports", "LinkingTo")])
+      fields <- c("Depends", "Imports", "LinkingTo", if (dev) "Suggests",
+                  if (nzchar(profile)) paste0("Config/renv/profiles/", profile, "/dependencies"))
+      dependencies$DESCRIPTION <- .recovery_hard_deps(desc[fields])
     }
     # renv preserves platform-specific records from the previous lockfile.
     if (file.exists(target) && !file.copy(target, path, copy.mode = FALSE)) {
@@ -150,10 +153,14 @@ renvvv_snapshot <- renv3_snapshot
   if (pkg != "renv" && !file.exists(file.path(project, "inst", "golem-config.yml"))) pkg
 }
 
-.snapshot_requests <- function(project, library, packages, type) {
+.snapshot_requests <- function(project, library, packages, type, dev) {
   if (is.null(packages)) {
     packages <- switch(type,
-      all = .unify_installed(library),
+      all = {
+        entries <- list.files(library, pattern = "^[A-Za-z][A-Za-z0-9.]*$")
+        paths <- file.path(library, entries)
+        entries[file.exists(file.path(paths, "DESCRIPTION")) | !file.exists(paths)]
+      },
       custom = {
         filter <- getOption("renv.snapshot.filter")
         if (is.character(filter)) filter <- eval(parse(text = filter), envir = baseenv())
@@ -163,8 +170,6 @@ renvvv_snapshot <- renv3_snapshot
       implicit = , packrat = , explicit = {
         path <- if (type == "explicit") file.path(project, "DESCRIPTION") else project
         if (!file.exists(path)) stop("Missing project DESCRIPTION.")
-        dev <- is.function(renv::settings$snapshot.dev) &&
-          renv::settings$snapshot.dev(project = project)
         deps <- renv::dependencies(path, root = project, errors = "fatal",
                                    progress = FALSE, dev = dev)
         # A lockfile itself adds a synthetic renv dependency on a second scan.

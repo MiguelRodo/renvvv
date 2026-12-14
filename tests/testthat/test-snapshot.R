@@ -290,3 +290,38 @@ test_that("trailing zero components do not change project version bounds", {
   expect_match(result$unresolved$DESCRIPTION, "R <")
   expect_identical(tools::md5sum(result$lockfile), before)
 })
+
+test_that("development bounds apply only when selected", {
+  skip_if_not(is.function(renv::settings$snapshot.dev), "renv lacks snapshot.dev")
+  sb <- .snapshot_fixture()
+  renv::settings$snapshot.type("explicit", project = sb$project)
+  writeLines("Suggests: cli (>= 99.0)", file.path(sb$project, "DESCRIPTION"))
+  renv::settings$snapshot.dev(FALSE, project = sb$project)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "complete")
+  before <- tools::md5sum(result$lockfile)
+  renv::settings$snapshot.dev(TRUE, project = sb$project)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "partial")
+  expect_match(result$unresolved$DESCRIPTION, "cli >= 99.0")
+  expect_identical(tools::md5sum(result$lockfile), before)
+})
+
+test_that("all-package snapshots preserve pins behind dangling links", {
+  sb <- .snapshot_fixture()
+  link <- file.path(sb$library, "lostPkg")
+  target <- file.path(sb$cache, "lostPkg")
+  if (!suppressWarnings(file.symlink(target, link))) skip("Symlinks unavailable")
+  renv::settings$snapshot.type("all", project = sb$project)
+  lock <- file.path(sb$project, "renv.lock")
+  writeLines(paste0('{"R":{"Version":"4.0.0"},"Packages":{"lostPkg":',
+                    '{"Package":"lostPkg","Version":"1.0","Source":"Repository",',
+                    '"Repository":"CRAN"}}}'), lock)
+  before <- tools::md5sum(lock)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "partial", info = result$snapshot_error)
+  expect_named(result$omitted, "lostPkg")
+  expect_named(result$packages, "cli")
+  expect_identical(tools::md5sum(lock), before)
+  expect_identical(Sys.readlink(link), target)
+})
