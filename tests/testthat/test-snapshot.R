@@ -14,7 +14,7 @@ test_that("implicit snapshots inspect the selected library and profile offline",
   lock <- file.path(sb$project, "renv", "profiles", "work", "renv.lock")
   result <- renv3_snapshot(sb$project, sb$library, profile = "work")
   expect_identical(result$status, "complete", info = result$snapshot_error)
-  expect_identical(result$candidate, lock)
+  expect_identical(normalizePath(result$candidate), normalizePath(lock))
   expect_identical(renv::lockfile_read(lock)$Packages$cli$Version,
                    as.character(utils::packageVersion("cli", lib.loc = sb$library)))
   expect_false(file.exists(file.path(sb$project, "renv.lock")))
@@ -312,6 +312,7 @@ test_that("all-package snapshots preserve pins behind dangling links", {
   link <- file.path(sb$library, "lostPkg")
   target <- file.path(sb$cache, "lostPkg")
   if (!suppressWarnings(file.symlink(target, link))) skip("Symlinks unavailable")
+  original <- Sys.readlink(link)
   renv::settings$snapshot.type("all", project = sb$project)
   lock <- file.path(sb$project, "renv.lock")
   writeLines(paste0('{"R":{"Version":"4.0.0"},"Packages":{"lostPkg":',
@@ -323,7 +324,7 @@ test_that("all-package snapshots preserve pins behind dangling links", {
   expect_named(result$omitted, "lostPkg")
   expect_named(result$packages, "cli")
   expect_identical(tools::md5sum(lock), before)
-  expect_identical(Sys.readlink(link), target)
+  expect_identical(Sys.readlink(link), original)
 })
 
 test_that("an unreadable library cannot produce a complete empty snapshot", {
