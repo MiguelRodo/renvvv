@@ -102,7 +102,7 @@ test_that("explicit snapshots ignore scripts and use the project library", {
 test_that("a custom filter may select nothing but cannot fail silently", {
   sb <- .snapshot_fixture()
   renv::settings$snapshot.type("custom", project = sb$project)
-  old <- options(renv.snapshot.filter = function(project) "cli")
+  old <- options(renv.snapshot.filter = 'function(project) "cli"')
   on.exit(options(old), add = TRUE)
   result <- renv3_snapshot(sb$project, sb$library)
   expect_identical(result$status, "complete")
@@ -131,4 +131,26 @@ test_that("an interrupted candidate write preserves the original bytes", {
   expect_s3_class(interrupted, "interrupt")
   expect_identical(tools::md5sum(lock), before)
   expect_length(list.files(sb$project, pattern = "incomplete"), 0L)
+})
+
+test_that("invalid records and incompatible versions never replace a good lock", {
+  sb <- .snapshot_fixture()
+  old <- options(renv.config.snapshot.validate = FALSE)
+  on.exit(options(old), add = TRUE)
+  lock <- renv3_snapshot(sb$project, sb$library)$lockfile
+  before <- tools::md5sum(lock)
+  for (pkg in c("badName", "badVersion", "badImport")) {
+    dir.create(file.path(sb$library, pkg))
+    writeLines(c(paste("Package:", if (pkg == "badName") "other" else pkg),
+                 paste("Version:", if (pkg == "badVersion") "garbage" else "1.0.0"),
+                 "Repository: CRAN", if (pkg == "badImport") "Imports: cli (>= 99.0)"),
+               file.path(sb$library, pkg, "DESCRIPTION"))
+  }
+  result <- renv3_snapshot(sb$project, sb$library, c("cli", "badName", "badVersion", "badImport"))
+  expect_identical(result$status, "partial", info = result$snapshot_error)
+  expect_named(result$omitted, c("badName", "badVersion"), ignore.order = TRUE)
+  expect_match(result$unresolved$badImport, "cli >= 99.0")
+  expect_named(renv::lockfile_read(result$candidate)$Packages, c("cli", "badImport"),
+               ignore.order = TRUE)
+  expect_identical(tools::md5sum(lock), before)
 })

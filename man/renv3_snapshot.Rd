@@ -34,8 +34,8 @@ with their dependencies. Defaults to the project's snapshot strategy.}
 Invisibly, a list with \code{status} (\code{complete}, \code{partial} or \code{failed}),
 \code{lockfile} (target), \code{candidate} (published path, separate incomplete
 file or NULL), \code{packages} (recorded package metadata), \code{omitted} (named
-reasons), \code{unresolved} (missing dependencies by package) and
-\code{snapshot_error} (NULL or diagnostic).
+reasons), \code{unresolved} (missing or incompatible dependencies by package)
+and \code{snapshot_error} (NULL or diagnostic).
 }
 \description{
 Only a complete snapshot replaces the active lockfile. Inspect partial

@@ -13,8 +13,8 @@
 #' @return Invisibly, a list with `status` (`complete`, `partial` or `failed`),
 #'   `lockfile` (target), `candidate` (published path, separate incomplete
 #'   file or NULL), `packages` (recorded package metadata), `omitted` (named
-#'   reasons), `unresolved` (missing dependencies by package) and
-#'   `snapshot_error` (NULL or diagnostic).
+#'   reasons), `unresolved` (missing or incompatible dependencies by package)
+#'   and `snapshot_error` (NULL or diagnostic).
 #' @examples
 #' \dontrun{
 #' result <- renv3_snapshot()
@@ -40,9 +40,10 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   path <- tempfile("renv-incomplete-", dirname(target), ".lock")
   on.exit(if (is.null(result$candidate)) unlink(path), add = TRUE)
   tryCatch({
-    ignored <- c("R", rownames(utils::installed.packages(lib.loc = .Library, priority = "base")),
-                 renv::settings$ignored.packages(project = project))
-    requested <- setdiff(.snapshot_requests(project, library, packages), ignored)
+    base <- utils::installed.packages(lib.loc = .Library, priority = "base")[, "Version"]
+    base <- c(base, R = as.character(getRversion()))
+    ignored <- renv::settings$ignored.packages(project = project)
+    requested <- setdiff(.snapshot_requests(project, library, packages), c(names(base), ignored))
     # renv preserves platform-specific records from the previous lockfile.
     if (file.exists(target) && !file.copy(target, path, copy.mode = FALSE)) {
       stop("Cannot stage the existing lockfile.")
@@ -57,20 +58,30 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       recovery <- .snapshot_recover(take, requested)
       result$omitted <- recovery$omitted
       snapshot <- recovery$snapshot
-      if (length(snapshot$Packages)) renv::lockfile_write(snapshot, path)
     }
+    for (pkg in names(snapshot$Packages)) {
+      record <- snapshot$Packages[[pkg]]
+      if (!identical(pkg, record$Package) || !grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", pkg)) {
+        result$omitted[pkg] <- "Invalid or mismatched package name"
+      } else if (length(record$Version) != 1L ||
+                 is.na(package_version(record$Version, strict = FALSE))) {
+        result$omitted[pkg] <- "Invalid package version"
+      }
+    }
+    snapshot$Packages[names(result$omitted)] <- NULL
     records <- snapshot$Packages
     missing <- setdiff(requested, c(names(records), names(result$omitted)))
     if (length(missing)) result$omitted[missing] <- "No installed record found"
+    versions <- c(base, vapply(records, `[[`, character(1), "Version"))
     for (pkg in names(records)) {
-      deps <- .recovery_dep_names(file.path(library, pkg))
-      missing <- setdiff(deps, c(names(records), ignored))
-      if (length(missing)) result$unresolved[[pkg]] <- missing
+      problems <- .snapshot_unresolved(file.path(library, pkg, "DESCRIPTION"), versions, ignored)
+      if (length(problems)) result$unresolved[[pkg]] <- problems
     }
     incomplete <- length(result$omitted) || length(result$unresolved) ||
       !is.null(result$snapshot_error)
     if (incomplete && !length(records)) return(invisible(result))
 
+    if (incomplete) renv::lockfile_write(snapshot, path)
     result$packages <- .snapshot_validate(path, records)
     if (incomplete) {
       result$status <- "partial"
@@ -96,7 +107,12 @@ renvvv_snapshot <- renv3_snapshot
     type <- renv::settings$snapshot.type(project = project)
     packages <- switch(type,
       all = .unify_installed(library),
-      custom = getOption("renv.snapshot.filter")(project),
+      custom = {
+        filter <- getOption("renv.snapshot.filter")
+        if (is.character(filter)) filter <- eval(str2lang(filter), baseenv())
+        if (!is.function(filter)) stop("Expected a function in renv.snapshot.filter.")
+        filter(project)
+      },
       implicit = , packrat = , explicit = {
         path <- if (type == "explicit") file.path(project, "DESCRIPTION") else project
         if (!file.exists(path)) stop("Missing project DESCRIPTION.")
@@ -130,6 +146,30 @@ renvvv_snapshot <- renv3_snapshot
     }
   }
   list(snapshot = snapshot, omitted = omitted)
+}
+
+.snapshot_unresolved <- function(path, versions, ignored) {
+  # Platform-specific records preserved by renv may have no local installation.
+  if (!file.exists(path)) return(character())
+  fields <- read.dcf(path, fields = c("Depends", "Imports", "LinkingTo"))
+  deps <- .recovery_hard_deps(fields[1L, ])
+  problems <- character()
+  for (i in seq_len(nrow(deps))) {
+    name <- deps$package[i]
+    if (is.na(name)) {
+      problems <- c(problems, "Invalid dependency declaration")
+    } else if (!name %in% ignored) {
+      actual <- versions[name]
+      if (is.na(actual)) {
+        problems <- c(problems, name)
+      } else if (nzchar(deps$operator[i]) &&
+                 !.recovery_version_ok(actual, deps$operator[i], deps$version[i])) {
+        problems <- c(problems, sprintf("%s %s %s (found %s)", name, deps$operator[i],
+                                        deps$version[i], actual))
+      }
+    }
+  }
+  unique(problems)
 }
 
 .snapshot_validate <- function(path, records) {
