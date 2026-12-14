@@ -103,7 +103,7 @@
   entries <- trimws(unlist(strsplit(as.character(fields[!is.na(fields)]), ",", fixed = TRUE)))
   entries <- entries[nzchar(entries)]
   utils::strcapture(
-    "^([[:alnum:].]+)([[:space:]]*\\((>=|<=|==|!=|>|<)[[:space:]]*([0-9.\\-]+)\\))?$",
+    "^([[:alnum:].]+)([[:space:]]*\\([[:space:]]*(>=|<=|==|!=|>|<)[[:space:]]*([0-9.\\-]+)[[:space:]]*\\))?$",
     entries, list(package = "", condition = "", operator = "", version = "")
   )
 }

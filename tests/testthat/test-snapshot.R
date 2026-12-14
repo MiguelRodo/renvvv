@@ -227,3 +227,27 @@ test_that("project requirements are checked even when renv drops them", {
   expect_match(result$unresolved$DESCRIPTION, "Invalid dependency")
   expect_identical(tools::md5sum(lock), before)
 })
+
+test_that("implicit snapshots leave ignored project requirements out", {
+  sb <- .snapshot_fixture()
+  writeLines("DESCRIPTION", file.path(sb$project, ".renvignore"))
+  writeLines("Imports: missingPkg", file.path(sb$project, "DESCRIPTION"))
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "complete", info = result$snapshot_error)
+  expect_named(result$packages, "cli")
+})
+
+test_that("whitespace around a dependency constraint preserves the bound", {
+  sb <- .snapshot_fixture()
+  desc <- file.path(sb$project, "DESCRIPTION")
+  renv::settings$snapshot.type("explicit", project = sb$project)
+  writeLines("Imports: cli ( >= 1.0)", desc)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "complete", info = result$snapshot_error)
+  before <- tools::md5sum(result$lockfile)
+  writeLines("Imports: cli ( >= 99.0)", desc)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "partial")
+  expect_match(result$unresolved$DESCRIPTION, "cli >= 99.0")
+  expect_identical(tools::md5sum(result$lockfile), before)
+})
