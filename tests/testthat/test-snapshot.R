@@ -1,0 +1,134 @@
+.snapshot_fixture <- function(env = parent.frame()) {
+  sb <- .recovery_sandbox(env)
+  old <- options(repos = c(CRAN = .empty_repo()))
+  do.call(on.exit, list(substitute(options(x), list(x = old)), add = TRUE), envir = env)
+  stopifnot(file.copy(find.package("cli"), sb$library, recursive = TRUE))
+  writeLines("library(cli)", file.path(sb$project, "analysis.R"))
+  sb
+}
+
+test_that("implicit snapshots inspect the selected library and profile offline", {
+  sb <- .snapshot_fixture()
+  previous <- Sys.getenv("RENV_PROFILE", unset = NA)
+  dir.create(file.path(sb$project, "renv", "profiles", "work"), recursive = TRUE)
+  lock <- file.path(sb$project, "renv", "profiles", "work", "renv.lock")
+  result <- renv3_snapshot(sb$project, sb$library, profile = "work")
+  expect_identical(result$status, "complete", info = result$snapshot_error)
+  expect_identical(result$candidate, lock)
+  expect_identical(renv::lockfile_read(lock)$Packages$cli$Version,
+                   as.character(utils::packageVersion("cli", lib.loc = sb$library)))
+  expect_false(file.exists(file.path(sb$project, "renv.lock")))
+  expect_identical(Sys.getenv("RENV_PROFILE", unset = NA), previous)
+})
+
+test_that("omissions and missing transitive dependencies preserve the good lock", {
+  sb <- .snapshot_fixture()
+  lock <- file.path(sb$project, "renv.lock")
+  writeLines('{"R":{"Version":"4.0.0"},"Packages":{}}', lock)
+  before <- tools::md5sum(lock)
+  old <- list(getwd(), .libPaths(), Sys.getenv("RENV_PROFILE", unset = NA))
+  result <- renvvv_snapshot(sb$project, sb$library, c("cli", "absentPkg"))
+  expect_identical(result$status, "partial", info = result$snapshot_error)
+  expect_named(result$omitted, "absentPkg")
+  expect_named(renv::lockfile_read(result$candidate)$Packages, "cli")
+  expect_identical(tools::md5sum(lock), before)
+
+  dir.create(file.path(sb$library, "brokenPkg"))
+  desc <- file.path(sb$library, "brokenPkg", "DESCRIPTION")
+  writeLines(c("Package: brokenPkg", "Version: 1.2.3", "Repository: CRAN",
+               "Imports: absentPkg"), desc)
+  files <- c(lock, desc, file.path(sb$library, "cli", "DESCRIPTION"))
+  before <- tools::md5sum(files)
+  result <- renv3_snapshot(sb$project, sb$library, c("cli", "brokenPkg"))
+  expect_identical(result$status, "partial", info = result$snapshot_error)
+  expect_identical(result$unresolved$brokenPkg, "absentPkg")
+  expect_match(result$candidate, "incomplete")
+  expect_named(renv::lockfile_read(result$candidate)$Packages, c("brokenPkg", "cli"),
+               ignore.order = TRUE)
+  expect_identical(tools::md5sum(files), before)
+  expect_true(.recovery_loadable("cli", sb$library, .recovery_probe_script(sb$root)))
+  expect_identical(list(getwd(), .libPaths(), Sys.getenv("RENV_PROFILE", unset = NA)), old)
+})
+
+test_that("failed discovery and failed publication cannot empty the lockfile", {
+  sb <- .snapshot_fixture()
+  lock <- file.path(sb$project, "renv.lock")
+  writeLines('{"R":{"Version":"4.0.0"},"Packages":{}}', lock)
+  before <- tools::md5sum(lock)
+  writeLines("library(", file.path(sb$project, "analysis.R"))
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "failed")
+  expect_null(result$candidate)
+  expect_true(nzchar(result$snapshot_error))
+  expect_identical(tools::md5sum(lock), before)
+
+  snapshot <- renv3_snapshot
+  environment(snapshot) <- list2env(list(file.rename = function(...) FALSE),
+                                    parent = environment(snapshot))
+  result <- snapshot(sb$project, sb$library, "cli")
+  expect_identical(result$status, "failed")
+  expect_match(result$snapshot_error, "Cannot replace")
+  expect_identical(tools::md5sum(lock), before)
+  expect_length(list.files(sb$project, pattern = "incomplete"), 0L)
+})
+
+test_that("an unreadable package does not hide an independent installed package", {
+  sb <- .snapshot_fixture()
+  dir.create(file.path(sb$library, "bad"))
+  writeLines("Package: bad", file.path(sb$library, "bad", "DESCRIPTION"))
+  renv::settings$snapshot.type("all", project = sb$project)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "partial", info = result$snapshot_error)
+  expect_named(result$omitted, "bad")
+  expect_named(result$packages, "cli")
+  expect_false(file.exists(result$lockfile))
+})
+
+test_that("explicit snapshots ignore scripts and use the project library", {
+  sb <- .snapshot_fixture()
+  library <- renv::paths$library(project = sb$project)
+  dir.create(library, recursive = TRUE)
+  stopifnot(file.copy(file.path(sb$library, "cli"), library, recursive = TRUE))
+  writeLines("Imports: cli",
+             file.path(sb$project, "DESCRIPTION"))
+  writeLines("library(absentPkg)", file.path(sb$project, "analysis.R"))
+  renv::settings$snapshot.type("explicit", project = sb$project)
+  result <- renv3_snapshot(sb$project)
+  expect_identical(result$status, "complete", info = result$snapshot_error)
+  expect_named(result$packages, "cli")
+  expect_identical(renv3_snapshot(sb$project)$status, "complete")
+})
+
+test_that("a custom filter may select nothing but cannot fail silently", {
+  sb <- .snapshot_fixture()
+  renv::settings$snapshot.type("custom", project = sb$project)
+  old <- options(renv.snapshot.filter = function(project) "cli")
+  on.exit(options(old), add = TRUE)
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "complete")
+  before <- tools::md5sum(result$lockfile)
+  options(renv.snapshot.filter = function(project) stop("cannot discover"))
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "failed")
+  expect_match(result$snapshot_error, "cannot discover")
+  expect_identical(tools::md5sum(result$lockfile), before)
+  options(renv.snapshot.filter = function(project) character())
+  result <- renv3_snapshot(sb$project, sb$library)
+  expect_identical(result$status, "complete", info = result$snapshot_error)
+  expect_length(result$packages, 0L)
+})
+
+test_that("an interrupted candidate write preserves the original bytes", {
+  sb <- .snapshot_fixture()
+  lock <- file.path(sb$project, "renv.lock")
+  writeLines('{"R":{"Version":"4.0.0"},"Packages":{}}', lock)
+  before <- tools::md5sum(lock)
+  local_mocked_bindings(snapshot = function(lockfile, ...) {
+    writeLines("{", lockfile)
+    stop(structure(list(message = "interrupted"), class = c("interrupt", "condition")))
+  }, .package = "renv")
+  interrupted <- tryCatch(renv3_snapshot(sb$project, sb$library), interrupt = identity)
+  expect_s3_class(interrupted, "interrupt")
+  expect_identical(tools::md5sum(lock), before)
+  expect_length(list.files(sb$project, pattern = "incomplete"), 0L)
+})
