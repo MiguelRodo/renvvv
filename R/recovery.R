@@ -237,7 +237,16 @@
   links <- renv::config$cache.symlinks(default = NULL)
   if (!is.null(links)) return(isFALSE(links))
   if (!windows || !length(library)) return(FALSE)
-  drives <- toupper(substr(c(library[1L], cache), 1L, 2L))
+  # Either path may be new when choosing the backend. Resolve mapped
+  # drives through their existing parents before comparing drive letters.
+  paths <- c(library[1L], cache)
+  if (.Platform$OS.type == "windows") {
+    paths <- vapply(paths, function(path) {
+      while (!dir.exists(path) && dirname(path) != path) path <- dirname(path)
+      normalizePath(path, winslash = "/", mustWork = FALSE)
+    }, "")
+  }
+  drives <- toupper(substr(paths, 1L, 2L))
   !all(grepl("^[A-Z]:$", drives)) || length(unique(drives)) != 1L
 }
 
