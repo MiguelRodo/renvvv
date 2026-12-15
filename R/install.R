@@ -112,6 +112,7 @@ renv3_install <- function(packages,
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   if (isTRUE(prefer_cache)) {
     .check_cache_options(args_install = args_install)
+    args_install$project <- attr(packages, "init_constraints")$project
     prefer_cache <- .recovery_cache_enabled(args_install$project)
   }
   .strategy_start("Installing packages", args_install$project, args_install$library, NULL,

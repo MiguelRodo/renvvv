@@ -317,6 +317,10 @@ renvvv_provision <- renv3_provision
     if (any(vapply(packages, .extract_pkg_name, "") == "renv", na.rm = TRUE)) {
       stop("Changing the project renv pin is not a provisioning operation.")
     }
+    # Keep init's version constraints but use the worker's staged project settings.
+    if (!is.null(attr(packages, "init_constraints"))) {
+      attr(args$packages, "init_constraints")$project <- NULL
+    }
     local_paths <- file.path(project, packages)
     local <- file.exists(local_paths)
     args$packages[local] <- local_paths[local]

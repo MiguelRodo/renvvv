@@ -130,9 +130,10 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
           !"renv" %in% vapply(packages, .extract_pkg_name, character(1))) {
         retained <- c(retained, "renv")
       }
-      attr(packages, "init_constraints") <- list(bounds = bounds, retained = retained)
+      attr(packages, "init_constraints") <- list(
+        project = project, bounds = bounds, retained = retained
+      )
     }
-    # A cache-first install supplies only a library, so retain the project context above.
     previous <- options(renvvv.strategy.started = TRUE)
     on.exit(options(previous))
     renvvv_install(packages, args_install = args_install, prefer_cache = prefer_cache,

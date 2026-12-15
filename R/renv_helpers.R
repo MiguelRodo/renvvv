@@ -154,7 +154,7 @@
         pins <- union(names(Filter(.policy_git, lockfile_packages)),
                       c(skip, "renv"))
         candidates <- pkg_to_process[!names_to_process %in% c(hits, pins)]
-        attr(candidates, "init_constraints") <- list(retained = pins)
+        attr(candidates, "init_constraints") <- list(project = args_restore$project, retained = pins)
       }
       cached <- if (length(candidates)) .renv_install_cached(
         candidates, library = library, prompt = prompt, report = report
@@ -738,7 +738,7 @@
       old_options <- options(renv.cache.linkable = TRUE)
       tryCatch(
         renv::install(paste0(names(versions), "@", versions), library = stage,
-                      prompt = FALSE),
+                      project = constraints$project, prompt = FALSE),
         finally = options(old_options)
       )
       stats::setNames(as.list(versions), names(versions))
