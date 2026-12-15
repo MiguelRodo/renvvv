@@ -8,7 +8,7 @@ test_that("Windows retries one missing native source install after failed batch 
   on.exit(options(old))
   local_mocked_bindings(.source_requests = function(args, ...) {
     if ("dcMissing" %in% args$packages) stop("Missing source archive.")
-    args$packages
+    list(records = args$packages)
   })
   attempts <- 0L
   failure <- "package installation failed\n- dcZAfter"

@@ -171,8 +171,9 @@
                  renv.verbose = FALSE)
   on.exit(options(old), add = TRUE)
   args$repos <- repos
+  dependencies <- list()
   if (.source_can_retrieve()) {
-    args$packages <- tryCatch(.source_requests(args, dir, repos, pins), error = function(e) {
+    plan <- tryCatch(.source_requests(args, dir, repos, pins), error = function(e) {
       # Only translate the error for the specific missing path used to
       # block an unresolved Git pin. Native errors for other packages stand.
       for (pin in pins) {
@@ -185,6 +186,8 @@
       attr(e, "renvvv.resolution_failed") <- TRUE
       stop(e)
     })
+    args$packages <- plan$records
+    dependencies <- plan$dependencies
     if (!length(args$packages)) return(invisible(list()))
     # The verified records already contain the requested dependencies.
     args$dependencies <- FALSE
@@ -201,7 +204,24 @@
     })
     on.exit(options(prior), add = TRUE)
   }
-  .with_backend("native", do.call(renv::install, args))
+  install <- function() .with_backend("native", do.call(renv::install, args))
+  if (!length(dependencies)) return(install())
+
+  # Even after a build error, the target may hold a verified dependency
+  # or a same-version namesake left behind by the failed install.
+  library <- .provision_library(args$library)
+  result <- tryCatch(install(), error = identity)
+  if (inherits(result, "error") && .recovery_fatal(result)) stop(result)
+  for (pkg in names(dependencies)) {
+    path <- file.path(library, pkg, "DESCRIPTION")
+    desc <- tryCatch(suppressWarnings(read.dcf(path)[1L, ]), error = function(e) NULL)
+    tryCatch(.source_check_pin(desc, pkg, dependencies[[pkg]], repos), error = function(e) {
+      attr(e, "renvvv.resolution_failed") <- TRUE
+      stop(e)
+    })
+  }
+  if (inherits(result, "error")) stop(result)
+  invisible(result)
 }
 
 .source_requests <- function(args, dir, repos, pins = list()) {
@@ -347,18 +367,24 @@
     needed <- union(needed, .policy_deps(desc)$package)
     if (!pkg %in% warm) next
     pin <- pins[[pkg]]
-    if (!is.null(pin$Version) && !identical(unname(desc["Version"]), pin$Version)) {
-      stop("Installed source pin version mismatch for ", pkg)
-    }
-    matches <- if (.policy_git(pin)) {
-      .policy_origin(desc, pin, NA_character_, NULL)
-    } else {
-      allowed <- .source_pin_repositories(pin, repos)
-      !identical(pin$Source, "Local") &&
-        any(vapply(allowed, function(url) .recovery_same_origin(desc, pkg, url), FALSE))
-    }
-    if (!matches) stop("Cannot verify installed source origin for ", pkg)
+    .source_check_pin(desc, pkg, pin, repos)
     warm <- setdiff(warm, pkg)
   }
-  records
+  retrieved <- intersect(names(pins), setdiff(names(files), roots))
+  list(records = records, dependencies = pins[retrieved])
+}
+
+.source_check_pin <- function(desc, pkg, pin, repos) {
+  if (is.null(desc)) stop("Cannot verify installed source dependency ", pkg)
+  if (!is.null(pin$Version) && !identical(unname(desc["Version"]), pin$Version)) {
+    stop("Installed source pin version mismatch for ", pkg)
+  }
+  matches <- if (.policy_git(pin)) {
+    .policy_origin(desc, pin, NA_character_, NULL)
+  } else {
+    allowed <- .source_pin_repositories(pin, repos)
+    !identical(pin$Source, "Local") &&
+      any(vapply(allowed, function(url) .recovery_same_origin(desc, pkg, url), FALSE))
+  }
+  if (!matches) stop("Cannot verify installed source origin for ", pkg)
 }

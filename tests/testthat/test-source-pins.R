@@ -102,3 +102,31 @@ test_that("warm transitive dependencies respect the requested repository", {
   expect_false(dir.exists(file.path(sb$library, "dcLeftUser")))
   expect_identical(.recovery_run_fixture(sb$library, "dcLeft"), "1.0.0")
 })
+
+test_that("retrieved dependency pins are checked in the target after installation", {
+  sb <- .recovery_sandbox()
+  repo <- c(CRAN = "https://example.invalid")
+  old <- options(renvvv.provider.type = "source", repos = repo)
+  on.exit(options(old), add = TRUE)
+  pin <- list(Package = "dcProbe", Version = "1.0", Source = "Repository")
+  local_mocked_bindings(.source_can_retrieve = function() TRUE, .source_requests = function(...) {
+    list(records = "client", dependencies = list(dcProbe = pin))
+  })
+  fail <- FALSE
+  local_mocked_bindings(install = function(...) {
+    if (fail) stop("installer output error")
+    TRUE
+  }, .package = "renv")
+  args <- list(packages = "client", library = sb$library)
+  dir.create(file.path(sb$library, "dcProbe"), recursive = TRUE)
+  path <- file.path(sb$library, "dcProbe", "DESCRIPTION")
+  writeLines(c("Package: dcProbe", "Version: 1.0"), path)
+  expect_error(.install_request(args), "Cannot verify installed source origin for dcProbe")
+  fail <- TRUE
+  error <- tryCatch(.install_request(args), error = identity)
+  expect_true(attr(error, "renvvv.resolution_failed"))
+  cat("RemoteRepos:", repo, "\n", file = path, append = TRUE)
+  expect_error(.install_request(args), "installer output error")
+  fail <- FALSE
+  expect_true(.install_request(args))
+})
