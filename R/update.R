@@ -44,6 +44,8 @@
 #'   invoke an installer, start a worker, probe namespaces or write the
 #'   project, library or lockfile. Repository metadata may be downloaded.
 #'   Does not simulate builds, cache selection or solver decisions.
+#'   If a worker might target a different library, supply an explicit
+#'   `args_update$library`. Conflicting repository candidates are unverified.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
 #' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
 #'   binary package repositories (Posit Package Manager on supported Linux
@@ -64,7 +66,8 @@
 #' its exact candidate version is unverified on a required platform. A client
 #' is also held when the installed dependency cannot satisfy the new constraint.
 #' A package with `NeedsCompilation: no` is exempt. Filtered updates run in
-#' this session so that retries respect settings supplied in memory. On
+#' this session so that retries respect settings supplied in memory. They
+#' reject `lock = TRUE` in either argument list before installation. On
 #' renv 1.3.1, reading a saved filter requires the optional jsonlite package.
 #'
 #' @section Update recovery:
@@ -155,10 +158,13 @@ renv3_update <- function(github = TRUE,
                             args_install = args_install)
 
   if (!check && isTRUE(prefer_cache)) {
+    # Like restore, allow the project to select the lock and default library.
+    cache_args <- args_update
+    cache_args$project <- NULL
     .check_cache_options(
       transactional = transactional,
       args_install = args_install,
-      args_update = args_update
+      args_update = cache_args
     )
   }
 
@@ -170,8 +176,9 @@ renv3_update <- function(github = TRUE,
   settings <- .update_settings(args_update$project)
   types <- settings$types
   skip <- union(skip, settings$ignored)
-  if (!check && length(types) && (is.null(backend) || prefer_cache || biocmanager_install)) {
-    stop("Project update.filter requires staged updates. Use backend = 'auto' or 'native'.")
+  if (!check) {
+    .check_filtered_update(types, args_update, args_install, backend,
+                           prefer_cache, biocmanager_install)
   }
   # The lockfile specifies which packages to update.
   lock_args <- list(project = args_update$project, lockfile = args_update$lockfile)
@@ -184,12 +191,12 @@ renv3_update <- function(github = TRUE,
   if (!check && !explicit) .check_renv_activation()
   bioc <- NULL
   path <- lock_args$lockfile
-  if (is.null(path)) path <- renv::paths$lockfile(project = lock_args$project)
+  if (is.null(path)) path <- renv::paths$lockfile(project = settings$root)
   missing_lock <- (check || !is.null(backend)) && is.null(lock_args$lockfile) &&
     !nzchar(Sys.getenv("RENV_PATHS_LOCKFILE")) && !file.exists(path)
-  if (missing_lock) {
-    if (is.null(args_update$project)) args_update$project <- renv::project(default = NULL)
-    if (is.null(args_update$project) && is.null(args_update$library)) {
+  if (missing_lock && is.null(args_update$library)) {
+    args_update$project <- settings$project
+    if (is.null(args_update$project)) {
       stop("No lockfile or active project. Specify a project or target library.", call. = FALSE)
     }
   }
@@ -199,16 +206,24 @@ renv3_update <- function(github = TRUE,
     if (missing_lock) {
       records <- .update_installed_records(args)
     } else {
-      lock_args$lockfile <- .recovery_lock(lock_args)
+      lock_args$lockfile <- .recovery_lock(list(lockfile = path))
       records <- .provision_lockfile(lock_args)
       # A worker may use the lock repositories instead of this session's.
       # Do not load pak or start a provisioner to decide eligibility.
+      project <- settings$project
       if (!length(types) && !prompt && !biocmanager_install &&
           !length(setdiff(names(args), c("project", "library"))) &&
-          (!is.null(args$project) || !is.null(renv::project(default = NULL))) &&
+          !is.null(project) &&
           !isTRUE(getOption("renvvv.provision.keep_repos")) &&
           (identical(backend, "pak") || (identical(backend, "auto") && !prefer_cache &&
            !.backend_opted_out() && !identical(.backend_opt_in(), FALSE)))) {
+        if (is.null(args$project) && is.null(args$library)) {
+          target <- .provision_library(renv::paths$library(project = project))
+          if (!identical(.provision_library(NULL), target)) {
+            stop("The worker and session target different libraries. Specify args_update$library.",
+                 call. = FALSE)
+          }
+        }
         worker_repos <- unlist(lock_args$lockfile$R$Repositories)
       }
     }

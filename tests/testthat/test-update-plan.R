@@ -92,6 +92,26 @@ test_that("project update.filter holds an unavailable binary and its clients acr
   expect_identical(outcomes[["dcSkipped"]], "unverified")
   expect_identical(outcomes[["dcWant"]], "would_update")
 
+  # A newly introduced compiled dependency can be missing from the preview.
+  # Neither phase may publish lock records before the binary checks finish.
+  git$Packages <- git$Packages["dcSkipped"]
+  filtered <- c(args, list(lockfile = git))
+  started <- FALSE
+  testthat::local_mocked_bindings(
+    renvvv_restore = function(...) {
+      started <<- TRUE
+      stop("unexpected restore")
+    },
+    .backend_pak_problem = function(...) "no cache integration"
+  )
+  for (operation in list(renv3_update, renv3_restore_and_update)) {
+    expect_error(operation(args_update = c(filtered, list(lock = TRUE))), "lock = TRUE")
+    expect_error(operation(args_update = filtered, args_install = list(lock = TRUE)), "lock = TRUE")
+    expect_error(operation(args_update = filtered, backend = "pak"), "no cache integration")
+  }
+  expect_false(started)
+  expect_identical(tools::md5sum(path), before)
+
   transitive <- lock
   transitive$Packages <- transitive$Packages["dcWant"]
   for (check in c(TRUE, FALSE)) {
@@ -158,6 +178,16 @@ test_that("a lockfile-only preview uses the native library and merged repositori
   plan <- renv3_update(check = TRUE, args_update = args, args_install = install)
   expect_identical(plan$packages[[1L]]$candidate, "2.0.0")
   expect_identical(plan$packages[[1L]]$actual_version, "1.0.0")
+
+  # The session only has version 1. The reviewed repository supplies version 2.
+  options(repos = c(CRAN = fx$old), renv.config.repos.override = fx$old)
+  result <- renv3_update(args_update = list(lockfile = path), backend = "native",
+                         args_install = list(repos = c(CRAN = fx$new)),
+                         details = TRUE, prefer_binaries = FALSE)
+  expect_identical(result$packages[[1L]]$outcome, "updated")
+  expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "2.0.0")
+  expect_identical(getOption("repos"), c(CRAN = fx$old))
+  expect_identical(getOption("renv.config.repos.override"), fx$old)
 })
 
 test_that("session holds reach delegated updates without skipping restoration", {
@@ -274,6 +304,16 @@ test_that("automatic previews leave conflicting worker candidates unverified", {
   expect_match(rows$dcUp$reason, "worker")
   expect_null(rows$dcUp$candidate)
   expect_identical(rows$dcStay$outcome, "already_current")
+
+  libs <- .libPaths()
+  on.exit(.libPaths(libs), add = TRUE, after = FALSE)
+  .libPaths(c(sb$library, libs))
+  testthat::local_mocked_bindings(project = function(...) sb$project, .package = "renv")
+  for (backend in c("auto", "pak")) {
+    expect_error(renv3_update(check = TRUE, backend = backend), "different libraries")
+    explicit <- renv3_update(check = TRUE, backend = backend, args_update = list(library = sb$library))
+    expect_identical(explicit$library, sb$library)
+  }
 })
 
 test_that("partial indexes cannot establish that a filtered update is unavailable", {
@@ -307,5 +347,20 @@ test_that("partial indexes cannot establish that a filtered update is unavailabl
     expect_false(identical(plan$status, "complete"))
     expect_identical(plan$attempts, 0L)
     expect_identical(getOption("warn"), -1L)
+  }
+})
+
+test_that("a stale active project cannot override an explicit update library", {
+  sb <- .recovery_sandbox()
+  wd <- setwd(sb$project)
+  on.exit(setwd(wd), add = TRUE, after = FALSE)
+  testthat::local_mocked_bindings(project = function(...) file.path(sb$root, "removed"),
+                                  .package = "renv")
+  for (check in c(TRUE, FALSE)) {
+    result <- renv3_update(args_update = list(library = sb$library), backend = "native",
+                           check = check, details = TRUE, prefer_binaries = FALSE)
+    expect_identical(result$status, "complete")
+    expect_length(result$packages, 0L)
+    expect_error(renv3_update(backend = "native", check = check), "No lockfile or active project")
   }
 })

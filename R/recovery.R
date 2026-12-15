@@ -1994,6 +1994,15 @@ renvvv_prewarm <- renv3_prewarm
   references <- references[keep]
   names <- names[keep]
   if (!length(references)) return(invisible(character()))
+  # renv 1.3.1 update() lacks a repos argument. Keep its resolver and every
+  # subsequent install on the same repositories used for the candidate check.
+  repos <- args$repos
+  if (is.null(repos)) repos <- renv::config$repos.override()
+  if (is.null(repos)) repos <- review$repos
+  if (length(repos)) {
+    old <- options(repos = repos, renv.config.repos.override = repos)
+    on.exit(options(old), add = TRUE)
+  }
   library <- .provision_library(library)
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
   guard <- file.path(library, ".renvvv-recovery")

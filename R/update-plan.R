@@ -1,9 +1,13 @@
 # Resolve settings against the active project even from a subdirectory.
 # Keep this lookup separate from the caller's choice of target library.
 .update_settings <- function(project) {
-  if (is.null(project)) project <- renv::project(default = getwd())
-  list(types = .update_filter(project),
-       ignored = renv::settings$ignored.packages(project = project))
+  if (is.null(project)) {
+    project <- renv::project(default = NULL)
+    if (!is.null(project) && !dir.exists(project)) project <- NULL
+  }
+  root <- if (is.null(project)) getwd() else project
+  list(project = project, root = root, types = .update_filter(root),
+       ignored = renv::settings$ignored.packages(project = root))
 }
 
 # Use the native project setting when available. Released renv 1.3.1

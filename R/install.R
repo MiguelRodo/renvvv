@@ -110,8 +110,9 @@ renv3_install <- function(packages,
                            split_depth = 3L) {
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
-  backend <- .check_operation_controls("install", args_install = args_install,
-                                       backend = backend, use_pak = use_pak)
+  native_reason <- .check_operation_controls("install", args_install = args_install,
+                                             backend = backend, use_pak = use_pak)
+  if (!is.null(native_reason) && is.null(backend)) backend <- "native"
   if (isTRUE(prefer_cache)) {
     .check_cache_options(args_install = args_install)
     args_install$project <- attr(packages, "init_constraints")$project
@@ -122,7 +123,7 @@ renv3_install <- function(packages,
     if (isTRUE(prefer_cache)) " Prefer the newest eligible cached versions, even across sources.",
     if (isTRUE(prefer_binaries)) " Prefer binaries when available." else " Use session package types.",
     if (isTRUE(args_install$lock)) " Allow renv to update the lockfile." else " No snapshot requested.")
-  if (!is.null(backend)) {
+  if (!is.null(backend) && is.null(native_reason)) {
     delegated <- .backend_delegate("install", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }
@@ -132,9 +133,13 @@ renv3_install <- function(packages,
 
   .check_renv()
   .ensure_cli()
-  selection <- if (!is.null(backend)) {
+  selection <- if (!is.null(native_reason)) {
+    list(requested = backend, selected = "native", reason = native_reason)
+  } else if (!is.null(backend)) {
     .backend_select(backend, vapply(packages, .extract_pkg_name, character(1)))
   }
+
+  if (!is.null(native_reason)) .strategy_backend(selection)
 
   # Resolve the target the same way with or without details, so version
   # checks and fallbacks use the library renv installs into.

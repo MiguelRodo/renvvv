@@ -58,10 +58,13 @@ test_that("rebuild goes to the native installer on the batch and retry", {
     invisible(TRUE)
   }
   testthat::local_mocked_bindings(install = capture, .package = "renv")
-  suppressWarnings(suppressMessages(renv3_install(
-    c("dcProbe", "dcMissing"), prefer_binaries = FALSE,
+  result <- suppressWarnings(suppressMessages(renv3_install(
+    c("dcProbe", "dcMissing"), prefer_binaries = FALSE, backend = "auto", details = TRUE,
     args_install = list(rebuild = TRUE, library = target, type = "source")
   )))
+  expect_identical(result$requested_backend, "auto")
+  expect_identical(result$selected_backend, "native")
+  expect_match(result$backend_reason, "rebuild")
   expect_length(seen, 3L)
   for (call in seen) expect_identical(call, list(TRUE, target, "source", build, FALSE))
 })
@@ -112,8 +115,8 @@ test_that("a later failure keeps the cached success and leaves other libraries a
     expect_error(renv3_restore(args_restore = c(args, list(clean = TRUE))), "clean")
     expect_identical(.recovery_run_fixture(target, "dcUp"), "1.0.0")
     result <- if (mode == "cache") {
-      renv3_update(prefer_cache = TRUE, args_update = args, backend = "native",
-                   prefer_binaries = FALSE, details = TRUE)
+      renv3_update(prefer_cache = TRUE, backend = "native", prefer_binaries = FALSE,
+                   args_update = c(args, list(project = sb$project)), details = TRUE)
     } else {
       if (!"transactional" %in% names(formals(renv::restore))) next
       if (is.function(renv::config$install.staged)) {
@@ -138,6 +141,9 @@ test_that("a later failure keeps the cached success and leaves other libraries a
       expect_identical(result$attempt_log[[1L]]$backend, "renv-cache")
       expect_match(rows$dcUp$cache, "^cache_hit_")
     } else {
+      expect_identical(result$requested_backend, "auto")
+      expect_identical(result$selected_backend, "native")
+      expect_match(result$backend_reason, "transactional")
       expect_gt(result$attempts, 1L)
       expect_identical(rows$dcUp$outcome, "updated")
     }

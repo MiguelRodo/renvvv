@@ -95,9 +95,8 @@ renv3_restore_and_update <- function(github = TRUE,
   project <- args_update$project
   if (is.null(project)) project <- args_install$project
   settings <- .update_settings(project)
-  if (length(settings$types) && (is.null(backend) || prefer_cache || biocmanager_install)) {
-    stop("Project update.filter requires staged updates. Use backend = 'auto' or 'native'.")
-  }
+  .check_filtered_update(settings$types, args_update, args_install, backend,
+                         prefer_cache, biocmanager_install)
   # A combined worker has just one skip list shared by both phases.
   if (!is.null(backend) && !length(settings$types) && !length(settings$ignored)) {
     delegated <- .backend_delegate("restore_and_update", backend, environment())

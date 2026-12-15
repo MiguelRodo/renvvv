@@ -37,7 +37,31 @@
   }
   if (transactional || rebuild) {
     if (identical(backend, "pak") || isTRUE(use_pak)) unsupported("pak with these native controls")
-    return("native")
+    return(if (transactional) "transactional restore requires native renv" else
+      "rebuild requires native renv")
   }
-  backend
+  NULL
+}
+
+.check_filtered_update <- function(types, args_update, args_install, backend,
+                                   prefer_cache, biocmanager_install) {
+  if (!length(types)) return(invisible(NULL))
+  # renv can write staged dependencies to the lock before we reject them.
+  for (args in list(args_update, args_install)) {
+    for (i in which(names(args) == "lock")) {
+      if (!is.null(args[[i]]) && !isFALSE(args[[i]])) {
+        stop("Project update.filter cannot be combined with lock = TRUE.", call. = FALSE)
+      }
+    }
+  }
+  if (is.null(backend) || prefer_cache || biocmanager_install) {
+    stop("Project update.filter requires staged updates. Use backend = 'auto' or 'native'.")
+  }
+  if (identical(backend, "pak")) {
+    problem <- .backend_pak_problem()
+    if (!is.null(problem)) {
+      stop("Project update.filter requires pak in this session, but ", problem,
+           ". Use backend = 'auto' or 'native'.", call. = FALSE)
+    }
+  }
 }
