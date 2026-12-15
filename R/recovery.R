@@ -2084,7 +2084,6 @@ renvvv_prewarm <- renv3_prewarm
     if (!length(batch)) return(invisible())
     call_args <- c(list(packages = packages, prompt = FALSE), args)
     call_args$library <- .backend_pak_libraries(stage, backend == "pak", guard)
-    if (identical(fun, renv::update)) call_args$check <- FALSE
     call_args <- call_args[!duplicated(names(call_args))]
     call_args <- call_args[names(call_args) %in% names(formals(fun))]
     before <- vapply(batch, commit, "")

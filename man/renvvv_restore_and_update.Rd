@@ -55,7 +55,15 @@ restoration. Default is \code{FALSE}.}
 \item{args_restore}{List of restore arguments as in \code{\link[=renv3_restore]{renv3_restore()}}.
 Use \code{skip} for exclusions that should apply to both phases.}
 
-\item{args_update}{List. Arbitrary arguments to pass down for update operations.}
+\item{args_update}{List. Update arguments as in \code{\link[=renv3_update]{renv3_update()}}.
+\code{exclude} applies only to the update phase. A preview request
+(\code{check = TRUE}) in \code{args_update} or \code{args_install} is rejected before
+restoration.
+In renv 1.3.1, \code{renv::update(check = TRUE)} can install packages through
+pak before processing the preview request. Even with pak disabled, renv
+can install a missing BiocManager to find Bioconductor repositories.
+To avoid changes to your working project, inspect updates in a disposable
+project copy with a separate library.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}.}
 
