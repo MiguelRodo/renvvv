@@ -376,6 +376,15 @@ renvvv_init <- renv3_init
       issue <<- "Dependency discovery was incomplete."
     }
   )
+  # Native discovery can return a malformed DESCRIPTION operator verbatim.
+  # Never turn a rejected constraint into an unconstrained install.
+  bounded <- !is.na(deps$Require) & nzchar(deps$Require)
+  invalid <- bounded & (!deps$Require %in% c(">=", "<=", "==", "!=", ">", "<") |
+                          is.na(numeric_version(deps$Version, strict = FALSE)))
+  if (any(invalid)) {
+    deps <- deps[!invalid, , drop = FALSE]
+    issue <- "Dependency discovery was incomplete. Invalid version requirement."
+  }
   reason <- ifelse(is.na(deps$Type), basename(deps$Source), deps$Type)
   selected <- lapply(split(reason, deps$Package), unique)
   list(deps = deps, issue = issue, selected = selected)

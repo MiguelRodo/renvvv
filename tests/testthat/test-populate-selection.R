@@ -76,3 +76,14 @@ test_that("new and locked projects opt in to development and extra packages", {
   expect_identical(.recovery_run_fixture(sb$library, "dcProbe"), "1.0.0")
   expect_identical(tools::md5sum(runtime$lockfile), before)
 })
+
+test_that("malformed bounds do not become unconstrained installation requests", {
+  sb <- .recovery_sandbox()
+  renv::settings$snapshot.type("explicit", project = sb$project)
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcMissing (=> 2.0), dcProbe"),
+             file.path(sb$project, "DESCRIPTION"))
+  scan <- .discover_dependencies(sb$project)
+  expect_false("dcMissing" %in% scan$deps$Package)
+  expect_true("dcProbe" %in% scan$deps$Package)
+  expect_match(scan$issue, "incomplete")
+})
