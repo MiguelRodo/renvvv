@@ -8,19 +8,6 @@ if (!requireNamespace("jsonlite", quietly = TRUE)) {
 }
 request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
 
-.profile <- function(project, profile) {
-  if (is.null(profile)) {
-    profile <- Sys.getenv("RENV_PROFILE")
-    path <- file.path(project, "renv", "profile")
-    if (!nzchar(profile) && file.exists(path)) {
-      profile <- readLines(path, n = 1L, warn = FALSE)
-      if (!length(profile)) profile <- ""
-    }
-  }
-  if (!grepl("^[a-zA-Z0-9_-]*$", profile)) stop("Invalid renv profile name.")
-  profile
-}
-
 .inventory <- function(project, library, profile) {
   lock <- renv::paths$lockfile(project = project)
   locked <- if (file.exists(lock)) renv::lockfile_read(lock)$Packages
@@ -135,8 +122,6 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   project <- req$project
   if (!dir.exists(project)) stop("Project directory does not exist.")
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
-  profile <- .profile(project, req$profile)
-  Sys.setenv(RENV_PROFILE = profile)
   if (!is.null(req$cache)) Sys.setenv(RENV_PATHS_CACHE = req$cache)
   options(renv.config.auto.snapshot = FALSE,
           renvvv.quiet = isTRUE(req$quiet),
@@ -156,6 +141,16 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   }
   if (package_version(getNamespaceVersion("renvvv")) < "0.13.0") {
     stop("renvvv 0.13.0 or newer is required.")
+  }
+  if (req$operation != "cache_list") {
+    if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv" &&
+        is.null(req$profile) && !nzchar(Sys.getenv("RENV_PROFILE")) &&
+        !exists(".project_renv_root", envir = asNamespace("renvvv"), inherits = FALSE)) {
+      stop("This renvvv tool library cannot find saved profiles under RENV_PATHS_RENV. ",
+           "Install the matching tool library or specify --profile.")
+    }
+    profile <- renvvv:::.provision_profile(project, req$profile)
+    Sys.setenv(RENV_PROFILE = profile)
   }
   if ((setup || req$operation == "upgrade") &&
       !paste0("renv3_", req$operation) %in% getNamespaceExports("renvvv")) {

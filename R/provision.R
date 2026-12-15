@@ -187,6 +187,10 @@ renvvv_provision <- renv3_provision
                       !all(names(args) %in% allowed))) {
     stop("Use unique, named arguments for the selected renvvv operation.")
   }
+  if (operation %in% c("update", "restore_and_update")) {
+    .update_args(args$args_update)
+    .update_args(args$args_install)
+  }
   if (operation == "prewarm" && (!is.null(args$lockfile) || !is.null(args$project))) {
     stop("The worker prewarms the project's own lockfile.")
   }

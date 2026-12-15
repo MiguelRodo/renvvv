@@ -29,7 +29,15 @@
 #'   restoration. Default is `FALSE`.
 #' @param args_restore List of restore arguments as in [renv3_restore()].
 #'   Use `skip` for exclusions that should apply to both phases.
-#' @param args_update List. Arbitrary arguments to pass down for update operations.
+#' @param args_update List. Update arguments as in [renv3_update()].
+#'   `exclude` applies only to the update phase. A preview request
+#'   (`check = TRUE`) in `args_update` or `args_install` is rejected before
+#'   restoration.
+#'   In renv 1.3.1, `renv::update(check = TRUE)` can install packages through
+#'   pak before processing the preview request. Even with pak disabled, renv
+#'   can install a missing BiocManager to find Bioconductor repositories.
+#'   To avoid changes to your working project, inspect updates in a disposable
+#'   project copy with a separate library.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
 #' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
 #'   binary package repositories (Posit Package Manager on supported Linux
@@ -74,6 +82,8 @@ renv3_restore_and_update <- function(github = TRUE,
                                       backend = NULL,
                                       split_depth = 3L,
                                       retain_installed = FALSE) {
+  args_update <- .update_args(args_update)
+  args_install <- .update_args(args_install)
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   .strategy_start("Restore and update", args_restore$project, args_restore$library, args_restore$lockfile,
