@@ -655,6 +655,14 @@
 # Move `names` from `from` into `to`, backing up existing entries. If a move
 # fails, or `verify()` returns FALSE, everything is put back.
 .recovery_swap <- function(names, from, to, backup, verify = function() TRUE) {
+  # Staging can introduce dependencies outside the original request.
+  for (p in names) {
+    destination <- file.path(to, p)
+    if (!.recovery_absent(destination) &&
+        !.recovery_package_destination(destination, p, repair = TRUE)) {
+      stop("Refusing to replace an unrecognized library entry: ", destination, call. = FALSE)
+    }
+  }
   dir.create(backup, showWarnings = FALSE)
   moved <- replaced <- character()
   committed <- FALSE

@@ -314,6 +314,32 @@ test_that("setup restores from the lock and updates from explicit repositories",
   expect_identical(tools::md5sum(path), before)
 })
 
+test_that("setup refuses to replace an unrelated directory with a new update dependency", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  old <- options(renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$old)),
+               Packages = list(dcPull = list(Package = "dcPull", Version = "1.0.0",
+                                              Source = "Repository", Repository = "CRAN")))
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  marker <- file.path(sb$library, "dcNew", "keep")
+  dir.create(dirname(marker))
+  writeLines("unrelated data", marker)
+  before <- tools::md5sum(c(path, marker))
+
+  expect_error(
+    renv3_setup(sb$project, sb$library, update = TRUE, repos = c(CRAN = fx$new),
+                prefer_binaries = FALSE),
+    "Refusing to replace an unrecognized library entry: .*dcNew"
+  )
+  expect_identical(tools::md5sum(c(path, marker)), before)
+  expect_identical(.recovery_run_fixture(sb$library, "dcPull"), "1.0.0")
+})
+
 test_that("a cold native setup keeps the root activation script across profiles", {
   skip_on_cran()
   sb <- .recovery_sandbox()

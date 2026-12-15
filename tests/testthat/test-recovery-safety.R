@@ -85,6 +85,7 @@ test_that("a link that cannot be removed stops recursive deletion", {
   stage <- file.path(guard, "stage")
   dir.create(file.path(library, pkg), recursive = TRUE)
   dir.create(file.path(stage, pkg), recursive = TRUE)
+  writeLines(c(paste("Package:", pkg), "Built: R 4.4.0"), file.path(library, pkg, "DESCRIPTION"))
   writeLines("old", file.path(library, pkg, "content"))
   writeLines("new", file.path(stage, pkg, "content"))
   list(library = library, guard = guard, stage = stage, pkg = pkg)
