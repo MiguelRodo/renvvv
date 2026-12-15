@@ -110,6 +110,7 @@ test_that("a shared read-only cache can supply detached and linked targets", {
   renv::lockfile_write(lock, both)
   expect_identical(renv3_restore_exact(sb$project, separate, both,
                                        prefer_binaries = FALSE)$status, "complete")
+  expect_false(.recovery_is_link(file.path(separate, "dcZAfter")))
   expect_true(any(basename(list.dirs(scratch)) == "dcZAfter"))
   expect_false(any(basename(list.dirs(sb$cache)) == "dcZAfter"))
   expect_identical(tools::md5sum(file), digest)
@@ -118,6 +119,8 @@ test_that("a shared read-only cache can supply detached and linked targets", {
   expect_identical(tools::md5sum(path), before)
   expect_true(file.rename(sb$cache, paste0(sb$cache, "-unmounted")))
   on.exit(file.rename(paste0(sb$cache, "-unmounted"), sb$cache), add = TRUE, after = FALSE)
+  expect_true(file.rename(scratch, paste0(scratch, "-unmounted")))
+  expect_false(any(dir.exists(c(sb$cache, scratch))))
   expect_identical(.recovery_run_fixture(native, "dcABefore"), "1.0.0")
   expect_identical(.recovery_run_fixture(separate, "dcABefore"), "1.0.0")
   expect_identical(.recovery_run_fixture(separate, "dcZAfter"), "1.0.0")
@@ -145,4 +148,57 @@ test_that("a cold relaxed restore verifies alternatives and publishes detached c
   expect_false(.recovery_is_link(file.path(sb$library, "dcABefore")))
   expect_true(file.rename(sb$cache, paste0(sb$cache, "-unmounted")))
   expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+})
+
+test_that("native copies keep relative directory links inside a package", {
+  skip_on_cran()
+  skip_on_os("windows")
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.cache.symlinks = TRUE, renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  lock <- fx$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  warm <- renv3_restore_exact(sb$project, sb$library, path, prefer_binaries = FALSE)
+  expect_identical(warm$status, "complete")
+  cached <- normalizePath(file.path(sb$library, "dcABefore"), mustWork = TRUE)
+  stopifnot(startsWith(cached, paste0(sb$cache, "/")))
+  assets <- file.path(cached, "assets")
+  expect_true(dir.create(file.path(assets, "v1"), recursive = TRUE))
+  expect_true(file.symlink("v1", file.path(assets, "current")))
+
+  lock$Packages$dcZAfter <- fx$cases$consistent$Packages$dcZAfter
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  native <- file.path(sb$root, "native")
+  options(renv.config.cache.symlinks = FALSE)
+  result <- renv3_restore(backend = "native", binary_policy = NULL, details = TRUE,
+                          args_restore = list(project = sb$project, library = native, lockfile = path))
+  expect_identical(result$status, "complete")
+  expect_identical(tools::md5sum(path), before)
+  expect_true(file.rename(sb$cache, paste0(sb$cache, "-unmounted")))
+  current <- file.path(native, "dcABefore", "assets", "current")
+  expect_identical(Sys.readlink(current), "v1")
+  expect_true(dir.exists(current))
+  for (pkg in names(lock$Packages)) {
+    expect_false(.recovery_is_link(file.path(native, pkg)))
+    expect_identical(.recovery_run_fixture(native, pkg), "1.0.0")
+  }
+})
+
+test_that("permission repair refuses linked roots and escaping directory links", {
+  skip_on_os("windows")
+  sb <- .recovery_sandbox()
+  outside <- file.path(sb$root, "library-other")
+  dir.create(outside)
+  Sys.chmod(outside, "0555", use_umask = FALSE)
+  on.exit(Sys.chmod(outside, "0755"), add = TRUE, after = FALSE)
+  link <- file.path(sb$library, "escape")
+  expect_true(file.symlink("../library-other", link))
+  expect_false(.recovery_writable_copies(link))
+  expect_false(.recovery_writable_copies(sb$library))
+  expect_true(file.mode(outside) == as.octmode("0555"))
 })

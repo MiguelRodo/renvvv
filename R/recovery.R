@@ -255,12 +255,16 @@
 # owner access on the new directories only, preserving executable files.
 .recovery_writable_copies <- function(paths) {
   if (.Platform$OS.type == "windows") return(TRUE)
-  writable <- function(path) {
-    if (.recovery_is_link(path)) return(FALSE)
+  writable <- function(path, root = path) {
+    if (.recovery_is_link(path)) {
+      # Only relative links within the copy survive moving the package.
+      return(!identical(path, root) && !startsWith(Sys.readlink(path), "/") &&
+               startsWith(normalizePath(path, mustWork = TRUE), paste0(root, "/")))
+    }
     if (file.access(path, 2L) != 0L &&
         !Sys.chmod(path, bitwOr(file.mode(path), as.octmode("700")))) return(FALSE)
     children <- list.files(path, all.files = TRUE, no.. = TRUE, full.names = TRUE)
-    all(vapply(children[dir.exists(children)], writable, FALSE))
+    all(vapply(children[dir.exists(children)], writable, FALSE, root = root))
   }
   all(vapply(paths, writable, FALSE))
 }

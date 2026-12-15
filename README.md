@@ -438,10 +438,6 @@ When calling `renv3_provision(..., details = TRUE)`, this report is in
 `result`; the separate `engine` field records the launcher's selection
 and any backend fallback.
 
-## License
-
-MIT
-
 ### Shared site caches
 
 Put a writable scratch cache first and a read-only build cache second in
@@ -456,3 +452,9 @@ With `RENV_CACHE_USER`, `RENV_CACHE_MODE` or `RENV_CACHE_ACLS` set,
 automatic provisioning avoids a worker that would discard site policy.
 Explicit isolated workers reject those settings before project writes.
 Use a native in-session installation on managed infrastructure.
+See [Reuse a site library or ship an independent R library](articles/site-runtime.qmd)
+for deployment examples.
+
+## License
+
+MIT
