@@ -92,13 +92,12 @@
     if (!.recovery_cleanup(file.path(stage, "renv"))) stop("Cannot clear unusable staged renv.")
   }
 
-  url <- .recovery_record_repository(pin, repos)
+  url <- .policy_record_repository(pin, repos)
   ref <- if (identical(pin$Source, "GitHub") && identical(pin$RemoteUsername, "rstudio") &&
              identical(pin$RemoteRepo, "renv") && identical(pin$RemoteHost, "api.github.com") &&
              is.null(pin$RemoteSubdir) && sha) {
     paste0("rstudio/renv@", pin$RemoteSha)
-  } else if (identical(pin$Source, "Repository") && !.policy_git(pin) &&
-             .policy_cran_mirror(url)) {
+  } else if (.policy_cran_mirror(url)) {
     paste0("renv@", version)
   } else {
     return(blocked("No verified local copy or supported exact download."))

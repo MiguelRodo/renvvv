@@ -214,17 +214,31 @@ test_that("a direct renv import accepts only a verified CRAN alias for the proje
   expect_identical(tools::md5sum(desc), before)
   expect_null(seen)
 
-  verify <- function() .populate_renv(lock, sb$library, sb$project, project_requires = TRUE)
+  verify <- function(lib = sb$library) .populate_renv(lock, lib, sb$project, project_requires = TRUE)
   expect_identical(verify()$action, "present")
   lock$R$Repositories$other <- "https://elsewhere.invalid"
   expect_identical(verify()$action, "blocked")
   lock$R$Repositories <- list(REPO_NAME = "https://elsewhere.invalid")
   expect_identical(verify()$action, "blocked")
 
+  empty <- file.path(sb$root, "empty")
+  lock$R$Repositories <- list(CRAN = cloud)
+  lock$Packages$renv$RemoteRepos <- "https://elsewhere.invalid"
+  expect_identical(verify()$action, "blocked")
+  expect_identical(verify(empty)$action, "blocked")
+  expect_false(file.exists(file.path(empty, "renv")))
+  expect_null(seen)
+
+  lock$Packages$renv$RemoteRepos <- NULL
   lock$R$Repositories <- list(REPO_NAME = cloud)
   lock$Packages$renv$Version <- "0.0.0"
-  missing <- .populate_renv(lock, file.path(sb$root, "empty"), sb$project, project_requires = TRUE)
-  expect_true(missing$native_attempted)
+  expect_true(verify(file.path(sb$root, "unnamed"))$native_attempted)
+  expect_identical(seen, list("renv@0.0.0", c(CRAN = cloud)))
+
+  seen <- NULL
+  lock$R$Repositories <- list(CRAN = cloud)
+  lock$Packages$renv$Repository <- "RSPM"
+  expect_true(verify(file.path(sb$root, "cold"))$native_attempted)
   expect_identical(seen, list("renv@0.0.0", c(CRAN = cloud)))
 })
 

@@ -281,6 +281,32 @@
   NULL
 }
 
+.policy_record_repository <- function(rec, repositories, bioc = NULL, pak_channel = NULL) {
+  if (.policy_git(rec) || !is.null(rec$Path)) return(NA_character_)
+  if (identical(rec$Source, "Bioconductor") && !is.null(bioc)) {
+    return(.policy_bioc_source(rec, bioc))
+  }
+  if (!identical(rec$Source, "Repository")) return(NA_character_)
+  url <- .recovery_record_repository(rec, repositories)
+  if (!is.null(pak_channel) && identical(rec$Package, "pak") && identical(R.version$os, "linux-gnu") &&
+      identical(rec$Repository, pak_channel)) url <- pak_channel
+  if (is.na(url) && (isTRUE(rec$Repository %in% c("PPM", "RSPM")) ||
+                     .policy_cran_mirror(rec$Repository)) &&
+      .policy_cran_mirror(repositories["CRAN"])) url <- unname(repositories["CRAN"])
+  if (!is.null(bioc)) {
+    prefix <- paste0("https://bioconductor.org/packages/", bioc, "/")
+    if (identical(rec$Repository, paste0(prefix, "container-binaries/bioconductor_docker")) ||
+        identical(url, paste0(prefix, "container-binaries/bioconductor_docker"))) {
+      url <- paste0(prefix, "bioc")
+    }
+  }
+  if (!is.na(url) && grepl("/container-binaries/", url)) return(NA_character_)
+  if (!is.null(rec$RemoteSha) && !identical(rec$RemoteSha, rec$Version)) return(NA_character_)
+  if (!is.null(rec$RemoteRepos) && !identical(.recovery_url(rec$RemoteRepos), url) &&
+      !(.policy_cran_mirror(url) && .policy_cran_mirror(rec$RemoteRepos))) return(NA_character_)
+  url
+}
+
 # The project's renv is a fixed dependency, never a publication candidate.
 # Validate the copy in the target library, not the worker's provisioning tool.
 .policy_project_renv <- function(record, library, repositories) {
@@ -290,12 +316,9 @@
   if (!file.exists(file)) return(NULL)
   desc <- tryCatch(read.dcf(file)[1L, ], error = function(e) NULL)
   if (!identical(unname(desc["Version"]), record$Version)) return(NULL)
-  url <- .recovery_record_repository(record, repositories)
+  url <- .policy_record_repository(record, repositories)
   if (!.policy_git(record)) {
-    if (!identical(record$Source, "Repository")) return(NULL)
-    if (is.na(url) && (isTRUE(record$Repository %in% c("PPM", "RSPM")) ||
-                       .policy_cran_mirror(record$Repository)) &&
-        .policy_cran_mirror(repositories["CRAN"])) url <- unname(repositories["CRAN"])
+    if (is.na(url)) return(NULL)
     # A CRAN bootstrap may have only the repository label in DESCRIPTION.
     if (.policy_cran_mirror(url) && identical(unname(desc["Repository"]), "CRAN") &&
         is.na(desc["RemoteRepos"])) desc["RemoteRepos"] <- url
@@ -353,8 +376,6 @@
   records <- lock$Packages[setdiff(names(lock$Packages), "renv")]
   bioc <- lock$Bioconductor$Version
   if (!is.null(bioc) && !grepl("^[0-9]+\\.[0-9]+$", bioc)) stop("Invalid Bioconductor release.")
-  cran <- if ("CRAN" %in% names(repositories)) repositories[["CRAN"]]
-  mirror <- .policy_cran_mirror(cran)
   pak_channel <- paste0("https://r-lib.github.io/p/pak/stable/source/linux-gnu/", R.version$arch)
   repo_of <- vapply(names(records), function(pkg) {
     rec <- records[[pkg]]
@@ -366,29 +387,7 @@
       if (!.policy_release_target(rec, bioc)) return(NA_character_)
       return(rec$RemoteUrl)
     }
-    if (.policy_git(rec) || !is.null(rec$Path)) return(NA_character_)
-    if (identical(rec$Source, "Bioconductor") && !is.null(bioc)) {
-      return(.policy_bioc_source(rec, bioc))
-    }
-    if (!identical(rec$Source, "Repository")) return(NA_character_)
-    url <- .recovery_record_repository(rec, repositories)
-    if (pkg == "pak" && identical(R.version$os, "linux-gnu") &&
-        identical(rec$Repository, pak_channel)) url <- pak_channel
-    if (is.na(url) && isTRUE(rec$Repository %in% c("PPM", "RSPM")) &&
-        mirror) url <- cran
-    if (is.na(url) && .policy_cran_mirror(rec$Repository) && mirror) url <- cran
-    if (!is.null(bioc)) {
-      prefix <- paste0("https://bioconductor.org/packages/", bioc, "/")
-      if (identical(rec$Repository, paste0(prefix, "container-binaries/bioconductor_docker")) ||
-          identical(url, paste0(prefix, "container-binaries/bioconductor_docker"))) {
-        url <- paste0(prefix, "bioc")
-      }
-    }
-    if (!is.na(url) && grepl("/container-binaries/", url)) return(NA_character_)
-    if (!is.null(rec$RemoteSha) && !identical(rec$RemoteSha, rec$Version)) return(NA_character_)
-    if (!is.null(rec$RemoteRepos) && !identical(.recovery_url(rec$RemoteRepos), url) &&
-        !(.policy_cran_mirror(url) && .policy_cran_mirror(rec$RemoteRepos))) return(NA_character_)
-    url
+    .policy_record_repository(rec, repositories, bioc, pak_channel)
   }, "")
   pin <- .policy_project_renv(lock$Packages[["renv"]], library, repositories)
   binary_only <- names(repo_of)[names(repo_of) == "pak" & repo_of %in% pak_channel]
