@@ -280,6 +280,8 @@ installer tests and the local upgrade fixture.
 In the development CLI, run `renv3 status` for an offline comparison.
 It shows installed and locked versions, source evidence, missing hard
 dependencies, stale DESCRIPTION constraints and the two R versions.
+The report lists required packages missing from the lockfile under
+`issues`, even when the installed dependency tree is satisfied.
 `complete` means the inspection finished. A comparison of `unverified`
 still needs a disposable restore before claiming reproducibility.
 

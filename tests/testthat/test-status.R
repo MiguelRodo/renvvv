@@ -46,7 +46,10 @@ test_that("offline status distinguishes exact versions, stale pins and failed lo
   expect_identical(as.character(rows$dcProbe$blocked_by), "dcMissing")
   expect_identical(rows$dcZAfter$loadability, "not_checked")
   expect_identical(rows$dcZAfter$source_availability, "not_checked")
-  expect_identical(inspect(TRUE)$dcZAfter$loadability, "loadable")
+  writeLines("quit(status = 3)", file.path(library, "dcABefore", "R", "dcABefore"))
+  loaded <- inspect(TRUE)
+  expect_identical(loaded$dcABefore$loadability, "failed")
+  expect_identical(loaded$dcZAfter$loadability, "loadable")
   # Require a runtime library that does not exist in this disposable build.
   writeLines('dyn.load("missing-dcZAfter-library")', file.path(library, "dcZAfter", "R", "dcZAfter"))
   expect_identical(inspect(TRUE)$dcZAfter$loadability, "failed")
@@ -71,12 +74,11 @@ test_that("status checks DESCRIPTION requirements independently of discovery", {
   writeLines(c("Package: project", "Version: 1.0.0", "Depends: R (>= 99.0)"), desc)
   target <- renv::paths$library(project = sb$project)
   expect_identical(as.character(renv3_status(sb$project)$libraries), target)
-  # renv discovers itself from the lockfile even with no package records.
-  renv::settings$ignored.packages(c("renv", "dcIgnored"), project = sb$project)
   result <- renv3_status(sb$project)
   expect_identical(result$comparison, "incomplete")
   expect_match(result$issues[["R"]], "requires R >= 99.0", fixed = TRUE)
   expect_length(result$packages, 0L)
+  renv::settings$ignored.packages("dcIgnored", project = sb$project)
   cat("Imports: dcIgnored\n", file = desc, append = TRUE)
   row <- renv3_status(sb$project, sb$library)$packages[[1L]]
   expect_identical(row$package, "dcIgnored")
@@ -131,4 +133,61 @@ test_that("status distinguishes conflicting sources from missing evidence", {
 test_that("different spellings of equal versions have no upgrade direction", {
   expect_identical(.status_version("1.0-1", "1.0.1"), "equivalent")
   expect_identical(.status_version("1.0.1", "1.0-1"), "equivalent")
+})
+
+test_that("standalone locks do not imply a project import of renv", {
+  sb <- .recovery_sandbox()
+  renv::lockfile_write(list(Packages = list()), file.path(sb$project, "renv.lock"))
+  result <- renv3_status(sb$project, sb$library)
+  expect_identical(result$comparison, "unverified")
+  expect_length(result$packages, 0L)
+  writeLines("library(renv)", file.path(sb$project, "analysis.R"))
+  result <- renv3_status(sb$project, sb$library)
+  expect_identical(result$comparison, "incomplete")
+  expect_identical(result$packages[[1L]]$package, "renv")
+  expect_true(result$packages[[1L]]$discovered)
+})
+
+test_that("a warm library cannot hide a missing lockfile dependency", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  utils::install.packages(c("dcProbe", "dcProbeUser"), lib = sb$library,
+                          repos = c(CRAN = fx$repo), type = "source", quiet = TRUE)
+  lock <- fx$cases$policy
+  lock$Packages <- lock$Packages["dcProbeUser"]
+  lock$Packages$dcProbeUser$Requirements <- c("R", "stats", "dcProbe")
+  renv::lockfile_write(lock, file.path(sb$project, "renv.lock"))
+  inspect <- function() {
+    result <- renv3_status(sb$project, sb$library)
+    expect_identical(result$comparison, "incomplete")
+    expect_match(result$issues[["dcProbeUser"]], "for dcProbe$")
+    Filter(function(row) row$package == "dcProbeUser", result$packages)[[1L]]
+  }
+  expect_identical(inspect()$requirements, "satisfied")
+  expect_true(file.rename(file.path(sb$library, "dcProbe"), file.path(sb$root, "dcProbe")))
+  expect_identical(inspect()$requirements, "blocked")
+})
+
+test_that("status normalizes custom repository URLs and checks the type of Git pins", {
+  sb <- .recovery_sandbox()
+  desc <- file.path(sb$library, "DESCRIPTION")
+  built <- paste(paste("R", getRversion()), R.version$platform, "today", .Platform$OS.type, sep = "; ")
+  fields <- c("Package: fixture", "Version: 1.0.0", paste("Built:", built))
+  rec <- list(Package = "fixture", Version = "1.0.0", Source = "Repository", Repository = "Team")
+  url <- "https://example.invalid/team"
+  for (lock_url in c(url, paste0(url, "/"))) {
+    lock <- list(R = list(Repositories = list(Team = lock_url)))
+    writeLines(c(fields, paste("RemoteRepos:", url)), desc)
+    expect_identical(.status_source(sb$library, rec, lock), "match")
+  }
+  git <- list(Package = "fixture", Version = "1.0.0", Source = "GitHub",
+              RemoteUsername = "org", RemoteRepo = "fixture", RemoteSha = strrep("a", 40))
+  writeLines(fields, desc)
+  expect_identical(.status_source(sb$library, git, NULL), "unverified")
+  writeLines(c(fields, "RemoteType: url", "RemoteUrl: https://example.invalid/fixture.tar.gz"), desc)
+  expect_identical(.status_source(sb$library, git, NULL), "different")
+  cat("RemoteUsername: org\nRemoteRepo: fixture\nRemoteSha: ", git$RemoteSha, "\n",
+      file = desc, append = TRUE, sep = "")
+  expect_identical(.status_source(sb$library, git, NULL), "different")
 })

@@ -802,7 +802,7 @@ fn status_reports_a_missing_configured_library_without_creating_it() {
     let path = root.join("project");
     fs::create_dir(&path).unwrap();
     fs::write(path.join(".Rprofile"), "source('renv/activate.R')").unwrap();
-    fs::write(path.join("renv.lock"), r#"{"R":{"Version":"4.6.2"},"Packages":{"cli":{"Package":"cli","Version":"3.6.6","Source":"Repository","Repository":"CRAN"}}}"#).unwrap();
+    fs::write(path.join("renv.lock"), r#"{"R":{"Version":"4.6.2"},"Packages":{"cli":{"Package":"cli","Version":"3.6.6","Source":"Repository","Repository":"CRAN","Requirements":["missingPin"]}}}"#).unwrap();
     let libraries = root.join("empty-root");
     for configured in [false, true] {
         let mut cmd = project(MAIN, root);
@@ -833,6 +833,8 @@ fn status_reports_a_missing_configured_library_without_creating_it() {
             .find(|x| x["package"] == "cli")
             .unwrap();
         assert!(cli["installed"].is_null());
+        let issue = result["issues"]["cli"].as_str().unwrap();
+        assert!(issue.contains("missingPin"), "{result}");
         assert!(!expected.exists());
     }
 }

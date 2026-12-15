@@ -49,12 +49,25 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   for (lib in unique(c(library, target))) {
     deps <- deps[!startsWith(deps$Source, paste0(lib, "/")), , drop = FALSE]
   }
+  records <- lock$Packages
+  if (is.null(records[["renv"]])) {
+    # As in .snapshot_requests(), keep explicit imports but ignore the lockfile itself.
+    synthetic <- deps$Package == "renv" & basename(deps$Source) == "renv.lock"
+    deps <- deps[!synthetic, , drop = FALSE]
+  }
   requirements <- .populate_requirements(project, lock)
   discovered <- setdiff(union(deps$Package, requirements$direct$package), "R")
-  records <- lock$Packages
   base <- .recovery_base_packages()
   issues <- .populate_versions(requirements, library, base)$unresolved
   if (!is.null(requirements$description_issue)) issues["DESCRIPTION"] <- requirements$description_issue
+  pinned <- c(names(records), base, "R")
+  for (pkg in names(records)) {
+    missing <- setdiff(unlist(records[[pkg]]$Requirements, use.names = FALSE), pinned)
+    if (!length(missing)) next
+    issue <- paste(pkg, "requires missing lockfile records for", paste(missing, collapse = ", "))
+    if (pkg %in% names(issues)) issue <- paste(issues[[pkg]], issue, sep = ". ")
+    issues[pkg] <- issue
+  }
   packages <- sort(unique(c(rownames(installed), names(records), discovered)))
   if (check_load) {
     tmp <- tempfile("renvvv-status-")
@@ -84,7 +97,8 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
       dependencies <- if (is.na(ok)) "unknown" else if (ok) "satisfied" else "blocked"
       if (check_load && isTRUE(ok) && grepl("^[A-Za-z][A-Za-z0-9.]*$", pkg)) {
         location <- paste(unique(c(library, dirname(path))), collapse = .Platform$path.sep)
-        load <- if (.recovery_loadable(pkg, location, probe)) "loadable" else "failed"
+        loaded <- tryCatch(.recovery_loadable(pkg, location, probe), error = function(e) FALSE)
+        load <- if (loaded) "loadable" else "failed"
       }
     }
     list(package = pkg, installed = version, locked = rec$Version,
@@ -120,9 +134,12 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   tryCatch({
     desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
     bioc <- lock$Bioconductor$Version
-    repo <- .policy_record_repository(rec, unlist(lock$R$Repositories), bioc)
-    if (.policy_origin(desc, rec, repo, bioc, path)) return("match")
+    repositories <- vapply(unlist(lock$R$Repositories), .recovery_url, "")
+    repo <- .policy_record_repository(rec, repositories, bioc)
     type <- tolower(unname(desc["RemoteType"]))
+    git <- .policy_git(rec)
+    if (git && !is.na(type) && !.policy_git(list(RemoteType = type))) return("different")
+    if (.policy_origin(desc, rec, repo, bioc, path)) return("match")
     repository <- isTRUE(rec$Source %in% c("Repository", "Bioconductor"))
     if (repository && !is.na(type) && !type %in% c("standard", "cran", "bioc")) return("different")
     if (identical(rec$Source, "URL")) {
@@ -130,7 +147,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
       if (!is.null(rec$RemoteUrl) && !is.na(desc["RemoteUrl"]) &&
           desc["RemoteUrl"] != rec$RemoteUrl) return("different")
     }
-    if (.policy_git(rec)) {
+    if (git) {
       fields <- intersect(names(rec), c("RemoteSha", "RemoteUrl", "RemoteHost", "RemoteRepo",
                                         "RemoteUsername", "RemoteSubdir"))
       if (any(vapply(fields, function(key) {
