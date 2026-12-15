@@ -78,7 +78,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     phases$upgrade <- renv3_upgrade(project, upgrade, repos)
   }
   lock <- if (file.exists(path)) renv::lockfile_read(path)
-  requirements <- .populate_requirements(project, lock, dev)
+  requirements <- .populate_requirements(project, lock, dev, resolve_remotes = !is.null(lock))
   if (!is.null(lock)) {
     # A locked runtime dependency on renv must be met by the project, never by the worker.
     pin <- .populate_renv(lock, library, project, project_requires = requirements$renv)

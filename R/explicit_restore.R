@@ -102,7 +102,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   project <- args$project
   old <- options(renvvv.strategy.started = TRUE)
   on.exit(options(old), add = TRUE)
-  requirements <- if (scan) .populate_requirements(project, args$lockfile, dev)
+  requirements <- if (scan) .populate_requirements(project, args$lockfile, dev, resolve_remotes = TRUE)
   release <- .populate_bioc(args$lockfile, bioc)
   unavailable <- release$report$unavailable
   original <- args$lockfile$Packages[c(names(release$report$substitutions), names(unavailable))]
@@ -258,7 +258,7 @@ renvvv_restore_exact <- renv3_restore_exact
 
 # The active profile can impose a higher minimum than the root DESCRIPTION.
 # A locked Git commit can be exact and still be too old for the project.
-.populate_requirements <- function(project, lock, dev = FALSE) {
+.populate_requirements <- function(project, lock, dev = FALSE, resolve_remotes = FALSE) {
   desc <- tryCatch(.snapshot_description(project, "explicit"), error = identity)
   description_issue <- NULL
   unreadable <- inherits(desc, "error")
@@ -286,9 +286,12 @@ renvvv_restore_exact <- renv3_restore_exact
     .strategy("Stale lockfile. ", pkg, " ", version, " does not meet the DESCRIPTION requirement ",
               if (deps$operator[i] == ">=") "of at least " else "for version ", deps$version[i], ".")
   }
+  # Status and version-only checks must not resolve remote metadata.
+  remotes <- if (resolve_remotes) {
+    if (unreadable) list(ambiguous = TRUE) else .remote_plan(project, desc, lock)
+  }
   list(renv = renv, direct = direct, constraints = deps, stale = stale,
-       description_issue = description_issue,
-       remotes = if (unreadable) list(ambiguous = TRUE) else .remote_plan(project, desc, lock))
+       description_issue = description_issue, remotes = remotes)
 }
 
 .restore_scan <- function(project, lock, library, dev = FALSE, extra = character(),

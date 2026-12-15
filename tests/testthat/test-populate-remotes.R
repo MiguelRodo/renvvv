@@ -70,3 +70,11 @@ test_that("named private Git dependencies are isolated from repository namesakes
     if (locked) expect_identical(tools::md5sum(path), before) else expect_false(file.exists(path))
   }
 })
+
+test_that("reading requirements does not try to resolve unlabelled remotes", {
+  sb <- .recovery_sandbox()
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcProbe",
+               "Remotes: private/mono"), file.path(sb$project, "DESCRIPTION"))
+  testthat::local_mocked_bindings(.remote_plan = function(...) stop("unexpected lookup"))
+  expect_null(.populate_requirements(sb$project, NULL)$remotes)
+})
