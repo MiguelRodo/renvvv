@@ -321,7 +321,7 @@ renvvv_restore_exact <- renv3_restore_exact
   # Seed unresolved names before walking the graph. A client cannot turn
   # a rejected direct constraint into an unconstrained transitive request.
   rejected <- setdiff(scan$rejected, protected)
-  failed <- union(remotes$conflicts, rejected)
+  failed <- remotes$conflicts
   blocked <- setdiff(remotes$held, failed)
   unresolved <- character()
   unresolved[remotes$conflicts] <- .remote_guidance
@@ -387,6 +387,9 @@ renvvv_restore_exact <- renv3_restore_exact
     }
     hard <- .policy_deps(desc)
     required <- hard$package
+    # A malformed declaration alone is an incomplete scan. Only report a
+    # failed package when another request actually needs that dependency.
+    failed <- union(failed, intersect(required, rejected))
     conflicts <- Filter(function(i) {
       have <- .pkg_installed_version(required[i], library)
       is.na(have) || (nzchar(hard$operator[i]) &&
