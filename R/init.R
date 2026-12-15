@@ -109,11 +109,16 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   library <- renv::paths$library(project = project)
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
 
-  remote_result <- NULL
+  planned_result <- NULL
   desc <- if (is.null(packages)) tryCatch(.snapshot_description(project, "explicit"), error = identity)
-  if (inherits(desc, "error") || length(.project_remotes(desc))) {
-    # A bare install or missing-dependency retry by name can select a public
-    # namesake. Use the same verified in-memory plan as locked population.
+  needs_plan <- inherits(desc, "error") || length(.project_remotes(desc))
+  if (is.null(packages) && !needs_plan) {
+    scan <- .discover_dependencies(project, dev = dev, extra = extra)
+    needs_plan <- length(scan$rejected) > 0L
+  }
+  if (needs_plan) {
+    # Native dependency resolution by name could select a public namesake
+    # or pull a rejected requirement back in through an otherwise valid client.
     args <- list(...)
     lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile) else {
       repos <- getOption("repos")
@@ -124,7 +129,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     # Discovery uses this same lock again after restore. Select the mirror
     # before either phase so the scan cannot query a superseded repository.
     target <- list(project = project, library = library, lockfile = .restore_repositories(lock))
-    remote_result <- .populate_locked(target, !identical(args$prefer_binaries, FALSE),
+    planned_result <- .populate_locked(target, !identical(args$prefer_binaries, FALSE),
                                       args$ncpus, TRUE, TRUE, NULL, dev, extra)
     packages <- character()
   }
@@ -134,7 +139,6 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   bounds <- NULL
   retained <- character()
   if (is.null(packages)) {
-    scan <- .discover_dependencies(project, dev = dev, extra = extra)
     selected <- scan$selected
     deps <- scan$deps
     scan_issue <- scan$issue
@@ -168,9 +172,9 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     renvvv_install(packages, args_install = args_install, prefer_cache = prefer_cache,
                    details = details, ...)
   }
-  result <- if (!is.null(remote_result)) {
-    if (!identical(remote_result$status, "complete")) scan_issue <- "Remote population was incomplete."
-    remote_result
+  result <- if (!is.null(planned_result)) {
+    if (!identical(planned_result$status, "complete")) scan_issue <- "Dependency population was incomplete."
+    planned_result
   } else if (length(packages)) {
     .strategy("Retaining ", length(retained), " packages. Requesting ", length(packages), ".")
     install(packages)
@@ -213,7 +217,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     }
   }
 
-  if (is.null(remote_result) && !is.null(scan_issue) && isTRUE(details)) {
+  if (is.null(planned_result) && !is.null(scan_issue) && isTRUE(details)) {
     result$scan <- list(discovery_issues = list(scan = scan_issue))
     if (identical(result$status, "complete")) result$status <- "partial"
   }
@@ -383,13 +387,14 @@ renvvv_init <- renv3_init
   bounded <- !is.na(deps$Require) & nzchar(deps$Require)
   invalid <- bounded & (!deps$Require %in% c(">=", "<=", "==", "!=", ">", "<") |
                           is.na(numeric_version(deps$Version, strict = FALSE)))
-  if (any(invalid)) {
-    deps <- deps[!deps$Package %in% deps$Package[invalid], , drop = FALSE]
+  rejected <- unique(deps$Package[invalid])
+  if (length(rejected)) {
+    deps <- deps[!deps$Package %in% rejected, , drop = FALSE]
     issue <- "Dependency discovery was incomplete. Invalid version requirement."
   }
   reason <- ifelse(is.na(deps$Type), basename(deps$Source), deps$Type)
   selected <- lapply(split(reason, deps$Package), unique)
-  list(deps = deps, issue = issue, selected = selected)
+  list(deps = deps, issue = issue, selected = selected, rejected = rejected)
 }
 
 .project_dependencies <- function(project, ..., root = NULL, dev = FALSE, extra = character()) {

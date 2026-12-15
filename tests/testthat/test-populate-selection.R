@@ -83,6 +83,7 @@ test_that("malformed bounds do not become unconstrained installation requests", 
   writeLines(c("Package: demo", "Version: 1.0", "Imports: dcMissing (=> 2.0), dcProbe"),
              file.path(sb$project, "DESCRIPTION"))
   scan <- .discover_dependencies(sb$project, extra = "dcMissing")
+  expect_identical(scan$rejected, "dcMissing")
   expect_false("dcMissing" %in% scan$deps$Package)
   expect_true("dcProbe" %in% scan$deps$Package)
   expect_match(scan$issue, "incomplete")
@@ -91,4 +92,40 @@ test_that("malformed bounds do not become unconstrained installation requests", 
   scan <- .discover_dependencies(sb$project)
   expect_false("dcMissing" %in% names(scan$selected))
   expect_true("dcProbe" %in% names(scan$selected))
+})
+
+test_that("a client cannot reintroduce a rejected version requirement during population", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  previous <- Sys.getenv("RENV_PATHS_LIBRARY", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENV_PATHS_LIBRARY") else
+    Sys.setenv(RENV_PATHS_LIBRARY = previous), add = TRUE)
+  Sys.setenv(RENV_PATHS_LIBRARY = file.path(sb$root, "new-library"))
+  old <- options(repos = c(CRAN = fx$repo), renv.config.repos.override = c(CRAN = fx$repo))
+  on.exit(options(old), add = TRUE)
+  writeLines(c("Package: demo", "Version: 1.0",
+               "Imports: dcProbe (=> 2.0), dcProbeUser, dcZAfter"),
+             file.path(sb$project, "DESCRIPTION"))
+  path <- renv::paths$lockfile(project = sb$project)
+  for (locked in c(FALSE, TRUE)) {
+    if (locked) {
+      lock <- fx$cases$consistent
+      lock$Packages <- lock$Packages["dcABefore"]
+      renv::lockfile_write(lock, path)
+      before <- tools::md5sum(path)
+    }
+    run <- renv3_populate(sb$project, if (locked) sb$library, prefer_binaries = FALSE)
+    library <- if (locked) sb$library else renv::paths$library(project = sb$project)
+    expect_identical(run$status, "partial")
+    expect_identical(run$scan$planned, "dcZAfter")
+    expect_match(run$scan$unresolved[["dcProbe"]], "Invalid version requirement")
+    rows <- stats::setNames(run$packages, vapply(run$packages, `[[`, "", "package"))
+    expect_identical(rows$dcProbe$outcome, "failed")
+    expect_identical(rows$dcProbeUser$outcome, "dependency_blocked")
+    expect_false(any(dir.exists(file.path(library, c("dcProbe", "dcProbeUser")))))
+    expect_identical(.recovery_run_fixture(library, "dcZAfter"), "1.0.0")
+    if (locked) expect_identical(tools::md5sum(path), before) else expect_false(file.exists(path))
+  }
 })

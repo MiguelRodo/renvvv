@@ -318,10 +318,14 @@ renvvv_restore_exact <- renv3_restore_exact
   issues <- if (!is.null(scan$issue)) c(scan = scan$issue)
   protected <- c(names(lock$Packages), .populate_base(names(remotes$specs)), "renv", "R")
   requested <- setdiff(deps$Package, protected)
-  failed <- remotes$conflicts
+  # Seed unresolved names before walking the graph. A client cannot turn
+  # a rejected direct constraint into an unconstrained transitive request.
+  rejected <- setdiff(scan$rejected, protected)
+  failed <- union(remotes$conflicts, rejected)
   blocked <- setdiff(remotes$held, failed)
   unresolved <- character()
-  unresolved[failed] <- .remote_guidance
+  unresolved[remotes$conflicts] <- .remote_guidance
+  unresolved[rejected] <- "Invalid version requirement."
   unresolved[blocked] <- "Unresolved hard dependency."
   finish <- function(records = list()) {
     list(requested = requested, records = records, unresolved = c(issues, unresolved),
