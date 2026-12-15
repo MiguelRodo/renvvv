@@ -387,6 +387,7 @@ fn summary(result: &Value) -> String {
         "libraries",
         "library",
         "lockfile",
+        "renv_pin",
         "candidate",
         "snapshot",
         "snapshot_error",

@@ -32,7 +32,12 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
     stop("Expected existing status libraries.")
   }
   installed <- utils::installed.packages(lib.loc = library, noCache = TRUE)
-  discovered <- unique(renv::dependencies(project, progress = FALSE, errors = "fatal")$Package)
+  deps <- renv::dependencies(project, progress = FALSE, errors = "fatal")
+  # renv can include installed package demos when scanning the active profile.
+  for (lib in unique(c(library, renv::paths$library(project = project)))) {
+    deps <- deps[!startsWith(deps$Source, paste0(lib, "/")), ]
+  }
+  discovered <- unique(deps$Package)
   packages <- sort(unique(c(rownames(installed), names(locked), discovered)))
   list(status = "complete", libraries = I(library), lockfile = if (file.exists(lock)) lock,
        packages = lapply(packages, function(pkg) {
@@ -167,7 +172,13 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
       result$omitted <- as.list(result$omitted)
       result
     },
-    restore = renvvv::renv3_restore_exact(project, library, details = TRUE),
+    restore = {
+      result <- renvvv::renv3_restore_exact(project, library, details = TRUE)
+      result$lockfile <- renv::paths$lockfile(project = project)
+      pin <- renv::lockfile_read(result$lockfile)$Packages$renv
+      if (!is.null(pin)) result$renv_pin <- list(locked = pin$Version, action = "skipped")
+      result
+    },
     restore_relaxed = renvvv::renv3_restore_relaxed(project, library, details = TRUE),
     populate = renvvv::renv3_populate(project, library, details = TRUE),
     restore_and_update = renvvv::renv3_restore_and_update(

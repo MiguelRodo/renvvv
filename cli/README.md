@@ -46,7 +46,9 @@ renv3 --project "../another analysis" restore --profile work --json
 Each invocation selects one lockfile. An explicit profile takes precedence
 over RENV_PROFILE and the saved renv/profile selection. Otherwise the root
 renv.lock is used. Restore requests locked versions and sources, including
-Git pins, and leaves the lockfile alone. It creates the target library
+Git pins, and leaves the lockfile alone. The project's own renv package
+is excluded from the exact restore. A reported `renv_pin` with action
+`skipped` means the CLI left that pin alone, even in a fresh library. It creates the target library
 when needed. A missing lockfile is an error. Check the result for unresolved
 packages before running your analysis.
 

@@ -271,6 +271,17 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
     assert_eq!(restored["packages"][0]["acquisition"], "cache");
     assert_eq!(fs::read(profile_lock).unwrap(), bytes);
     assert!(offline.join("renv/library").is_dir());
+    let demo = Path::new(restored["packages"][0]["library"].as_str().unwrap()).join("demo.R");
+    fs::write(demo, "library(onlyInPackageDemo)").unwrap();
+    let status = json(
+        isolated(&mut cli(MAIN), root)
+            .current_dir(&path)
+            .arg("--tool-library")
+            .arg(env::var_os("RENV3_TEST_TOOL_LIBRARY").unwrap())
+            .args(["--profile", "offline", "status"]),
+        "complete",
+    );
+    assert!(!status.to_string().contains("onlyInPackageDemo"));
 }
 
 #[test]
