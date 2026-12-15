@@ -80,11 +80,17 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
     0L
   })
   on.exit(options(old), add = TRUE)
+  messages <- character()
   run <- function(packages, ...) {
-    calls <<- character()
+    calls <<- messages <<- character()
     args <- list(project = sb$project, library = tempfile(tmpdir = sb$root),
                  type = "source", repos = c(CRAN = fx$repo), ...)
-    suppressMessages(renv3_install(packages, args_install = args, details = TRUE))
+    withCallingHandlers(renv3_install(packages, args_install = args, details = TRUE),
+      message = function(m) {
+        messages <<- c(messages, conditionMessage(m))
+        invokeRestart("muffleMessage")
+      }
+    )
   }
   direct <- run(ref)
   expect_identical(direct$status, "complete")
@@ -155,9 +161,20 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
     blocked <- run(c(spec, "dcProbeUser", "dcZAfter"), include = c("dcProbeUser", "dcZAfter"))
     expect_identical(blocked$status, "partial")
     expect_identical(blocked$packages[[1L]]$package, "dcProbe")
+    reason <- if (endsWith(spec, "toolsRepo@v1")) {
+      "Git metadata does not match the declared package dcProbe."
+    } else "Git metadata is unavailable for dcProbe."
+    expect_identical(blocked$packages[[2L]]$reason, reason)
+    expect_identical(blocked$attempt_log[[1L]]$error$message, reason)
+    expect_true(any(grepl(reason, messages, fixed = TRUE)))
+    expect_false(any(grepl("unresolved-remote-|team/|local source", messages)))
     library <- blocked$packages[[1L]]$library
     expect_false(any(dir.exists(file.path(library, c("dcProbe", "dcProbeUser", "otherTools")))))
     expect_false(any(grepl("/dcProbe_|/tarball/", calls)))
     expect_identical(.recovery_run_fixture(library, "dcZAfter"), "1.0.0")
   }
+
+  unrelated <- run(c("dcProbe=team/privateTools@v1", "dcMissing"), include = "dcMissing")
+  expect_match(unrelated$attempt_log[[1L]]$error$message, "dcMissing")
+  expect_false(any(grepl("Git metadata", messages, fixed = TRUE)))
 })

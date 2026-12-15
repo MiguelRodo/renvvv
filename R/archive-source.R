@@ -161,6 +161,15 @@
   args$repos <- repos
   if (.source_can_retrieve()) {
     args$packages <- tryCatch(.source_requests(args, dir, repos, pins), error = function(e) {
+      # Only translate the error for the specific missing path used to
+      # block an unresolved Git pin. Native errors for other packages stand.
+      for (pin in pins) {
+        problem <- attr(pin, "renvvv.remote_error", exact = TRUE)
+        if (!is.null(problem) && grepl(basename(pin$Path), conditionMessage(e), fixed = TRUE)) {
+          e <- simpleError(problem)
+          break
+        }
+      }
       attr(e, "renvvv.resolution_failed") <- TRUE
       stop(e)
     })

@@ -250,7 +250,13 @@ renvvv_install <- renv3_install
         if (!.policy_git(record) || (!is.null(declared) && !identical(record$Package, declared))) {
           # Block only clients of this name, without fetching a public namesake.
           if (is.null(declared)) declared <- sub("[.]git$", "", pkg_names[[i]])
+          problem <- if (.policy_git(record)) {
+            paste0("Git metadata does not match the declared package ", declared, ".")
+          } else {
+            paste0("Git metadata is unavailable for ", declared, ".")
+          }
           record <- list(Package = declared, Source = "Local", Path = tempfile("unresolved-remote-"))
+          attr(record, "renvvv.remote_error") <- problem
         }
         pkg <- record$Package
       } else {
