@@ -208,4 +208,104 @@ test_that("an unavailable RDS index still allows gzip fallback and restores warn
   expect_identical(getOption("warn"), 1L)
   expect_identical(requested, c("PACKAGES.rds", "PACKAGES.gz"))
   expect_identical(index["dcUp", "Version"], "2.0.0")
+  expect_null(attr(index, "incomplete"))
+})
+
+test_that("a local lock previews the current library and a missing lock requires a target", {
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  old <- options(repos = c(CRAN = fx$old), renv.config.repos.override = fx$old)
+  wd <- setwd(sb$project)
+  libs <- .libPaths()
+  on.exit({
+    .libPaths(libs)
+    options(old)
+    setwd(wd)
+  }, add = TRUE, after = FALSE)
+  .libPaths(c(sb$library, libs))
+  testthat::local_mocked_bindings(project = function(default = NULL) default, .package = "renv")
+  for (check in c(TRUE, FALSE)) {
+    expect_error(renv3_update(check = check, backend = "native"), "No lockfile or active project")
+  }
+  utils::install.packages("dcUp", lib = sb$library, repos = c(CRAN = fx$old),
+                          type = "source", quiet = TRUE)
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(list(Packages = list(dcUp = list(
+    Package = "dcUp", Version = "1.0.0", Source = "Repository", Repository = "CRAN"
+  ))), path)
+  activated <- FALSE
+  testthat::local_mocked_bindings(.check_renv_activation = function() activated <<- TRUE)
+  preview <- renv3_update(check = TRUE, backend = "native")
+  expect_false(activated)
+  update <- renv3_update(backend = "native", details = TRUE, prefer_binaries = FALSE)
+  expect_true(activated)
+  expect_identical(preview$library, sb$library)
+  expect_identical(update$packages[[1L]]$library, preview$library)
+  expect_identical(preview$packages[[1L]]$outcome, "already_current")
+  expect_identical(update$packages[[1L]]$outcome, "already_current")
+})
+
+test_that("automatic previews leave conflicting worker candidates unverified", {
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  old <- options(repos = c(CRAN = fx$old), renv.config.repos.override = NULL,
+                 renvvv.provision_renv = TRUE, renv.config.pak.enabled = TRUE)
+  on.exit(options(old), add = TRUE)
+  args <- list(project = sb$project, library = sb$library)
+  utils::install.packages(c("dcUp", "dcStay"), lib = sb$library,
+                          repos = c(CRAN = fx$old), type = "source", quiet = TRUE)
+  pkgs <- c("dcUp", "dcStay")
+  records <- lapply(pkgs, function(pkg) {
+    list(Package = pkg, Version = "1.0.0", Source = "Repository", Repository = "CRAN")
+  })
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(list(
+    R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$new)),
+    Packages = stats::setNames(records, pkgs)
+  ), path)
+  testthat::local_mocked_bindings(.backend_delegate = function(...) stop("unexpected worker"))
+  native <- renv3_update(check = TRUE, args_update = args, backend = "native")
+  expect_identical(native$status, "complete")
+  expect_true(all(vapply(native$packages, function(row) row$outcome == "already_current", FALSE)))
+  plan <- renv3_update(check = TRUE, args_update = args)
+  rows <- stats::setNames(plan$packages, vapply(plan$packages, `[[`, "", "package"))
+  expect_identical(plan$status, "partial")
+  expect_identical(rows$dcUp$outcome, "unverified")
+  expect_match(rows$dcUp$reason, "worker")
+  expect_null(rows$dcUp$candidate)
+  expect_identical(rows$dcStay$outcome, "already_current")
+})
+
+test_that("partial indexes cannot establish that a filtered update is unavailable", {
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  old <- options(renv.settings.update.filter = "win.binary", warn = -1L)
+  on.exit(options(old), add = TRUE)
+  utils::install.packages("dcUp", lib = sb$library, repos = c(CRAN = fx$old),
+                          type = "source", quiet = TRUE)
+  working <- file.path(sb$root, "working")
+  contrib <- file.path(working, "src", "contrib")
+  dir.create(contrib, recursive = TRUE)
+  writeLines(c("Package: dcStay", "Version: 1.0.0", "NeedsCompilation: no"),
+             file.path(contrib, "PACKAGES"))
+  repos <- c(working = .recovery_file_url(working), missing = "https://fixture.invalid/down")
+  testthat::local_mocked_bindings(download.file = function(...) stop("unavailable"), .package = "utils")
+  lock <- list(Packages = list(dcUp = list(
+    Package = "dcUp", Version = "1.0.0", Source = "Repository", Repository = "missing"
+  )))
+  args <- list(project = sb$project, library = sb$library, lockfile = lock, repos = repos)
+  index <- .update_index(repos, "source")
+  expect_identical(rownames(index), "dcStay")
+  expect_true(attr(index, "incomplete"))
+  for (check in c(TRUE, FALSE)) {
+    messages <- testthat::capture_messages(
+      plan <- renv3_update(args_update = args, check = check, details = TRUE,
+                           backend = "native", prefer_binaries = FALSE)
+    )
+    if (!check) expect_true(any(grepl("Could not verify repository candidates", messages)))
+    expect_identical(plan$packages[[1L]]$outcome, "unverified")
+    expect_false(identical(plan$status, "complete"))
+    expect_identical(plan$attempts, 0L)
+    expect_identical(getOption("warn"), -1L)
+  }
 })

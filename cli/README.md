@@ -196,9 +196,11 @@ With a lockfile, status inspects the restore target even before it exists.
 To compare a standalone snapshot with your ordinary R library instead,
 pass that library explicitly. Use `--library DIR` for an explicit target, repeatable in search order for
 status and snapshot. Use `--cache DIR` for a cache root. The development command
-`update --check` may download repository indexes. It ignores backend
-selection. A complete review can include pending updates. Git,
-Bioconductor and unavailable candidates are unverified and cause exit 2.
+`update --check` may download repository indexes. If the selected backend
+could use a worker, the preview also checks candidates against the lockfile
+repositories without starting the worker. A complete review can include
+pending updates. Git, Bioconductor, unavailable candidates and conflicting
+versions are unverified and cause exit 2.
 Staged updates respect the project's `update.filter` binary requirements
 during retries, including dependencies. Inspect `held_back` reasons.
 Install, update and prewarm accept `--backend native|auto|pak`. Install, update, setup and upgrade

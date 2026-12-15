@@ -187,13 +187,32 @@ renv3_update <- function(github = TRUE,
   if (is.null(path)) path <- renv::paths$lockfile(project = lock_args$project)
   missing_lock <- (check || !is.null(backend)) && is.null(lock_args$lockfile) &&
     !nzchar(Sys.getenv("RENV_PATHS_LOCKFILE")) && !file.exists(path)
+  if (missing_lock) {
+    if (is.null(args_update$project)) args_update$project <- renv::project(default = NULL)
+    if (is.null(args_update$project) && is.null(args_update$library)) {
+      stop("No lockfile or active project. Specify a project or target library.", call. = FALSE)
+    }
+  }
   if (check) {
     args <- .update_target_args(args_update, args_install)
-    if (!explicit && !nzchar(Sys.getenv("RENV_PATHS_LOCKFILE"))) {
-      args$project <- renv::project(default = getwd())
+    worker_repos <- NULL
+    if (missing_lock) {
+      records <- .update_installed_records(args)
+    } else {
+      lock_args$lockfile <- .recovery_lock(lock_args)
+      records <- .provision_lockfile(lock_args)
+      # A worker may use the lock repositories instead of this session's.
+      # Do not load pak or start a provisioner to decide eligibility.
+      if (!length(types) && !prompt && !biocmanager_install &&
+          !length(setdiff(names(args), c("project", "library"))) &&
+          (!is.null(args$project) || !is.null(renv::project(default = NULL))) &&
+          !isTRUE(getOption("renvvv.provision.keep_repos")) &&
+          (identical(backend, "pak") || (identical(backend, "auto") && !prefer_cache &&
+           !.backend_opted_out() && !identical(.backend_opt_in(), FALSE)))) {
+        worker_repos <- unlist(lock_args$lockfile$R$Repositories)
+      }
     }
-    records <- if (missing_lock) .update_installed_records(args) else .provision_lockfile(lock_args)
-    return(.update_preview(records, args, skip, types, github, non_github))
+    return(.update_preview(records, args, skip, types, github, non_github, worker_repos))
   }
   use_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(args_update$project)
   .strategy_start("Update", args_update$project, args_update$library, path,
@@ -210,10 +229,6 @@ renv3_update <- function(github = TRUE,
   }
   args_update$lockfile <- NULL
   lock_packages <- if (missing_lock) {
-    if (is.null(args_update$project)) args_update$project <- renv::project(default = NULL)
-    if (is.null(args_update$project) && is.null(args_update$library)) {
-      stop("No lockfile or active project. Specify a project or target library.", call. = FALSE)
-    }
     .update_installed_records(args_update)
   } else if (!is.null(backend) || isTRUE(details) || explicit) {
     if (is.list(path) || file.exists(path)) {

@@ -45,12 +45,26 @@
   if (!length(repos) || "@CRAN@" %in% repos) return(NULL)
   # Host architecture and OS filters would hide foreign binary packages.
   filters <- if (type == "source") c("R_version", "OS_type", "duplicates") else "R_version"
-  # Let available.packages finish its fallback from PACKAGES.rds to PACKAGES.gz.
-  warn <- getOption("warn")
-  on.exit(options(warn = warn), add = TRUE)
-  tryCatch(suppressWarnings(utils::available.packages(
+  suppressWarnings(.update_available(list(
     repos = repos, type = type, filters = filters, fields = c("NeedsCompilation", "OS_type")
-  )), error = function(e) NULL)
+  )))
+}
+
+.update_available <- function(query) {
+  old <- options(warn = max(0L, getOption("warn")))
+  on.exit(options(old), add = TRUE)
+  incomplete <- FALSE
+  index <- tryCatch(withCallingHandlers(
+    do.call(utils::available.packages, query),
+    warning = function(w) {
+      # R temporarily silences intermediate PACKAGES.rds and .gz failures.
+      # Only a final warning means the returned index may be incomplete.
+      if (getOption("warn") >= 0L) incomplete <<- TRUE
+      if (old$warn < 0L) invokeRestart("muffleWarning")
+    }
+  ), error = function(e) NULL)
+  if (incomplete && !is.null(index)) attr(index, "incomplete") <- TRUE
+  index
 }
 
 .update_binary_hold <- function(pkg, version, indexes, fields) {
@@ -113,15 +127,18 @@
     }
     if (length(held) == before) break
   }
-  list(source = source, binaries = binaries, held = held, installed = current,
+  list(source = source, repos = repos, binaries = binaries, held = held, installed = current,
        updates = updates, plain = plain)
 }
 
-.update_preview <- function(records, args, skip, types, github, non_github) {
+.update_preview <- function(records, args, skip, types, github, non_github, worker_repos = NULL) {
   args <- .provision_target_args(args)
   gh <- names(Filter(function(rec) !is.null(rec$RemoteUsername), records))
   skip <- union(skip, c("renv", if (!github) gh, if (!non_github) setdiff(names(records), gh)))
   plan <- .update_review(records, args, skip, types)
+  compare <- length(plan$plain) && length(worker_repos) &&
+    !identical(unname(worker_repos), unname(unlist(plan$repos)))
+  if (compare) worker <- .update_index(worker_repos, "source")
   rows <- lapply(names(records), function(pkg) {
     installed <- unname(plan$installed[pkg])
     candidate <- if (pkg %in% plan$plain && pkg %in% rownames(plan$source)) {
@@ -133,6 +150,11 @@
     } else if (is.null(candidate)) {
       reason <- if (pkg %in% plan$plain) "No verified repository candidate." else
         "This source requires resolution outside a metadata preview."
+      "unverified"
+    } else if (compare && (!pkg %in% rownames(worker) ||
+                           !identical(candidate, unname(worker[pkg, "Version"])))) {
+      reason <- "The worker repositories do not confirm the session candidate."
+      candidate <- NULL
       "unverified"
     } else if (!is.null(reason)) {
       "held_back"

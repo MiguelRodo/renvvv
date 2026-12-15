@@ -29,6 +29,10 @@
     if (operation != "restore" || !"transactional" %in% names(formals(renv::restore))) {
       unsupported("transactional = TRUE")
     }
+    if (is.function(renv::config$install.staged) && isFALSE(renv::config$install.staged())) {
+      stop("transactional = TRUE requires staging for rollback. Enable renv.config.install.staged.",
+           call. = FALSE)
+    }
     .strategy("Native transactions apply to each restore call. Successful retries can remain installed.")
   }
   if (transactional || rebuild) {

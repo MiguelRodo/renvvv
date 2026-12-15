@@ -2016,10 +2016,11 @@ renvvv_prewarm <- renv3_prewarm
     rec <- lockfile_packages[[name]]
     is.null(rec) || (identical(rec$Source, "Repository") && is.null(rec$RemoteUsername))
   }, logical(1))
-  candidates <- attr(.filter_outdated_cran_pkgs(
+  lookup <- .filter_outdated_cran_pkgs(
     names[repository], avail = review$source, library = library, report = report, args = args,
     with_candidates = TRUE
-  ), "candidates")
+  )
+  candidates <- attr(lookup, "candidates")
   confirmed <- character()
   held <- character()
   present <- function(name) !is.na(.pkg_installed_version(name, stage))
@@ -2234,9 +2235,15 @@ renvvv_prewarm <- renv3_prewarm
   remaining <- outstanding(names, library)
   if (length(remaining)) {
     cli::cli_alert_danger("Not updated: {.pkg {remaining}}")
-  } else {
-    cli::cli_alert_success("All requested packages are installed and current.")
   }
+  if (!isTRUE(attr(lookup, "index_ok"))) {
+    unknown <- intersect(names(candidates)[is.na(candidates)], setdiff(installed, changed))
+    if (length(unknown)) {
+      cli::cli_alert_warning("Could not verify repository candidates for {.pkg {unknown}}.")
+      remaining <- union(remaining, unknown)
+    }
+  }
+  if (!length(remaining)) cli::cli_alert_success("All requested packages are installed and current.")
   invisible(remaining)
 }
 

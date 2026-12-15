@@ -72,8 +72,13 @@ test_that("a later failure keeps the cached success and leaves other libraries a
   fx <- .recovery_update_fixture()
   old <- options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new,
                  renv.config.pak.enabled = FALSE)
+  staged <- options(renv.config.install.staged = NULL)
+  stage_env <- Sys.getenv("RENV_CONFIG_INSTALL_STAGED", unset = NA)
   wd <- setwd(sb$project)
   on.exit({
+    options(staged)
+    if (is.na(stage_env)) Sys.unsetenv("RENV_CONFIG_INSTALL_STAGED") else
+      Sys.setenv(RENV_CONFIG_INSTALL_STAGED = stage_env)
     options(old)
     setwd(wd)
   }, add = TRUE, after = FALSE)
@@ -96,7 +101,8 @@ test_that("a later failure keeps the cached success and leaves other libraries a
     Packages = stats::setNames(records, packages)
   ), path)
   before <- tools::md5sum(path)
-  testthat::local_mocked_bindings(.check_renv_activation = function() NULL)
+  activated <- FALSE
+  testthat::local_mocked_bindings(.check_renv_activation = function() activated <<- TRUE)
   for (mode in c("cache", "transaction")) {
     target <- file.path(sb$root, paste0("target-", mode))
     dir.create(target)
@@ -110,6 +116,18 @@ test_that("a later failure keeps the cached success and leaves other libraries a
                    prefer_binaries = FALSE, details = TRUE)
     } else {
       if (!"transactional" %in% names(formals(renv::restore))) next
+      if (is.function(renv::config$install.staged)) {
+        activated <- FALSE
+        for (option in list(FALSE, NULL)) {
+          options(renv.config.install.staged = option)
+          if (is.null(option)) Sys.setenv(RENV_CONFIG_INSTALL_STAGED = "false")
+          expect_error(renv3_restore(transactional = TRUE, args_restore = args), "install.staged")
+          expect_false(activated)
+          expect_identical(.recovery_run_fixture(target, "dcUp"), "1.0.0")
+          expect_identical(tools::md5sum(path), before)
+        }
+        Sys.unsetenv("RENV_CONFIG_INSTALL_STAGED")
+      }
       renv3_restore(transactional = TRUE, args_restore = c(args, list(project = sb$project)),
                     prefer_binaries = FALSE, details = TRUE)
     }

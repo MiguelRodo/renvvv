@@ -185,7 +185,9 @@ The preview reads installed versions and source repository indexes. It
 can download index files. It skips project activation, workers and package
 installation. A candidate can still fail to build or resolve. Git,
 Bioconductor and missing index entries appear as `unverified` and make
-the review partial. A complete preview can include pending updates.
+the review partial. When an isolated worker might use different repositories,
+the preview checks the lockfile repositories too. It marks conflicting
+candidates as `unverified`. A complete preview can include pending updates.
 Nested `check = TRUE` requests and previews of a combined restore and
 update are refused before installation.
 
@@ -449,6 +451,8 @@ For example, `renv3_restore(transactional = TRUE)` uses native transactions
 still succeed after a failed batch. For one transaction, use one native
 `renv::restore(transactional = TRUE, prompt = FALSE)` with pak disabled
 and an explicit target library. Check your renv version's formals first.
+Rollback in renv 1.3.1 requires staging. The wrapper rejects a transaction
+when `renv.config.install.staged` or `RENV_CONFIG_INSTALL_STAGED` disables it.
 
 The wrappers reject cleanup, explicit retry controls and unsupported
 transaction requests before starting work. Use native renv in a dedicated
