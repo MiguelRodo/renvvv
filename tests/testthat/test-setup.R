@@ -1,3 +1,60 @@
+test_that("bare setup keeps working project renv through initialisation and failed upgrade", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  src <- file.path(sb$root, "renv")
+  dir.create(file.path(src, "R"), recursive = TRUE)
+  writeLines(c("Package: renv", "Version: 9.8.7", "Title: Project Fixture",
+               "Description: Test an existing installation.", "Author: Fixture",
+               "Maintainer: Fixture <fixture@example.invalid>", "License: CC0"),
+             file.path(src, "DESCRIPTION"))
+  writeLines("export(fixture)", file.path(src, "NAMESPACE"))
+  writeLines('fixture <- function() "9.8.7"', file.path(src, "R/fixture.R"))
+  utils::install.packages(src, lib = sb$library, repos = NULL, type = "source", quiet = TRUE)
+  repos <- c(local = .empty_repo())
+  for (upgrade in c(FALSE, TRUE)) {
+    project <- file.path(sb$project, if (upgrade) "upgrade" else "plain")
+    dir.create(project)
+    library <- renv::paths$library(project = project)
+    stopifnot(startsWith(library, paste0(project, "/")))
+    dir.create(library, recursive = TRUE)
+    stopifnot(file.copy(file.path(sb$library, "renv"), library, recursive = TRUE))
+    checksums <- function() {
+      files <- list.files(file.path(library, "renv"), recursive = TRUE,
+                          full.names = TRUE, all.files = TRUE)
+      tools::md5sum(sort(files, method = "radix"))
+    }
+    before <- checksums()
+    expect_identical(.recovery_run_fixture(library, "renv"), "9.8.7")
+    if (upgrade) {
+      expect_error(renv3_setup(project, upgrade = "9.9.9", repos = repos),
+                   "9[.]9[.]9|requested renv release")
+    } else {
+      expect_identical(renv3_setup(project, repos = repos)$status, "complete")
+      expect_true('version <- "9.8.7"' %in% trimws(readLines(file.path(project, "renv/activate.R"))))
+    }
+    expect_false(file.exists(renv::paths$lockfile(project = project)))
+    expect_identical(checksums(), before)
+    expect_identical(.recovery_run_fixture(library, "renv"), "9.8.7")
+  }
+})
+
+test_that("bare setup refuses an unidentified renv directory before writing", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  target <- file.path(renv::paths$library(project = sb$project), "renv")
+  stopifnot(startsWith(target, paste0(sb$project, "/")))
+  dir.create(target, recursive = TRUE)
+  marker <- file.path(target, "keep")
+  writeLines("original", marker)
+  before <- tools::md5sum(marker)
+  expect_error(renv3_setup(sb$project, repos = c(local = .empty_repo())),
+               "existing project renv")
+  expect_identical(tools::md5sum(marker), before)
+  expect_identical(list.files(target), "keep")
+  expect_false(file.exists(file.path(sb$project, ".Rprofile")))
+  expect_false(file.exists(file.path(sb$project, "renv/activate.R")))
+})
+
 test_that("bare setup rejects a linked startup file before initialising", {
   skip_on_cran()
   sb <- .recovery_sandbox()

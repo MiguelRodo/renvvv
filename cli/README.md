@@ -46,8 +46,10 @@ renv3 setup --upgrade main --update
 renv3 setup --upgrade 1.3.1
 ```
 
-Setup initialises a new project when necessary. It can then upgrade the
-project's renv, tries exact pins before compatible alternatives, discovers
+Setup initialises a new project when necessary. If the library already
+contains a working renv, setup keeps it and configures activation for that
+version. Setup then optionally upgrades the project's renv, tries exact
+pins before compatible alternatives, discovers
 missing development dependencies, optionally updates packages and verifies
 the final library. Discovery reuses the restore result. It never snapshots
 package updates. Inspect the named `phases` in `--json` output for the

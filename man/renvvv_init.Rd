@@ -60,8 +60,10 @@ lockfile.
 }
 \details{
 If the project has neither a lockfile nor \code{renv/activate.R}, it is set up
-with \code{renv::init(bare = TRUE)}, which copies the loaded renv into the
-project library rather than downloading one. An existing project, including
+with \code{renv::init(bare = TRUE)}. A new library receives a copy of the
+loaded renv. If a working project renv is already installed, initialisation
+preserves it and configures activation for that version. Initialisation
+stops if the existing installation cannot be verified. An existing project, including
 its lockfile and renv version, is used as it is. The current session's
 library paths and working directory are not changed and the project is not
 loaded. Dependencies that are installed only in the session's other

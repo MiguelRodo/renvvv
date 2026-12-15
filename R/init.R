@@ -7,8 +7,10 @@
 #' lockfile.
 #'
 #' If the project has neither a lockfile nor `renv/activate.R`, it is set up
-#' with `renv::init(bare = TRUE)`, which copies the loaded renv into the
-#' project library rather than downloading one. An existing project, including
+#' with `renv::init(bare = TRUE)`. A new library receives a copy of the
+#' loaded renv. If a working project renv is already installed, initialisation
+#' preserves it and configures activation for that version. Initialisation
+#' stops if the existing installation cannot be verified. An existing project, including
 #' its lockfile and renv version, is used as it is. The current session's
 #' library paths and working directory are not changed and the project is not
 #' loaded. Dependencies that are installed only in the session's other
@@ -90,9 +92,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
       saved <- readBin(selector, "raw", file.size(selector))
       on.exit(if (.recovery_absent(selector)) writeBin(saved, selector), add = TRUE)
     }
-    init_args <- list(project = project, bare = TRUE, restart = FALSE)
-    if ("load" %in% names(formals(renv::init))) init_args$load <- FALSE
-    do.call(renv::init, init_args)
+    .init_bare(project, root)
   }
   library <- renv::paths$library(project = project)
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
@@ -246,6 +246,50 @@ renvvv_init <- renv3_init
   result$status <- .provision_status(result$packages)
   result$elapsed <- result$elapsed + extra$elapsed
   result
+}
+
+.init_bare <- function(project, root) {
+  args <- list(project = project, bare = TRUE, restart = FALSE)
+  if ("load" %in% names(formals(renv::init))) args$load <- FALSE
+  library <- renv::paths$library(project = project)
+  path <- file.path(library, "renv")
+  if (.recovery_absent(path)) return(do.call(renv::init, args))
+
+  # Bare init copies the running renv, even over a working project installation.
+  # Redirect that copy and point the generated bootstrap at the original pin.
+  file <- file.path(path, "DESCRIPTION")
+  desc <- if (file.exists(file)) tryCatch(read.dcf(file)[1L, ], error = function(e) NULL)
+  version <- unname(desc["Version"])
+  sha <- if (isTRUE(grepl("^[[:xdigit:]]{40}$", desc["RemoteSha"]))) unname(desc["RemoteSha"])
+  if (!identical(unname(desc["Package"]), "renv") ||
+      !isTRUE(grepl("^[0-9]+([.][0-9]+)+$", version)) || !.populate_renv_usable(library)) {
+    stop("Cannot verify the existing project renv. Initialisation stopped.")
+  }
+  scratch <- tempfile("renvvv-init-")
+  if (!dir.create(scratch, mode = "0700")) stop("Cannot isolate bare initialisation.")
+  scratch <- normalizePath(scratch, winslash = "/", mustWork = TRUE)
+  on.exit(.recovery_release(scratch), add = TRUE)
+  old <- Sys.getenv("RENV_PATHS_LIBRARY", unset = NA)
+  on.exit(if (is.na(old)) Sys.unsetenv("RENV_PATHS_LIBRARY") else
+    Sys.setenv(RENV_PATHS_LIBRARY = old), add = TRUE)
+  Sys.setenv(RENV_PATHS_LIBRARY = scratch)
+  if (!startsWith(renv::paths$library(project = project), paste0(scratch, "/"))) {
+    stop("Cannot isolate the existing project renv.")
+  }
+  .strategy("Keeping the existing project renv ", version, " during initialisation.")
+  do.call(renv::init, args)
+  activate <- file.path(root, "activate.R")
+  if (!.upgrade_activation_matches(activate, version, sha)) {
+    lock <- file.path(scratch, "renv.lock")
+    renv::lockfile_write(list(R = list(Version = as.character(getRversion())), Packages = list()), lock)
+    pin <- list(Package = "renv", Version = version)
+    attr(pin$Version, "sha") <- sha
+    renv::record(list(renv = pin), lockfile = lock, project = project)
+    if (!.upgrade_activation_matches(activate, version, sha)) {
+      stop("Cannot activate the existing project renv.")
+    }
+  }
+  invisible(project)
 }
 
 .project_renv_root <- function(project) {
