@@ -26,8 +26,10 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   locked <- if (file.exists(lock)) renv::lockfile_read(lock)$Packages
   if (is.null(library)) {
     library <- renv::paths$library(project = project)
-    if (!nzchar(profile) && !dir.exists(library) && !dir.exists(file.path(project, "renv")) &&
-        !nzchar(Sys.getenv("RENV_PATHS_LIBRARY"))) library <- ambient
+    configured <- any(nzchar(Sys.getenv(c("RENV_PATHS_LIBRARY", "RENV_PATHS_LIBRARY_ROOT",
+                                          "RENV_PATHS_RENV"))))
+    if (!configured && !nzchar(profile) && !file.exists(lock) && !dir.exists(library) &&
+        !dir.exists(file.path(project, "renv"))) library <- ambient
   } else if (any(!dir.exists(library))) {
     stop("Expected existing status libraries.")
   }
@@ -71,25 +73,44 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   }
 }
 
+# Even a successful restore can rewrite an existing activation script.
+.check_infrastructure <- function(project, startup, snapshot, upgrade) {
+  if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
+    stop("Expected project-local renv infrastructure.")
+  }
+  files <- file.path(project, "renv/activate.R")
+  if (!startup && !snapshot && !file.exists(files)) return(invisible(NULL))
+  if (startup || snapshot) files <- c(files, file.path(project, ".Rbuildignore"))
+  if (snapshot || upgrade) files <- c(files, renv::paths$lockfile(project = project))
+  if (startup) {
+    settings <- renv::paths$settings(project = project)
+    files <- c(files, settings, file.path(dirname(settings), ".gitignore"),
+               file.path(project, c(".Rprofile", "renv/profile", "renv/.gitignore")))
+  }
+  paths <- files
+  if (startup) paths <- c(paths, renv::paths$library(project = project))
+  if (any(dir.exists(files))) stop("Expected project infrastructure files.")
+  # A missing destination can still be redirected by a linked parent.
+  while (length(paths)) {
+    existing <- paths[file.exists(paths)]
+    if (any(nzchar(Sys.readlink(paths), keepNA = TRUE), na.rm = TRUE) ||
+        any(normalizePath(existing, winslash = "/", mustWork = TRUE) != existing)) {
+      stop("Unsafe linked project infrastructure path.")
+    }
+    paths <- unique(dirname(paths[dirname(paths) != paths]))
+    paths <- paths[paths != project]
+  }
+}
+
 .upgrade <- function(project) {
-  project <- normalizePath(project, winslash = "/", mustWork = TRUE)
   lock <- renv::paths$lockfile(project = project)
   library <- renv::paths$library(project = project)
   if (!utils::file_test("-f", lock) || !dir.exists(library)) {
     stop("Upgrade requires an existing project lockfile and project library.")
   }
-  # renv writes the lockfile, activation script and project infrastructure.
-  selector <- file.path(project, "renv/profile")
-  files <- c(lock, selector, file.path(project, c(".Rprofile", ".Rbuildignore",
-                                                "renv/.gitignore", "renv/activate.R")),
-             file.path(dirname(renv::paths$settings(project = project)), ".gitignore"))
-  paths <- c(files, library)
   protected <- normalizePath(c(ambient, tool[nzchar(tool)]), winslash = "/")
   if (any(nzchar(Sys.getenv(c("RENV_PATHS_LOCKFILE", "RENV_PATHS_LIBRARY",
-                              "RENV_PATHS_LIBRARY_ROOT", "RENV_PATHS_RENV")))) ||
-      any(nzchar(Sys.readlink(paths), keepNA = TRUE), na.rm = TRUE) || any(dir.exists(files)) ||
-      any(normalizePath(paths[file.exists(paths)], winslash = "/", mustWork = TRUE) !=
-          paths[file.exists(paths)]) || library %in% protected ||
+                              "RENV_PATHS_LIBRARY_ROOT")))) || library %in% protected ||
       !startsWith(library, file.path(project, "renv/"))) {
     stop("Upgrade requires safe project-local paths.")
   }
@@ -119,6 +140,7 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
 .dispatch <- function(req) {
   project <- req$project
   if (!dir.exists(project)) stop("Project directory does not exist.")
+  project <- normalizePath(project, winslash = "/", mustWork = TRUE)
   profile <- .profile(project, req$profile)
   Sys.setenv(RENV_PROFILE = profile)
   if (!is.null(req$cache)) Sys.setenv(RENV_PATHS_CACHE = req$cache)
@@ -140,8 +162,25 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
                            "install", "update", "init", "upgrade")) {
     .check_library(project, req$library)
   }
+  upgrade <- req$operation == "upgrade"
+  snapshot <- req$operation == "snapshot" || isTRUE(req$snapshot)
+  startup <- upgrade || (req$operation %in% c("restore_relaxed", "populate", "init") &&
+    !file.exists(renv::paths$lockfile(project = project)) &&
+    !file.exists(file.path(project, "renv/activate.R")))
+  restore <- req$operation %in% c("restore", "restore_relaxed", "restore_and_update",
+                                  "populate", "prewarm")
+  if (startup || snapshot || restore) .check_infrastructure(project, startup, snapshot, upgrade)
+  activate <- file.path(project, "renv/activate.R")
+  if (restore && file.exists(activate)) {
+    original <- readBin(activate, "raw", file.size(activate))
+    on.exit({
+      if (!file.exists(activate) || !identical(original, readBin(activate, "raw", file.size(activate)))) {
+        writeBin(original, activate)
+      }
+    }, add = TRUE)
+  }
   # renv 1.3.1 can remove the saved selector when writing project infrastructure.
-  if (req$operation %in% c("restore_relaxed", "populate", "init", "upgrade")) {
+  if (startup) {
     selector <- file.path(project, "renv/profile")
     if (file.exists(selector)) {
       saved <- readBin(selector, "raw", file.size(selector))

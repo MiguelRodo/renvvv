@@ -71,12 +71,17 @@ the installed commands find `../lib/renv3` beside the bin directory. Tools
 must be built for the selected R. A new process cannot inspect packages
 attached in another interactive session.
 
-Use `--library DIR` for an explicit target, repeatable in search order for
+With a lockfile, status inspects the restore target even before it exists.
+To compare a standalone snapshot with your ordinary R library instead,
+pass that library explicitly. Use `--library DIR` for an explicit target, repeatable in search order for
 status and snapshot. Use `--cache DIR` for a cache root. Install, update and
 prewarm accept `--backend native|auto|pak`. Install, update and upgrade
 accept repeated `--repo NAME=URL`. Without an explicit repository, upstream
 renv upgrade may consult GitHub for a development version. Use repository
 URLs without embedded credentials. Restore uses the project's locked sources.
+Operations that can rewrite renv infrastructure require the standard
+project-local renv directory. Linked startup files are refused before
+initialisation. Use a dedicated package library outside the tool library.
 
 For disconnected systems, stage the matching bundle and dependencies, install
 with `--offline` and use the same writable cache root for prewarm and restore.

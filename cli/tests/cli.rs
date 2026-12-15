@@ -155,6 +155,9 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
     let lock = path.join("renv.lock");
     let bytes = fs::read(&lock).unwrap();
     let startup = "stop('project startup ran')";
+    let activation = path.join("renv/activate.R");
+    fs::create_dir_all(activation.parent().unwrap()).unwrap();
+    fs::write(&activation, startup).unwrap();
     fs::write(root.join(".Rprofile"), startup).unwrap();
     fs::write(path.join(".Rprofile"), startup).unwrap();
     fs::write(path.join("analysis.R"), "library(missingFixture)").unwrap();
@@ -230,6 +233,7 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
         }
         assert_eq!(fs::read(&lock).unwrap(), bytes);
         assert_eq!(fs::read_to_string(path.join(".Rprofile")).unwrap(), startup);
+        assert_eq!(fs::read_to_string(&activation).unwrap(), startup);
     }
 
     let profile = path.join("renv/profiles/work");
@@ -298,4 +302,56 @@ fn initialising_a_profile_keeps_the_saved_selection() {
     assert_eq!(fs::read_to_string(selector).unwrap(), "work\n");
     assert!(!root.join("project/renv.lock").exists());
     assert!(!root.join("project/renv/profiles/work/renv.lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn initialisation_does_not_follow_a_shared_startup_file() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("project")).unwrap();
+    let shared = root.join("shared.R");
+    fs::write(&shared, "options(width = 100)\n").unwrap();
+    std::os::unix::fs::symlink(&shared, root.join("project/.Rprofile")).unwrap();
+    for args in [&["init"][..], &["populate"], &["restore", "--relaxed"]] {
+        json(project(MAIN, root).args(args), "error");
+        assert_eq!(
+            fs::read_to_string(&shared).unwrap(),
+            "options(width = 100)\n"
+        );
+        assert!(!root.join("project/renv").exists());
+    }
+}
+
+#[test]
+fn status_reports_a_missing_configured_library_without_creating_it() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("project");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join(".Rprofile"), "source('renv/activate.R')").unwrap();
+    fs::write(path.join("renv.lock"), r#"{"R":{"Version":"4.6.2"},"Packages":{"cli":{"Package":"cli","Version":"3.6.6","Source":"Repository","Repository":"CRAN"}}}"#).unwrap();
+    let libraries = root.join("empty-root");
+    for configured in [false, true] {
+        let mut cmd = project(MAIN, root);
+        if configured {
+            cmd.env("RENV_PATHS_LIBRARY_ROOT", &libraries);
+        }
+        let result = json(cmd.arg("status"), "complete");
+        let expected = if configured {
+            libraries.clone()
+        } else {
+            path.join("renv")
+        };
+        let actual = Path::new(result["libraries"][0].as_str().unwrap());
+        assert!(actual.starts_with(&expected), "{result}");
+        let cli = result["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["package"] == "cli")
+            .unwrap();
+        assert!(cli["installed"].is_null());
+        assert!(!expected.exists());
+    }
 }
