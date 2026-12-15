@@ -28,16 +28,16 @@ install.packages("renvvv", repos = c(
 packageVersion("renvvv")
 ```
 
-To install [0.13.0](https://github.com/MiguelRodo/renvvv/releases/tag/v0.13.0)
+To install [0.14.0](https://github.com/MiguelRodo/renvvv/releases/tag/v0.14.0)
 directly from GitHub, pin the release tag.
 
 ```r
 # install.packages("devtools")
-devtools::install_github("MiguelRodo/renvvv@v0.13.0")
+devtools::install_github("MiguelRodo/renvvv@v0.14.0")
 ```
 
-Use `@latest` for the latest GitHub release or `@v0.13` for the latest
-release in the 0.13 series.
+Use `@latest` for the latest GitHub release or `@v0.14` for the latest
+release in the 0.14 series.
 
 To install the latest development version, run:
 
