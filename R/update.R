@@ -32,13 +32,18 @@
 #'   Package names in `exclude` are added to `skip` for the update, including
 #'   retries. Use `skip` directly with `prefer_cache` or automatic worker
 #'   delegation. Only staged updates protect skipped packages from changes
-#'   as dependencies. These wrappers reject `check = TRUE` in either argument
-#'   list before starting work.
+#'   as dependencies. The wrappers reject `check = TRUE` inside either argument
+#'   list before starting work. Use the top-level `check` argument instead.
 #'   In renv 1.3.1, `renv::update(check = TRUE)` can install packages through
 #'   pak before processing the preview request. Even with pak disabled, renv
 #'   can install a missing BiocManager to find Bioconductor repositories.
 #'   To avoid changes to your working project, inspect updates in a disposable
 #'   project copy with a separate library.
+#' @param check If `TRUE`, return a read-only preview using installed package
+#'   metadata and source repository indexes. Does not activate the project,
+#'   invoke an installer, start a worker, probe namespaces or write the
+#'   project, library or lockfile. Repository metadata may be downloaded.
+#'   Does not simulate builds, cache selection or solver decisions.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
 #' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
 #'   binary package repositories (Posit Package Manager on supported Linux
@@ -51,6 +56,16 @@
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
 #' @inheritParams renv3_install
+#'
+#' @section Binary holds:
+#' The `update.filter` project setting requires staged updates. The updater
+#' checks Windows and macOS indexes for `"binary"` or the listed package
+#' types for explicit filters. It holds a compiled repository update when
+#' its exact candidate version is unverified on a required platform. A client
+#' is also held when the installed dependency cannot satisfy the new constraint.
+#' A package with `NeedsCompilation: no` is exempt. Filtered updates run in
+#' this session so that retries respect settings supplied in memory. On
+#' renv 1.3.1, reading a saved filter requires the optional jsonlite package.
 #'
 #' @section Update recovery:
 #' With an explicit `backend` (and without `prefer_cache` or
@@ -102,7 +117,12 @@
 #' installed packages also have their namespace loadability checked in a
 #' fresh R process.
 #'
-#' @return Invisibly returns `TRUE` by default, even after recoverable package
+#' @return With `check = TRUE`, a list with `preview = TRUE`, `status` and
+#'   `packages`. Each row reports the installed version, candidate, outcome
+#'   and any reason for a hold or uncertainty. Unresolved sources including
+#'   Git and Bioconductor make the preview `partial`. Otherwise `complete`
+#'   means the review finished, even if updates are proposed or held.
+#'   Actual updates invisibly return `TRUE` by default, even after recoverable package
 #'   failures. With `details = TRUE`, returns a [provisioning result][provisioning_results].
 #'
 #' @export
@@ -123,7 +143,9 @@ renv3_update <- function(github = TRUE,
                           prefer_cache = FALSE,
                           details = FALSE,
                           backend = NULL,
-                          split_depth = 3L) {
+                          split_depth = 3L,
+                          check = FALSE) {
+  if (!isTRUE(check) && !isFALSE(check)) stop("check must be TRUE or FALSE.", call. = FALSE)
   args_update <- .update_args(args_update)
   args_install <- .update_args(args_install)
   skip <- union(skip, args_update[["exclude"]])
@@ -131,7 +153,8 @@ renv3_update <- function(github = TRUE,
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   .check_operation_controls("update", transactional, args_update = args_update,
                             args_install = args_install)
-  if (isTRUE(prefer_cache)) {
+
+  if (!check && isTRUE(prefer_cache)) {
     .check_cache_options(
       transactional = transactional,
       args_install = args_install,
@@ -144,11 +167,16 @@ renv3_update <- function(github = TRUE,
   args_install[c("packages", "prompt")] <- NULL
   if (is.null(args_update$project)) args_update$project <- args_install$project
   if (is.null(args_update$library)) args_update$library <- args_install$library
+  if (check && is.null(args_update$project)) args_update$project <- renv::project(default = getwd())
+  types <- .update_filter(args_update$project)
+  if (!check && length(types) && (is.null(backend) || prefer_cache || biocmanager_install)) {
+    stop("Project update.filter requires staged updates. Use backend = 'auto' or 'native'.")
+  }
   # The lockfile specifies which packages to update.
   lock_args <- list(project = args_update$project, lockfile = args_update$lockfile)
 
   .check_renv()
-  .ensure_cli()
+  if (!check) .ensure_cli()
   # An explicitly supplied project or lockfile is used as given, not the
   # project in the working directory.
   explicit <- !is.null(lock_args$project) || !is.null(lock_args$lockfile)
@@ -156,8 +184,13 @@ renv3_update <- function(github = TRUE,
   bioc <- NULL
   path <- lock_args$lockfile
   if (is.null(path)) path <- renv::paths$lockfile(project = lock_args$project)
-  missing_lock <- !is.null(backend) && is.null(lock_args$lockfile) &&
+  missing_lock <- (check || !is.null(backend)) && is.null(lock_args$lockfile) &&
     !nzchar(Sys.getenv("RENV_PATHS_LOCKFILE")) && !file.exists(path)
+  if (check) {
+    records <- if (missing_lock) .update_installed_records(args_update) else .provision_lockfile(lock_args)
+    skip <- union(skip, renv::settings$ignored.packages(project = args_update$project))
+    return(.update_preview(records, args_update, skip, types, github, non_github))
+  }
   use_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(args_update$project)
   .strategy_start("Update", args_update$project, args_update$library, path,
     if (missing_lock) "No lockfile. Update installed packages." else
@@ -166,7 +199,8 @@ renv3_update <- function(github = TRUE,
     if (isTRUE(prefer_binaries)) " Prefer binaries when available." else " Use session package types.",
     if (isTRUE(args_update[["lock"]]) || isTRUE(args_install[["lock"]]))
       " Allow renv to update the lockfile." else " No snapshot requested.")
-  if (!is.null(backend) && !missing_lock) {
+  # A session-only project filter cannot be reconstructed in the worker.
+  if (!is.null(backend) && !missing_lock && !length(types)) {
     delegated <- .backend_delegate("update", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }
@@ -205,7 +239,7 @@ renv3_update <- function(github = TRUE,
         lock_packages, selection, split_depth = split_depth, github = github, bioc = bioc,
         non_github = non_github, skip = skip, args_update = args_update,
         args_install = args_install, prefer_binaries = prefer_binaries,
-        ncpus = ncpus, details = details
+        ncpus = ncpus, details = details, types = types
       )))
     }
   }
@@ -267,7 +301,7 @@ renvvv_update <- renv3_update
   check <- which(names(args) %in% c("c", "ch", "che", "chec", "check"))
   if (length(check)) {
     if (length(check) > 1L || !(is.null(args[[check]]) || isFALSE(args[[check]]))) {
-      stop("Only check = FALSE is supported for updates. In renv 1.3.1, ",
+      stop("Use renv3_update(check = TRUE) directly for a metadata preview. In renv 1.3.1, ",
            "renv::update(check = TRUE) can install packages through pak or ",
            "install BiocManager even with pak disabled. Inspect updates in a ",
            "disposable project copy with a separate library.",
@@ -308,7 +342,7 @@ renvvv_update <- renv3_update
 
 .renv_update_recover <- function(lock_packages, selection, split_depth, github, non_github,
                                  skip, args_update, args_install, prefer_binaries, ncpus,
-                                 details, bioc = NULL) {
+                                 details, bioc = NULL, types = character()) {
   args <- c(args_update, args_install)
   args <- args[!duplicated(names(args))]
   args[c("packages", "prompt")] <- NULL
@@ -331,11 +365,21 @@ renvvv_update <- renv3_update
                      fallback = library, use_pak = selection$selected == "pak")
   }
   names <- names(references)
-  .provision_note(report, intersect(skip, names), "skipped", "Listed in skip.")
+  skip <- union(skip, renv::settings$ignored.packages(project = args$project))
+  .provision_note(report, intersect(skip, names), "skipped", "Skipped, excluded or ignored.")
   disabled <- setdiff(vapply(all_references, .extract_pkg_name, character(1)), names)
   .provision_note(report, disabled, "skipped", "Source disabled.")
   .provision_note(report, intersect("renv", names), "skipped",
                   "The project renv pin is not updated.")
+  review <- NULL
+  if (length(types)) {
+    review <- .update_review(lock_packages, args, union(skip, c(disabled, "renv")), types)
+    for (pkg in names(review$held)) {
+      .provision_note(report, pkg, "held_back", review$held[[pkg]])
+      .strategy("Holding ", pkg, ". ", review$held[[pkg]], ".")
+    }
+    skip <- union(skip, names(review$held))
+  }
   references <- references[!names %in% skip]
   .provision_ensure_library(report, library)
   old <- options(renv.config.auto.snapshot = FALSE)
@@ -348,13 +392,18 @@ renvvv_update <- renv3_update
   remaining <- .with_fast_options(
     prefer_binaries = prefer_binaries, ncpus = ncpus,
     code = .recovery_update(references, selection, split_depth, library = library, args = args,
-                     report = report, lockfile_packages = lock_packages, skip = skip, bioc = bioc)
+                     report = report, lockfile_packages = lock_packages, skip = skip, bioc = bioc,
+                     review = review)
   )
   if (is.null(report)) {
     .strategy("Update finished. ", length(remaining), " requests still outstanding.")
     return(TRUE)
   }
   result <- .recovery_probe_rows(.provision_result(report), report$library)
+  if (length(types) && result$status == "failed" &&
+      all(vapply(result$packages, function(row) row$outcome %in% c("held_back", "skipped"), FALSE))) {
+    result$status <- "partial"
+  }
   if (length(report$native_reasons)) result$native_reasons <- report$native_reasons
   .backend_record(result, selection)
 }

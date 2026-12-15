@@ -184,6 +184,9 @@ renvvv_provision <- renv3_provision
     stop("Use unique, named arguments for the selected renvvv operation.")
   }
   if (operation %in% c("update", "restore_and_update")) {
+    if (!is.null(args$check) && !isFALSE(args$check)) {
+      stop("Use renv3_update(check = TRUE) directly for a read-only plan.")
+    }
     .update_args(args$args_update)
     .update_args(args$args_install)
   }

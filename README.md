@@ -173,12 +173,36 @@ looking up Bioconductor repositories. To avoid changes to your working
 project, inspect updates in a disposable project copy with a separate
 library.
 
-In the development version, `renv3_update()` and
-`renv3_restore_and_update()` reject preview requests before changing the
-project. The development version also respects
-`args_update = list(exclude = c("pkgA", "pkgB"))` during update retries.
-Use `skip` to hold packages during both phases of a combined restore and
-update. Only staged updates protect held packages from transitive changes.
+The development version offers a read-only metadata preview. Use the
+top-level `check` argument or run `renv3 update --check`.
+
+```r
+plan <- renvvv::renv3_update(check = TRUE, skip = "pkgA")
+plan$packages
+```
+
+The preview reads installed versions and source repository indexes. It
+can download index files. It skips project activation, workers and package
+installation. A candidate can still fail to build or resolve. Git,
+Bioconductor and missing index entries appear as `unverified` and make
+the review partial. A complete preview can include pending updates.
+Nested `check = TRUE` requests and previews of a combined restore and
+update are refused before installation.
+
+Use `args_update = list(exclude = c("pkgA", "pkgB"))` to omit roots during
+update retries. Use `skip` for both phases of a combined restore and update.
+Only staged updates protect held packages from transitive changes.
+
+To wait for compiled binaries, set the project's `update.filter` with
+`renv::settings$update.filter(c("win.binary", "mac.binary.big-sur-arm64"))`
+on a renv version that exposes that setting. Choose the types your team
+uses. The shorthand `"binary"` checks the Windows and macOS targets for
+the running R series. Missing or unreadable indexes hold updates until
+the required versions can be verified. Packages marked
+`NeedsCompilation: no` are exempt. Check `held_back` reasons for clients
+that need a newer held dependency. Filters require staged updates and
+keep automatic selection in the current session. With renv 1.3.1 the
+wrapper can read a saved filter using jsonlite.
 
 ### Snapshot an ordinary R project
 

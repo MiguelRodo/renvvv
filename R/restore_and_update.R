@@ -92,7 +92,13 @@ renv3_restore_and_update <- function(github = TRUE,
     "Restore first, then check for updates even if some packages could not be restored.",
     if (isTRUE(prefer_cache) && .recovery_cache_enabled(args_restore$project))
       " Prefer cached packages in both phases.")
-  if (!is.null(backend)) {
+  project <- args_update$project
+  if (is.null(project)) project <- args_install$project
+  types <- .update_filter(project)
+  if (length(types) && (is.null(backend) || prefer_cache || biocmanager_install)) {
+    stop("Project update.filter requires staged updates. Use backend = 'auto' or 'native'.")
+  }
+  if (!is.null(backend) && !length(types)) {
     delegated <- .backend_delegate("restore_and_update", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }

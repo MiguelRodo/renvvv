@@ -1984,7 +1984,8 @@ renvvv_prewarm <- renv3_prewarm
 # back. Skipped packages and the renv pin are never changed, even
 # transitively. Publication swaps entries in with backup and rollback.
 .recovery_update <- function(references, selection, split_depth, library, args,
-                             report, lockfile_packages, skip = character(), bioc = NULL) {
+                             report, lockfile_packages, skip = character(), bioc = NULL,
+                             review = NULL) {
   .recovery_check_args(split_depth, "exact", FALSE)
   # Named references (package names) keep remote specs unambiguous.
   names <- names(references)
@@ -2016,7 +2017,7 @@ renvvv_prewarm <- renv3_prewarm
     is.null(rec) || (identical(rec$Source, "Repository") && is.null(rec$RemoteUsername))
   }, logical(1))
   candidates <- attr(.filter_outdated_cran_pkgs(
-    names[repository], library = library, report = report, args = args,
+    names[repository], avail = review$source, library = library, report = report, args = args,
     with_candidates = TRUE
   ), "candidates")
   confirmed <- character()
@@ -2032,6 +2033,7 @@ renvvv_prewarm <- renv3_prewarm
   # once staged changes have been published (moved) there.
   outstanding <- function(batch, lib = stage) {
     batch[vapply(batch, function(name) {
+      if (name %in% skip) return(FALSE)
       version <- .pkg_installed_version(name, lib)
       if (is.na(version)) return(TRUE)
       if (!repository[[name]]) return(!name %in% setdiff(confirmed, names(held)))
@@ -2075,6 +2077,9 @@ renvvv_prewarm <- renv3_prewarm
     call_args$library <- .backend_pak_libraries(stage, backend == "pak", guard)
     call_args <- call_args[!duplicated(names(call_args))]
     call_args <- call_args[names(call_args) %in% names(formals(fun))]
+    if ("exclude" %in% names(formals(fun))) {
+      call_args$exclude <- union(call_args$exclude, c(skip, "renv"))
+    }
     before <- vapply(batch, commit, "")
     if (!is.null(report)) {
       event <- length(report$events) + 1L
@@ -2096,6 +2101,23 @@ renvvv_prewarm <- renv3_prewarm
       cli::cli_alert_warning("Update attempt failed for {.pkg {batch}}: {conditionMessage(e)}")
       FALSE
     })
+    # A solver may have added a held dependency even in a failed batch.
+    # Restore it before any subsequent retry sees the staging library.
+    protected <- intersect(list.files(stage), c(skip, "renv"))
+    revert(protected[!vapply(protected, same, FALSE)])
+    if (length(review$binaries)) {
+      for (pkg in changes()) {
+        path <- file.path(stage, pkg)
+        if (!.recovery_origin(path) %in% c("repository", "bioconductor")) next
+        fields <- read.dcf(file.path(path, "DESCRIPTION"),
+                           fields = c("Version", "NeedsCompilation", "OS_type"))[1L, ]
+        reason <- .update_binary_hold(pkg, fields[["Version"]], review$binaries, fields)
+        if (!is.null(reason)) {
+          revert(pkg, reason)
+          skip <<- union(skip, pkg)
+        }
+      }
+    }
     if (backend == "pak") {
       if (length(remote) && is.list(result)) {
         unexpected <- setdiff(result$package[result$direct %in% TRUE], batch)
