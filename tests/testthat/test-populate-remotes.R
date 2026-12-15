@@ -160,3 +160,64 @@ test_that("declared recommended forks need a project installation at the request
   expect_identical(result$checked, 1L)
   expect_match(result$unresolved[[pkg]], "Git commit")
 })
+
+test_that("init and unlocked population discover Remotes dependencies only through the selected mirror", {
+  skip_on_cran()
+  skip_if_not("enrich" %in% names(formals(renv::record)))
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  remote <- .recovery_git_fixture()
+  vars <- c("RENV_PATHS_LIBRARY", "GIT_ALLOW_PROTOCOL")
+  prior <- Sys.getenv(vars, unset = NA)
+  on.exit({
+    Sys.unsetenv(vars)
+    if (any(!is.na(prior))) do.call(Sys.setenv, as.list(prior[!is.na(prior)]))
+  }, add = TRUE)
+  Sys.setenv(GIT_ALLOW_PROTOCOL = "file")
+  original <- c(CRAN = .recovery_file_url(sb$root))
+  mirror <- c(CRAN = fx$repo)
+  calls <- character()
+  available <- utils::available.packages
+  testthat::local_mocked_bindings(available.packages = function(...) {
+    args <- list(...)
+    calls <<- c(calls, args$repos, args$contriburl)
+    available(...)
+  }, .package = "utils")
+  old <- options(repos = original, renv.config.repos.override = mirror,
+                 renv.download.override = function(url, ...) {
+                   calls <<- c(calls, url)
+                   utils::download.file(url, ...)
+                 })
+  on.exit(options(old), add = TRUE)
+
+  for (locked in c(FALSE, TRUE)) {
+    project <- tempfile(tmpdir = sb$root)
+    dir.create(project)
+    Sys.setenv(RENV_PATHS_LIBRARY = tempfile(tmpdir = sb$root))
+    path <- renv::paths$lockfile(project = project)
+    pkg <- if (locked) "dcABefore" else "dcZAfter"
+    writeLines(c("Package: demo", "Version: 1.0", paste("Imports: dcRemote,", pkg),
+                 paste0("Remotes: dcRemote=git::", remote$url, "@", remote$first)),
+               file.path(project, "DESCRIPTION"))
+    if (locked) {
+      lock <- list(R = list(Version = as.character(getRversion()), Repositories = as.list(original)),
+                   Packages = list())
+      renv::lockfile_write(lock, path)
+      before <- tools::md5sum(path)
+    }
+    calls <- character()
+    result <- if (locked) {
+      renv3_init(project, snapshot = FALSE, details = TRUE, prefer_binaries = FALSE)
+    } else renv3_populate(project, prefer_binaries = FALSE)
+    expect_true(fx$repo %in% calls)
+    expect_false(any(startsWith(calls, unname(original))))
+    expect_identical(result$status, "complete")
+    library <- renv::paths$library(project = project)
+    expect_identical(.recovery_run_fixture(library, pkg), "1.0.0")
+    expect_identical(.recovery_run_fixture(library, "dcRemote"), "A")
+    desc <- read.dcf(file.path(library, pkg, "DESCRIPTION"))
+    expect_identical(unname(desc[1L, "RemoteRepos"]), fx$repo)
+    if (locked) expect_identical(tools::md5sum(path), before) else expect_false(file.exists(path))
+  }
+})

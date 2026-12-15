@@ -121,7 +121,9 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
       list(R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
            Packages = list())
     }
-    target <- list(project = project, library = library, lockfile = lock)
+    # Discovery uses this same lock again after restore. Select the mirror
+    # before either phase so the scan cannot query a superseded repository.
+    target <- list(project = project, library = library, lockfile = .restore_repositories(lock))
     remote_result <- .populate_locked(target, !identical(args$prefer_binaries, FALSE),
                                       args$ncpus, TRUE, TRUE, NULL, dev, extra)
     packages <- character()
