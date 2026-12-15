@@ -382,7 +382,7 @@ renvvv_init <- renv3_init
   invalid <- bounded & (!deps$Require %in% c(">=", "<=", "==", "!=", ">", "<") |
                           is.na(numeric_version(deps$Version, strict = FALSE)))
   if (any(invalid)) {
-    deps <- deps[!invalid, , drop = FALSE]
+    deps <- deps[!deps$Package %in% deps$Package[invalid], , drop = FALSE]
     issue <- "Dependency discovery was incomplete. Invalid version requirement."
   }
   reason <- ifelse(is.na(deps$Type), basename(deps$Source), deps$Type)

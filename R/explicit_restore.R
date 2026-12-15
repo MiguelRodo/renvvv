@@ -203,12 +203,14 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   if (is.null(extra) && requirements$renv && !.populate_renv_usable(library)) {
     issues["renv"] <- "Missing or unusable in the final library."
   }
-  scan <- .populate_versions(requirements, library, unresolved = issues)
+  remotes <- unique(names(requirements$remotes$specs))
+  scan <- .populate_versions(requirements, library, .populate_base(remotes), issues)
   for (pkg in names(scan$unresolved)) {
     cli::cli_alert_warning("Unresolved {pkg}: {scan$unresolved[[pkg]]}")
   }
   if (isTRUE(details)) {
     if (!is.null(extra)) scan <- c(list(requested = extra$requested, planned = names(extra$records)), scan)
+    if (length(remotes)) scan$remote_packages <- remotes
     scan$selected <- if (is.null(extra)) result$scan$selected else extra$selected
     if (length(issues)) scan$discovery_issues <- as.list(issues)
     if (length(scan$unresolved) && identical(result$status, "complete")) {
@@ -314,7 +316,7 @@ renvvv_restore_exact <- renv3_restore_exact
   scan <- .discover_dependencies(project, root = root, dev = dev, extra = extra)
   deps <- scan$deps
   issues <- if (!is.null(scan$issue)) c(scan = scan$issue)
-  protected <- c(names(lock$Packages), .recovery_base_packages(), "renv", "R")
+  protected <- c(names(lock$Packages), .populate_base(names(remotes$specs)), "renv", "R")
   requested <- setdiff(deps$Package, protected)
   failed <- remotes$conflicts
   blocked <- setdiff(remotes$held, failed)
@@ -325,11 +327,8 @@ renvvv_restore_exact <- renv3_restore_exact
     list(requested = requested, records = records, unresolved = c(issues, unresolved),
          selected = scan$selected, failed = failed, blocked = blocked)
   }
-  if (!length(requested)) return(finish())
-  if (isTRUE(remotes$ambiguous)) {
-    issues["Remotes"] <- .remote_guidance
-    return(finish())
-  }
+  if (isTRUE(remotes$ambiguous)) issues["Remotes"] <- .remote_guidance
+  if (!length(requested) || isTRUE(remotes$ambiguous)) return(finish())
   repos <- .recovery_scope(list(R = lock$R), required = TRUE)
   repos <- repos[!grepl("/container-binaries/|/__linux__/", repos)]
   if (!length(repos)) stop("No source repository in the lockfile.")

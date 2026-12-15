@@ -18,8 +18,11 @@
   if (!.policy_git(record) || !isTRUE(grepl("^[[:xdigit:]]{40}$", record$RemoteSha)) ||
       !identical(record$RemoteSubdir, remote$subdir)) return(FALSE)
   ref <- remote$ref
-  if (isTRUE(grepl("^[[:xdigit:]]{7,40}$", ref)) &&
-      !startsWith(tolower(record$RemoteSha), tolower(ref))) return(FALSE)
+  if (isTRUE(grepl("^[[:xdigit:]]{7,40}$", ref))) {
+    if (!startsWith(tolower(record$RemoteSha), tolower(ref))) return(FALSE)
+  } else if (!is.null(ref) && !identical(record$RemoteRef, ref)) {
+    return(FALSE)
+  }
   if (identical(remote$type, "git")) {
     return(!is.null(remote$url) && identical(record$RemoteUrl, remote$url))
   }
@@ -60,10 +63,12 @@
   resolved <- list()
   for (i in which(!nzchar(names(specs)))) {
     record <- .remote_record(project, specs[i])
-    if (is.null(record)) return(list(ambiguous = TRUE))
+    if (is.null(record)) next
     names(specs)[i] <- record$Package
     resolved[[record$Package]] <- record
   }
+  ambiguous <- any(!nzchar(names(specs)))
+  specs <- specs[nzchar(names(specs))]
   # Withhold conflicting locked sources and their consumers before restore.
   conflicts <- Filter(function(pkg) {
     is.null(.remote_record(project, specs[names(specs) == pkg], pkg, lock$Packages[[pkg]]))
@@ -76,7 +81,7 @@
     if (all(clients %in% held)) break
     held <- union(held, clients)
   }
-  list(specs = specs, resolved = resolved, conflicts = conflicts, held = held)
+  list(specs = specs, resolved = resolved, conflicts = conflicts, held = held, ambiguous = ambiguous)
 }
 
 .remote_failures <- function(result, scan, library) {
@@ -91,4 +96,12 @@
   })
   result$packages <- Filter(function(row) !row$package %in% packages, result$packages)
   .init_merge(result, failed)
+}
+
+# A bundled recommended package cannot satisfy a project Git pin.
+.populate_base <- function(remotes) {
+  base <- .recovery_base_packages()
+  if (!any(remotes %in% base)) return(base)
+  recommended <- rownames(utils::installed.packages(lib.loc = .Library, priority = "recommended"))
+  setdiff(base, intersect(remotes, recommended))
 }

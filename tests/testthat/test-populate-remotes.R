@@ -60,6 +60,7 @@ test_that("named private Git dependencies are isolated from repository namesakes
     expect_identical(.recovery_run_fixture(run$library, "dcZAfter"), "1.0.0")
     expect_false(any(dir.exists(file.path(run$library, c("dcDep", "dcRight", "dcABefore")))))
     desc <- read.dcf(file.path(run$library, "dcProbe", "DESCRIPTION"))[1L, ]
+    expect_false("dcProbe" %in% names(run$phases$verify$unresolved))
     expect_identical(unname(desc["RemoteSha"]), sha)
     expect_identical(unname(desc["RemoteUrl"]), url)
     expect_identical(unname(desc["RemoteSubdir"]), "dcProbe")
@@ -77,4 +78,85 @@ test_that("reading requirements does not try to resolve unlabelled remotes", {
                "Remotes: private/mono"), file.path(sb$project, "DESCRIPTION"))
   testthat::local_mocked_bindings(.remote_plan = function(...) stop("unexpected lookup"))
   expect_null(.populate_requirements(sb$project, NULL)$remotes)
+})
+
+test_that("an ambiguous unnamed remote preserves named conflicts in fully locked projects", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  lock <- .recovery_fixture()$cases$right
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcDep, dcRight",
+               "Remotes: dcDep=team/private, team/unreachable"), file.path(sb$project, "DESCRIPTION"))
+  resolve <- .remote_record
+  testthat::local_mocked_bindings(.remote_record = function(project, spec, package = NULL, locked = NULL) {
+    if (!is.null(locked)) resolve(project, spec, package, locked)
+  })
+  result <- renv3_populate(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_false(identical(result$status, "complete"))
+  expect_length(result$scan$requested, 0L)
+  expect_setequal(names(result$scan$unresolved), c("Remotes", "dcDep", "dcRight"))
+  expect_identical(result$attempts, 0L)
+  expect_false(any(dir.exists(file.path(sb$library, c("dcDep", "dcRight")))))
+  expect_identical(tools::md5sum(path), before)
+})
+
+test_that("unlocked setup never updates an installed public namesake after remote failure", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  previous <- Sys.getenv("RENV_PATHS_LIBRARY", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENV_PATHS_LIBRARY") else
+    Sys.setenv(RENV_PATHS_LIBRARY = previous), add = TRUE)
+  Sys.setenv(RENV_PATHS_LIBRARY = sb$library)
+  library <- renv::paths$library(project = sb$project)
+  dir.create(library, recursive = TRUE, showWarnings = FALSE)
+  utils::install.packages("dcUp", lib = library, repos = c(CRAN = fx$old), type = "source", quiet = TRUE)
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcUp", "Remotes: dcUp=team/private"),
+             file.path(sb$project, "DESCRIPTION"))
+  testthat::local_mocked_bindings(.remote_record = function(...) NULL)
+  run <- renv3_setup(sb$project, repos = c(CRAN = fx$new), update = TRUE, prefer_binaries = FALSE)
+  expect_false(identical(run$status, "complete"))
+  expect_identical(run$phases$populate$scan$remote_packages, "dcUp")
+  expect_identical(run$phases$update$attempts, 0L)
+  expect_identical(.recovery_run_fixture(run$library, "dcUp"), "1.0.0")
+  expect_false(file.exists(run$lockfile))
+})
+
+test_that("explicit Git tags require matching refs on locked commits", {
+  remote <- list(type = "git", url = "https://example.invalid/team/repo.git", ref = "v2.0")
+  pin <- list(Source = "git", RemoteUrl = remote$url, RemoteSha = strrep("a", 40L))
+  expect_false(.remote_matches(pin, remote))
+  pin$RemoteRef <- "v1.0"
+  expect_false(.remote_matches(pin, remote))
+  pin$RemoteRef <- "v2.0"
+  expect_true(.remote_matches(pin, remote))
+  remote$ref <- "aaaaaaa"
+  expect_true(.remote_matches(pin, remote))
+  remote$ref <- strrep("b", 40L)
+  expect_false(.remote_matches(pin, remote))
+})
+
+test_that("declared recommended forks need a project installation at the requested commit", {
+  sb <- .recovery_sandbox()
+  recommended <- rownames(utils::installed.packages(lib.loc = .Library, priority = "recommended"))
+  skip_if_not(length(recommended) > 0L)
+  pkg <- recommended[1L]
+  sha <- strrep("a", 40L)
+  writeLines(c("Package: demo", "Version: 1.0", paste("Imports:", pkg, ", stats"),
+               paste0("Remotes: ", pkg, "=team/fork@", sha, ", stats=team/stats@", sha)),
+             file.path(sb$project, "DESCRIPTION"))
+  testthat::local_mocked_bindings(.remote_record = function(project, spec, package) {
+    list(Package = package, Version = "1.0.0", Source = "git", RemoteSha = sha)
+  })
+  lock <- list(R = list(Repositories = list(CRAN = .empty_repo())), Packages = list())
+  scan <- .restore_scan(sb$project, lock, sb$library)
+  expect_identical(scan$requested, pkg)
+  expect_identical(scan$records[[pkg]]$RemoteSha, sha)
+  phases <- list(populate = list(scan = list(remote_packages = pkg)))
+  requirements <- .populate_requirements(sb$project, NULL)
+  result <- .setup_verify(phases, sb$library, requirements)
+  expect_identical(result$checked, 1L)
+  expect_match(result$unresolved[[pkg]], "Git commit")
 })

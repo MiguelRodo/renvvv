@@ -126,7 +126,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
         .strategy("Use the supplied update repositories in the current session.")
       }
       phases$update <- renv3_update(args_update = args, args_install = target,
-                                   skip = c("renv", names(requirements$remotes$specs), requirements$remotes$held),
+                                   skip = c("renv", phases$populate$scan$remote_packages, requirements$remotes$held),
                                    backend = if (missing_override) "native" else "auto",
                                    prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
     }
@@ -161,7 +161,8 @@ renvvv_setup <- renv3_setup
   pin <- phases$populate$renv_pin
   if (is.null(pin)) pin <- phases$restore$renv_pin
   deps <- requirements$direct
-  base <- .recovery_base_packages()
+  remotes <- phases$populate$scan$remote_packages
+  base <- .populate_base(remotes)
   packages <- union(names(rows), setdiff(deps$package, c("R", base)))
   if (!is.null(phases$upgrade) || !is.null(pin)) packages <- union(packages, "renv")
   .strategy("Verifying the target library and project requirements.")
@@ -177,6 +178,9 @@ renvvv_setup <- renv3_setup
       issues[[pkg]] <- pin$reason
     } else if (!is.null(row) && row$outcome %in% failures) {
       issues[[pkg]] <- if (is.null(row$reason)) "Could not verify the package." else row$reason
+    } else if (pkg %in% remotes && (!isTRUE(grepl("^[[:xdigit:]]{40}$", row$requested$commit)) ||
+                                    !identical(.provision_installed(pkg, library)$commit, row$requested$commit))) {
+      issues[[pkg]] <- "Could not verify the declared Git commit in the final library."
     } else if (!.recovery_usable(pkg, library, character(), probe, base)) {
       issues[[pkg]] <- "Missing or unusable in the final library."
     }

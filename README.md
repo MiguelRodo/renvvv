@@ -151,7 +151,11 @@ profile can override a named source with
 Population, setup and discovery during init use renv's in-memory record
 resolution and staged restore (tested with renv 1.3.1). They check the
 repository, subdirectory, package name and Git commit before using an
-addition. If a named source is inaccessible or conflicts with a public
+addition. An explicit tag or branch must match the recorded ref. A
+declared fork of a recommended package needs its own project installation.
+Setup keeps declared remote names out of updates, even when resolution
+fails. See `scan$remote_packages` for those names.
+If a named source is inaccessible or conflicts with a public
 lock record, its package fails and hard dependents are blocked while
 independent packages can proceed. See `scan$unresolved` and `packages`.
 An unresolved unnamed remote prevents safe discovery of additions.
@@ -191,6 +195,8 @@ result$scan$selected
 The report shows each package's source filename, DESCRIPTION field or
 `extra` request. A broken script leaves a discovery issue while readable
 files still contribute packages. Project exclusions apply to extras.
+A malformed version requirement withholds every discovery of that package,
+including duplicate references from scripts and extras.
 Setup and population never snapshot. With a lock, both still restore all
 pins for the selected profile before adding discoveries. Keep a separate
 production lock for a lean deployment. Exact restoration uses only the lock.
