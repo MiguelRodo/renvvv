@@ -87,8 +87,7 @@ renv3_provision <- function(engine, operation, project, library, ...,
     "R_LIBS", "R_LIBS_SITE", "RENV_CONFIG_EXTERNAL_LIBRARIES"
   ))), renv::config$external.libraries())
   tool_libraries <- dirname(tool_paths)
-  if (identical(renv::project(), project) &&
-      identical(.provision_path(.libPaths()[1L]), library)) {
+  if (.provision_active_library(project, library)) {
     user_libraries <- setdiff(user_libraries, library)
     ambient_libraries <- setdiff(ambient_libraries, library)
     tool_libraries <- setdiff(tool_libraries, library)
@@ -127,6 +126,11 @@ renv3_provision <- function(engine, operation, project, library, ...,
 
 #' @export
 renvvv_provision <- renv3_provision
+
+.provision_active_library <- function(project, library) {
+  identical(renv::project(), project) && requireNamespace("fs", quietly = TRUE) &&
+    identical(.provision_path(.libPaths()[1L]), library)
+}
 
 .provision_path <- function(path) {
   path <- as.character(fs::path_abs(path))
@@ -194,6 +198,8 @@ renvvv_provision <- renv3_provision
   lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile)
   if (is.null(lock) && operation != "install") stop("No lockfile found at ", lockfile)
   pin <- lock$Packages[["renv"]]$Version
+  .strategy_start(operation, project, library, lockfile, profile = profile, lock = lock)
+  options(renvvv.strategy.started = TRUE)
   if (operation %in% c("restore", "restore_and_update", "prewarm")) {
     .provision_check_sources(lock)
   }
@@ -313,8 +319,8 @@ renvvv_provision <- renv3_provision
   # routes that record through native renv. Legacy calls lack this isolation.
   staged_lock <- isTRUE(args$.staged) && operation %in% c("restore", "prewarm")
   engine <- .provision_activate_backend(engine, library, if (!staged_lock) lock)
-  message("Worker: renv ", engine$version, " (", engine$commit, "); ", engine$backend,
-          "; project library ", library)
+  .strategy("Isolated worker uses renv ", engine$version, " from upstream commit ",
+            engine$commit, if (engine$backend == "pak") " with pak 0.11.2." else " with native renv.")
   staged <- isTRUE(args$.staged)
   args$.staged <- NULL
   if (staged) {
@@ -349,7 +355,7 @@ renvvv_provision <- renv3_provision
     return(engine)
   }
   if (!isTRUE(engine$fallback_native)) stop("Cannot use pak: ", reason, ".")
-  message("Using native renv: ", reason, ".")
+  .strategy("Falling back to native renv because ", .strategy_reason(reason), ".")
   engine$backend <- "native"
   engine$fallback_reason <- reason
   engine["pak_version"] <- list(NULL)

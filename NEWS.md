@@ -1,3 +1,14 @@
+# renvvv (development version)
+
+* `renv3 restore` now tries exact pins first, then compatible newer versions
+  for unresolved requests. Use `--exact` to require pins. `--relaxed` remains
+  an alias for development population and dependency discovery.
+* Both exact passes can use a verified cache-aware renv worker with pak.
+  The two newer-version policies account for upgrades selected together.
+* R and CLI operations explain their strategy and report fallbacks.
+  Use `options(renvvv.quiet = TRUE)` or the CLI flag `--quiet` to hide
+  explanations. CLI progress goes to standard error.
+
 # renvvv 0.14.0
 
 * The standalone Rust commands `renv3` and `renvvv` restore root and profile

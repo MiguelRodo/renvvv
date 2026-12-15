@@ -39,12 +39,26 @@ Conflicting command names and modified installations are refused.
 ```sh
 cd my-analysis
 renv3 restore
+renv3 restore --exact
+renv3 populate
 renv3 restore --profile work
 renv3 --project "../another analysis" restore --profile work --json
 ```
 
-A plain `renv3 restore` uses the same exact policy as
-`renvvv::renv3_restore_exact()`. With pak 0.11.2, callr, fs and jsonlite
+| Command | Version policy | Scope |
+| --- | --- | --- |
+| `restore` | Try exact pins first. Only unresolved packages can use compatible newer versions. | The selected lockfile is required. |
+| `restore --exact` | Require exact pins. Failed pins stay unresolved. | The selected lockfile is required. |
+| `populate` or `restore --relaxed` | Accept compatible newer versions immediately. | Also discover missing dependencies. Without a lock, this can create renv startup files. |
+
+These are the development commands. In v0.14.0 plain `restore` is exact-only.
+The default uses the R package's `exact_then_newer` policy. It keeps exact
+successes and checks newer candidates against the dependencies selected in
+the same pass. Both newer-version modes preserve Git pins and the selected
+Bioconductor release. None of these commands takes a snapshot.
+
+The default and strict restore can use cache-aware pak for the exact pass.
+With pak 0.11.2, callr, fs and jsonlite
 available, it can run a verified, pinned build of upstream renv in a
 temporary library. It checks installed packages and the renv cache before
 downloading tools. Fully warmed restores need no bootstrap. For repeated
@@ -54,29 +68,31 @@ example on an offline machine.
 
 In mixed lockfiles, pak can install batches of repository packages with
 eligible dependencies. Native renv handles pinned Git sources, selected
-archives, Bioconductor packages and recovery. A failed pin stays unresolved.
+archives, Bioconductor packages and recovery. Compatible substitutions
+use native renv. Development population uses the native planner throughout.
 
-Installation progress goes to stderr. You see the current package or batch
-size and backend, with an elapsed time update every 15 seconds during
-quiet stages. Short attempts can finish between updates. Use
+R explains its plan before installing. It identifies the project, profile,
+target library, version policy, cache settings and backend. If it downloads
+or reuses an isolated engine, it reports the upstream renv revision.
+Progress goes to stderr, including batch retries, changes of strategy and
+an elapsed time update every 15 seconds during quiet stages. Use
 `renv3 restore --json > restore.json` to save the final report while
 watching progress. The summary lists the selected backend separately from
 the installers that actually ran. A cache hit can need no installer. The
 JSON report includes `effective_backends` and, for an isolated renv build,
-`provisioner`.
+`provisioner`. Add `--quiet` to suppress progress and keep the final report.
 
 Each invocation selects one lockfile. An explicit profile takes precedence
 over RENV_PROFILE and the saved renv/profile selection. Otherwise the root
 renv.lock is used. Restore requests locked versions and sources, including
 Git pins, and leaves the lockfile alone. The project's own renv package
-is excluded from the exact restore. A reported `renv_pin` with action
+is excluded from both locked restore modes. A reported `renv_pin` with action
 `skipped` means the CLI left that pin alone, even in a fresh library. It creates the target library
 when needed. A missing lockfile is an error. Check the result for unresolved
 packages before running your analysis.
 
 | Command | Effect |
 | --- | --- |
-| `restore --relaxed` or `populate` | Allow compatible upgrades and discover missing dependencies. Without a lock this can initialise renv and write startup files. No snapshot. |
 | `install dplyr ggplot2` | Install package references into the selected target. |
 | `update` or `restore --update` | Update packages, optionally restoring first. No automatic snapshot. |
 | `upgrade` | Explicitly run renv's own upgrade on an existing local project library and lock. This can rewrite the selected lockfile, shared activation script and startup files. Review the diff before committing. |
@@ -109,15 +125,25 @@ For disconnected systems, stage the matching bundle and dependencies, install
 with `--offline` and use the same writable cache root for prewarm and restore.
 A warmed operation needs no tool bootstrap. Missing packages can still cause
 network requests. Keep existing container lifecycle and mount commands in
-DevContainerFeatures. Use `renv3 restore` for an exact restore and
+DevContainerFeatures. Use `renv3 restore --exact` for an exact restore and
 `renv3 init --snapshot` for explicit initialisation with a snapshot.
 
 ## Automation
 
 `--json` writes one JSON object with protocol 1, a status and operation-specific
-fields. Read `packages` for detailed outcomes. Exit 0 means the requested
+fields. Use `renv3 restore --quiet --json` in jobs that treat any stderr
+output as an error. Check the exit status and parse stdout separately.
+Restore rows include `restore_outcome` alongside the original R `outcome`.
+An `exact` match satisfies the lock. A `substituted` row includes the requested
+and actual versions. A `failed` request could not be verified or installed.
+A `blocked` request has an unavailable or incompatible dependency. Check
+`reason` and `recovery.blocked_by` for details. Population can also report
+`added` packages. Explicitly excluded packages can be `skipped`.
+
+Exit 0 means the requested
 operation completed, 2 means a partial or failed package result, and 1 means
-a fatal input, configuration or execution error. Inventory completion does
+a fatal input, configuration or execution error. A restore with substitutions
+is partial even if all packages load. Inventory completion does
 not imply the environment matches its lockfile. Avoid concurrent writers
 to a project and inspect the project after interruption.
 

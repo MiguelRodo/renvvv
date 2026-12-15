@@ -55,12 +55,18 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   }
   if (is.null(lockfile) && !file.exists(renv::paths$lockfile(project = project))) {
     if (!is.null(library)) stop("Initialisation requires the default project library.")
+    .strategy("No lockfile. Initialising project infrastructure without taking a snapshot.")
     return(renvvv_init(project = project, packages = if (!scan) character(),
                        snapshot = FALSE, prefer_binaries = prefer_binaries,
                        ncpus = ncpus, details = details))
   }
   args <- .provision_target_args(list(project = project, library = library, lockfile = lockfile))
   args$lockfile <- .recovery_lock(args)
+  .strategy_start("Populating the project", project, args$library, lockfile,
+                  "Allow compatible newer versions immediately. Preserve Git pins and the lockfile.",
+                  if (scan) " Then scan for missing dependencies.", lock = args$lockfile)
+  old <- options(renvvv.strategy.started = TRUE)
+  on.exit(options(old), add = TRUE)
   result <- renvvv_restore(
     args_restore = args, binary_policy = "exact_or_newer",
     prefer_binaries = prefer_binaries, ncpus = ncpus, details = details
@@ -70,10 +76,11 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   # Isolate the locked restore from solver repairs triggered by new packages.
   # Never publish replacements in the second pass, even for transitive deps.
   lock <- args$lockfile
+  .strategy("Scanning for missing dependencies without replacing installed packages.")
   extra <- tryCatch(.restore_scan(project, lock, .provision_library(args$library)),
                     error = function(e) list(unresolved = c(scan = conditionMessage(e))))
   if (length(extra$records)) {
-    cli::cli_alert_info("Additional development requests: {.pkg {names(extra$records)}}")
+    .strategy("Adding ", length(extra$records), " development requests without snapshotting.")
     args$lockfile$Packages <- c(lock$Packages, extra$records)
     additions <- renvvv_restore(
       args_restore = args, binary_policy = "exact_or_newer", skip = names(lock$Packages),
@@ -103,6 +110,8 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     result$scan <- list(requested = extra$requested, planned = names(extra$records),
                         unresolved = extra$unresolved)
     if (length(extra$unresolved) && identical(result$status, "complete")) result$status <- "partial"
+    .strategy("Population ", result$status, ". Discovery planned ", length(extra$records),
+              " additions and left ", length(extra$unresolved), " unresolved requests.")
   }
   invisible(result)
 }

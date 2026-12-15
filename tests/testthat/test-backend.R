@@ -367,6 +367,9 @@ test_that("exact restore delegates only the locked pass to cache-aware pak", {
   lock$Packages$renv <- NULL
   renv::lockfile_write(lock, path)
   expect_identical(run()$selected_backend, "native")
+  testthat::local_mocked_bindings(.policy_run = function(...) list(states = c(pinned = "exact")))
+  args <- list(project = sb$project, library = sb$library)
+  expect_identical(renv3_restore(args_restore = args, details = TRUE)$selected_backend, "native")
   lock$Packages <- list()
   renv::lockfile_write(lock, path)
   expect_identical(run()$selected_backend, "native")
@@ -476,7 +479,8 @@ test_that("plain pak restores enforce allowed origins and verify staged builds",
   expect_false(dir.exists(file.path(sb$library, "cli")))
 })
 
-test_that("the worker uses the caller's exact profile and avoids project-local tools", {
+test_that("the worker uses the caller's profile and protects search path libraries", {
+  skip_if_not_installed("fs")
   skip_if_not("strict" %in% names(formals(renv::restore)))
   sb <- .recovery_sandbox()
   old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL)
@@ -510,7 +514,55 @@ test_that("the worker uses the caller's exact profile and avoids project-local t
     .policy_run = function(...) list(states = c(rootOnly = "missing"), rows = list())
   )
   expect_identical(renv3_restore_exact(sb$project)$selected_backend, "pak")
-  dir.create(file.path(target, "renvvv"), recursive = TRUE)
+  dir.create(target, recursive = TRUE)
   .libPaths(c(target, paths))
   expect_identical(renv3_restore_exact(sb$project)$selected_backend, "native")
+  .libPaths(c(sb$library, paths))
+  args <- list(project = sb$project, library = sb$library)
+  expect_identical(renv3_restore(args_restore = args, details = TRUE)$selected_backend, "native")
+
+  .libPaths(c(target, paths))
+  testthat::local_mocked_bindings(project = function(...) sb$project, .package = "renv")
+  expect_identical(renv3_restore_exact(sb$project)$selected_backend, "pak")
+  dir.create(file.path(target, "renvvv"))
+  expect_identical(renv3_restore_exact(sb$project)$selected_backend, "native")
+})
+
+test_that("automatic restores keep custom profile locks and cache opt-outs", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
+                 renv.config.cache.enabled = FALSE)
+  vars <- Sys.getenv(c("RENV_PROFILE", "RENV_PATHS_RENV"), unset = NA)
+  on.exit({
+    options(old)
+    Sys.unsetenv(names(vars))
+    if (any(!is.na(vars))) do.call(Sys.setenv, as.list(vars[!is.na(vars)]))
+  }, add = TRUE)
+  Sys.unsetenv(names(vars))
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) "no cache integration",
+    .backend_engine = function(...) stop("unexpected bootstrap")
+  )
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  renv::lockfile_write(lock, file.path(sb$project, "renv.lock"))
+  result <- renv3_restore_exact(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_identical(result$status, "complete")
+  expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+  expect_length(list.files(sb$cache, recursive = TRUE), 0L)
+
+  options(renv.config.cache.enabled = TRUE)
+  Sys.setenv(RENV_PROFILE = "dev", RENV_PATHS_RENV = "custom")
+  for (dir in c("custom", "renv")) {
+    profile <- file.path(sb$project, dir, "profiles", "dev")
+    dir.create(profile, recursive = TRUE)
+    if (dir == "renv") lock$Packages <- list()
+    renv::lockfile_write(lock, file.path(profile, "renv.lock"))
+  }
+  result <- renv3_restore_exact(sb$project, prefer_binaries = FALSE)
+  expect_identical(result$status, "complete")
+  target <- renv::paths$library(project = sb$project)
+  expect_identical(.recovery_run_fixture(target, "dcABefore"), "1.0.0")
 })

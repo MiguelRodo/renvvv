@@ -73,8 +73,13 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   old <- options(renv.config.auto.snapshot = FALSE)
   on.exit(options(old), add = TRUE)
   lockfile <- renv::paths$lockfile(project = project)
+  .strategy_start("Initialise", project, NULL, lockfile,
+    if (is.null(packages)) "Discover dependencies and retain versions meeting project requirements." else
+      "Use the supplied package list.",
+    if (isTRUE(prefer_cache)) " Prefer cached versions.",
+    if (isTRUE(snapshot)) " Snapshot the project afterwards." else " Skip the snapshot.")
   if (!file.exists(lockfile) && !file.exists(file.path(project, "renv", "activate.R"))) {
-    cli::cli_alert_info("Initialising a bare renv project in {.path {project}}.")
+    .strategy("No lockfile or activation script found. Creating a bare renv project.")
     old_libpaths <- .libPaths()
     on.exit(.libPaths(old_libpaths), add = TRUE)
     init_args <- list(project = project, bare = TRUE, restart = FALSE)
@@ -106,14 +111,17 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     if (isTRUE(prefer_cache) && !is.null(bounds)) {
       attr(packages, "init_constraints") <- list(bounds = bounds, retained = retained)
     }
+    # A cache-first install supplies only a library, so retain the project context above.
+    previous <- options(renvvv.strategy.started = TRUE)
+    on.exit(options(previous))
     renvvv_install(packages, args_install = args_install, prefer_cache = prefer_cache,
                    details = details, ...)
   }
   result <- if (length(packages)) {
-    cli::cli_alert_info("Installing project dependencies: {.pkg {packages}}")
+    .strategy("Retaining ", length(retained), " packages. Requesting ", length(packages), ".")
     install(packages)
   } else {
-    cli::cli_alert_info("No packages to install.")
+    .strategy("No direct installs needed. Retaining ", length(retained), " packages.")
     if (isTRUE(details)) .provision_result(.provision_begin("init", character(), library = library, use_pak = FALSE))
   }
   # Dependencies satisfied only by the caller's libraries must also be in the
@@ -123,7 +131,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     missing <- setdiff(.init_missing_deps(library), attempted)
     if (!length(missing)) break
     attempted <- c(attempted, missing)
-    cli::cli_alert_info("Installing dependencies missing from the project library: {.pkg {missing}}")
+    .strategy("Adding ", length(missing), " dependencies missing from the project library.")
     result <- .init_merge(result, install(missing))
   }
 
@@ -164,6 +172,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     })
   }
   if (!is.null(snapshot_error)) {
+    .strategy("Snapshot failed. The project lockfile was not written.")
     if (!isTRUE(details)) {
       stop("renvvv_init() did not complete: the lockfile was not written: ",
            snapshot_error, call. = FALSE)
@@ -171,6 +180,9 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     cli::cli_alert_danger("The lockfile was not written: {snapshot_error}")
     if (identical(result$status, "complete")) result$status <- "partial"
   }
+  .strategy("Initialisation ", if (isTRUE(details)) result$status else "attempts finished",
+            ". Retained ", length(retained), ", requested ", length(packages) + length(attempted),
+            if (written) ". Snapshot completed." else ". No snapshot written.")
   if (!isTRUE(details)) return(invisible(TRUE))
   result$operation <- "init"
   result$elapsed <- proc.time()[["elapsed"]] - started

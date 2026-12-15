@@ -54,6 +54,9 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   if (!length(library) || any(!dir.exists(library))) stop("Expected existing snapshot libraries.")
   library <- unique(normalizePath(library, winslash = "/", mustWork = TRUE))
   if (dir.exists(target) || .recovery_is_link(target)) stop("Unsafe lockfile destination.")
+  .strategy_start("Snapshot", project, library, target, profile = profile,
+    "Validate a staged snapshot before replacing the lockfile.",
+    if (!managed) " Use a temporary project to avoid creating renv infrastructure.")
   result <- list(status = "failed", lockfile = target, candidate = NULL,
                  libraries = library, locations = list(),
                  packages = list(), omitted = character(), unresolved = list(),
@@ -102,6 +105,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     snapshot <- tryCatch(take(requested, path), error = identity)
     if (inherits(snapshot, "error")) {
       result$snapshot_error <- conditionMessage(snapshot)
+      .strategy("File snapshot failed. Retrying in memory to recover readable records.")
       recovery <- .snapshot_recover(take, requested)
       result$omitted <- recovery$omitted
       snapshot <- recovery$snapshot
@@ -130,20 +134,28 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     }
     incomplete <- length(result$omitted) || length(result$unresolved) ||
       !is.null(result$snapshot_error)
-    if (incomplete && !length(records)) return(invisible(result))
+    if (incomplete && !length(records)) {
+      .strategy("Snapshot failed. No usable records found. Lockfile unchanged.")
+      return(invisible(result))
+    }
 
     if (incomplete) renv::lockfile_write(snapshot, path)
     result$packages <- .snapshot_validate(path, records)
     if (incomplete) {
       result$status <- "partial"
       result$candidate <- path
+      .strategy("Partial snapshot saved separately. Lockfile unchanged. Omitted ",
+                length(result$omitted), ", unresolved dependency groups ", length(result$unresolved), ".")
     } else {
       if (!file.rename(path, target)) stop("Cannot replace the project lockfile.")
       result$status <- "complete"
       result$candidate <- target
+      .strategy("Snapshot complete. Updated the lockfile with ", length(records),
+                if (length(records) == 1L) " package record." else " package records.")
     }
     invisible(result)
   }, error = function(e) {
+    .strategy("Snapshot failed. Lockfile unchanged.")
     result$snapshot_error <- conditionMessage(e)
     invisible(result)
   })
@@ -271,6 +283,7 @@ renvvv_snapshot <- renv3_snapshot
   snapshot <- tryCatch(take(requested), error = function(e) NULL)
   omitted <- character()
   if (is.null(snapshot)) {
+    .strategy("Batch snapshot failed. Trying each requested package separately.")
     for (pkg in requested) {
       part <- tryCatch(take(pkg), error = identity)
       if (inherits(part, "error")) {

@@ -40,9 +40,10 @@
 #'   With these policies, `prefer_binaries = FALSE` skips binary discovery.
 #'   The policy takes precedence over `prefer_cache` and `relaxed`. Leave
 #'   `NULL` to preserve the original restore routes and their defaults.
-#'   Requires renv with `restore(strict, retry)`. For `"exact"` the automatic
-#'   backend can use cache-aware pak for eligible repository packages in
-#'   the project lockfile. Native renv handles pinned archives and retries.
+#'   Requires renv with `restore(strict, retry)`. For both exact-first and
+#'   exact-only restores the automatic backend can use cache-aware pak for
+#'   eligible repository packages in the project lockfile. Native renv
+#'   handles pinned archives, retries and compatible alternatives.
 #' @param ncpus Integer or `NULL`. Number of CPUs for parallel source builds.
 #'   When `NULL` (default), respects any existing `getOption("Ncpus")`,
 #'   otherwise uses scheduler environment variables (`SLURM_CPUS_PER_TASK`,
@@ -81,6 +82,13 @@
 #' @inheritParams renv3_install
 #'
 #' @section Development defaults:
+#' The newer-version policies check candidates against the versions selected
+#' for their dependencies. For example, a newer cached vctrs can use a newer
+#' rlang selected in the same pass. The planner revisits candidates when a
+#' prerequisite changes. Publication still requires a compatible, loadable
+#' dependency set. Exact successes and Git pins stay fixed in the second pass.
+#' A restore with substitutions has status `partial`.
+#'
 #' Set `options(renvvv.restore_policy = "prefer_cache")` or set
 #' `RENVVV_RESTORE_POLICY=prefer_cache` before starting R. The option wins.
 #' Choose `"exact_then_newer"` (default), `"exact"`, `"exact_or_newer"` or `"prefer_cache"`.
@@ -136,8 +144,12 @@
 #'
 #' @examples
 #' \dontrun{
-#' # Restore all packages
-#' renv3_restore()
+#' # Try exact pins before compatible newer versions
+#' report <- renv3_restore(details = TRUE)
+#' report$status
+#' report$effective_backends
+#' # Require the locked versions and skip dependency discovery
+#' renv3_restore_exact()
 #'
 #' # Only restore non-GitHub packages
 #' renv3_restore(github = FALSE)
@@ -216,11 +228,22 @@ renv3_restore <- function(github = TRUE,
     }
     if (is.null(binary_policy)) binary_policy <- "exact"
     if (is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
-    cli::cli_alert_info("Using native renv to preserve locked binary release URLs.")
   }
+  .strategy_start(
+    if (is.null(lock)) "Restoring packages" else
+      paste("Restoring", length(setdiff(names(lock$Packages), c("renv", skip))), "packages"),
+    args_restore$project, args_restore$library, args_restore$lockfile,
+    if (first) "Exact first. Only unresolved packages may use compatible newer versions." else
+      if (identical(binary_policy, "exact_or_newer")) "Compatible newer versions allowed immediately." else
+      if (isTRUE(prefer_cache)) "Prefer cached versions, including older alternatives." else
+      if (isTRUE(relaxed)) "Allow compatible alternatives and keep installed packages." else
+      if (!is.null(backend)) "Exact versions only. No substitutions." else
+        "Try locked versions, then retry individual failures.",
+    " Preserve the lockfile.", lock = lock
+  )
   # Only the project's own lock can run in the isolated worker. The
   # project pak pin itself is restored by native renv, never by the tool.
-  pak_exact <- identical(binary_policy, "exact") && is.null(args_restore$lockfile) &&
+  pak_exact <- (first || identical(binary_policy, "exact")) && is.null(args_restore$lockfile) &&
     any(vapply(lock$Packages[setdiff(active, c("R", "renv", "pak"))], function(rec) {
       identical(rec$Source, "Repository") && is.null(rec$Path) && !.policy_git(rec)
     }, FALSE))
@@ -262,6 +285,7 @@ renv3_restore <- function(github = TRUE,
     selection <- if (release_urls) {
       list(requested = backend, selected = "native", reason = "preserve locked binary release URLs")
     } else .backend_select(backend, lock_packages)
+    if (release_urls) .strategy_backend(selection)
     if (!is.null(binary_policy)) {
       if (!isTRUE(github)) {
         records <- .provision_lockfile(args_restore)
@@ -283,7 +307,7 @@ renv3_restore <- function(github = TRUE,
     if (selection$selected == "pak" && "pak" %in% lock_packages) {
       selection$selected <- "native"
       selection$reason <- "the project pins pak, which renv's pak backend does not restore"
-      cli::cli_alert_info("Using native renv: {selection$reason}.")
+      .strategy_backend(selection)
     }
   }
 

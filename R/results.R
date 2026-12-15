@@ -5,6 +5,17 @@
 #' plain list rather than the legacy invisible `TRUE`. The same option is
 #' supported by the `renvvv_*` aliases.
 #'
+#' @section Progress and automation:
+#' Provisioning messages describe the selected project and strategy, changes
+#' of backend, and results. Set `options(renvvv.quiet = TRUE)` to suppress
+#' strategy messages, or use `suppressMessages()` to silence R messages from
+#' the operation as well. Check the structured result when automating a run.
+#' A completed call can leave packages unresolved.
+#'
+#' The CLI sends progress to standard error. Use `renv3 restore --quiet --json`
+#' to receive only the result on standard output. A partial or failed package
+#' result exits with code 2. Fatal errors exit with code 1.
+#'
 #' @section Result fields:
 #' - `operation` and `status`: `complete` when all non-skipped requests
 #'   succeeded under the selected policy and their dependency compatibility was
@@ -287,6 +298,12 @@ NULL
   }
 }
 
+.provision_progress <- function(...) {
+  path <- getOption("renvvv.cli.progress")
+  if (is.null(path)) return(invisible(NULL))
+  try(suppressWarnings(cat(paste(...), file = path, sep = "\n", append = TRUE)), silent = TRUE)
+}
+
 .provision_attempt <- function(report, packages, library, backend, kind, code,
                                strategy = if (length(packages) > 1L) "batch" else "individual") {
   if (is.null(report)) return(force(code))
@@ -304,11 +321,10 @@ NULL
   )
   report$events[[i]] <- event
   # Only publish plain package names. A remote or local reference can contain secrets.
-  progress <- getOption("renvvv.cli.progress")
-  if (!is.null(progress)) {
+  if (!is.null(getOption("renvvv.cli.progress"))) {
     count <- length(packages)
     label <- if (count == 1L && grepl("^[A-Za-z][A-Za-z0-9.]{0,63}$", packages)) packages else count
-    try(suppressWarnings(writeLines(paste(i, kind, backend, label), progress)), silent = TRUE)
+    .provision_progress(i, kind, backend, label)
   }
   on.exit({
     event$warnings <- I(event$warnings)

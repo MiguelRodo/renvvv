@@ -359,8 +359,8 @@
     !is.null(records[[pkg]]) && .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path)
   }
   deps <- lapply(records, .policy_deps)
-  locked <- vapply(records, "[[", "", "Version")
-  if (!is.null(pin)) locked["renv"] <- lock$Packages[["renv"]]$Version
+  versions <- vapply(records, "[[", "", "Version")
+  if (!is.null(pin)) versions["renv"] <- lock$Packages[["renv"]]$Version
   base <- .recovery_base_packages()
   choices <- records
   acquisition <- stats::setNames(rep("unknown", length(records)), names(records))
@@ -385,7 +385,18 @@
     repositories <- repositories[repositories %in% permitted]
     if (!length(repositories)) repositories <- getOption("repos")
   }
-  for (pkg in pending) {
+  # Plan prerequisites first. A candidate can also introduce an edge absent
+  # from the lock. Revisit just the clients waiting on a changed version.
+  waiting <- list()
+  if (policy == "exact_or_newer") {
+    edges <- lapply(names(records), function(pkg) {
+      union(unlist(records[[pkg]]$Requirements), deps[[pkg]]$package)
+    })
+    pending <- pending[.order_by_deps(pending, stats::setNames(edges, names(records)))]
+  }
+  while (length(pending)) {
+    pkg <- pending[[1L]]
+    pending <- pending[-1L]
     rec <- records[[pkg]]
     origin <- repo_of[[pkg]]
     git <- .policy_git(rec)
@@ -405,12 +416,12 @@
     }
     compatible <- function(desc) {
       d <- .policy_deps(desc)
-      if (any(!d$package %in% c(names(locked), base, "R"))) return(FALSE)
-      # Avoid selecting upgrades which cannot run against the locked graph.
+      if (any(!d$package %in% c(names(versions), base, "R"))) return(FALSE)
       for (i in which(nzchar(d$operator))) {
         name <- d$package[i]
-        version <- if (name == "R") as.character(getRversion()) else locked[name]
+        version <- if (name == "R") as.character(getRversion()) else versions[name]
         if (!is.na(version) && !.recovery_version_ok(version, d$operator[i], d$version[i])) {
+          waiting[[name]] <<- union(waiting[[name]], pkg)
           return(FALSE)
         }
       }
@@ -499,7 +510,14 @@
       }
     }
     if (!is.null(desc)) {
-      if (!identical(unname(desc["Version"]), rec$Version)) rec$Hash <- NULL
+      if (!identical(unname(desc["Version"]), rec$Version)) {
+        rec$Hash <- NULL
+        versions[pkg] <- unname(desc["Version"])
+        # A selected candidate still has to pass staged dependency and load
+        # checks before publication. Never revisit an already selected entry.
+        clients <- waiting[[pkg]]
+        pending <- union(pending, clients[acquisition[clients] %in% c("source", "unknown")])
+      }
       rec$Version <- unname(desc["Version"])
       deps[[pkg]] <- .policy_deps(desc)
     } else {
@@ -528,11 +546,19 @@
   if (!dir.create(dir, mode = "0700")) stop("Cannot create the binary staging directory.")
   on.exit(.recovery_cleanup(dir))
   unresolved <- names(previous$states)[previous$states != "exact"]
+  if (is.null(previous)) {
+    .strategy("Check installed packages and cache entries first. ",
+              if (prefer_binaries) "Prefer verified binaries before building locked sources." else
+                "Binary discovery disabled. Use locked sources for misses.")
+  }
   plan <- .policy_plan(lock, library, binary_policy, prefer_binaries, skip, dir, unresolved)
   if (!is.null(previous)) {
     plan <- .restore_alternatives(plan, previous, unresolved)
     if (is.null(plan)) return(previous)
   }
+  .strategy("Plan: ", length(plan$reuse), " local candidates, ",
+            sum(plan$acquisition == "binary"), " binary archives, ",
+            sum(plan$acquisition == "source"), " source requests. Verify before publication.")
   warming <- is.null(library)
   if (!warming) plan$sources <- new.env(parent = emptyenv())
   # renv can infer Bioconductor from biocViews even for a local archive.
@@ -577,7 +603,7 @@
   })
   retry <- union(retry, names(Filter(Negate(is.null), archives)))
   if (is.null(previous) && length(retry)) {
-    cli::cli_alert_info("Retrying locked sources after failed verification: {.pkg {retry}}")
+    .strategy("Retrying ", length(retry), " locked sources with native renv after verification failed.")
     for (pkg in retry) {
       rec <- plan$requested[[pkg]]
       rec$Source <- "Repository"
@@ -647,7 +673,7 @@
   if (selection$selected != "native") {
     selection$selected <- "native"
     selection$reason <- "binary_policy requires native renv to preserve selected archive paths"
-    cli::cli_alert_info("Using native renv: {selection$reason}.")
+    .strategy_backend(selection)
   }
   selection
 }

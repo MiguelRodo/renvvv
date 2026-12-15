@@ -115,6 +115,11 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
     stop("Upgrade requires safe project-local paths.")
   }
   before <- renv::lockfile_read(lock)$Packages$renv$Version
+  explain <- get0(".strategy_start", asNamespace("renvvv"), inherits = FALSE)
+  if (!is.null(explain)) {
+    explain("Upgrading project renv", project, library, lock,
+            "Run native renv upgrade. This can change the lockfile, activation script and startup files.")
+  }
   .libPaths(c(library, ambient))
   if (!identical(.libPaths()[[1L]], library)) stop("Cannot select project library.")
   # On lookup failure renv 1.3.1 otherwise switches to GitHub development tags.
@@ -137,6 +142,31 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
        before = before, installed = installed)
 }
 
+# Keep raw R outcomes. A successful installation may be a substitute or a
+# discovery from the development scan, neither of which matches a lock pin.
+.restore_outcome <- function(row) {
+  if (length(row$recovery$blocked_by) || identical(row$outcome, "dependency_blocked")) return("blocked")
+  if (isTRUE(row$outcome %in% c("skipped", "skipped_incompatible"))) return("skipped")
+  if (isTRUE(row$outcome %in% c("substituted", "cache_hit_alternative"))) return("substituted")
+  if (identical(row$recovery$state, "exact") ||
+      isTRUE(row$outcome %in% c("installed", "already_satisfied", "updated", "cache_hit_exact"))) {
+    if (is.null(row$lockfile)) return("added")
+    if (identical(row$lockfile_match, "match")) return("exact")
+  }
+  "failed"
+}
+
+.restore_progress <- function(row) {
+  name <- row$package
+  if (!isTRUE(grepl("^[A-Za-z][A-Za-z0-9.]{0,63}$", name))) return(NULL)
+  version <- row$after$version
+  requested <- row$requested$version
+  valid <- function(x) isTRUE(grepl("^[0-9]+([.-][0-9]+)+$", x))
+  paste0("strategy ", row$restore_outcome, " ", name,
+         if (valid(version)) paste0(" ", version),
+         if (valid(requested) && !identical(version, requested)) paste0(" (requested ", requested, ")"))
+}
+
 .dispatch <- function(req) {
   project <- req$project
   if (!dir.exists(project)) stop("Project directory does not exist.")
@@ -145,8 +175,10 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   Sys.setenv(RENV_PROFILE = profile)
   if (!is.null(req$cache)) Sys.setenv(RENV_PATHS_CACHE = req$cache)
   options(renv.config.auto.snapshot = FALSE,
-          renvvv.cli.progress = file.path(dirname(paths[[1L]]), "progress"))
-  if (req$operation != "restore") options(renvvv.provision_renv = FALSE)
+          renvvv.quiet = isTRUE(req$quiet),
+          renvvv.cli.progress = if (!isTRUE(req$quiet)) file.path(dirname(paths[[1L]]), "progress"))
+  locked <- req$operation %in% c("restore", "restore_exact")
+  if (!locked) options(renvvv.provision_renv = FALSE)
   if (!is.null(req$repos)) {
     repos <- unlist(req$repos)
     options(repos = repos, renv.config.repos.override = repos, renvvv.provision.keep_repos = TRUE)
@@ -160,8 +192,8 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   if (package_version(getNamespaceVersion("renvvv")) < "0.13.0") {
     stop("renvvv 0.13.0 or newer is required.")
   }
-  if (req$operation %in% c("restore", "restore_relaxed", "restore_and_update", "populate",
-                           "install", "update", "init", "upgrade")) {
+  if (locked || req$operation %in% c("restore_relaxed", "restore_and_update", "populate",
+                                     "install", "update", "init", "upgrade")) {
     .check_library(project, req$library)
   }
   upgrade <- req$operation == "upgrade"
@@ -169,8 +201,8 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   startup <- upgrade || (req$operation %in% c("restore_relaxed", "populate", "init") &&
     !file.exists(renv::paths$lockfile(project = project)) &&
     !file.exists(file.path(project, "renv/activate.R")))
-  restore <- req$operation %in% c("restore", "restore_relaxed", "restore_and_update",
-                                  "populate", "prewarm")
+  restore <- locked || req$operation %in% c("restore_relaxed", "restore_and_update",
+                                            "populate", "prewarm")
   if (startup || snapshot || restore) .check_infrastructure(project, startup, snapshot, upgrade)
   activate <- file.path(project, "renv/activate.R")
   if (restore && file.exists(activate)) {
@@ -191,11 +223,11 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   }
   # The isolated restore worker needs the installed copy of renvvv. Other
   # operations, including snapshots, inspect only the ambient libraries.
-  if (req$operation != "restore") .libPaths(ambient)
+  if (!locked) .libPaths(ambient)
   library <- req$library
   target <- list(project = project, library = library)
   backend <- if (is.null(req$backend)) "auto" else req$backend
-  switch(req$operation,
+  result <- switch(req$operation,
     doctor = {
       versions <- lapply(c(renv = "renv", renvvv = "renvvv", jsonlite = "jsonlite", pak = "pak"),
                          function(pkg) {
@@ -214,10 +246,19 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
       result$omitted <- as.list(result$omitted)
       result
     },
-    restore = {
-      result <- renvvv::renv3_restore_exact(project, library, details = TRUE)
-      result$lockfile <- renv::paths$lockfile(project = project)
-      pin <- renv::lockfile_read(result$lockfile)$Packages$renv
+    restore = ,
+    restore_exact = {
+      lock <- renv::paths$lockfile(project = project)
+      if (!utils::file_test("-f", lock)) stop("Restore requires a lockfile: ", lock)
+      pin <- renv::lockfile_read(lock)$Packages[["renv"]]
+      result <- if (req$operation == "restore_exact") {
+        renvvv::renv3_restore_exact(project, library, details = TRUE)
+      } else {
+        # Keep the R default's native fallback for sources outside the binary planner.
+        options(renvvv.restore_policy = "exact_then_newer")
+        renvvv::renv3_restore(args_restore = target, skip = "renv", details = TRUE)
+      }
+      result$lockfile <- lock
       if (!is.null(pin)) result$renv_pin <- list(locked = pin$Version, action = "skipped")
       result
     },
@@ -235,6 +276,18 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
     upgrade = .upgrade(project),
     stop("Unsupported operation.")
   )
+  if ((locked || req$operation %in% c("restore_relaxed", "populate")) && length(result$packages)) {
+    result$packages <- lapply(result$packages, function(row) {
+      row$restore_outcome <- .restore_outcome(row)
+      row
+    })
+    if (!isTRUE(req$quiet) && length(result$packages) <= 20L) {
+      messages <- unlist(lapply(result$packages, .restore_progress))
+      try(suppressWarnings(cat(messages, file = getOption("renvvv.cli.progress"),
+                               sep = "\n", append = TRUE)), silent = TRUE)
+    }
+  }
+  result
 }
 
 # Repository credentials can also appear in backend diagnostics and package metadata.

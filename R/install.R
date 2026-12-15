@@ -109,6 +109,11 @@ renv3_install <- function(packages,
                            split_depth = 3L) {
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  .strategy_start("Installing packages", args_install$project, args_install$library, NULL,
+    "Try a batch first and retry only missing or unchanged packages after an error.",
+    if (isTRUE(prefer_cache)) " Prefer the newest eligible cached versions, even across sources.",
+    if (isTRUE(prefer_binaries)) " Prefer binaries when available." else " Use session package types.",
+    if (isTRUE(args_install$lock)) " Allow renv to update the lockfile." else " No snapshot requested.")
   if (!is.null(backend)) {
     delegated <- .backend_delegate("install", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
@@ -141,6 +146,7 @@ renv3_install <- function(packages,
     packages <- packages[
       !vapply(packages, .extract_pkg_name, character(1)) %in% cached
     ]
+    if (length(packages)) .strategy("Trying the remaining requests after checking the cache.")
   }
 
   if (length(packages) == 0L) {
@@ -148,7 +154,10 @@ renv3_install <- function(packages,
       .check_cache_final(requested, library = args_install$library, report = report,
                          cached = cached)
     }
-    cli::cli_alert_info("No packages specified for installation.")
+    if (is.null(report)) {
+      .strategy(if (isTRUE(prefer_cache) && length(cached)) "Install finished from cache." else
+        "Install skipped because no packages were requested.")
+    }
     return(invisible(if (is.null(report)) TRUE else
       .backend_record(.provision_result(report), selection)))
   }
@@ -180,8 +189,6 @@ renvvv_install <- renv3_install
 
 .renv_install_robust_impl <- function(packages, prompt, args_install, report = NULL,
                                       selection = NULL, split_depth = 3L) {
-  cli::cli_h1("Starting robust package installation")
-
   # Extract pure package names from references (e.g. "user/repo@v1" -> "repo")
   pkg_names <- vapply(packages, .extract_pkg_name, character(1))
 
@@ -190,8 +197,6 @@ renvvv_install <- renv3_install
     pkg_names, .pkg_installed_version, character(1), library = args_install$library
   )
   names(old_versions) <- pkg_names
-
-  cli::cli_alert_info("Attempting vectorized installation of {length(packages)} package(s).")
 
   call_args <- c(list(packages = packages, prompt = prompt), args_install)
   call_args <- call_args[!duplicated(names(call_args))]
@@ -207,19 +212,16 @@ renvvv_install <- renv3_install
     .provision_attempt(report, packages, args_install$library, "renv", "install",
                        do.call(renv::install, call_args)),
     error = function(e) {
-      cli::cli_alert_danger("Vectorized installation encountered an error.")
+      .strategy("Batch install failed. Checking for missing or unchanged packages before retrying.")
       message("Error: ", .condition_message(e))
       install_failed <<- TRUE
     }
   )
 
   if (!install_failed) {
-    cli::cli_alert_success("All packages successfully installed in vectorized mode.")
-    cli::cli_h1("Robust package installation completed")
+    if (is.null(report)) .strategy("The install batch returned without error.")
     return(invisible(TRUE))
   }
-
-  cli::cli_alert_info("Checking package installation states for fallback...")
 
   new_versions <- vapply(
     pkg_names, .pkg_installed_version, character(1), library = args_install$library
@@ -252,12 +254,12 @@ renvvv_install <- renv3_install
   }
 
   if (length(pkgs_to_retry) == 0L) {
-    cli::cli_alert_success("Despite the error, all requested packages appear to be installed and updated.")
-    cli::cli_h1("Robust package installation completed")
+    if (is.null(report)) .strategy("The batch check found no missing or unchanged packages.")
     return(invisible(TRUE))
   }
 
   if (identical(selection$selected, "pak") && length(pkgs_to_retry) > 1L) {
+    .strategy("Splitting the remaining requests into smaller pak batches to isolate failures.")
     outstanding <- function(batch) {
       batch[vapply(batch, function(ref) {
         nm <- .extract_pkg_name(ref)
@@ -280,8 +282,7 @@ renvvv_install <- renv3_install
     pkgs_to_retry <- pkgs_to_retry[keep]
     names_to_retry <- names_to_retry[keep]
     if (length(pkgs_to_retry) == 0L) {
-      cli::cli_alert_success("All packages installed after bisected pak retries.")
-      cli::cli_h1("Robust package installation completed")
+      if (is.null(report)) .strategy("No missing or unchanged packages after pak retries.")
       return(invisible(TRUE))
     }
   }
@@ -289,7 +290,8 @@ renvvv_install <- renv3_install
   cli::cli_alert_warning(
     "The following package(s) failed or did not update: {.pkg {names_to_retry}}"
   )
-  cli::cli_alert_info("Attempting to install them individually.")
+  .strategy("Retrying each remaining package individually",
+            if (!is.null(selection)) " with native renv", ".")
 
   failed_final <- character(0)
 
@@ -334,10 +336,9 @@ renvvv_install <- renv3_install
 
   if (length(failed_final) > 0L) {
     cli::cli_alert_danger("The following package(s) ultimately failed to install: {.pkg {failed_final}}")
-  } else {
-    cli::cli_alert_success("All packages installed successfully after individual attempts.")
   }
+  if (is.null(report)) .strategy("Install finished after individual retries. ",
+                                 length(failed_final), " still missing.")
 
-  cli::cli_h1("Robust package installation completed")
   invisible(TRUE)
 }

@@ -52,7 +52,9 @@ With the [renv3 CLI](https://github.com/MiguelRodo/renvvv/tree/main/cli)
 installed, run these commands from a trusted project directory.
 
 ```sh
-renv3 restore                  # Restore renv.lock
+renv3 restore                  # Exact first, then compatible newer versions for misses
+renv3 restore --exact          # Require the locked versions
+renv3 populate                 # Allow alternatives immediately and discover dependencies
 renv3 restore --profile work   # Restore renv/profiles/work/renv.lock
 renv3 status                   # Inspect installed and locked versions
 ```
@@ -60,6 +62,19 @@ renv3 status                   # Inspect installed and locked versions
 The CLI uses Rscript and a private tool library. Installing the R package
 alone does not add a command to PATH. Use `renv3 upgrade` only when you
 want to change the project's renv pin and activation files.
+
+The development CLI uses the R package's `exact_then_newer` policy for a
+plain restore. In v0.14.0 a plain restore is exact-only. Both restore modes
+require a lockfile. `renv3 restore --relaxed` is an alias for `renv3 populate`.
+It can initialise a new project without taking a snapshot.
+
+R and the CLI explain the target, version policy, cache and backend choices
+as they run. A verified worker reports its renv revision. Check the final
+report for the installers that ran and any substitutions or failures.
+Set `options(renvvv.quiet = TRUE)` to hide strategy messages in R. For
+automation, `renv3 restore --quiet --json` keeps stdout for a single JSON
+result and hides progress on stderr. See the [CLI guide](cli/README.md)
+for package outcomes and exit codes.
 
 ## Usage
 
@@ -184,12 +199,17 @@ and release URLs stay pinned. Use `renv3_restore_exact()` for a strict run.
 A report with substitutions is partial. Inspect `result$packages` before
 deciding whether to take a new snapshot.
 
-The CLI's `renv3 restore` and the R helper `renv3_restore_exact()` also
-try cache-aware pak for eligible repository packages in a project's lockfile.
-Both stop after exact recovery. Native renv handles pinned archives and
-other records that cannot safely go to pak. An explicit `lockfile` argument
-to the helper uses native renv. Check `result$effective_backends` for the
-installers that ran.
+Both newer-version policies evaluate dependencies together. A newer cached
+vctrs that requires rlang 1.1.7 can use rlang 1.3.0 selected in the same
+pass, even if the lockfile specified rlang 1.1.4. The planner rechecks
+affected candidates when a dependency changes. Each staged set must pass
+origin, dependency and loadability checks before publication.
+
+`renv3 restore --exact` and `renv3_restore_exact()` stop after exact
+recovery. Like ordinary restores, they can use cache-aware pak for eligible
+repository packages. Native renv handles pinned archives and recovery.
+Passing an explicit `lockfile` to the strict helper uses native renv.
+Check `result$effective_backends` for the installers that ran.
 
 A compatible installed engine is reused first. With installed renvvv, callr,
 fs, jsonlite and pak 0.11.2, a missing cache-aware renv can be bootstrapped

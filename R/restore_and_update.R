@@ -75,6 +75,9 @@ renv3_restore_and_update <- function(github = TRUE,
                                       retain_installed = FALSE) {
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  .strategy_start("Restore and update", args_restore$project, args_restore$library, args_restore$lockfile,
+    "Restore first, then check for updates even if some packages could not be restored.",
+    if (isTRUE(prefer_cache)) " Prefer cached packages in both phases.")
   if (!is.null(backend)) {
     delegated <- .backend_delegate("restore_and_update", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
@@ -129,7 +132,11 @@ renv3_restore_and_update <- function(github = TRUE,
     prefer_cache = prefer_cache,
     details = details
   ), selector))
-  if (!isTRUE(details)) return(invisible(TRUE))
+  if (!isTRUE(details)) {
+    .strategy("Restore and update attempts finished. Review each phase for outstanding requests.")
+    return(invisible(TRUE))
+  }
+  .strategy("Restore ", restored$status, ". Update ", result$status, ".")
   phases <- list(restore = restored, update = result)
   result$operation <- "restore_and_update"
   result$phases <- phases

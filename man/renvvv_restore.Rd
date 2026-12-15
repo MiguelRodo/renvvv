@@ -138,9 +138,10 @@ cached or binary versions from the same origin. Git pins remain exact.
 With these policies, \code{prefer_binaries = FALSE} skips binary discovery.
 The policy takes precedence over \code{prefer_cache} and \code{relaxed}. Leave
 \code{NULL} to preserve the original restore routes and their defaults.
-Requires renv with \code{restore(strict, retry)}. For \code{"exact"} the automatic
-backend can use cache-aware pak for eligible repository packages in
-the project lockfile. Native renv handles pinned archives and retries.}
+Requires renv with \code{restore(strict, retry)}. For both exact-first and
+exact-only restores the automatic backend can use cache-aware pak for
+eligible repository packages in the project lockfile. Native renv
+handles pinned archives, retries and compatible alternatives.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package
@@ -157,6 +158,13 @@ will be prompted for confirmation before activation. In non-interactive
 sessions, activation occurs automatically.
 }
 \section{Development defaults}{
+
+The newer-version policies check candidates against the versions selected
+for their dependencies. For example, a newer cached vctrs can use a newer
+rlang selected in the same pass. The planner revisits candidates when a
+prerequisite changes. Publication still requires a compatible, loadable
+dependency set. Exact successes and Git pins stay fixed in the second pass.
+A restore with substitutions has status \code{partial}.
 
 Set \code{options(renvvv.restore_policy = "prefer_cache")} or set
 \code{RENVVV_RESTORE_POLICY=prefer_cache} before starting R. The option wins.
@@ -214,8 +222,12 @@ preferences do not replace them, so the installed origin can be verified.
 
 \examples{
 \dontrun{
-# Restore all packages
-renv3_restore()
+# Try exact pins before compatible newer versions
+report <- renv3_restore(details = TRUE)
+report$status
+report$effective_backends
+# Require the locked versions and skip dependency discovery
+renv3_restore_exact()
 
 # Only restore non-GitHub packages
 renv3_restore(github = FALSE)

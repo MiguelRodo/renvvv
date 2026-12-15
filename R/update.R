@@ -143,6 +143,13 @@ renv3_update <- function(github = TRUE,
   if (is.null(path)) path <- renv::paths$lockfile(project = lock_args$project)
   missing_lock <- !is.null(backend) && is.null(lock_args$lockfile) &&
     !nzchar(Sys.getenv("RENV_PATHS_LOCKFILE")) && !file.exists(path)
+  .strategy_start("Update", args_update$project, args_update$library, path,
+    if (missing_lock) "No lockfile. Update installed packages." else
+      "Use lockfile sources to look for newer versions.",
+    if (isTRUE(prefer_cache)) " Try cached versions first.",
+    if (isTRUE(prefer_binaries)) " Prefer binaries when available." else " Use session package types.",
+    if (isTRUE(args_update[["lock"]]) || isTRUE(args_install[["lock"]]))
+      " Allow renv to update the lockfile." else " No snapshot requested.")
   if (!is.null(backend) && !missing_lock) {
     delegated <- .backend_delegate("update", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
@@ -169,13 +176,13 @@ renv3_update <- function(github = TRUE,
     .recovery_check_args(split_depth, "exact", FALSE)
     selection <- if (missing_lock) {
       reason <- "no project lockfile, using installed package records"
-      cli::cli_alert_info("Using native renv: {reason}.")
+      .strategy("Using native renv for installed package records.")
       list(requested = backend, selected = "native", reason = reason)
     } else .backend_select(backend, names(lock_packages))
     if (selection$selected == "pak" && "pak" %in% names(lock_packages)) {
       selection$selected <- "native"
       selection$reason <- "the project pins pak, which must not replace the provisioning tool"
-      cli::cli_alert_info("Using native renv: {selection$reason}.")
+      .strategy_backend(selection)
     }
     if (!isTRUE(prefer_cache) && !isTRUE(biocmanager_install)) {
       return(invisible(.renv_update_recover(
@@ -199,7 +206,7 @@ renv3_update <- function(github = TRUE,
     ncpus = ncpus,
     use_pak = use_pak,
     {
-      cli::cli_h1("Starting renv environment update")
+      .strategy("Updating by package source with separate retries for failures.")
 
       package_list <- .renv_lockfile_pkg_get(lock_packages)
       report <- if (isTRUE(details)) {
@@ -226,7 +233,7 @@ renv3_update <- function(github = TRUE,
         prefer_cache = prefer_cache,
         report = report
       )
-      cli::cli_h1("renv environment update completed")
+      if (is.null(report)) .strategy("Update attempts finished. Reviewed ", length(lock_packages), " records.")
       if (is.null(report)) TRUE else .provision_result(report)
     }
   ))
@@ -299,14 +306,16 @@ renvvv_update <- renv3_update
     on.exit(options(release), add = TRUE)
   }
   on.exit(options(old), add = TRUE)
-  cli::cli_h1("Starting renv environment update")
-  .with_fast_options(
+  .strategy("Stage updates and check sources and loadability before replacing installed packages.")
+  remaining <- .with_fast_options(
     prefer_binaries = prefer_binaries, ncpus = ncpus,
     code = .recovery_update(references, selection, split_depth, library = library, args = args,
                      report = report, lockfile_packages = lock_packages, skip = skip, bioc = bioc)
   )
-  cli::cli_h1("renv environment update completed")
-  if (is.null(report)) return(TRUE)
+  if (is.null(report)) {
+    .strategy("Update finished. ", length(remaining), " requests still outstanding.")
+    return(TRUE)
+  }
   result <- .recovery_probe_rows(.provision_result(report), report$library)
   if (length(report$native_reasons)) result$native_reasons <- report$native_reasons
   .backend_record(result, selection)

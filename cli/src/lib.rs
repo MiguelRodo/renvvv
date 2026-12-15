@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{
     ffi::OsString,
     fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path,
     process::{self, ExitCode, Stdio},
 };
@@ -47,6 +47,7 @@ fn command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Emit one JSON result"),
         )
+        .arg(clap::arg!(--quiet "Hide progress and strategy explanations").global(true))
         .arg(option("project", "Project directory").default_value("."))
         .arg(option("profile", "renv profile"))
         .arg(option("cache", "renv cache directory"))
@@ -66,9 +67,11 @@ fn command() -> Command {
         .subcommand(
             Command::new("restore")
                 .arg(library.clone())
-                .about("Restore exact lockfile records")
-                .arg(clap::arg!(--relaxed "Allow compatible alternatives").conflicts_with("update"))
-                .arg(clap::arg!(--update "Run restore and update")),
+                .about("Restore from a required lockfile, trying compatible newer versions only for unresolved pins")
+                .arg(clap::arg!(--exact "Restore only exact lockfile pins"))
+                .arg(clap::arg!(--relaxed "Allow compatible alternatives and discover dependencies even without a lockfile"))
+                .arg(clap::arg!(--update "Run restore and update"))
+                .group(clap::ArgGroup::new("mode").args(["exact", "relaxed", "update"])),
         )
         .subcommand(
             Command::new("install")
@@ -133,6 +136,7 @@ fn absolute(value: &String) -> Result<String, &'static str> {
 fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     let (name, cmd) = args.subcommand().unwrap();
     let operation = match name {
+        "restore" if cmd.get_flag("exact") => "restore_exact",
         "restore" if cmd.get_flag("relaxed") => "restore_relaxed",
         "restore" if cmd.get_flag("update") => "restore_and_update",
         "cache" => "cache_list",
@@ -140,6 +144,7 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     };
     let mut data =
         json!({"operation":operation, "project":absolute(args.get_one("project").unwrap())?});
+    data["quiet"] = json!(args.get_flag("quiet"));
     for key in ["tool-library", "cache"] {
         if let Some(value) = args.get_one(key) {
             data[key.replace('-', "_")] = json!(absolute(value)?);
@@ -202,16 +207,66 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     Ok(data)
 }
 
-// R overwrites a private, single-line snapshot for each attempt. Ignore partial
-// writes and validate every field before it can reach the terminal.
-fn attempt(path: &path::Path) -> Option<String> {
-    let mut line = String::new();
-    fs::File::open(path)
-        .ok()?
-        .take(128)
-        .read_to_string(&mut line)
-        .ok()?;
-    let mut fields = line.strip_suffix('\n')?.trim_end_matches('\r').split(' ');
+// R appends complete lines. Resume at the last newline so a partial write can
+// finish on the next poll. Bound memory even for malformed progress records.
+fn progress_messages(path: &path::Path, offset: &mut u64, mut emit: impl FnMut(String)) {
+    let Ok(mut file) = fs::File::open(path) else {
+        return;
+    };
+    if file.seek(SeekFrom::Start(*offset)).is_err() {
+        return;
+    }
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    let mut bytes = 0;
+    loop {
+        line.clear();
+        let Ok(n) = reader.by_ref().take(1024).read_until(b'\n', &mut line) else {
+            return;
+        };
+        bytes += n;
+        if !line.ends_with(b"\n") {
+            if n < 1024 {
+                return;
+            }
+            continue;
+        }
+        *offset += bytes as u64;
+        let oversized = bytes != n;
+        bytes = 0;
+        if !oversized
+            && let Ok(text) = std::str::from_utf8(&line[..n - 1])
+            && let Some(message) = progress_message(text.strip_suffix('\r').unwrap_or(text))
+        {
+            emit(message);
+        }
+    }
+}
+
+fn progress_message(line: &str) -> Option<String> {
+    if let Some(message) = line.strip_prefix("strategy ") {
+        let lower = message.to_ascii_lowercase();
+        if message.is_empty()
+            || message.len() > 512
+            || !message.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
+            || message.contains("://")
+            || message.contains(['@', '='])
+            || [
+                "token",
+                "password",
+                "secret",
+                "authorization",
+                "bearer",
+                "api_key",
+            ]
+            .iter()
+            .any(|key| lower.contains(key))
+        {
+            return None;
+        }
+        return Some(message.to_owned());
+    }
+    let mut fields = line.split(' ');
     let id = fields.next()?.parse::<u32>().ok()?;
     let kind = fields.next()?;
     let backend = fields.next()?;
@@ -241,6 +296,7 @@ fn wait_for_r(
     mut child: process::Child,
     #[cfg(unix)] signals: &mut signal_hook::iterator::Signals,
     operation: &str,
+    quiet: bool,
     progress: &path::Path,
 ) -> Result<process::ExitStatus, &'static str> {
     #[cfg(unix)]
@@ -250,21 +306,24 @@ fn wait_for_r(
         time::{Duration, Instant},
     };
 
-    let show = matches!(
-        operation,
-        "restore"
-            | "restore_relaxed"
-            | "restore_and_update"
-            | "populate"
-            | "install"
-            | "update"
-            | "prewarm"
-            | "init"
-            | "upgrade"
-    );
+    let show = !quiet
+        && matches!(
+            operation,
+            "restore"
+                | "restore_exact"
+                | "snapshot"
+                | "restore_relaxed"
+                | "restore_and_update"
+                | "populate"
+                | "install"
+                | "update"
+                | "prewarm"
+                | "init"
+                | "upgrade"
+        );
     let start = Instant::now();
     let mut last = start;
-    let mut previous = String::new();
+    let mut offset = 0;
     let mut poll = start;
     // A closed stderr must not abandon a running installer.
     let mut stderr = std::io::stderr().lock();
@@ -292,13 +351,11 @@ fn wait_for_r(
         let status = child.try_wait().map_err(|_| "Cannot wait for Rscript.")?;
         if show && (status.is_some() || Instant::now() >= poll) {
             poll = Instant::now() + Duration::from_millis(200);
-            if let Some(message) = attempt(progress)
-                && message != previous
-            {
+            progress_messages(progress, &mut offset, |message| {
                 let _ = writeln!(stderr, "renv3: {message}");
-                previous = message;
                 last = Instant::now();
-            } else if status.is_none() && last.elapsed() >= Duration::from_secs(15) {
+            });
+            if status.is_none() && last.elapsed() >= Duration::from_secs(15) {
                 let _ = writeln!(
                     stderr,
                     "renv3: {operation} still running ({}s elapsed)",
@@ -365,6 +422,7 @@ fn dispatch(rscript: &str, data: &Value) -> Result<Value, &'static str> {
         #[cfg(unix)]
         &mut signals,
         data["operation"].as_str().unwrap(),
+        data["quiet"] == true,
         &dir.path().join("progress"),
     )?;
     if !status.success() {
@@ -412,8 +470,9 @@ fn package_lines(rows: &[Value]) -> Vec<String> {
             library = Some(path);
         }
         let package = row["package"].as_str().unwrap_or("?");
-        let state = row["outcome"]
+        let state = row["restore_outcome"]
             .as_str()
+            .or(row["outcome"].as_str())
             .or(row["state"].as_str())
             .unwrap_or("unknown");
         let (outcome, version) = state.split_once('@').unwrap_or((state, ""));
@@ -670,25 +729,54 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("progress");
         for line in [
-            "1 install pak fixture",
-            "1 install pak https://user:secret@host/\n",
-            "1 install pak fixture\nsecret\n",
-            "1 install pak fixture\x1b[31m\n",
-            "1 install secret fixture\n",
+            "1 install pak https://user:secret@host/",
+            "1 install pak fixture\x1b[31m",
+            "1 install secret fixture",
+            "strategy https://host/path",
+            "strategy TOKEN: abc",
+            "strategy clear\x1b[31m",
+            "retry 1 invalid",
         ] {
-            fs::write(&path, line).unwrap();
-            assert!(attempt(&path).is_none());
+            assert!(progress_message(line).is_none());
         }
-        fs::write(&path, "1 install renv fixture\r\n").unwrap();
+        let paths = r"Project /tmp/first project, library C:\R\Library.";
         assert_eq!(
-            attempt(&path).unwrap(),
-            "attempt 1  install fixture via renv"
+            progress_message(&format!("strategy {paths}")).as_deref(),
+            Some(paths)
         );
+        let mut seen = Vec::new();
+        let mut offset = 0;
+        fs::write(&path, "strategy Restoring pins.\n1 install renv fix").unwrap();
+        progress_messages(&path, &mut offset, |m| seen.push(m));
+        assert_eq!(seen, ["Restoring pins."]);
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"ture\r\nstrategy Published 2 packages.\nstrategy Keeping 2 exact.\n")
+            .unwrap();
+        progress_messages(&path, &mut offset, |m| seen.push(m));
+        progress_messages(&path, &mut offset, |m| seen.push(m));
+        assert_eq!(seen.len(), 4);
+        assert_eq!(seen[1], "attempt 1  install fixture via renv");
+        assert_eq!(seen[2], "Published 2 packages.");
+        assert!(seen[3].contains("Keeping 2 exact"));
+        fs::write(&path, "x".repeat(1024)).unwrap();
+        offset = 0;
+        progress_messages(&path, &mut offset, |m| seen.push(m));
+        assert_eq!(offset, 0);
+        fs::write(&path, format!("{}strategy truncated\n", "x".repeat(1024))).unwrap();
+        progress_messages(&path, &mut offset, |m| seen.push(m));
+        assert_eq!(seen.len(), 4);
     }
 
     #[test]
     fn policy_is_explicit() {
         assert_eq!(parse(&["restore"]).unwrap()["operation"], "restore");
+        assert_eq!(
+            parse(&["restore", "--exact"]).unwrap()["operation"],
+            "restore_exact"
+        );
         assert_eq!(
             parse(&["restore", "--relaxed"]).unwrap()["operation"],
             "restore_relaxed"
@@ -697,6 +785,8 @@ mod tests {
             parse(&["restore", "--update"]).unwrap()["operation"],
             "restore_and_update"
         );
+        assert!(parse(&["restore", "--exact", "--relaxed"]).is_err());
+        assert!(parse(&["restore", "--exact", "--update"]).is_err());
         assert!(parse(&["restore", "--relaxed", "--update"]).is_err());
         assert!(parse(&["restore", "--backend", "pak"]).is_err());
         assert!(parse(&["restore", "--library", "a", "--library", "b"]).is_err());

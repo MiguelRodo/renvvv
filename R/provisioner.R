@@ -96,19 +96,20 @@ renv3_provisioner <- function(tool_dir, ref = "stable",
     if (offline) stop("No verified compatible provisioner in ", store, " (offline).")
     if (!dir.exists(store)) stop("Cannot create provisioner directory: ", store)
     engine <- .provision_bootstrap(store, ref, want_pak, fallback_native)
+  } else {
+    .strategy("Reusing verified isolated renv ", engine$version, " from upstream commit ",
+              engine$commit, ".")
   }
   if (want_pak && !engine$pak_cache) {
     reason <- "the selected renv does not contain the upstream pak cache fix"
   }
   engine$backend <- if (want_pak && is.null(reason)) "pak" else "native"
-  if (!is.null(reason)) message("Using native renv: ", reason, ".")
+  if (!is.null(reason)) .strategy("Using native renv because ", reason, ".")
   engine$requested_backend <- backend
   engine$fallback_native <- fallback_native
   engine["fallback_reason"] <- list(reason)
   engine["pak_path"] <- list(if (engine$backend == "pak") pak_path)
   engine["pak_version"] <- list(if (engine$backend == "pak") "0.11.2")
-  message("Provisioner: renv ", engine$version, " (", engine$commit, ") [",
-          ref, "; ", engine$backend, "]")
   engine
 }
 
@@ -133,7 +134,7 @@ renvvv_provisioner <- renv3_provisioner
     # R 4.0's .libPaths() cannot exclude .Library.site after startup.
     env[["R_LIBS_SITE"]] <- tempfile("renvvv-empty-site-")
   }
-  result <- callr::r(function(fun, args, isolate_site, ncpus, progress) {
+  result <- callr::r(function(fun, args, isolate_site, ncpus, progress, quiet, started) {
     scratch <- tempfile("renvvv-worker-")
     if (!dir.create(scratch, mode = "0700")) stop("Unable to create a worker directory.")
     wd <- setwd(scratch)
@@ -156,10 +157,12 @@ renvvv_provisioner <- renv3_provisioner
     Sys.setenv(RENV_PATHS_ROOT = file.path(scratch, "root"),
                RENV_PATHS_SANDBOX = file.path(scratch, "sandbox"))
     options(Ncpus = ncpus, renv.config.sandbox.enabled = FALSE,
-            renvvv.provision.original_root = root, renvvv.cli.progress = progress)
+            renvvv.provision.original_root = root, renvvv.cli.progress = progress,
+            renvvv.quiet = quiet, renvvv.strategy.started = started)
     tryCatch(list(value = do.call(fun, args)),
              error = function(e) list(error = conditionMessage(e)))
-  }, list(fun, args, isolate_site, getOption("Ncpus"), getOption("renvvv.cli.progress")),
+  }, list(fun, args, isolate_site, getOption("Ncpus"), getOption("renvvv.cli.progress"),
+          .strategy_quiet(), getOption("renvvv.strategy.started")),
   cmdargs = c("--vanilla", "--slave"), user_profile = FALSE,
   repos = repos, show = show, env = env)
   if (!is.null(result$error)) stop(result$error, call. = FALSE)
@@ -285,6 +288,8 @@ renvvv_provisioner <- renv3_provisioner
 
     source <- paste0("https://codeload.github.com/rstudio/renv/tar.gz/", commit)
     bundle <- file.path(stage, paste0("renv-", commit, ".tar.gz"))
+    .strategy("Downloading isolated renv from upstream commit ", commit,
+              if (pinned) " with pinned SHA-256 verification." else ".")
     .provision_download(source, bundle)
     if (pinned && !identical(.policy_sha256(bundle), .renvvv_pak_renv_sha256)) {
       stop("Cannot verify SHA-256 of the pinned provisioning renv.")
