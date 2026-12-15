@@ -235,6 +235,16 @@
         !identical(.pkg_installed_version("renv", library), pin)) {
       return(give_up("the worker requires a matching project renv pin"))
     }
+    if (!explicit) {
+      # An active project can supply the very tools the worker must protect.
+      if (dir.exists(library) && .provision_library(library) %in% .libPaths() &&
+          any(dir.exists(file.path(library, c("renvvv", "pak"))))) {
+        return(give_up("the target library supplies the provisioning tools"))
+      }
+      # Probe local candidates only, before a bootstrap can touch the network.
+      plan <- .policy_plan(env$lock, library, "exact", FALSE, args$skip, dir = NULL)
+      if (!length(.recovery_pak_sources(plan))) return(NULL)
+    }
   }
   scratch <- tempfile("renvvv-tools-")
   on.exit(unlink(scratch, recursive = TRUE), add = TRUE)
@@ -250,6 +260,9 @@
       !dir.exists(renv::paths$root())) renv::consent()
   for (route in routes) args[[route]][c("library", "project")] <- NULL
   args[c("backend", "use_pak", "prompt", "biocmanager_install", "lockfile", "project")] <- NULL
+  # The caller already resolved the lock and library for this profile. An
+  # empty profile selects the root even when a different profile is saved.
+  if (operation == "restore") args$profile <- Sys.getenv("RENV_PROFILE")
   cli::cli_alert_info("Using isolated renv {engine$version} ({engine$commit}) with pak.")
   run <- do.call(renvvv_provision, c(
     list(engine = engine, operation = operation, project = project, library = library,

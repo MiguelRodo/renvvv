@@ -46,8 +46,9 @@ renv3 --project "../another analysis" restore --profile work --json
 A plain `renv3 restore` uses the same exact policy as
 `renvvv::renv3_restore_exact()`. With pak 0.11.2, callr, fs and jsonlite
 available, it can run a verified, pinned build of upstream renv in a
-temporary library. It reuses a compatible installation first. For repeated
-runs, set `RENVVV_PROVISION_RENV=true` to keep that build in the user
+temporary library. It checks installed packages and the renv cache before
+downloading tools. Fully warmed restores need no bootstrap. For repeated
+cold runs, set `RENVVV_PROVISION_RENV=true` to keep that build in the user
 cache. Set `RENV_CONFIG_PAK_ENABLED=false` to use native renv, for
 example on an offline machine.
 
@@ -59,8 +60,10 @@ Installation progress goes to stderr. You see the current package or batch
 size and backend, with an elapsed time update every 15 seconds during
 quiet stages. Short attempts can finish between updates. Use
 `renv3 restore --json > restore.json` to save the final report while
-watching progress. Check `effective_backends` for the installers that
-actually ran and `provisioner` for the isolated renv build, when used.
+watching progress. The summary lists the selected backend separately from
+the installers that actually ran. A cache hit can need no installer. The
+JSON report includes `effective_backends` and, for an isolated renv build,
+`provisioner`.
 
 Each invocation selects one lockfile. An explicit profile takes precedence
 over RENV_PROFILE and the saved renv/profile selection. Otherwise the root

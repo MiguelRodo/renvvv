@@ -464,7 +464,21 @@ fn summary(result: &Value) -> String {
     let status = result["status"].as_str().unwrap_or("?");
     let mut lines = vec![format!("{operation} {status}")];
     if let Some(backend @ ("native" | "pak" | "renv")) = result["selected_backend"].as_str() {
-        lines.push(format!("backend  {backend}"));
+        lines.push(format!("selected backend  {backend}"));
+    }
+    if let Some(used) = result["effective_backends"].as_array() {
+        let known = ["pak", "renv", "renv-cache", "BiocManager"]
+            .into_iter()
+            .filter(|name| used.iter().any(|value| value == name))
+            .collect::<Vec<_>>();
+        let label = if used.is_empty() {
+            "none".to_string()
+        } else if known.len() == used.len() {
+            known.join(", ")
+        } else {
+            "unknown".to_string()
+        };
+        lines.push(format!("backends used  {label}"));
     }
     let engine = &result["provisioner"];
     if let Some(version) = engine["version"].as_str()
@@ -626,13 +640,29 @@ mod tests {
         let text = summary(&result);
         assert!(text.contains("a  2.0  substituted (requested 1.0)"));
         assert!(text.contains("Installation failed."));
-        assert!(text.contains("backend  pak"));
+        assert!(text.contains("selected backend  pak"));
         assert!(
             text.contains("provisioner  renv 1.3.2 (0123456789012345678901234567890123456789)")
         );
         assert_eq!(text.matches("/lib").count(), 1);
         assert!(text.contains("2 total  1 missing, 1 substituted"));
         assert!(!text.contains("noise"));
+    }
+
+    #[test]
+    fn distinguishes_selected_and_used_backends() {
+        for (used, label) in [
+            (json!([]), "none"),
+            (json!(["renv"]), "renv"),
+            (json!(["renv", "pak"]), "pak, renv"),
+            (json!(["token=secret"]), "unknown"),
+        ] {
+            let result = json!({"selected_backend":"pak", "effective_backends":used});
+            assert!(
+                summary(&result)
+                    .ends_with(&format!("selected backend  pak\nbackends used  {label}"))
+            );
+        }
     }
 
     #[test]

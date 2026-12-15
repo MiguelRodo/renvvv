@@ -184,7 +184,7 @@ fn default_restore_uses_verified_pak_engine() {
         project(MAIN, root)
             .env_remove("RENV_CONFIG_PAK_ENABLED")
             .env_remove("RENVVV_PROVISION_RENV")
-            .env("RENVVV_TOOL_DIR", engine)
+            .env("RENVVV_TOOL_DIR", &engine)
             .args(["--profile", "fast", "restore", "--library"])
             .arg(&target)
             .stderr(fs::File::create(&progress).unwrap()),
@@ -198,6 +198,22 @@ fn default_restore_uses_verified_pak_engine() {
     let log = fs::read_to_string(progress).unwrap();
     assert!(log.contains("restore cliFixture via pak"), "{log}");
     verify_fixture(root, &target);
+
+    // With only the cache left, even the default route needs no worker.
+    fs::remove_dir_all(root.join("repo")).unwrap();
+    let warm = root.join("warm library");
+    let result = json(
+        project(ALIAS, root)
+            .env_remove("RENV_CONFIG_PAK_ENABLED")
+            .env_remove("RENVVV_PROVISION_RENV")
+            .env("RENVVV_TOOL_DIR", engine)
+            .args(["--profile", "fast", "restore", "--library"])
+            .arg(&warm),
+        "complete",
+    );
+    assert!(result["provisioner"].is_null(), "{result}");
+    assert_eq!(result["attempts"], 0);
+    verify_fixture(root, &warm);
     assert_eq!(fs::read(lock).unwrap(), bytes);
 }
 
