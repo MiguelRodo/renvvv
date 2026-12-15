@@ -1,4 +1,4 @@
-# renvvv (development version)
+# renvvv 0.14.0
 
 * The standalone Rust commands `renv3` and `renvvv` restore root and profile
   lockfiles from a terminal. Use `restore --relaxed` for development,
