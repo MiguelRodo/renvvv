@@ -37,10 +37,10 @@ permit compatible newer same-origin binaries or cache entries from
 the start. Both explicit policies require native renv with
 \code{restore(strict, retry)} and keep Git pins exact.}
 
-\item{prefer_binaries}{Logical. If \code{TRUE} (default), temporarily configures
-binary package repositories (Posit Package Manager on supported Linux
-distros, \code{pkgType = "both"} on macOS/Windows) and enables
-\code{renv.config.ppm.enabled} for faster installations.}
+\item{prefer_binaries}{Logical. If \code{TRUE} (default), look for compatible
+binaries within the caller's repository and package type settings.
+On Linux, use \code{args_install = list(type = "source")} to request source,
+since the default \code{pkgType = "source"} also serves Linux binaries.}
 
 \item{relaxed}{Whether to try a newer binary or cache entry for missing
 packages. Defaults to \code{TRUE} unless \code{RENVVV_PREWARM_RELAXED=false}.
