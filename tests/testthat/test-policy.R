@@ -97,6 +97,11 @@ test_that("real indexed binary, exact source, prewarm and offline cache preserve
   expect_identical(warm$usability$loadability, "loadable")
   pre <- renvvv_prewarm(path, backend = "native", binary_policy = "exact", project = sb$project)
   expect_identical(pre$packages[[1L]]$acquisition, "cache")
+  previous <- options(renv.config.cache.symlinks = FALSE)
+  on.exit(options(previous), add = TRUE)
+  pre <- renv3_prewarm(path, backend = "native", binary_policy = "exact", project = sb$project)
+  expect_identical(pre$packages[[1L]]$acquisition, "cache")
+  expect_identical(pre$attempts, 0L)
   expect_identical(tools::md5sum(path), before)
 })
 

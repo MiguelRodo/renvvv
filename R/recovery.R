@@ -840,7 +840,8 @@
 
   copy_cache <- .recovery_copy_cache()
   stage_packages <- function(paths, dir) {
-    if (copy_cache) {
+    # Disposable prewarm probes need direct links to verify cache targets.
+    if (copy_cache && !prewarm) {
       # Only cache entries need private copies. R's bundled packages must
       # still resolve to .Library so the origin check can verify them.
       roots <- caches()
