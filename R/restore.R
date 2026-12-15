@@ -329,7 +329,8 @@ renv3_restore <- function(github = TRUE,
   if (is.null(binary_policy) && !is.null(backend) && !isTRUE(transactional) &&
       !isTRUE(relaxed) && !isTRUE(prefer_cache) && !isTRUE(biocmanager_install) &&
       isTRUE(non_github) && !is.null(lock) &&
-      !length(setdiff(names(args_restore), c("project", "library", "lockfile", "repos", "exclude"))) &&
+      !length(setdiff(names(args_restore), c("project", "library", "lockfile", "repos",
+                                           "packages", "exclude"))) &&
       (!is.null(.repository_override(args_restore$repos)) || !is.null(.provider_type(args_install$type))) &&
       supported && is.null(.recovery_blocker(lock, "exact"))) {
     binary_policy <- "exact"

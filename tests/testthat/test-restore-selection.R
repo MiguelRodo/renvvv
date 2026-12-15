@@ -28,6 +28,27 @@ test_that("a subset applies mirror and binary restrictions only to selected sour
   expect_identical(source$status, "complete")
   expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
   expect_identical(tools::md5sum(file), before)
+
+  # A configured exact subset must keep the same acquisition safeguards
+  # when a plain repository record replaces the local source.
+  old <- options(renvvv.restore_policy = "exact")
+  on.exit(options(old), add = TRUE)
+  lock$Packages$dcABefore <- list(Package = "dcABefore", Version = "1.0.0",
+                                  Source = "Repository", Repository = "CRAN")
+  renv::lockfile_write(lock, file)
+  before <- tools::md5sum(file)
+  args$library <- file.path(sb$root, "subset")
+  binary <- renv3_restore(args_restore = args, args_install = list(type = "binary"),
+                          prefer_binaries = FALSE, details = TRUE)
+  expect_identical(binary$status, "failed")
+  expect_identical(binary$attempts, 0L)
+  expect_false(dir.exists(file.path(args$library, "dcABefore")))
+  verified <- renv3_restore(args_restore = args, prefer_binaries = FALSE, details = TRUE)
+  expect_identical(verified$status, "complete")
+  expect_identical(verified$recovery$mode, "exact")
+  expect_identical(.recovery_run_fixture(args$library, "dcABefore"), "1.0.0")
+  expect_false(dir.exists(file.path(args$library, "dcOther")))
+  expect_identical(tools::md5sum(file), before)
 })
 
 test_that("status never resolves a remote, even when the remote is unnamed", {
