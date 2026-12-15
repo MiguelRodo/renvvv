@@ -255,7 +255,9 @@ renvvv_install <- renv3_install
           } else {
             paste0("Git metadata is unavailable for ", declared, ".")
           }
-          record <- list(Package = declared, Source = "Local", Path = tempfile("unresolved-remote-"))
+          # Without a Remote field, renv matches installed dependencies by name alone.
+          record <- list(Package = declared, Source = "Local", RemoteType = "renvvv-unresolved",
+                         Path = tempfile("unresolved-remote-"))
           attr(record, "renvvv.remote_error") <- problem
         }
         pkg <- record$Package

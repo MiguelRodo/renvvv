@@ -81,9 +81,9 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
   })
   on.exit(options(old), add = TRUE)
   messages <- character()
-  run <- function(packages, ...) {
+  run <- function(packages, ..., library = tempfile(tmpdir = sb$root)) {
     calls <<- messages <<- character()
-    args <- list(project = sb$project, library = tempfile(tmpdir = sb$root),
+    args <- list(project = sb$project, library = library,
                  type = "source", repos = c(CRAN = fx$repo), ...)
     withCallingHandlers(renv3_install(packages, args_install = args, details = TRUE),
       message = function(m) {
@@ -173,6 +173,22 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
     expect_false(any(grepl("/dcProbe_|/tarball/", calls)))
     expect_identical(.recovery_run_fixture(library, "dcZAfter"), "1.0.0")
   }
+
+  # An installed public namesake cannot satisfy an unavailable Git dependency.
+  warm <- tempfile(tmpdir = sb$root)
+  expect_identical(run("dcProbe", library = warm)$status, "complete")
+  desc <- file.path(warm, "dcProbe", "DESCRIPTION")
+  before <- tools::md5sum(desc)
+  blocked <- run(c("dcProbe=team/privateTools@v1", "dcProbeUser", "dcZAfter"),
+                 exclude = "dcProbe", library = warm)
+  expect_identical(blocked$status, "partial")
+  expect_identical(blocked$packages[[1L]]$outcome, "skipped")
+  expect_identical(blocked$packages[[2L]]$reason, "Git metadata is unavailable for dcProbe.")
+  expect_false(any(grepl("/dcProbe_|/tarball/", calls)))
+  expect_false(dir.exists(file.path(warm, "dcProbeUser")))
+  expect_identical(tools::md5sum(desc), before)
+  expect_identical(.recovery_run_fixture(warm, "dcProbe"), "1.0.0")
+  expect_identical(.recovery_run_fixture(warm, "dcZAfter"), "1.0.0")
 
   unrelated <- run(c("dcProbe=team/privateTools@v1", "dcMissing"), include = "dcMissing")
   expect_match(unrelated$attempt_log[[1L]]$error$message, "dcMissing")
