@@ -516,12 +516,16 @@ test_that("the worker uses the caller's profile and protects search path librari
       expect_identical(library, target)
       list(engine = engine, result = list(selected_backend = "pak"))
     },
-    .policy_run = function(...) list(states = c(rootOnly = "missing"), rows = list())
+    .policy_run = function(...) list(states = c(rootOnly = "missing"), rows = list()),
+    .renv_update_recover = function(lock_packages, selection, ...) list(selected_backend = selection$selected)
   )
+  update <- function() renv3_update(args_update = list(project = sb$project), skip = "renv")
   expect_identical(renv3_restore_exact(sb$project)$selected_backend, "pak")
+  expect_identical(update()$selected_backend, "pak")
   dir.create(target, recursive = TRUE)
   .libPaths(c(target, paths))
   expect_identical(renv3_restore_exact(sb$project)$selected_backend, "native")
+  expect_identical(update()$selected_backend, "native")
   .libPaths(c(sb$library, paths))
   args <- list(project = sb$project, library = sb$library)
   expect_identical(renv3_restore(args_restore = args, details = TRUE)$selected_backend, "native")
@@ -529,7 +533,9 @@ test_that("the worker uses the caller's profile and protects search path librari
   .libPaths(c(target, paths))
   testthat::local_mocked_bindings(project = function(...) sb$project, .package = "renv")
   expect_identical(renv3_restore_exact(sb$project)$selected_backend, "pak")
+  expect_identical(update()$selected_backend, "pak")
   dir.create(file.path(target, "renvvv"))
+  expect_identical(update()$selected_backend, "native")
   expect_identical(renv3_restore_exact(sb$project)$selected_backend, "native")
 })
 
@@ -604,4 +610,44 @@ test_that("automatic exact restores respect project cache and symlink settings c
   renv::settings$use.cache(FALSE, project = sb$project)
   restore("source")
   expect_true(renv::config$cache.enabled())
+})
+
+test_that("automatic updates recheck the target renv pin and cache settings", {
+  sb <- .recovery_sandbox()
+  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
+                 renv.config.cache.enabled = TRUE, renv.config.cache.symlinks = NULL)
+  on.exit(options(old), add = TRUE)
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) "no cache integration",
+    .backend_engine = function(scratch) list(library = scratch, backend = "pak"),
+    renvvv_provision = function(engine, ...) list(engine = engine, result = list(selected_backend = "pak")),
+    .renv_update_recover = function(lock_packages, selection, ...) list(selected_backend = selection$selected)
+  )
+  expect_true(file.copy(find.package("renv"), sb$library, recursive = TRUE))
+  installed <- .pkg_installed_version("renv", sb$library)
+  expect_identical(installed, as.character(utils::packageVersion("renv")))
+  lock <- list(Packages = list(
+    renv = list(Package = "renv", Version = "0.0.1", Source = "Repository", Repository = "CRAN"),
+    example = list(Package = "example", Version = "1.0", Source = "Repository", Repository = "CRAN")
+  ))
+  path <- file.path(sb$project, "renv.lock")
+  target <- list(project = sb$project, library = sb$library)
+  update <- function() renv3_update(args_update = target, args_install = target, skip = "renv")
+  renv::lockfile_write(lock, path)
+  expect_identical(update()$selected_backend, "native")
+  lock$Packages$renv$Version <- installed
+  renv::lockfile_write(lock, path)
+  expect_identical(update()$selected_backend, "pak")
+  override <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA)
+  on.exit(if (is.na(override)) Sys.unsetenv("RENV_PATHS_LOCKFILE") else
+            Sys.setenv(RENV_PATHS_LOCKFILE = override), add = TRUE)
+  outside <- file.path(sb$root, "outside.lock")
+  expect_true(file.copy(path, outside))
+  Sys.setenv(RENV_PATHS_LOCKFILE = outside)
+  expect_identical(update()$selected_backend, "native")
+  Sys.unsetenv("RENV_PATHS_LOCKFILE")
+  options(renv.config.cache.enabled = FALSE)
+  expect_identical(update()$selected_backend, "native")
+  options(renv.config.cache.enabled = TRUE, renv.config.cache.symlinks = FALSE)
+  expect_identical(update()$selected_backend, "native")
 })

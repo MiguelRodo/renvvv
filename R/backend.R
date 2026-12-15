@@ -212,18 +212,18 @@
   if (is.null(blocker) && is.null(project)) blocker <- "no renv project is active or supplied"
   if (!is.null(blocker)) return(give_up(blocker))
   if (identical(getOption("renv.consent"), FALSE)) stop("renv consent has been withdrawn")
-  if (!explicit && operation != "install" && !file.exists(renv::paths$lockfile(project = project))) {
-    return(give_up("no project lockfile is available to the worker"))
+  if (!explicit && operation != "install") {
+    path <- renv::paths$lockfile(project = project)
+    if (!file.exists(path)) return(give_up("no project lockfile is available to the worker"))
+    if (!startsWith(normalizePath(path, winslash = "/"),
+                    paste0(normalizePath(project, winslash = "/"), "/"))) {
+      return(give_up("the lockfile is outside the project"))
+    }
   }
   if (!explicit && length(renv::settings$external.libraries(project = project))) {
     return(give_up("the project uses external libraries"))
   }
   if (!explicit && operation %in% c("restore", "prewarm", "restore_and_update")) {
-    path <- renv::paths$lockfile(project = project)
-    if (!startsWith(normalizePath(path, winslash = "/"),
-                    paste0(normalizePath(project, winslash = "/"), "/"))) {
-      return(give_up("the lockfile is outside the project"))
-    }
     local <- tryCatch(.provision_check_sources(renv::lockfile_read(path)), error = identity)
     if (inherits(local, "error")) {
       return(give_up(conditionMessage(local), "the worker could not verify lockfile sources"))
@@ -232,9 +232,13 @@
   if (is.null(library) && operation != "prewarm") {
     library <- renv::paths$library(project = project)
   }
-  if (!explicit && operation == "restore") {
+  auto_update <- !explicit && operation == "update"
+  if (!explicit && operation %in% c("restore", "update")) {
     if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
       return(give_up("the worker uses the default renv directory"))
+    }
+    if (auto_update && (!.recovery_cache_enabled(project) || .recovery_copy_cache())) {
+      return(give_up("the update must preserve the caller's cache settings"))
     }
     target_path <- .provision_library(library)
     if (target_path %in% .libPaths()) {
@@ -246,18 +250,18 @@
       }
     }
   }
-  if (isTRUE(env$pak_exact)) {
-    pin <- env$lock$Packages[["renv"]]$Version
-    if (length(pin) && dir.exists(file.path(library, "renv")) &&
-        !identical(.pkg_installed_version("renv", library), pin)) {
+  if ((auto_update || isTRUE(env$pak_exact)) && dir.exists(file.path(library, "renv"))) {
+    lock <- if (auto_update) .recovery_lock(args$args_update) else env$lock
+    pin <- lock$Packages[["renv"]]$Version
+    if (length(pin) && !identical(.pkg_installed_version("renv", library), pin)) {
       return(give_up("the worker requires a matching project renv pin"))
     }
-    if (!explicit) {
-      # Probe local candidates only, before a bootstrap can touch the network.
-      plan <- .policy_plan(env$lock, library, "exact", FALSE, args$skip, dir = NULL)
-      if (!length(.recovery_pak_sources(plan))) {
-        return(give_up("no remaining repository packages need pak"))
-      }
+  }
+  if (!explicit && isTRUE(env$pak_exact)) {
+    # Probe local candidates only, before a bootstrap can touch the network.
+    plan <- .policy_plan(env$lock, library, "exact", FALSE, args$skip, dir = NULL)
+    if (!length(.recovery_pak_sources(plan))) {
+      return(give_up("no remaining repository packages need pak"))
     }
   }
   scratch <- tempfile("renvvv-tools-")
@@ -276,7 +280,7 @@
   args[c("backend", "use_pak", "prompt", "biocmanager_install", "lockfile", "project")] <- NULL
   # The caller already resolved the lock and library for this profile. An
   # empty profile selects the root even when a different profile is saved.
-  if (operation == "restore") args$profile <- Sys.getenv("RENV_PROFILE")
+  if (operation == "restore" || auto_update) args$profile <- Sys.getenv("RENV_PROFILE")
   previous <- options(renvvv.strategy.started = TRUE)
   on.exit(options(previous), add = TRUE)
   run <- do.call(renvvv_provision, c(

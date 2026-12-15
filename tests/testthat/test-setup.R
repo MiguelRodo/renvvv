@@ -1,3 +1,46 @@
+test_that("bare setup keeps a saved profile on subsequent runs", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  profile <- Sys.getenv("RENV_PROFILE", unset = NA)
+  on.exit(if (is.na(profile)) Sys.unsetenv("RENV_PROFILE") else
+    Sys.setenv(RENV_PROFILE = profile), add = TRUE)
+  Sys.unsetenv("RENV_PROFILE")
+  selector <- file.path(sb$project, "renv/profile")
+  dir.create(dirname(selector))
+  writeLines("dev", selector)
+  before <- tools::md5sum(selector)
+  first <- renv3_setup(sb$project)
+  expect_identical(tools::md5sum(selector), before)
+  second <- renv3_setup(sb$project)
+  expect_identical(second$profile, "dev")
+  expect_identical(second$library, first$library)
+  expect_identical(tools::md5sum(selector), before)
+})
+
+test_that("setup restores from the lock and updates from explicit repositories", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$old)),
+               Packages = list(dcUp = list(Package = "dcUp", Version = "1.0.0",
+                                            Source = "Repository", Repository = "CRAN")))
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  old <- options(renv.config.pak.enabled = FALSE, renv.config.repos.override = c(CRAN = fx$old),
+                 renvvv.provision.keep_repos = FALSE)
+  on.exit(options(old), add = TRUE)
+  run <- renv3_setup(sb$project, sb$library, update = TRUE, repos = c(CRAN = fx$new),
+                     prefer_binaries = FALSE)
+  expect_identical(run$phases$restore$packages[[1L]]$after$version, "1.0.0")
+  expect_identical(run$phases$update$packages[[1L]]$outcome, "updated")
+  expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "2.0.0")
+  expect_identical(getOption("renv.config.repos.override"), c(CRAN = fx$old))
+  expect_false(getOption("renvvv.provision.keep_repos"))
+  expect_identical(tools::md5sum(path), before)
+})
+
 test_that("a cold native setup keeps the root activation script across profiles", {
   skip_on_cran()
   sb <- .recovery_sandbox()

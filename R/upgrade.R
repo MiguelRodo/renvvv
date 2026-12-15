@@ -89,7 +89,7 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
     if (identical(before$Source, "Repository") && identical(before$Version, record$Version) &&
         identical(before$Repository, record$Repository)) record <- before
     name <- record$Repository
-    selected <- repos[name]
+    selected <- .recovery_url(repos[name])
     .recovery_scope(list(R = list(Repositories = selected)), required = TRUE)
     existing <- lock$R$Repositories[[name]]
     if (!is.null(existing) && .recovery_url(existing) != .recovery_url(selected) &&
@@ -104,16 +104,30 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
     changed <- write_lock
   }
   # Native upgrade skips installation when the lock record already matches.
-  if (!.upgrade_matches(library, record)) {
-    renv::install(list(record), project = project, library = library, prompt = FALSE,
-                  transactional = TRUE, dependencies = FALSE)
-    changed <- TRUE
-  }
+  sources <- if (version == "main") repos else selected
   probe <- tempfile("renvvv-upgrade-")
   dir.create(probe)
   on.exit(unlink(probe, recursive = TRUE), add = TRUE)
-  if (!.upgrade_matches(library, record) ||
-      !.recovery_loadable("renv", library, .recovery_probe_script(probe))) {
+  matches <- function(lib) !is.null(.policy_project_renv(record, lib, sources))
+  loadable <- function(lib) {
+    .recovery_loadable("renv", lib, .recovery_probe_script(probe))
+  }
+  if (!matches(library)) {
+    # A version-only cache hit may be from another repository. Verify before replacing anything.
+    guard <- file.path(library, ".renvvv-recovery")
+    if (!dir.create(guard, showWarnings = FALSE)) stop("Cannot lock the project library for upgrade.")
+    on.exit(.recovery_release(guard), add = TRUE)
+    stage <- file.path(guard, "stage")
+    if (!dir.create(stage)) stop("Cannot stage the project renv upgrade.")
+    renv::install(list(record), project = project, library = stage, prompt = FALSE,
+                  repos = sources, transactional = TRUE, dependencies = FALSE)
+    if (!matches(stage) || !loadable(stage) ||
+        !.recovery_swap("renv", stage, library, file.path(guard, "backup"),
+                        verify = function() matches(library))) {
+      stop("Cannot verify the requested renv in the project library.")
+    }
+    changed <- TRUE
+  } else if (!loadable(library)) {
     stop("Cannot verify the requested renv in the project library.")
   }
   activate <- file.path(project, "renv/activate.R")
@@ -174,20 +188,6 @@ renvvv_upgrade <- renv3_upgrade
   identical(pin, sprintf('version <- "%s"', version)) &&
     if (is.null(sha)) !length(commit) || identical(commit, 'attr(version, "sha") <- NULL') else
       identical(commit, sprintf('attr(version, "sha") <- "%s"', sha))
-}
-
-.upgrade_matches <- function(library, record) {
-  path <- file.path(library, "renv", "DESCRIPTION")
-  if (!file.exists(path)) return(FALSE)
-  desc <- read.dcf(path)
-  field <- function(name) if (name %in% colnames(desc)) unname(desc[1L, name])
-  if (!identical(field("Version"), record$Version)) return(FALSE)
-  if (identical(record$Source, "Repository")) {
-    is.null(field("RemoteType")) || field("RemoteType") %in% c("standard", "repository")
-  } else {
-    identical(field("RemoteSha"), record$RemoteSha) &&
-      identical(field("RemoteUsername"), "rstudio") && identical(field("RemoteRepo"), "renv")
-  }
 }
 
 .upgrade_check <- function(project) {

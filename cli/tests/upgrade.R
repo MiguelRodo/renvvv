@@ -35,6 +35,14 @@ upgrade <- function(candidate, args = "upgrade") {
 }
 stopifnot(upgrade("0.0.1")$status == "error",
           renv::lockfile_read(lock)$Packages$renv$Version == "0.0.1")
+# The project copy came from another repository. Matching versions alone cannot satisfy this pin.
+stopifnot(upgrade(version, c("upgrade", version))$status == "error",
+          renv::lockfile_read(lock)$Packages$renv$Version == "0.0.1")
+path <- file.path(library, "renv/DESCRIPTION")
+desc <- read.dcf(path)
+desc <- desc[, !startsWith(colnames(desc), "Remote"), drop = FALSE]
+origin <- paste0(if (.Platform$OS.type == "windows") "file:///" else "file://", file.path(repo, version))
+write.dcf(cbind(desc, RemoteRepos = origin), path)
 result <- upgrade(version)
 stopifnot(result$status == "complete", result$installed == version,
           renv::lockfile_read(lock)$Packages$renv$Version == version,

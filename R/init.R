@@ -82,6 +82,15 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     .strategy("No lockfile or activation script found. Creating a bare renv project.")
     old_libpaths <- .libPaths()
     on.exit(.libPaths(old_libpaths), add = TRUE)
+    # renv 1.3.1 can remove the saved profile while writing bare infrastructure.
+    selector <- file.path(project, "renv/profile")
+    if (file.exists(selector)) {
+      if (.recovery_is_link(dirname(selector)) || .recovery_is_link(selector) || dir.exists(selector)) {
+        stop("Unsafe linked profile selector.")
+      }
+      saved <- readBin(selector, "raw", file.size(selector))
+      on.exit(if (.recovery_absent(selector)) writeBin(saved, selector), add = TRUE)
+    }
     init_args <- list(project = project, bare = TRUE, restart = FALSE)
     if ("load" %in% names(formals(renv::init))) init_args$load <- FALSE
     do.call(renv::init, init_args)

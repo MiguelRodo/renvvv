@@ -105,6 +105,12 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
       phases$update <- .provision_result(.provision_begin("update", character(), library = library,
                                                          use_pak = FALSE))
     } else {
+      if (!is.null(repos)) {
+        # The automatic worker takes its repositories from the lockfile.
+        update_opts <- options(renv.config.repos.override = repos, renvvv.provision.keep_repos = TRUE)
+        on.exit(options(update_opts), add = TRUE)
+        .strategy("Use the supplied update repositories in the current session.")
+      }
       phases$update <- renv3_update(args_update = args, args_install = target, skip = "renv",
                                    prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
     }
