@@ -227,6 +227,14 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
   expect_identical(.recovery_run_fixture(warm, "dcProbeUser"), "1.0.0")
   expect_identical(.recovery_run_fixture(warm, "dcPakIndependent"), "1.0.0")
 
+  # With "most", renv retrieves the suggested pin but can install both roots without it.
+  suggested <- run(c("dcProbe=team/toolsRepo@v1", "dcSuggests", "dcZAfter"),
+                   exclude = "dcProbe", dependencies = "most", transactional = FALSE)
+  expect_identical(suggested$status, "partial")
+  expect_identical(suggested$packages[[2L]]$outcome, "failed")
+  expect_match(suggested$packages[[2L]]$reason, "dcProbe")
+  expect_identical(.recovery_run_fixture(suggested$packages[[3L]]$library, "dcZAfter"), "1.0.0")
+
   # renv can reuse dcLeft and install its client despite the failed Git pin.
   warm <- tempfile(tmpdir = sb$root)
   expect_identical(run(c("dcDep@1.0.0", "dcLeft"), library = warm)$status, "complete")
