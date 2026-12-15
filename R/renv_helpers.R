@@ -152,9 +152,9 @@
         # A name and version alone cannot identify a Git pin. Let renv
         # restore those records, even when a cache candidate imports one.
         pins <- union(names(Filter(.policy_git, lockfile_packages)),
-                      intersect(c(skip, "renv"), names(lockfile_packages)))
+                      c(skip, "renv"))
         candidates <- pkg_to_process[!names_to_process %in% c(hits, pins)]
-        if (length(pins)) attr(candidates, "init_constraints") <- list(retained = pins)
+        attr(candidates, "init_constraints") <- list(retained = pins)
       }
       cached <- if (length(candidates)) .renv_install_cached(
         candidates, library = library, prompt = prompt, report = report
@@ -766,6 +766,12 @@
   }
 
   changes <- intersect(names(linked), list.files(stage))
+  for (pkg in changes) {
+    target <- file.path(library, pkg)
+    if (!.recovery_absent(target) && !.recovery_package_destination(target, pkg, repair = TRUE)) {
+      stop("Refusing to replace an unrecognized library entry: ", target, call. = FALSE)
+    }
+  }
   existing <- rownames(utils::installed.packages(
     lib.loc = library, noCache = TRUE
   ))

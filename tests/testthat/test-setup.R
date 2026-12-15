@@ -1,4 +1,4 @@
-test_that("bare setup keeps working project renv through initialisation and failed upgrade", {
+test_that("setup, failed upgrade and cache restore preserve the working project renv", {
   skip_on_cran()
   sb <- .recovery_sandbox()
   src <- file.path(sb$root, "renv")
@@ -29,6 +29,11 @@ test_that("bare setup keeps working project renv through initialisation and fail
   dir.create(cached, recursive = TRUE)
   utils::install.packages(client, lib = cached, repos = NULL, type = "source", quiet = TRUE)
   repos <- c(local = .empty_repo())
+  checksums <- function(library) {
+    files <- list.files(file.path(library, "renv"), recursive = TRUE,
+                        full.names = TRUE, all.files = TRUE)
+    tools::md5sum(sort(files, method = "radix"))
+  }
   for (upgrade in c(FALSE, TRUE)) {
     project <- file.path(sb$project, if (upgrade) "upgrade" else "plain")
     dir.create(project)
@@ -36,12 +41,7 @@ test_that("bare setup keeps working project renv through initialisation and fail
     stopifnot(startsWith(library, paste0(project, "/")))
     dir.create(library, recursive = TRUE)
     stopifnot(file.copy(file.path(sb$library, "renv"), library, recursive = TRUE))
-    checksums <- function() {
-      files <- list.files(file.path(library, "renv"), recursive = TRUE,
-                          full.names = TRUE, all.files = TRUE)
-      tools::md5sum(sort(files, method = "radix"))
-    }
-    before <- checksums()
+    before <- checksums(library)
     expect_identical(.recovery_run_fixture(library, "renv"), "9.8.7")
     if (upgrade) {
       dir.create(file.path(library, "existingClient"))
@@ -56,14 +56,31 @@ test_that("bare setup keeps working project renv through initialisation and fail
     }
     expect_true('version <- "9.8.7"' %in% trimws(readLines(file.path(project, "renv/activate.R"))))
     expect_false(file.exists(renv::paths$lockfile(project = project)))
-    expect_identical(checksums(), before)
+    expect_identical(checksums(library), before)
     if (upgrade) {
       renv3_init(project, packages = "setupClient", snapshot = FALSE)
-      expect_identical(checksums(), before)
+      expect_identical(checksums(library), before)
     }
     expect_identical(.recovery_run_fixture(library, "setupClient"), "9.8.7")
     expect_identical(.recovery_run_fixture(library, "renv"), "9.8.7")
   }
+  # The cached client imports renv even though the lock omits it.
+  prev <- options(repos = repos, renv.config.repos.override = repos)
+  on.exit(options(prev), add = TRUE)
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(list(
+    R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
+    Packages = list(setupClient = list(Package = "setupClient", Version = "0.9.0",
+                                       Source = "Repository", Repository = "local"))
+  ), path)
+  lock_before <- tools::md5sum(path)
+  before <- checksums(sb$library)
+  renv3_restore(backend = "native", prefer_cache = TRUE,
+                args_restore = list(project = sb$project, library = sb$library))
+  expect_identical(tools::md5sum(path), lock_before)
+  expect_identical(checksums(sb$library), before)
+  expect_identical(as.character(utils::packageVersion("setupClient", lib.loc = sb$library)), "1.0.0")
+  expect_identical(.recovery_run_fixture(sb$library, "setupClient"), "9.8.7")
 })
 
 test_that("native setup and population reject libraries that contain the project", {
