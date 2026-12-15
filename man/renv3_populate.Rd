@@ -96,7 +96,10 @@ otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 \item{scan}{Check DESCRIPTION version requirements, including the active
 profile's \verb{Config/renv/profiles/<profile>/dependencies} field, and
 discover dependencies absent from the lockfile using
-\code{\link[renv:dependencies]{renv::dependencies()}}. Use \code{FALSE} to limit restoration to the lockfile
+\code{\link[renv:dependencies]{renv::dependencies()}}. Discovery respects the project's ignored
+packages. If renv reports a parse problem, readable files still
+contribute requests and the report records an incomplete scan.
+Use \code{FALSE} to limit restoration to the lockfile
 or initialise a bare project when there is none. Newly discovered
 repository packages and their hard dependencies are considered in memory
 using installed packages, the renv cache and the lockfile's repository

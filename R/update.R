@@ -143,10 +143,11 @@ renv3_update <- function(github = TRUE,
   if (is.null(path)) path <- renv::paths$lockfile(project = lock_args$project)
   missing_lock <- !is.null(backend) && is.null(lock_args$lockfile) &&
     !nzchar(Sys.getenv("RENV_PATHS_LOCKFILE")) && !file.exists(path)
+  use_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(args_update$project)
   .strategy_start("Update", args_update$project, args_update$library, path,
     if (missing_lock) "No lockfile. Update installed packages." else
       "Use lockfile sources to look for newer versions.",
-    if (isTRUE(prefer_cache)) " Try cached versions first.",
+    if (use_cache) " Try cached versions first.",
     if (isTRUE(prefer_binaries)) " Prefer binaries when available." else " Use session package types.",
     if (isTRUE(args_update[["lock"]]) || isTRUE(args_install[["lock"]]))
       " Allow renv to update the lockfile." else " No snapshot requested.")
@@ -194,6 +195,7 @@ renv3_update <- function(github = TRUE,
     }
   }
 
+  prefer_cache <- use_cache
   args_update <- .provision_target_args(args_update)
   if (identical(selection$selected, "pak") && !isTRUE(prefer_cache)) {
     tools <- tempfile("renvvv-tools-")

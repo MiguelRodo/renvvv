@@ -25,7 +25,10 @@
 #' @param scan Check DESCRIPTION version requirements, including the active
 #'   profile's `Config/renv/profiles/<profile>/dependencies` field, and
 #'   discover dependencies absent from the lockfile using
-#'   [renv::dependencies()]. Use `FALSE` to limit restoration to the lockfile
+#'   [renv::dependencies()]. Discovery respects the project's ignored
+#'   packages. If renv reports a parse problem, readable files still
+#'   contribute requests and the report records an incomplete scan.
+#'   Use `FALSE` to limit restoration to the lockfile
 #'   or initialise a bare project when there is none. Newly discovered
 #'   repository packages and their hard dependencies are considered in memory
 #'   using installed packages, the renv cache and the lockfile's repository
@@ -270,10 +273,12 @@ renvvv_restore_exact <- renv3_restore_exact
       on.exit(options(old), add = TRUE)
     }
   }
-  deps <- .project_dependencies(project, root = root, errors = "fatal")
+  scan <- .discover_dependencies(project, root = root)
+  deps <- scan$deps
+  issues <- if (!is.null(scan$issue)) c(scan = scan$issue)
   protected <- c(names(lock$Packages), .recovery_base_packages(), "renv", "R")
   requested <- setdiff(deps$Package, protected)
-  if (!length(requested)) return(list(requested = character()))
+  if (!length(requested)) return(list(requested = character(), unresolved = issues))
   repos <- .recovery_scope(list(R = lock$R), required = TRUE)
   repos <- repos[!grepl("/container-binaries/|/__linux__/", repos)]
   if (!length(repos)) stop("No source repository in the lockfile.")
@@ -339,7 +344,7 @@ renvvv_restore_exact <- renv3_restore_exact
     unresolved[blocked] <- "Unresolved hard dependency."
     records[blocked] <- NULL
   }
-  list(requested = requested, records = records, unresolved = unresolved)
+  list(requested = requested, records = records, unresolved = c(issues, unresolved))
 }
 
 .scan_cached <- function(pkg, library, repos, bioc, acceptable) {

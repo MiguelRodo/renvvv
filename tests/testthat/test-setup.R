@@ -525,6 +525,53 @@ test_that("rechecking a version keeps discovery failures for the same package", 
   expect_identical(verify$unresolved$stats, "Discovery failed")
 })
 
+test_that("locked setup retains readable discoveries and respects ignored packages", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  old <- options(renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$new)),
+               Packages = list(dcStay = list(Package = "dcStay", Version = "1.0.0",
+                                              Source = "Repository", Repository = "CRAN")))
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  renv::settings$ignored.packages(c("dcSkipped", "dcAbsent"), project = sb$project)
+  writeLines(c("Package: demo", "Version: 0.1", "Imports: dcAbsent (>= 1.0)"),
+             file.path(sb$project, "DESCRIPTION"))
+  writeLines("private_source <-", file.path(sb$project, "broken.R"))
+  script <- file.path(sb$project, "analysis.R")
+  writeLines(c("library(dcUp)", "library(dcSkipped)"), script)
+
+  output <- capture.output(messages <- capture.output(
+    run <- renv3_setup(sb$project, sb$library, prefer_binaries = FALSE),
+    type = "message"
+  ))
+  scan <- run$phases$populate$scan
+  expect_identical(scan$requested, "dcUp")
+  expect_identical(scan$planned, "dcUp")
+  expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "2.0.0")
+  expect_identical(.recovery_run_fixture(sb$library, "dcStay"), "1.0.0")
+  expect_false(any(dir.exists(file.path(sb$library, c("dcSkipped", "dcAbsent")))))
+  expect_identical(run$status, "partial")
+  verify <- run$phases$verify
+  expect_identical(verify$status, "partial")
+  expect_identical(verify$checked, 3L)
+  expect_identical(verify$verified, 2L)
+  expect_match(verify$unresolved$dcAbsent, "missing")
+  expect_identical(verify$unresolved$scan, scan$discovery_issues$scan)
+  expect_match(verify$unresolved$scan, "discovery")
+  expect_false(any(grepl("private_source", c(verify$unresolved$scan, messages, output))))
+  expect_identical(tools::md5sum(path), before)
+
+  writeLines("library(dcSkipped)", script)
+  empty <- .restore_scan(sb$project, lock, sb$library)
+  expect_length(empty$requested, 0L)
+  expect_identical(empty$unresolved[["scan"]], verify$unresolved$scan)
+})
+
 test_that("unlocked setup reports incomplete discovery and installs readable scripts' dependencies", {
   skip_on_cran()
   sb <- .recovery_sandbox()

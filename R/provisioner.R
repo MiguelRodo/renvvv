@@ -130,6 +130,9 @@ renvvv_provisioner <- renv3_provisioner
                          isolate_site = FALSE) {
   environment(fun) <- baseenv()
   env <- callr::rcmd_safe_env()
+  if (identical(getOption("renv.config.cache.enabled"), FALSE)) {
+    env[["RENV_CONFIG_CACHE_ENABLED"]] <- "FALSE"
+  }
   if (isolate_site) {
     # R 4.0's .libPaths() cannot exclude .Library.site after startup.
     env[["R_LIBS_SITE"]] <- tempfile("renvvv-empty-site-")

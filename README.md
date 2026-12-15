@@ -80,7 +80,7 @@ after population. If an update satisfies the project's minimum version,
 the earlier shortfall stays in the population report and final verification
 checks the updated version. Setup never takes a snapshot.
 
-If renv reports a script it cannot parse in a project without a lockfile,
+If renv reports a script it cannot parse,
 setup keeps packages found in readable files and reports an incomplete scan
 in `result$phases$verify$unresolved`. Fix the script and rerun setup.
 An incomplete scan also prevents `renv3_init()` from writing a snapshot.
@@ -125,9 +125,11 @@ For tools that manage a separate study library, check the project renv
 pin independently. Staged restore excludes renv from its package totals.
 An invisible `TRUE` means the operation ran. Request `details = TRUE` and
 verify the study library before building. During dependency discovery,
-init and population ignore references to the package under development
-by default, including references in its own tests. Explicit requests and
-renv's include-self settings still apply.
+init and population respect the project's `ignored.packages` setting and
+ignore references to the package under development by default, including
+references in its own tests. Explicit requests and renv's include-self
+settings still apply. Setup checks hard DESCRIPTION requirements even if
+you manage those packages separately.
 
 Population keeps the locked Bioconductor release by default. To try a
 newer release compatible with your R, pass its version explicitly, for
@@ -282,7 +284,8 @@ renvvv::renv3_restore(prefer_cache = FALSE, details = TRUE) # exact for this cal
 
 * `prefer_cache` uses a cached pin first, otherwise the newest cached copy,
   even an older version, then restores misses. Inspect substitutions before
-  relying on results.
+  relying on results. Disabling the installed-package cache globally or
+  through the project's `use.cache` setting disables this lookup.
 * `exact_or_newer` allows eligible newer binaries or cached versions while
   preserving Git pins. Verified archive policies use native renv.
 * `exact_then_newer` is the ordinary default. It tries upgrades only after
@@ -291,6 +294,14 @@ renvvv::renv3_restore(prefer_cache = FALSE, details = TRUE) # exact for this cal
 
 Explicit restore choices win. These settings leave plain `renv::restore()`,
 image prewarming and the lockfile alone.
+
+When you pass `args_restore = list(exclude = ...)`, independent excluded
+packages stay out of retries. As in renv, a requested package can still
+require one of them as a dependency. For a specific subset, call
+`renv::restore(packages = ...)` directly. The development wrapper rejects
+`args_restore$packages` to avoid accidentally restoring the entire lock.
+The default R summary names failed
+packages and their blocked dependents. Use `details = TRUE` for the full list.
 
 ### Use a separate renv for provisioning
 

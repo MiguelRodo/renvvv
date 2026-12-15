@@ -21,6 +21,15 @@ test_that("native restore shows a direct compiler error and a separate download 
   for (pkg in c("dcBroken", "dcMissing")) {
     expect_true(paste0("strategy ", pkg, ": ", rows[[pkg]]$recovery$error) %in% lines)
   }
+
+  messages <- testthat::capture_messages(renv3_restore(
+    args_restore = list(lockfile = path, project = sb$project, library = sb$library),
+    backend = "native", details = FALSE
+  ))
+  messages <- cli::ansi_strip(messages)
+  failed <- grep("Could not restore ", messages, value = TRUE)
+  expect_true(any(grepl("dcBroken", failed) & grepl("dcMissing", failed)))
+  expect_true(any(grepl("dcBlocked is blocked by dcMissing", messages)))
 })
 
 test_that("only safe package-specific evidence is visible even with verbose renv", {
@@ -46,4 +55,35 @@ test_that("only safe package-specific evidence is visible even with verbose renv
     fetch = "Download failed: HTTP 404", build = output[3L], other = "Compilation failed."
   ))
   expect_false(any(grepl("private|example.org|user:pw", readLines(progress))))
+})
+
+test_that("automatic and legacy restore skip excluded roots on every attempt", {
+  skip_if_not("exclude" %in% names(formals(renv::restore)))
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages[c("dcABefore", "dcZAfter")]
+  for (args in list(list(), list(backend = NULL))) {
+    sb <- .recovery_sandbox()
+    path <- file.path(sb$project, "renv.lock")
+    renv::lockfile_write(lock, path)
+    before <- tools::md5sum(path)
+    args$args_restore <- list(lockfile = path, project = sb$project, library = sb$library,
+                              exclude = "dcABefore")
+    args$details <- TRUE
+    result <- suppressMessages(do.call(renv3_restore, args))
+    rows <- stats::setNames(result$packages, vapply(result$packages, `[[`, "", "package"))
+    expect_identical(result$status, "complete")
+    expect_identical(rows$dcABefore$outcome, "skipped")
+    expect_identical(rows$dcABefore$attempts, 0L)
+    expect_false(file.exists(file.path(sb$library, "dcABefore")))
+    expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "1.0.0")
+    expect_identical(tools::md5sum(path), before)
+  }
+})
+
+test_that("a requested subset cannot silently become a full restore", {
+  sb <- .recovery_sandbox()
+  args <- list(project = sb$project, library = sb$library, packages = "dcMissing")
+  expect_error(renv3_restore(args_restore = args), "for a subset", fixed = TRUE)
+  expect_error(renv3_restore_and_update(args_restore = args), "for a subset", fixed = TRUE)
+  expect_length(list.files(sb$library, all.files = TRUE, no.. = TRUE), 0L)
 })

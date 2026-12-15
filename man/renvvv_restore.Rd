@@ -48,7 +48,11 @@ operations. Default is \code{FALSE}.}
 \item{transactional}{Logical. Whether to use transactional package
 restoration. Default is \code{FALSE}.}
 
-\item{args_restore}{List. Arbitrary arguments to pass down to \code{renv::restore()}.}
+\item{args_restore}{List of arguments for \code{renv::restore()}. Use the
+top-level \code{prompt} and \code{transactional} arguments. Use \code{skip} to exclude
+packages. An \code{exclude} entry keeps independent packages out of retries,
+subject to renv's recursive dependency rules. A non-NULL \code{packages}
+entry is rejected. Use \code{renv::restore(packages = ...)} for a subset.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}
 when fallback installations occur.}

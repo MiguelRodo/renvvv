@@ -58,10 +58,11 @@ For example, if the lock has 1.0 and DESCRIPTION requires at least 2.0,
 population records the shortfall. If `--update` installs a working 2.0
 and all other checks pass, setup exits successfully.
 
-If a script cannot be parsed in a project without a lockfile, setup and
+If renv reports that it cannot parse a script, setup and
 populate keep packages found in readable files and exit 2. Fix the script
 and rerun the command. An incomplete scan prevents `init --snapshot` from
-writing a lockfile.
+writing a lockfile. Automatic discovery respects the project's
+`ignored.packages` setting. Setup still checks hard DESCRIPTION requirements.
 
 Only an explicit upgrade can change the project's renv pin and activation
 files. This is separate from downloading a cache-aware provisioning worker.
@@ -97,6 +98,8 @@ These are the development commands. In v0.14.0 plain `restore` is exact-only.
 Plain `restore` honors the R package's `RENVVV_RESTORE_POLICY` setting.
 Choose `exact_then_newer` (default), `exact`, `exact_or_newer` or `prefer_cache`.
 The `--exact` and `--relaxed` flags take precedence.
+The `prefer_cache` policy skips cache lookup when the selected project
+disables `use.cache` or you set `RENV_CONFIG_CACHE_ENABLED=false`.
 
 The default policy keeps successful exact restores and checks newer
 candidates against the dependencies selected in the same pass.

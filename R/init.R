@@ -20,13 +20,16 @@
 #' @param packages Character vector of packages to install, with the references
 #'   accepted by [renv3_install()]. `NULL` (default) installs the packages
 #'   that `renv::dependencies()` finds in the project, other than base
-#'   packages and renv. Discovery keeps installed versions satisfying hard
+#'   packages, renv and the project's ignored packages. An incomplete scan
+#'   retains readable discoveries and prevents a snapshot.
+#'   Discovery keeps installed versions satisfying hard
 #'   DESCRIPTION requirements and uses existing lockfile versions as minimums.
 #'   For exact versions and source identities use [renvvv_restore()].
 #'   `character(0)` installs nothing.
 #' @param prefer_cache Logical. Prefer the newest cached version of each
 #'   package, downloading only on a cache miss; see [renv3_install()].
-#'   Default is `TRUE`.
+#'   Default is `TRUE`. Disabling renv's installed-package cache disables
+#'   this preference.
 #' @param snapshot Logical. Whether to write the lockfile with
 #'   `renv::snapshot()` afterwards. Default is `TRUE`.
 #' @param details Logical. If `TRUE`, return the
@@ -75,6 +78,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   old <- options(renv.config.auto.snapshot = FALSE)
   on.exit(options(old), add = TRUE)
   lockfile <- renv::paths$lockfile(project = project)
+  prefer_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(project)
   .strategy_start("Initialise", project, NULL, lockfile,
     if (is.null(packages)) "Discover dependencies and retain versions meeting project requirements." else
       "Use the supplied package list.",
@@ -102,11 +106,9 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   bounds <- NULL
   retained <- character()
   if (is.null(packages)) {
-    deps <- withCallingHandlers(.project_dependencies(project, errors = "reported"),
-      renv.dependencies.problems = function(cnd) {
-        scan_issue <<- "Dependency discovery was incomplete."
-      }
-    )
+    scan <- .discover_dependencies(project)
+    deps <- scan$deps
+    scan_issue <- scan$issue
     if (!is.null(scan_issue)) .strategy(scan_issue, " Continuing with discovered packages.")
     base <- rownames(utils::installed.packages(priority = "base"))
     packages <- setdiff(unique(deps$Package), c("renv", base))
@@ -322,12 +324,22 @@ renvvv_init <- renv3_init
   deps
 }
 
+.discover_dependencies <- function(project, ...) {
+  issue <- NULL
+  deps <- withCallingHandlers(.project_dependencies(project, errors = "reported", ...),
+    renv.dependencies.problems = function(cnd) {
+      issue <<- "Dependency discovery was incomplete."
+    }
+  )
+  list(deps = deps, issue = issue)
+}
+
 .project_dependencies <- function(project, ...) {
   deps <- .scan_dependencies(project, ...)
   path <- file.path(project, "DESCRIPTION")
   desc <- if (file.exists(path)) tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
-  self <- .snapshot_self(project, desc)
-  if (length(self)) deps <- deps[!deps$Package %in% self, , drop = FALSE]
+  ignored <- c(renv::settings$ignored.packages(project = project), .snapshot_self(project, desc))
+  if (length(ignored)) deps <- deps[!deps$Package %in% ignored, , drop = FALSE]
   # A custom renv directory may expose the bootstrap's own imports to discovery.
   activate <- file.path(.project_renv_root(project), "activate.R")
   if (!file.exists(activate)) return(deps)

@@ -24,7 +24,11 @@
 #'   operations. Default is `FALSE`.
 #' @param transactional Logical. Whether to use transactional package
 #'   restoration. Default is `FALSE`.
-#' @param args_restore List. Arbitrary arguments to pass down to `renv::restore()`.
+#' @param args_restore List of arguments for `renv::restore()`. Use the
+#'   top-level `prompt` and `transactional` arguments. Use `skip` to exclude
+#'   packages. An `exclude` entry keeps independent packages out of retries,
+#'   subject to renv's recursive dependency rules. A non-NULL `packages`
+#'   entry is rejected. Use `renv::restore(packages = ...)` for a subset.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`
 #'   when fallback installations occur.
 #' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
@@ -185,6 +189,10 @@ renv3_restore <- function(github = TRUE,
                            split_depth = 3L,
                            retain_installed = FALSE,
                            binary_policy = NULL) {
+  if (!is.null(args_restore[["packages"]])) {
+    stop("Use renv::restore(packages = ...) for a subset, or skip to exclude packages.",
+         call. = FALSE)
+  }
   defaults <- missing(binary_policy) && missing(prefer_cache) && missing(relaxed) &&
       !isTRUE(skip_incompatible) && missing(use_pak) && !isTRUE(transactional) && !isTRUE(biocmanager_install) &&
       isTRUE(non_github) && (missing(backend) || !is.null(backend))
@@ -222,6 +230,8 @@ renv3_restore <- function(github = TRUE,
     binary_policy <- NULL
     first <- configured_exact <- FALSE
   }
+  # Excluded roots must stay out of individual retries. Leave recursion to renv.
+  skip <- union(skip, args_restore[["exclude"]])
   active <- if (isTRUE(non_github)) setdiff(names(lock$Packages), skip)
   release_urls <- any(vapply(lock$Packages[active], .policy_release_url, FALSE))
   if (release_urls) {
@@ -232,6 +242,7 @@ renv3_restore <- function(github = TRUE,
     if (is.null(binary_policy)) binary_policy <- "exact"
     if (is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
   }
+  use_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(args_restore$project)
   count <- length(setdiff(names(lock$Packages), c("renv", skip)))
   .strategy_start(
     if (is.null(lock)) "Restoring packages" else
@@ -239,7 +250,7 @@ renv3_restore <- function(github = TRUE,
     args_restore$project, args_restore$library, args_restore$lockfile,
     if (first) "Exact first. Only unresolved packages may use compatible newer versions." else
       if (identical(binary_policy, "exact_or_newer")) "Compatible newer versions allowed immediately." else
-      if (isTRUE(prefer_cache)) "Prefer cached versions, including older alternatives." else
+      if (use_cache) "Prefer cached versions, including older alternatives." else
       if (isTRUE(relaxed)) "Allow compatible alternatives and keep installed packages." else
       if (!is.null(backend)) "Exact versions only. No substitutions." else
         "Try locked versions, then retry individual failures.",
@@ -266,7 +277,7 @@ renv3_restore <- function(github = TRUE,
     if (!is.null(delegated)) return(invisible(delegated))
   }
   if (isTRUE(prefer_cache)) {
-    if (identical(backend, "auto")) native_reason <- "prefer_cache uses its own cache installer"
+    if (identical(backend, "auto") && use_cache) native_reason <- "prefer_cache uses its own cache installer"
     args_restore <- .provision_target_args(args_restore)
     # The project selects the lock and default library. Validate all other options.
     cache_args <- args_restore
@@ -346,6 +357,8 @@ renv3_restore <- function(github = TRUE,
     }
   }
 
+  # Keep the ordinary cache-miss fallback even when renv disables cache lookups.
+  prefer_cache <- use_cache
   # Resolve targets the same way with or without details.
   args_restore <- .provision_target_args(args_restore)
   if (is.null(args_install$library) && is.null(args_install$project)) {
@@ -378,7 +391,7 @@ renv3_restore <- function(github = TRUE,
           "restore", unlist(package_list, use.names = FALSE), lockfile_list_pkg,
           library = args_restore$library,
           fallback = args_install$library, use_pak = use_pak,
-          repositories = if (isTRUE(prefer_cache)) unlist(lock$R$Repositories)
+          repositories = unlist(lock$R$Repositories)
         )
       }
       .renv_restore_or_update_impl(

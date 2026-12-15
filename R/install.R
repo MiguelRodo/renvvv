@@ -110,6 +110,10 @@ renv3_install <- function(packages,
                            split_depth = 3L) {
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  if (isTRUE(prefer_cache)) {
+    .check_cache_options(args_install = args_install)
+    prefer_cache <- .recovery_cache_enabled(args_install$project)
+  }
   .strategy_start("Installing packages", args_install$project, args_install$library, NULL,
     "Try a batch first and retry only missing or unchanged packages after an error.",
     if (isTRUE(prefer_cache)) " Prefer the newest eligible cached versions, even across sources.",
@@ -118,9 +122,6 @@ renv3_install <- function(packages,
   if (!is.null(backend)) {
     delegated <- .backend_delegate("install", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
-  }
-  if (isTRUE(prefer_cache)) {
-    .check_cache_options(args_install = args_install)
   }
   if (!is.null(backend)) .recovery_check_args(split_depth, "exact", FALSE)
   # Sanitize to prevent overriding core arguments

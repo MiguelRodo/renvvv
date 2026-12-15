@@ -1708,20 +1708,35 @@
   run$unavailable <- population$unavailable
   migrated <- intersect(names(run$original), names(run$outcomes)[run$outcomes == "exact"])
   run$outcomes[migrated] <- "substituted"
-  changed <- names(run$outcomes)[run$outcomes == "substituted"]
+  outcomes <- run$outcomes[!names(run$outcomes) %in% skip]
+  summarize <- function(items) {
+    paste0(paste(utils::head(items, 4L), collapse = ", "),
+           if (length(items) > 4L) paste0(" and ", length(items) - 4L, " more"))
+  }
+  changed <- names(outcomes)[outcomes == "substituted"]
   if (length(changed) && !.strategy_quiet()) {
     changes <- vapply(changed, function(pkg) {
       row <- run$rows[[pkg]]
       version <- if (pkg %in% names(run$original)) run$original[[pkg]]$Version else row$requested
       paste0(pkg, " ", version, " -> ", row$version)
     }, "")
-    .strategy("Substituted ", paste(utils::head(changes, 4L), collapse = ", "),
-              if (length(changes) > 4L) paste0(" and ", length(changes) - 4L, " more"), ".")
+    .strategy("Substituted ", summarize(changes), ".")
   }
-  counts <- table(factor(run$outcomes[!names(run$outcomes) %in% skip],
-                         c("exact", "substituted", "failed", "blocked")))
+  counts <- table(factor(outcomes, c("exact", "substituted", "failed", "blocked")))
   .strategy("Restore results include ", paste(as.integer(counts), names(counts), collapse = ", "), ".")
   if (!isTRUE(details)) {
+    failed <- names(outcomes)[outcomes == "failed"]
+    blocked <- names(outcomes)[outcomes == "blocked"]
+    if (length(failed)) .strategy("Could not restore ", summarize(failed), ".")
+    for (pkg in utils::head(blocked, 4L)) {
+      deps <- setdiff(run$closures[[pkg]], pkg)
+      causes <- intersect(deps, failed)
+      if (identical(pin$action, "blocked") && pkg %in% pin$dependents) causes <- union(causes, "renv")
+      if (!length(causes)) causes <- intersect(deps, blocked)
+      if (!length(causes)) causes <- "incompatible dependencies"
+      .strategy(pkg, " is blocked by ", summarize(causes), ".")
+    }
+    if (length(blocked) > 4L) .strategy(length(blocked) - 4L, " more blocked requests.")
     used <- unique(vapply(report$events, `[[`, "", "backend"))
     if (isTRUE(pin$native_attempted)) used <- union("renv", used)
     .strategy_result(list(operation = "restore", status = "finished", effective_backends = used), selection)
