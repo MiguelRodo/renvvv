@@ -173,6 +173,19 @@ test_that("a warm library cannot hide a missing lockfile dependency", {
     Filter(function(row) row$package == "dcProbeUser", result$packages)[[1L]]
   }
   expect_identical(inspect()$requirements, "satisfied")
+  lock$Packages$dcProbeUser$Requirements <- NULL
+  for (field in c("Imports", "Depends", "LinkingTo")) {
+    full <- lock
+    full$Packages$dcProbeUser[[field]] <- "dcProbe (>= 1.0.0)"
+    full$Packages$dcProbeUser$Suggests <- "dcOptional"
+    renv::lockfile_write(full, file.path(sb$project, "renv.lock"))
+    expect_identical(inspect()$requirements, "satisfied")
+  }
+  full$Packages$dcProbeUser$Requirements <- "dcProbe"
+  full$Packages$dcProbeUser$Imports <- "broken (>= )"
+  renv::lockfile_write(full, file.path(sb$project, "renv.lock"))
+  result <- renv3_status(sb$project, sb$library)
+  expect_match(result$issues[["dcProbeUser"]], "invalid lockfile dependency.*for dcProbe$")
   expect_true(file.rename(file.path(sb$library, "dcProbe"), file.path(sb$root, "dcProbe")))
   expect_identical(inspect()$requirements, "blocked")
 })
@@ -229,4 +242,29 @@ test_that("a leftover DESCRIPTION does not satisfy installed dependencies", {
   expect_identical(rows$dcProbeUser$requirements, "blocked")
   expect_identical(as.character(rows$dcProbeUser$blocked_by), "dcProbe")
   expect_identical(rows$dcProbeUser$loadability, "not_checked")
+})
+
+test_that("status distinguishes conflicting binary provenance from missing evidence", {
+  sb <- .recovery_sandbox()
+  url <- paste0("https://github.com/example/builds/releases/download/",
+                "fixture-1.0.0/fixture_1.0.0-target.tar.gz")
+  rec <- list(Package = "fixture", Version = "1.0.0", Source = "URL", RemoteType = "url",
+              RemoteUrl = url, RemotePkgRef = paste0("url::", url),
+              "X-Binary-Source" = "CRAN", "X-Binary-Revision" = "1.0.0",
+              "X-Binary-Source-SHA256" = strrep("a", 64))
+  desc <- rec
+  desc$Built <- paste(paste("R", getRversion()), R.version$platform, "today", .Platform$OS.type, sep = "; ")
+  inspect <- function(installed, pin = rec) {
+    write.dcf(as.data.frame(installed, check.names = FALSE), file.path(sb$library, "DESCRIPTION"))
+    .status_source(sb$library, pin, NULL)
+  }
+  expect_identical(inspect(desc), "match")
+  for (key in c("X-Binary-Source", "X-Binary-Revision", "X-Binary-Source-SHA256", "RemotePkgRef")) {
+    other <- desc
+    other[[key]] <- "other"
+    expect_identical(inspect(other), "different", info = key)
+    other[[key]] <- NULL
+    expect_identical(inspect(other), "unverified", info = key)
+    expect_identical(inspect(desc, rec[names(rec) != key]), "unverified", info = key)
+  }
 })

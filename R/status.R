@@ -69,11 +69,16 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   if (!is.null(requirements$description_issue)) issues["DESCRIPTION"] <- requirements$description_issue
   pinned <- c(names(records), base, "R")
   for (pkg in names(records)) {
-    missing <- setdiff(unlist(records[[pkg]]$Requirements, use.names = FALSE), pinned)
-    if (!length(missing)) next
-    issue <- paste(pkg, "requires missing lockfile records for", paste(missing, collapse = ", "))
-    if (pkg %in% names(issues)) issue <- paste(issues[[pkg]], issue, sep = ". ")
-    issues[pkg] <- issue
+    record <- records[[pkg]]
+    required <- union(unlist(record$Requirements, use.names = FALSE), .policy_deps(record)$package)
+    missing <- setdiff(required[!is.na(required)], pinned)
+    if (!length(missing) && !anyNA(required)) next
+    issues[pkg] <- paste(c(
+      if (pkg %in% names(issues)) issues[[pkg]],
+      if (anyNA(required)) paste(pkg, "has an invalid lockfile dependency declaration"),
+      if (length(missing)) paste(pkg, "requires missing lockfile records for",
+                                 paste(missing, collapse = ", "))
+    ), collapse = ". ")
   }
   packages <- sort(unique(c(rownames(installed), names(records), discovered)))
   if (check_load) {
@@ -159,21 +164,20 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
       if (is.null(rec$RemoteSubdir) && !is.na(desc["RemoteSubdir"]) &&
           nzchar(desc["RemoteSubdir"])) return("different")
     }
+    release <- identical(rec$Source, "URL")
+    binary <- c("X-Binary-Source", "X-Binary-Revision", "X-Binary-Source-SHA256")
+    if (release && !is.na(type) && type != "url") return("different")
+    if (release || git) {
+      fields <- if (release) c("RemoteUrl", "RemotePkgRef", binary) else
+        c("RemoteSha", "RemoteUrl", "RemoteHost", "RemoteRepo", "RemoteUsername", "RemoteSubdir")
+      if (any(vapply(fields, function(key) {
+        !is.null(rec[[key]]) && !is.na(desc[key]) && !identical(unname(desc[key]), rec[[key]])
+      }, FALSE))) return("different")
+      if (release && any(vapply(rec[binary], is.null, FALSE))) return("unverified")
+    }
     if (.policy_origin(desc, rec, repo, bioc, path)) return("match")
     repository <- isTRUE(rec$Source %in% c("Repository", "Bioconductor"))
     if (repository && !is.na(type) && !type %in% c("standard", "cran", "bioc")) return("different")
-    if (identical(rec$Source, "URL")) {
-      if (!is.na(type) && type != "url") return("different")
-      if (!is.null(rec$RemoteUrl) && !is.na(desc["RemoteUrl"]) &&
-          desc["RemoteUrl"] != rec$RemoteUrl) return("different")
-    }
-    if (git) {
-      fields <- intersect(names(rec), c("RemoteSha", "RemoteUrl", "RemoteHost", "RemoteRepo",
-                                        "RemoteUsername", "RemoteSubdir"))
-      if (any(vapply(fields, function(key) {
-        !is.na(desc[key]) && !identical(unname(desc[key]), rec[[key]])
-      }, FALSE))) return("different")
-    }
     origin <- unname(desc["RemoteRepos"])
     if (is.na(origin) && grepl("^[A-Za-z][A-Za-z0-9+.-]*://", desc["Repository"])) {
       origin <- unname(desc["Repository"])
