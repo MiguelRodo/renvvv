@@ -36,6 +36,11 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
   .strategy_start("Upgrading project renv", project, library, lockfile,
     "Select ", version, ". Update the renv pin and activation script. Startup files may change.",
     lock = lock)
+  # Package projects can keep their library outside the profile directory.
+  if (!dir.exists(dirname(lockfile)) &&
+      !dir.create(dirname(lockfile), recursive = TRUE, showWarnings = FALSE)) {
+    stop("Cannot create project lockfile directory.")
+  }
   if (!dir.exists(library) && !dir.create(library, recursive = TRUE)) {
     stop("Cannot create project library.")
   }

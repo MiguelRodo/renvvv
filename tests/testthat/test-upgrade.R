@@ -59,16 +59,12 @@ test_that("upgrade refuses unsafe targets and arbitrary Git refs", {
   expect_error(renv3_upgrade(), "safe project-local")
 })
 
-test_that("release and main select the installed version and source independently", {
-  ctx <- .setup_renv_project()
-  on.exit(.teardown_renv_project(ctx))
-  Sys.unsetenv("RENV_PATHS_LOCKFILE")
-  project <- getwd()
-  worker <- getNamespaceVersion("renv")
+.upgrade_fixture <- function() {
   repo <- tempfile()
   contrib <- file.path(repo, "src/contrib")
   dir.create(contrib, recursive = TRUE)
-  setwd(repo)
+  old <- setwd(repo)
+  on.exit(setwd(old))
   dir.create("renv")
   writeLines(c("Package: renv", "Version: 9.8.7", "Title: Test Fixture",
                "Description: Upgrade fixture.", "Author: Fixture",
@@ -77,7 +73,45 @@ test_that("release and main select the installed version and source independentl
   file.create("renv/NAMESPACE")
   utils::tar(file.path(contrib, "renv_9.8.7.tar.gz"), "renv", compression = "gzip")
   tools::write_PACKAGES(contrib)
-  setwd(project)
+  repo
+}
+
+test_that("setup creates a new profile lock directory before installing to an external library", {
+  sb <- .recovery_sandbox()
+  old <- options(renv.userdir.override = file.path(sb$root, "user"))
+  on.exit(options(old), add = TRUE)
+  profile <- Sys.getenv("RENV_PROFILE", unset = NA)
+  on.exit(if (is.na(profile)) Sys.unsetenv("RENV_PROFILE") else
+    Sys.setenv(RENV_PROFILE = profile), add = TRUE)
+  Sys.setenv(RENV_PROFILE = "dev", RENV_CONFIG_PAK_ENABLED = "FALSE")
+  project <- sb$project
+  writeLines(c("Package: demo", "Version: 0.1", "Imports: renv"), file.path(project, "DESCRIPTION"))
+  dir.create(file.path(project, "renv"))
+  writeLines("# existing activation script", file.path(project, "renv/activate.R"))
+  library <- renv::paths$library(project = project)
+  stopifnot(startsWith(library, file.path(sb$root, "user/")))
+  lock <- file.path(project, "renv/profiles/dev/renv.lock")
+  repos <- c(local = .recovery_file_url(.upgrade_fixture()))
+  blocked <- file.path(project, "renv/profiles")
+  file.create(blocked)
+  expect_error(renv3_upgrade(project, "9.8.7", repos), "lockfile directory")
+  expect_false(dir.exists(library))
+  unlink(blocked)
+  run <- renv3_setup(project, upgrade = "9.8.7", repos = repos, prefer_binaries = FALSE)
+  expect_identical(run$status, "complete")
+  expect_identical(.pkg_installed_version("renv", library), "9.8.7")
+  expect_identical(renv::lockfile_read(lock)$Packages$renv$Version, "9.8.7")
+  expect_false(file.exists(file.path(project, "renv.lock")))
+})
+
+test_that("release and main select the installed version and source independently", {
+  ctx <- .setup_renv_project()
+  on.exit(.teardown_renv_project(ctx))
+  Sys.unsetenv("RENV_PATHS_LOCKFILE")
+  project <- getwd()
+  worker <- getNamespaceVersion("renv")
+  repo <- .upgrade_fixture()
+  contrib <- file.path(repo, "src/contrib")
   repos <- c(local = .recovery_file_url(repo))
   lock <- renv::paths$lockfile(project = project)
   cran <- c(CRAN = .empty_repo())

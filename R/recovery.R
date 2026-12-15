@@ -822,8 +822,18 @@
 
   copy_cache <- .recovery_copy_cache()
   stage_packages <- function(paths, dir) {
-    if (copy_cache) file.copy(paths, dir, recursive = TRUE) else
-      .recovery_link(paths, file.path(dir, basename(paths)))
+    if (copy_cache) {
+      # Only cache entries need private copies. R's bundled packages must
+      # still resolve to .Library so the origin check can verify them.
+      roots <- caches()
+      if (length(roots)) roots <- paste0(roots, "/")
+      copy <- vapply(normalizePath(paths, winslash = "/"), function(path) {
+        any(startsWith(path, roots))
+      }, FALSE)
+      if (any(copy) && !all(file.copy(paths[copy], dir, recursive = TRUE))) return(FALSE)
+      paths <- paths[!copy]
+    }
+    if (!length(paths)) TRUE else .recovery_link(paths, file.path(dir, basename(paths)))
   }
   observed <- stats::setNames(rep("missing", length(packages)), packages)
   variants <- character()
