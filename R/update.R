@@ -115,8 +115,9 @@
 #' An explicitly supplied lockfile path must exist.
 #'
 #' The project's renv pin is never updated, a lockfile pinning pak uses native
-#' renv, the lockfile is not written (`lock = FALSE` unless supplied in
-#' `args_update`) and no automatic snapshot is taken. With `details = TRUE`,
+#' renv and no automatic snapshot is taken. Staged updates and updates
+#' with package holds reject `lock = TRUE` in either argument list. Snapshot
+#' the verified library separately. With `details = TRUE`,
 #' installed packages also have their namespace loadability checked in a
 #' fresh R process.
 #'
@@ -176,10 +177,8 @@ renv3_update <- function(github = TRUE,
   settings <- .update_settings(args_update$project)
   types <- settings$types
   skip <- union(skip, settings$ignored)
-  if (!check) {
-    .check_filtered_update(types, args_update, args_install, backend,
-                           prefer_cache, biocmanager_install)
-  }
+  .check_update_controls(settings, args_update, args_install, backend,
+                         prefer_cache, biocmanager_install, skip, check)
   # The lockfile specifies which packages to update.
   lock_args <- list(project = args_update$project, lockfile = args_update$lockfile)
 
@@ -343,6 +342,9 @@ renvvv_update <- renv3_update
     }
     args[check] <- NULL
   }
+  if (any(names(args) %in% c("l", "lo", "loc", "e", "ex", "exc", "excl", "exclu", "exclud"))) {
+    stop("Spell out lock and exclude in update arguments.", call. = FALSE)
+  }
   if (sum(names(args) %in% "exclude") > 1L) {
     stop("Supply exclude only once per argument list.", call. = FALSE)
   }
@@ -383,7 +385,7 @@ renvvv_update <- renv3_update
                                  skip, args_update, args_install, prefer_binaries, ncpus,
                                  details, bioc = NULL, types = character()) {
   args <- .update_target_args(args_update, args_install)
-  if (is.null(args$lock)) args$lock <- FALSE
+  args$lock <- FALSE
   # Resolve the target identically with or without details.
   args <- .provision_target_args(args)
   library <- args$library

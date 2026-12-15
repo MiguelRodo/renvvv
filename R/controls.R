@@ -43,17 +43,24 @@
   NULL
 }
 
-.check_filtered_update <- function(types, args_update, args_install, backend,
-                                   prefer_cache, biocmanager_install) {
-  if (!length(types)) return(invisible(NULL))
-  # renv can write staged dependencies to the lock before we reject them.
-  for (args in list(args_update, args_install)) {
-    for (i in which(names(args) == "lock")) {
-      if (!is.null(args[[i]]) && !isFALSE(args[[i]])) {
-        stop("Project update.filter cannot be combined with lock = TRUE.", call. = FALSE)
+.check_update_controls <- function(settings, args_update, args_install, backend,
+                                   prefer_cache, biocmanager_install, skip, check = FALSE) {
+  # Even without an explicit hold, staged publication can reject transitive
+  # upgrades after renv has already written its temporary solution to disk.
+  staged <- !is.null(backend) && !prefer_cache && !biocmanager_install
+  held <- length(settings$types) || length(settings$ignored) || length(skip) ||
+    length(args_update[["exclude"]]) || length(args_install[["exclude"]])
+  if (staged || held) {
+    for (args in list(args_update, args_install)) {
+      for (i in which(names(args) == "lock")) {
+        if (!is.null(args[[i]]) && !isFALSE(args[[i]])) {
+          stop("Staged updates and package holds cannot be combined with lock = TRUE. ",
+               "Snapshot the verified library separately.", call. = FALSE)
+        }
       }
     }
   }
+  if (check || !length(settings$types)) return(invisible(NULL))
   if (is.null(backend) || prefer_cache || biocmanager_install) {
     stop("Project update.filter requires staged updates. Use backend = 'auto' or 'native'.")
   }
