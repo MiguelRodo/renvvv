@@ -239,6 +239,17 @@ test_that("an R package can use renv's default project-specific library", {
   expect_error(.upgrade_check(sb$project), "safe project-local")
 })
 
+test_that("release retrieval stages the artifact in a canonical directory", {
+  old <- options(renv.config.ppm.enabled = FALSE, renv.config.crandb.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  sb <- .recovery_sandbox()
+  repos <- c(local = .recovery_file_url(.upgrade_fixture()))
+  release <- .upgrade_release(file.path(sb$project, "."), sb$library, "9.8.7", repos, FALSE)
+  path <- release$install$Path
+  expect_identical(path, normalizePath(path, winslash = "/", mustWork = TRUE))
+  expect_identical(dirname(dirname(path)), sb$project)
+})
+
 test_that("an explicit renv release uses the first repository supplying that version", {
   sb <- .recovery_sandbox()
   Sys.setenv(RENV_CONFIG_CACHE_ENABLED = "FALSE")

@@ -273,6 +273,8 @@ renvvv_upgrade <- renv3_upgrade
     }
     dir <- tempfile("retrieve-", tmpdir = work)
     if (!dir.create(dir)) stop("Cannot stage the requested renv release.")
+    # On Windows tempfile() uses backslashes but dirname() returns forward slashes.
+    dir <- normalizePath(dir, winslash = "/", mustWork = TRUE)
     options(repos = source, renv.config.repos.override = source, renv.config.install.shortcuts = FALSE,
             renv.download.override = function(url, ...) {
               if (!startsWith(url, paste0(source, "/"))) stop("Unexpected renv repository.")
