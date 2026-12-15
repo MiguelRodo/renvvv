@@ -27,10 +27,10 @@ installation. Default is \code{FALSE}.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}.}
 
-\item{prefer_binaries}{Logical. If \code{TRUE} (default), temporarily configures
-binary package repositories (Posit Package Manager on supported Linux
-distros, \code{pkgType = "both"} on macOS/Windows) and enables
-\code{renv.config.ppm.enabled} for faster installations.}
+\item{prefer_binaries}{Logical. If \code{TRUE} (default), look for compatible
+binaries within the caller's repository and package type settings.
+On Linux, use \code{args_install = list(type = "source")} to request source,
+since the default \code{pkgType = "source"} also serves Linux binaries.}
 
 \item{ncpus}{Integer or \code{NULL}. Number of CPUs for parallel source builds.
 When \code{NULL} (default), respects any existing \code{getOption("Ncpus")},
@@ -57,8 +57,8 @@ complete.
 It cannot be combined with
 transactional installation or different target libraries. With this
 option, use only \code{library} in \code{args_install}, \code{args_restore}, and
-\code{args_update}. Standalone \code{\link[=renv3_restore]{renv3_restore()}} also accepts
-\code{args_restore$project} to select the project. Other arguments such
+\code{args_update}. Standalone \code{\link[=renv3_restore]{renv3_restore()}} and \code{\link[=renv3_update]{renv3_update()}} also accept
+\code{args_restore$project} and \code{args_update$project}, respectively. Other arguments such
 as \code{rebuild}, \code{lock}, and \code{clean} are rejected. If specifying a fallback or
 update library for a restore, also supply it in \code{args_restore$library}.
 The newest cached version of each package and of its cached hard

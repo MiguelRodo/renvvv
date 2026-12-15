@@ -50,6 +50,10 @@
 renv3_provision <- function(engine, operation, project, library, ...,
                               cache = NULL, profile = NULL, repos = NULL,
                               backend = engine$backend, staged = FALSE) {
+  if (.cache_site_policy()) {
+    stop("The isolated worker cannot preserve site cache ownership or permissions. Use native renv.",
+         call. = FALSE)
+  }
   tool_paths <- c(callr = .provision_require("callr"),
                   fs = .provision_require("fs"), cli = .provision_require("cli"))
   operation <- match.arg(operation, c("install", "restore", "update", "restore_and_update",
@@ -188,6 +192,9 @@ renvvv_provision <- renv3_provision
     stop("Use unique, named arguments for the selected renvvv operation.")
   }
   if (operation %in% c("update", "restore_and_update")) {
+    if (!is.null(args$check) && !isFALSE(args$check)) {
+      stop("Use renv3_update(check = TRUE) directly for a read-only plan.")
+    }
     .update_args(args$args_update)
     .update_args(args$args_install)
   }
@@ -206,6 +213,9 @@ renvvv_provision <- renv3_provision
       stop("Invalid or worker-controlled entries in ", arg, ".")
     }
   }
+  if (isTRUE(args$transactional)) stop("The worker cannot promise a transactional restore.")
+  .check_operation_controls(operation, args_restore = args$args_restore,
+                            args_update = args$args_update, args_install = args$args_install)
 }
 
 .provision_execute <- function(engine, operation, project, library, cache, profile,
@@ -316,7 +326,8 @@ renvvv_provision <- renv3_provision
   providers <- function() {
     .binary_providers(repos, lock$Bioconductor$Version, image_repos, explicit_repos)
   }
-  options(repos = repos, renv.config.repos.override = repos, renvvv.providers = providers)
+  options(repos = repos, renv.config.repos.override = repos, renvvv.providers = providers,
+          renvvv.provision.ppm = engine$ppm_enabled)
   if (operation == "install") {
     packages <- args$packages
     if (!is.character(packages) || !length(packages) || anyNA(packages)) {

@@ -74,19 +74,94 @@ test_that("real indexed binary, exact source, prewarm and offline cache preserve
   path <- file.path(sb$project, "renv.lock")
   renv::lockfile_write(lock, path)
   before <- tools::md5sum(path)
-  restore <- function(policy, target) {
+  restore <- function(policy, target, type = NULL) {
     result <- renvvv_restore(args_restore = list(lockfile = path, library = target, project = sb$project),
-                            binary_policy = policy, details = TRUE)
+                            binary_policy = policy, args_install = list(type = type), details = TRUE)
     result$packages[[1L]]
   }
   if (Sys.info()[["sysname"]] == "Linux") {
-    row <- restore("exact_or_newer", sb$library)
+    # A prebuilt Linux archive under src/contrib still isn't source.
+    binary_lock <- lock
+    binary_lock$Packages$procTest$Version <- "1.1"
+    renv::lockfile_write(binary_lock, path)
+    binary_bytes <- tools::md5sum(path)
+    miss <- restore("exact", sb$library, "source")
+    expect_identical(miss$acquisition, "missing")
+    expect_false(dir.exists(file.path(sb$library, "procTest")))
+    expect_identical(tools::md5sum(path), binary_bytes)
+    renv::lockfile_write(lock, path)
+
+    direct <- list(project = sb$project, library = sb$library, type = "source",
+                   repos = unlist(lock$R$Repositories))
+    rejected <- suppressWarnings(renv3_install("procTest@1.1", args_install = direct, details = TRUE))
+    expect_false(identical(rejected$status, "complete"))
+    expect_false(dir.exists(file.path(sb$library, "procTest")))
+    expect_false(dir.exists(file.path(renv::paths$cache(), "procTest")))
+
+    # Simulate a native binary platform, using the actual indexed prebuilt
+    # fixture for the only update permitted to reach renv.
+    local({
+      mixed <- lock
+      mixed$Packages$gitPin <- list(Package = "gitPin", Version = "1.0", Source = "GitHub",
+                                    RemoteUsername = "team", RemoteRepo = "gitPin", RemoteRef = "v1")
+      mixed$Packages$client <- list(Package = "client", Version = "1.0", Source = "Repository",
+                                    Requirements = "gitPin")
+      target <- tempfile(tmpdir = sb$root)
+      testthat::local_mocked_bindings(
+        .provider_options = function(args, ...) options(renvvv.provider.type = args$type),
+        .recovery_update = function(references, library, args, ...) {
+          expect_identical(references, c(procTest = "procTest"))
+          expect_identical(args$type, "binary")
+          utils::untar(file.path(repo, "procTest_1.1.tar.gz"), exdir = library, tar = "internal")
+          character()
+        }
+      )
+      result <- renv3_update(backend = "native", details = TRUE, args_update = list(
+        project = sb$project, library = target, lockfile = mixed, type = "binary"))
+      expect_identical(result$status, "partial")
+      expect_equal(sum(vapply(result$packages, function(row) row$outcome == "held_back", FALSE)), 2L)
+      expect_identical(.pkg_installed_version("procTest", target), "1.1")
+      expect_false(dir.exists(file.path(target, "gitPin")))
+    })
+
+    # Direct requests must fail before renv can follow a binary path as
+    # source or fall back from a missing native binary pin to an archive.
+    binary_path <- file.path("universe", "bin", "linux", "noble-x86_64", "4.6")
+    dir.create(binary_path, recursive = TRUE)
+    expect_true(file.copy(file.path(sb$root, "repo", "src"), binary_path, recursive = TRUE))
+    direct <- list(project = sb$project, library = sb$library, type = "source",
+                   repos = c(Test = .recovery_file_url(binary_path)))
+    opts <- options(renv.config.ppm.enabled = TRUE)
+    on.exit(options(opts), add = TRUE)
+    for (ppm in c(TRUE, FALSE)) {
+      options(renv.config.ppm.enabled = ppm)
+      expect_error(renv3_install("procTest", args_install = direct), "supply a source repository")
+    }
+    options(opts)
+    # The direct binary pin cannot fall back to an archived source even
+    # though the repository advertises newer binary versions.
+    index <- file.path(binary_path, "src", "contrib")
+    archive <- file.path(index, "Archive", "procTest")
+    dir.create(archive, recursive = TRUE)
+    file <- "procTest_1.0.tar.gz"
+    expect_true(file.rename(file.path(index, file), file.path(archive, file)))
+    tools::write_PACKAGES(index, type = "source", fields = "Built")
+    direct$type <- "binary"
+    expect_error(renv3_install("procTest@1.0", args_install = direct), "binary-only")
+    expect_false(dir.exists(file.path(sb$library, "procTest")))
+    expect_false(dir.exists(file.path(renv::paths$cache(), "procTest")))
+
+    # The source-only version must not be compiled when no binary matches.
+    miss <- restore("exact", sb$library, "binary")
+    expect_identical(miss$acquisition, "missing")
+    expect_false(dir.exists(file.path(sb$library, "procTest")))
+    row <- restore("exact_or_newer", sb$library, "binary")
     expect_identical(row$acquisition, "binary")
     expect_identical(row$actual_version, "1.1")
     expect_identical(row$outcome, "substituted")
     expect_identical(restore("exact_or_newer", sb$library)$acquisition, "installed")
   }
-  row <- restore("exact", sb$library)
+  row <- restore("exact", sb$library, "source")
   expect_identical(row$acquisition, "source")
   expect_identical(row$actual_version, "1.0")
   expect_identical(row$usability$loadability, "loadable")
@@ -391,4 +466,54 @@ test_that("excluding Git leaves pins skipped without consulting the remote", {
   expect_identical(missing$status, "failed")
   expect_identical(missing$packages[[1L]]$acquisition, "missing")
   expect_identical(missing$attempts, 0L)
+})
+
+test_that("binary-only restores withhold clients of missing binaries before renv resolves the graph", {
+  skip_on_cran()
+  skip_if_not(identical(Sys.info()[["sysname"]], "Linux"))
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  old <- setwd(sb$root)
+  on.exit(setwd(old), add = TRUE, after = FALSE)
+  repo <- file.path(sb$root, "repo", "src", "contrib")
+  dir.create(repo, recursive = TRUE)
+  dir.create("builder")
+  marker <- file.path(sb$root, "source-built")
+  packages <- c("binDep", "binClient", "binOther")
+  for (pkg in packages) {
+    dir.create(file.path(pkg, "R"), recursive = TRUE)
+    writeLines(c(paste("Package:", pkg), "Version: 1.0", "Title: Binary Fixture",
+                 "Description: Binary fixture.", "License: CC0", "Author: Fixture",
+                 "Maintainer: Fixture <fixture@example.invalid>",
+                 if (pkg == "binClient") "Imports: binDep"), file.path(pkg, "DESCRIPTION"))
+    writeLines(c("export(fixture)", if (pkg == "binClient") "import(binDep)"),
+               file.path(pkg, "NAMESPACE"))
+    writeLines("fixture <- function() 'ready'", file.path(pkg, "R", "fixture.R"))
+    expect_equal(system2(file.path(R.home("bin"), "R"),
+                         c("CMD", "INSTALL", "-l", "builder", pkg),
+                         stdout = FALSE, stderr = FALSE), 0L)
+    if (pkg == "binDep") {
+      cat(sprintf("file.create('%s')\n", marker), file = file.path(pkg, "R", "fixture.R"), append = TRUE)
+    } else setwd("builder")
+    utils::tar(file.path(repo, paste0(pkg, "_1.0.tar.gz")), pkg, compression = "gzip", tar = "internal")
+    setwd(sb$root)
+  }
+  tools::write_PACKAGES(repo, type = "source", fields = "Built")
+  records <- stats::setNames(lapply(packages, function(pkg) {
+    list(Package = pkg, Version = "1.0", Source = "Repository", Repository = "CRAN")
+  }), packages)
+  records$binClient$Requirements <- "binDep"
+  lock <- list(R = list(Version = as.character(getRversion()),
+                        Repositories = list(CRAN = .recovery_file_url("repo"))), Packages = records)
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  result <- renv3_restore(args_restore = list(project = sb$project, library = sb$library),
+                          binary_policy = "exact", args_install = list(type = "binary"), details = TRUE)
+  expect_identical(result$status, "partial")
+  expect_identical(.recovery_run_fixture(sb$library, "binOther"), "ready")
+  expect_false(any(dir.exists(file.path(sb$library, c("binDep", "binClient")))))
+  expect_false(file.exists(marker))
+  expect_false(dir.exists(file.path(renv::paths$cache(), "binDep")))
+  expect_identical(tools::md5sum(path), before)
 })

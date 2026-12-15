@@ -25,8 +25,8 @@
 #'   currently available. Default is `TRUE`.
 #' @param prompt Logical. Whether to prompt for user confirmation during renv
 #'   operations. Default is `FALSE`.
-#' @param transactional Logical. Whether to use transactional package
-#'   restoration. Default is `FALSE`.
+#' @param transactional Must be `FALSE`. The restore and update phases are
+#'   separate operations with independent retries.
 #' @param args_restore List of restore arguments as in [renv3_restore()].
 #'   Subset selection via `packages` is unavailable with update.
 #'   Use `skip` for exclusions that should apply to both phases.
@@ -40,10 +40,10 @@
 #'   To avoid changes to your working project, inspect updates in a disposable
 #'   project copy with a separate library.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
-#' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
-#'   binary package repositories (Posit Package Manager on supported Linux
-#'   distros, `pkgType = "both"` on macOS/Windows) and enables
-#'   `renv.config.ppm.enabled` for faster installations.
+#' @param prefer_binaries Logical. If `TRUE` (default), look for compatible
+#'   binaries within the caller's repository and package type settings.
+#'   On Linux, use `args_install = list(type = "source")` to request source,
+#'   since the default `pkgType = "source"` also serves Linux binaries.
 #' @param ncpus Integer or `NULL`. Number of CPUs for parallel source builds.
 #'   When `NULL` (default), respects any existing `getOption("Ncpus")`,
 #'   otherwise uses scheduler environment variables (`SLURM_CPUS_PER_TASK`,
@@ -85,6 +85,8 @@ renv3_restore_and_update <- function(github = TRUE,
                                       retain_installed = FALSE) {
   args_update <- .update_args(args_update)
   args_install <- .update_args(args_install)
+  .check_operation_controls("restore_and_update", transactional, args_restore,
+                            args_update, args_install)
   if (!is.null(args_restore[["packages"]])) {
     stop("Use renv3_restore() for a subset. The update phase covers the project.", call. = FALSE)
   }
@@ -94,7 +96,13 @@ renv3_restore_and_update <- function(github = TRUE,
     "Restore first, then check for updates even if some packages could not be restored.",
     if (isTRUE(prefer_cache) && .recovery_cache_enabled(args_restore$project))
       " Prefer cached packages in both phases.")
-  if (!is.null(backend)) {
+  project <- args_update$project
+  if (is.null(project)) project <- args_install$project
+  settings <- .update_settings(project)
+  .check_update_controls(settings, args_update, args_install, backend,
+                         prefer_cache, biocmanager_install, skip)
+  # A combined worker has just one skip list shared by both phases.
+  if (!is.null(backend) && !length(settings$types) && !length(settings$ignored)) {
     delegated <- .backend_delegate("restore_and_update", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }

@@ -46,6 +46,21 @@ test_that("update combines exclude with skip and updates independent packages", 
   old <- options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new)
   on.exit(options(old), add = TRUE)
 
+  args <- list(project = sb$project, library = sb$library)
+  held <- list(exclude = "dcSkipped")
+  plan <- renv3_update(args_update = args, args_install = held, check = TRUE, backend = "native")
+  preview <- stats::setNames(plan$packages, vapply(plan$packages, `[[`, "", "package"))
+  expect_identical(preview$dcSkipped$outcome, "skipped")
+  expect_identical(preview$dcWant$outcome, "held_back")
+  for (operation in list(renv3_update, renv3_restore_and_update)) {
+    expect_error(operation(args_update = c(args, list(lock = TRUE)),
+                           args_install = held, backend = "native"), "lock = TRUE")
+    expect_error(operation(args_update = c(args, held), args_install = list(lock = TRUE)),
+                 "lock = TRUE")
+  }
+  expect_identical(tools::md5sum(path), before)
+  expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "1.0.0")
+
   result <- renv3_update(
     args_update = list(project = sb$project, library = sb$library, lockfile = path,
                        check = FALSE, exclude = c("dcSkipped", "dcAbsent")),
@@ -63,4 +78,21 @@ test_that("update combines exclude with skip and updates independent packages", 
   }
   expect_false(any(dir.exists(file.path(sb$library, c("dcAbsent", "dcStay")))))
   expect_identical(tools::md5sum(path), before)
+})
+
+test_that("unsafe lock requests fail before activation, delegation or restoration", {
+  unexpected <- function(...) stop("unexpected project work")
+  testthat::local_mocked_bindings(.check_renv_activation = unexpected,
+                                  .backend_delegate = unexpected, renvvv_restore = unexpected)
+  for (operation in list(renv3_update, renv3_restore_and_update)) {
+    expect_error(operation(skip = "dcSkipped", args_update = list(lock = TRUE)), "lock = TRUE")
+    expect_error(operation(args_install = list(lock = FALSE, lock = TRUE)), "lock = TRUE")
+    expect_error(operation(args_update = list(loc = TRUE)), "Spell out lock")
+    expect_error(operation(args_install = list(excl = "dcSkipped")), "Spell out lock")
+    expect_error(operation(backend = "pak", args_install = list(lock = TRUE)), "lock = TRUE")
+  }
+  expect_error(renv3_update(check = TRUE, args_update = list(lock = TRUE)), "lock = TRUE")
+  old <- options(renv.settings.ignored.packages = "dcSkipped")
+  on.exit(options(old), add = TRUE)
+  expect_error(renv3_update(backend = NULL, args_update = list(lock = TRUE)), "lock = TRUE")
 })

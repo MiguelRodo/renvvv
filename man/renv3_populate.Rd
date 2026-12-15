@@ -94,10 +94,10 @@ requires the default project library.}
 \item{lockfile}{Optional lockfile path or parsed lockfile. Defaults to
 the project's active profile.}
 
-\item{prefer_binaries}{Logical. If \code{TRUE} (default), temporarily configures
-binary package repositories (Posit Package Manager on supported Linux
-distros, \code{pkgType = "both"} on macOS/Windows) and enables
-\code{renv.config.ppm.enabled} for faster installations.}
+\item{prefer_binaries}{Logical. If \code{TRUE} (default), look for compatible
+binaries within the caller's repository and package type settings.
+On Linux, use \code{args_install = list(type = "source")} to request source,
+since the default \code{pkgType = "source"} also serves Linux binaries.}
 
 \item{ncpus}{Integer or \code{NULL}. Number of CPUs for parallel source builds.
 When \code{NULL} (default), respects any existing \code{getOption("Ncpus")},

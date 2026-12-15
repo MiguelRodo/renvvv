@@ -13,10 +13,10 @@
 #' @param prompt Logical. Whether to prompt for user confirmation during
 #'   installation. Default is `FALSE`.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
-#' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
-#'   binary package repositories (Posit Package Manager on supported Linux
-#'   distros, `pkgType = "both"` on macOS/Windows) and enables
-#'   `renv.config.ppm.enabled` for faster installations.
+#' @param prefer_binaries Logical. If `TRUE` (default), look for compatible
+#'   binaries within the caller's repository and package type settings.
+#'   On Linux, use `args_install = list(type = "source")` to request source,
+#'   since the default `pkgType = "source"` also serves Linux binaries.
 #' @param ncpus Integer or `NULL`. Number of CPUs for parallel source builds.
 #'   When `NULL` (default), respects any existing `getOption("Ncpus")`,
 #'   otherwise uses scheduler environment variables (`SLURM_CPUS_PER_TASK`,
@@ -40,8 +40,8 @@
 #'   It cannot be combined with
 #'   transactional installation or different target libraries. With this
 #'   option, use only `library` in `args_install`, `args_restore`, and
-#'   `args_update`. Standalone [renv3_restore()] also accepts
-#'   `args_restore$project` to select the project. Other arguments such
+#'   `args_update`. Standalone [renv3_restore()] and [renv3_update()] also accept
+#'   `args_restore$project` and `args_update$project`, respectively. Other arguments such
 #'   as `rebuild`, `lock`, and `clean` are rejected. If specifying a fallback or
 #'   update library for a restore, also supply it in `args_restore$library`.
 #'   The newest cached version of each package and of its cached hard
@@ -110,17 +110,22 @@ renv3_install <- function(packages,
                            split_depth = 3L) {
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  native_reason <- .check_operation_controls("install", args_install = args_install,
+                                             backend = backend, use_pak = use_pak)
+  if (!is.null(native_reason) && is.null(backend)) backend <- "native"
   if (isTRUE(prefer_cache)) {
     .check_cache_options(args_install = args_install)
     args_install$project <- attr(packages, "init_constraints")$project
     prefer_cache <- .recovery_cache_enabled(args_install$project)
   }
+  provider_opts <- .provider_options(args_install, packages = packages)
+  on.exit(options(provider_opts), add = TRUE)
   .strategy_start("Installing packages", args_install$project, args_install$library, NULL,
     "Try a batch first and retry only missing or unchanged packages after an error.",
     if (isTRUE(prefer_cache)) " Prefer the newest eligible cached versions, even across sources.",
     if (isTRUE(prefer_binaries)) " Prefer binaries when available." else " Use session package types.",
     if (isTRUE(args_install$lock)) " Allow renv to update the lockfile." else " No snapshot requested.")
-  if (!is.null(backend)) {
+  if (!is.null(backend) && is.null(native_reason)) {
     delegated <- .backend_delegate("install", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }
@@ -130,9 +135,13 @@ renv3_install <- function(packages,
 
   .check_renv()
   .ensure_cli()
-  selection <- if (!is.null(backend)) {
+  selection <- if (!is.null(native_reason)) {
+    list(requested = backend, selected = "native", reason = native_reason)
+  } else if (!is.null(backend)) {
     .backend_select(backend, vapply(packages, .extract_pkg_name, character(1)))
   }
+
+  if (!is.null(native_reason)) .strategy_backend(selection)
 
   # Resolve the target the same way with or without details, so version
   # checks and fallbacks use the library renv installs into.
@@ -213,7 +222,7 @@ renvvv_install <- renv3_install
   install_failed <- FALSE
   tryCatch(
     .provision_attempt(report, packages, args_install$library, "renv", "install",
-                       do.call(renv::install, call_args)),
+                       .install_request(call_args)),
     error = function(e) {
       .strategy("Batch install failed. Checking for missing or unchanged packages before retrying.")
       message("Error: ", .condition_message(e))
@@ -274,7 +283,7 @@ renvvv_install <- renv3_install
       call_args$packages <- batch
       tryCatch(
         .provision_attempt(report, batch, args_install$library, "pak", "install",
-                           strategy = "bisection", do.call(renv::install, call_args)),
+                           strategy = "bisection", .install_request(call_args)),
         error = function(e) {
           if (.recovery_fatal(e)) stop(e)
           cli::cli_alert_warning("Batch installation failed for {.pkg {batch}}.")
@@ -313,7 +322,7 @@ renvvv_install <- renv3_install
           if (!is.null(selection)) "native",
           .provision_attempt(report, rem, args_install$library, "renv", "install",
                              strategy = if (!is.null(selection)) "native_fallback" else "individual",
-                             do.call(renv::install, single_call_args))
+                             .install_request(single_call_args))
         )
 
         # Validate successful installation natively without loading namespaces

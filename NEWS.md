@@ -1,5 +1,18 @@
 # renvvv (development version)
 
+* Restore checks repository overrides, provider opt-outs and requested
+  package types before selecting a backend or downloading packages (#142, #143).
+* Shared cache restores respect copy and link settings. The runtime guide
+  covers read-only site libraries and self-contained deployments (#149, #153).
+* `renv3_status()` and `renv3 status` compare the lockfile, installed packages
+  and project requirements offline. An optional load check uses separate
+  R processes for trusted packages (#150).
+* `renv3_update(check = TRUE)` and `renv3 update --check` preview repository
+  candidates without installing packages. Staged updates respect project
+  `update.filter` binary requirements through retries and publication (#146).
+* Best-effort operations reject unsupported cleanup, retry, rebuild and
+  transaction requests before installation. Native transactions apply to
+  each restore call. Forced installs keep build options on retries (#152).
 * `renv3 restore PACKAGE...`, `renv3_restore(args_restore = list(packages = ...))`
   and `renv3_restore_exact(packages = ...)` restore selected roots and their
   transitive locked dependencies. Detailed results report subset scope (#144).

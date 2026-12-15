@@ -46,8 +46,9 @@ Default is \code{character(0)} (no packages skipped).}
 \item{prompt}{Logical. Whether to prompt for user confirmation during renv
 operations. Default is \code{FALSE}.}
 
-\item{transactional}{Logical. Whether to use transactional package
-restoration. Default is \code{FALSE}.}
+\item{transactional}{Logical. \code{TRUE} requests a native transaction for
+each restore call. A later retry can succeed independently. For one
+transaction across the entire request, use \code{\link[renv:restore]{renv::restore()}} directly.}
 
 \item{args_restore}{List of arguments for \code{renv::restore()}. Use the
 top-level \code{prompt} and \code{transactional} arguments. Use \code{skip} to exclude
@@ -62,12 +63,13 @@ covers only that subset. The project renv pin is checked separately
 when required and cannot be selected as a root.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}
-when fallback installations occur.}
+when fallback installations occur. A \code{type} of \code{"source"} or \code{"binary"}
+also constrains staged acquisition. A binary-only miss stays unresolved.}
 
-\item{prefer_binaries}{Logical. If \code{TRUE} (default), temporarily configures
-binary package repositories (Posit Package Manager on supported Linux
-distros, \code{pkgType = "both"} on macOS/Windows) and enables
-\code{renv.config.ppm.enabled} for faster installations.}
+\item{prefer_binaries}{Logical. If \code{TRUE} (default), look for compatible
+binaries within the caller's repository and package type settings.
+On Linux, use \code{args_install = list(type = "source")} to request source,
+since the default \code{pkgType = "source"} also serves Linux binaries.}
 
 \item{ncpus}{Integer or \code{NULL}. Number of CPUs for parallel source builds.
 When \code{NULL} (default), respects any existing \code{getOption("Ncpus")},
@@ -234,8 +236,10 @@ cached versions, and \code{usability} with separate dependency compatibility,
 dependency provenance, namespace loadability and named issues.
 }
 
-The lockfile's repositories are used for every attempt; binary
-preferences do not replace them, so the installed origin can be verified.
+Staged attempts use \code{args_restore$repos}, then the effective
+\code{renv::config$repos.override()}, then the lockfile repositories.
+Supply named mirrors matching the lockfile. A conflicting pinned private
+URL stops the operation before retrieval. Overrides apply in memory only.
 }
 
 \examples{

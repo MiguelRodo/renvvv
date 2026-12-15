@@ -91,7 +91,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
                             renv::paths$library(project = project)))
   }
   args <- .provision_target_args(list(project = project, library = library, lockfile = lockfile))
-  args$lockfile <- .recovery_lock(args)
+  args$lockfile <- .restore_repositories(.recovery_lock(args))
   .strategy_start("Populating the project", project, args$library, lockfile,
                   "Allow compatible newer versions immediately. Preserve Git pins and the lockfile.",
                   if (scan) " Then scan for missing dependencies.", lock = args$lockfile)

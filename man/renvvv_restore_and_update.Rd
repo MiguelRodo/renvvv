@@ -49,8 +49,8 @@ currently available. Default is \code{TRUE}.}
 \item{prompt}{Logical. Whether to prompt for user confirmation during renv
 operations. Default is \code{FALSE}.}
 
-\item{transactional}{Logical. Whether to use transactional package
-restoration. Default is \code{FALSE}.}
+\item{transactional}{Must be \code{FALSE}. The restore and update phases are
+separate operations with independent retries.}
 
 \item{args_restore}{List of restore arguments as in \code{\link[=renv3_restore]{renv3_restore()}}.
 Subset selection via \code{packages} is unavailable with update.
@@ -68,10 +68,10 @@ project copy with a separate library.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}.}
 
-\item{prefer_binaries}{Logical. If \code{TRUE} (default), temporarily configures
-binary package repositories (Posit Package Manager on supported Linux
-distros, \code{pkgType = "both"} on macOS/Windows) and enables
-\code{renv.config.ppm.enabled} for faster installations.}
+\item{prefer_binaries}{Logical. If \code{TRUE} (default), look for compatible
+binaries within the caller's repository and package type settings.
+On Linux, use \code{args_install = list(type = "source")} to request source,
+since the default \code{pkgType = "source"} also serves Linux binaries.}
 
 \item{ncpus}{Integer or \code{NULL}. Number of CPUs for parallel source builds.
 When \code{NULL} (default), respects any existing \code{getOption("Ncpus")},

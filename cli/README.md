@@ -150,6 +150,14 @@ Packages missing from the target index stay unresolved. See
 The `bioconductor` report records the locked and target releases. Migrated
 packages are substitutions and the original lockfile stays unchanged.
 
+For both locked restore modes, `RENV_CONFIG_REPOS_OVERRIDE=CRAN=https://mirror.example/cran`
+selects a mirror before any provider checks. The `--repo NAME=URL` option
+on `restore` or `restore --exact` takes precedence over this
+environment variable. Match the lockfile's repository
+names. The operation stays in the calling R process and a conflicting pinned
+private URL stops the restore. Set `RENV_CONFIG_PPM_ENABLED=FALSE` to disable
+automatic public PPM discovery while retaining explicitly configured URLs.
+
 The default and strict restore can use cache-aware pak for the exact pass.
 With pak 0.11.2, callr, fs and jsonlite
 available, it can run a verified, pinned build of upstream renv in a
@@ -200,6 +208,7 @@ packages before running your analysis.
 | Command | Effect |
 | --- | --- |
 | `install dplyr ggplot2` | Install package references into the selected target. |
+| `update --check` | Review source repository candidates, exclusions and binary holds without activation, installation or snapshots. |
 | `update` or `restore --update` | Update packages, optionally restoring first. No automatic snapshot. |
 | `upgrade [stable\|main\|VERSION]` | Change the selected project's renv installation, lock record and activation script. |
 | `init` | Initialise a project. Add `--snapshot` to request a lockfile. |
@@ -218,11 +227,20 @@ attached in another interactive session.
 With a lockfile, status inspects the restore target even before it exists.
 To compare a standalone snapshot with your ordinary R library instead,
 pass that library explicitly. Use `--library DIR` for an explicit target, repeatable in search order for
-status and snapshot. Use `--cache DIR` for a cache root. Install, update and
-prewarm accept `--backend native|auto|pak`. Install, update, setup and upgrade
-accept repeated `--repo NAME=URL`. An explicit renv version checks the
+status and snapshot. Use `--cache DIR` for a cache root. The development command
+`update --check` may download repository indexes. If the selected backend
+could use a worker, the preview also checks candidates against the lockfile
+repositories without starting the worker. A complete review can include
+pending updates. Git, Bioconductor, unavailable candidates and conflicting
+versions are unverified and cause exit 2.
+Staged updates respect the project's `update.filter` binary requirements
+during retries, including dependencies. Inspect `held_back` reasons.
+Install, update and
+prewarm accept `--backend native|auto|pak`. Install, update, setup, upgrade,
+`restore` and `restore --exact` accept repeated `--repo NAME=URL`.
+An explicit renv version checks the
 repositories in order, including their archives. The main branch uses GitHub. Use repository
-URLs without embedded credentials. Restore uses the project's locked sources.
+URLs without embedded credentials. Restore defaults to the project's locked sources.
 Operations that can rewrite renv infrastructure require the standard
 project-local renv directory. Linked startup files are refused before
 initialisation. Use a dedicated package library outside the tool library.
@@ -298,3 +316,39 @@ cargo test --locked --manifest-path cli/Cargo.toml
 
 See the [CLI workflow](../.github/workflows/cli.yml) for release packaging,
 installer tests and the local upgrade fixture.
+
+### Check a collaborator's environment
+
+In the development CLI, run `renv3 status` for an offline comparison.
+It shows installed and locked versions, source evidence, missing hard
+dependencies, stale DESCRIPTION constraints and the two R versions.
+The report lists required packages missing from the lockfile under
+`issues`, even when the installed dependency tree is satisfied.
+`complete` means the inspection finished. A comparison of `unverified`
+still needs a disposable restore before claiming reproducibility.
+
+`renv3 status --load` also probes relevant packages in separate R
+processes. Only do this for trusted installations, since package startup
+code runs. A version match alone can hide a different Git commit. A
+newer or older installation is a difference even when the package loads.
+Equivalent version spellings such as `1.0-1` and `1.0.1` are reported as
+`equivalent` and still count as an incomplete exact comparison.
+The JSON report distinguishes an unchecked source archive from a
+failed load. Neither command checks remote availability.
+
+For a stronger test, copy the trusted checkout (including untracked local
+sources) to scratch with no existing library, leaving your working tree
+alone. From that copy, select fresh, separate cache and library paths.
+Do this in an environment without external library or lockfile overrides.
+
+```sh
+scratch=$(mktemp -d)
+renv3 --cache "$scratch/cache" restore --exact --library "$scratch/first"
+renv3 --cache "$scratch/cache" status --load --library "$scratch/first"
+renv3 --cache "$scratch/cache" restore --exact --library "$scratch/second"
+```
+
+Compare the cold and warm reports. The warm run may succeed entirely
+from cache after an upstream archive disappears. Inspect any skipped
+project renv pin independently. A substitute or a partial restore cannot
+demonstrate an exact reproduction.

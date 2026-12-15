@@ -191,7 +191,7 @@
       where <- where[file.exists(file.path(where, "DESCRIPTION"))][1L]
       dep_desc <- if (!is.na(where)) read.dcf(file.path(where, "DESCRIPTION"))[1L, ]
       actual <- if (is.na(where)) NA_character_ else unname(dep_desc["Version"])
-      in_lib <- !is.na(where) && where == file.path(lib, dep)
+      in_lib <- !is.na(where) && where %in% file.path(lib, dep)
     }
     # Provenance is checked whether or not the version matches: a load would execute it.
     trusted <- !in_lib || is.null(origin) || isTRUE(origin(dep_desc, dep, where))
@@ -206,7 +206,8 @@
              if (is.na(actual)) "missing" else "version")
     }
     nested <- if (in_lib && trusted) {
-      .recovery_deps_ok(dep, lib, allowed, base, seen, problem, origin = origin, extra = extra)
+      .recovery_deps_ok(dep, lib, allowed, base, seen, problem, path = where,
+                        origin = origin, extra = extra)
     } else {
       TRUE
     }
@@ -230,9 +231,47 @@
   renv::config$cache.enabled() && renv::settings$use.cache(project = project)
 }
 
-# Leave renv's platform-specific automatic choice alone.
-.recovery_copy_cache <- function() {
-  identical(renv::config$cache.symlinks(default = NULL), FALSE)
+# Follow renv's Windows drive rule for the actual destination, which can
+# differ from the default project library when staging an explicit target.
+.recovery_copy_cache <- function(library = NULL, windows = .Platform$OS.type == "windows",
+                                 cache = renv::paths$cache()) {
+  links <- renv::config$cache.symlinks(default = NULL)
+  if (!is.null(links)) return(isFALSE(links))
+  if (!windows || !length(library)) return(FALSE)
+  # Either path may be new when choosing the backend. Resolve mapped
+  # drives through their existing parents before comparing drive letters.
+  paths <- c(library[1L], cache)
+  if (.Platform$OS.type == "windows") {
+    paths <- vapply(paths, function(path) {
+      while (!dir.exists(path) && dirname(path) != path) path <- dirname(path)
+      normalizePath(path, winslash = "/", mustWork = FALSE)
+    }, "")
+  }
+  drives <- toupper(substr(paths, 1L, 2L))
+  !all(grepl("^[A-Z]:$", drives)) || length(unique(drives)) != 1L
+}
+
+# Both file.copy and renv can preserve read-only directories. Moving between
+# parents on Unix requires write access to update its '..' entry. Restore
+# owner access on the new directories only, preserving executable files.
+.recovery_writable_copies <- function(paths) {
+  if (.Platform$OS.type == "windows") return(TRUE)
+  writable <- function(path, root = path) {
+    if (.recovery_is_link(path)) {
+      # Only relative links within the copy survive moving the package.
+      return(!identical(path, root) && file.exists(path) && !startsWith(Sys.readlink(path), "/") &&
+               startsWith(normalizePath(path, mustWork = TRUE), paste0(root, "/")))
+    }
+    if (file.access(path, 2L) != 0L &&
+        !Sys.chmod(path, bitwOr(file.mode(path), as.octmode("700")))) return(FALSE)
+    children <- list.files(path, all.files = TRUE, no.. = TRUE, full.names = TRUE)
+    # Native copies may retain symlinks to individual files, including
+    # shared objects. Validate those too, without following linked directories.
+    links <- Sys.readlink(children)
+    check <- dir.exists(children) | (!is.na(links) & nzchar(links))
+    all(vapply(children[check], writable, FALSE, root = root))
+  }
+  all(vapply(paths, writable, FALSE))
 }
 
 # Same-origin cache entries named by their real versions: candidates, not verified builds.
@@ -365,14 +404,21 @@
   }, add = TRUE)
   empty <- tempfile()
   do.call(Sys.setenv, as.list(stats::setNames(rep(empty, 3L), variables)))
+  # A package hook can terminate R with exit code zero before the load
+  # completes. Require the namespace list written after loadNamespace().
+  if (is.null(imports)) {
+    imports <- tempfile("loaded-")
+    on.exit(unlink(imports), add = TRUE)
+  } else if (file.exists(imports)) {
+    writeLines(character(), imports)
+  }
   status <- system2(
     file.path(R.home("bin"), "Rscript"),
-    c("--vanilla", shQuote(script), shQuote(lib), shQuote(pkg),
-      if (!is.null(imports)) shQuote(imports)),
+    c("--vanilla", shQuote(script), shQuote(lib), shQuote(pkg), shQuote(imports)),
     stdout = FALSE, stderr = FALSE
   )
   if (!status %in% c(0L, 2L)) stop("Cannot verify ", pkg, ": Rscript exited ", status, call. = FALSE)
-  status == 0L
+  status == 0L && file.exists(imports) && pkg %in% readLines(imports, warn = FALSE)
 }
 
 .recovery_probe_script <- function(dir) {
@@ -813,13 +859,15 @@
   }
 
   mirror <- if ("CRAN" %in% names(repositories)) repositories[["CRAN"]] else repositories[[1L]]
+  restrict <- !is.null(.repository_override())
   options_old <- options(
     repos = repositories, renv.config.repos.override = repositories,
     renv.config.crandb.enabled = FALSE, renv.config.ppm.enabled = FALSE,
     renv.config.pak.enabled = use_pak, useFancyQuotes = FALSE, renv.cache.linkable = TRUE
   )
-  variables <- c("RENV_CONFIG_PAK_ENABLED", "RENV_CONFIG_PPM_ENABLED",
+  variables <- c("RENV_CONFIG_PAK_ENABLED", "RENV_CONFIG_PPM_ENABLED", "RENV_PPM_ENABLED",
                  "PKG_USE_BIOCONDUCTOR", "PKG_CRAN_MIRROR")
+  if (restrict) variables <- c(variables, "RENV_PATHS_SOURCE", "RENV_PATHS_BINARY")
   environment_old <- Sys.getenv(variables, unset = NA)
   on.exit({
     options(options_old)
@@ -828,10 +876,14 @@
       do.call(Sys.setenv, as.list(environment_old[!is.na(environment_old)]))
     }
   }, add = TRUE)
-  Sys.setenv(RENV_CONFIG_PPM_ENABLED = "FALSE", PKG_USE_BIOCONDUCTOR = "false",
-             PKG_CRAN_MIRROR = mirror)
+  if (restrict) {
+    Sys.setenv(RENV_PATHS_SOURCE = file.path(guard, "source"),
+               RENV_PATHS_BINARY = file.path(guard, "binary"))
+  }
+  Sys.setenv(RENV_CONFIG_PPM_ENABLED = "FALSE", RENV_PPM_ENABLED = "FALSE",
+             PKG_USE_BIOCONDUCTOR = "false", PKG_CRAN_MIRROR = mirror)
 
-  copy_cache <- .recovery_copy_cache()
+  copy_cache <- .recovery_copy_cache(library)
   stage_packages <- function(paths, dir) {
     # Disposable prewarm probes need direct links to verify cache targets.
     if (copy_cache && !prewarm) {
@@ -842,7 +894,10 @@
       copy <- vapply(normalizePath(paths, winslash = "/"), function(path) {
         any(startsWith(path, roots))
       }, FALSE)
-      if (any(copy) && !all(file.copy(paths[copy], dir, recursive = TRUE))) return(FALSE)
+      if (any(copy)) {
+        if (!all(file.copy(paths[copy], dir, recursive = TRUE)) ||
+            !.recovery_writable_copies(file.path(dir, basename(paths[copy])))) return(FALSE)
+      }
       paths <- paths[!copy]
     }
     if (!length(paths)) TRUE else .recovery_link(paths, file.path(dir, basename(paths)))
@@ -896,6 +951,12 @@
     alternative <- !is.null(plan)
     warming <- prewarm || alternative
     if (is.null(plan)) {
+      # renv resolves dependencies before applying exclude. Keep blocked
+      # closures out of both its package requests and the disposable lock.
+      if (length(policy$blocked)) {
+        roots <- Filter(function(pkg) !any(closure(pkg) %in% policy$blocked), roots)
+        if (!length(roots)) return(NULL)
+      }
       roots <- closure(roots)
       plan <- lock
     } else {
@@ -945,6 +1006,9 @@
         stop("Cannot copy existing packages into the staging library.", call. = FALSE)
       }
     }
+    # Disposable probes verify cache links. Publication follows the target drive.
+    old_links <- options(renv.config.cache.symlinks = warming || !copy_cache)
+    on.exit(options(old_links), add = TRUE)
     options(renv.config.pak.enabled = pak)
     Sys.setenv(RENV_CONFIG_PAK_ENABLED = if (pak) "TRUE" else "FALSE")
     label <- if (pak) "pak" else "native renv"
@@ -1011,6 +1075,12 @@
       }
       intersect(roots, incompatible)
     })
+    # Native renv can copy cache hits directly, bypassing stage_packages().
+    if (copy_cache && !warming && .Platform$OS.type == "unix") {
+      copies <- file.path(stage, needed)
+      copies <- Filter(Negate(.recovery_is_link), copies[dir.exists(copies)])
+      if (!.recovery_writable_copies(copies)) stop("Cannot prepare staged package copies.")
+    }
     attempted[key] <<- list(conflicts)
     # Only expose the verified pin after the installer has finished. Never
     # give it a writable path through the staging library to the project pin.
@@ -1623,8 +1693,8 @@
     "transactional restores are delegated to renv"
   } else if (!isTRUE(non_github)) {
     "non_github = FALSE"
-  } else if (length(setdiff(names(args_restore), c("library", "project", "lockfile")))) {
-    "args_restore has entries other than library, project or lockfile"
+  } else if (length(setdiff(names(args_restore), c("library", "project", "lockfile", "repos")))) {
+    "args_restore has entries other than library, project, lockfile or repos"
   } else {
     .recovery_blocker(lock, binary_policy)
   }
@@ -1632,7 +1702,9 @@
     if (length(attr(lock, "renvvv.local", exact = TRUE))) {
       stop("Local sources require staged recovery: ", blocker, call. = FALSE)
     }
-    if (!first && !is.null(binary_policy)) stop("Cannot apply binary_policy: ", blocker, call. = FALSE)
+    if ((!first && !is.null(binary_policy)) || identical(getOption("renvvv.provider.type"), "binary")) {
+      stop("Cannot apply binary_policy: ", blocker, call. = FALSE)
+    }
     if (mode == "relaxed") stop("A relaxed restore is unavailable: ", blocker, call. = FALSE)
     .strategy("Using standard restore because staged recovery is unavailable.")
     return(NULL)
@@ -1817,6 +1889,8 @@ renv3_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
   .check_renv()
   .ensure_cli()
   backend <- .backend_args(backend, FALSE, FALSE)
+  provider_opts <- .provider_options(list(project = project), staged = TRUE)
+  on.exit(options(provider_opts), add = TRUE)
   .strategy_start("Prewarming the cache", project, "temporary", lockfile,
                   "Use disposable libraries. Preserve the project library and lockfile. ",
                   if (default && relaxed) "Try exact pins first, then compatible newer cache entries or binaries for misses." else
@@ -1824,10 +1898,12 @@ renv3_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
                       "Request exact pins only.")
   delegated <- .backend_delegate("prewarm", backend, environment())
   if (!is.null(delegated)) return(invisible(delegated))
-  lock <- .recovery_lock(list(lockfile = lockfile, project = project))
-  if (default && is.null(.recovery_blocker(lock, "exact")) &&
-      (!is.null(lock$Bioconductor) || any(vapply(lock$Packages, .policy_git, FALSE)) ||
-       !is.null(getOption("renvvv.release_provider")))) {
+  lock <- .restore_repositories(.recovery_lock(list(lockfile = lockfile, project = project)))
+  if (default && (!is.null(getOption("renvvv.provider.type")) ||
+      (!is.null(.repository_override()) && is.null(.recovery_blocker(lock))) ||
+      (is.null(.recovery_blocker(lock, "exact")) &&
+       (!is.null(lock$Bioconductor) || any(vapply(lock$Packages, .policy_git, FALSE)) ||
+        !is.null(getOption("renvvv.release_provider")))))) {
     binary_policy <- "exact"
   }
   blocker <- .recovery_blocker(lock, binary_policy)
@@ -1910,6 +1986,7 @@ renvvv_prewarm <- renv3_prewarm
 # lockfiles or renv versions outside the staged engine. A package counts as
 # cached when its installed version is in the renv cache.
 .prewarm_standard <- function(lock, references, project, report) {
+  .check_standard_pin(lock)
   dir <- tempfile("renvvv-prewarm-")
   dir.create(dir)
   on.exit(.recovery_cleanup(dir), add = TRUE)
@@ -1980,7 +2057,8 @@ renvvv_prewarm <- renv3_prewarm
 # back. Skipped packages and the renv pin are never changed, even
 # transitively. Publication swaps entries in with backup and rollback.
 .recovery_update <- function(references, selection, split_depth, library, args,
-                             report, lockfile_packages, skip = character(), bioc = NULL) {
+                             report, lockfile_packages, skip = character(), bioc = NULL,
+                             review = NULL) {
   .recovery_check_args(split_depth, "exact", FALSE)
   # Named references (package names) keep remote specs unambiguous.
   names <- names(references)
@@ -1989,6 +2067,15 @@ renvvv_prewarm <- renv3_prewarm
   references <- references[keep]
   names <- names[keep]
   if (!length(references)) return(invisible(character()))
+  # renv 1.3.1 update() lacks a repos argument. Keep its resolver and every
+  # subsequent install on the same repositories used for the candidate check.
+  repos <- args$repos
+  if (is.null(repos)) repos <- renv::config$repos.override()
+  if (is.null(repos)) repos <- review$repos
+  if (length(repos)) {
+    repo_options <- options(repos = repos, renv.config.repos.override = repos)
+    on.exit(options(repo_options), add = TRUE)
+  }
   library <- .provision_library(library)
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
   guard <- file.path(library, ".renvvv-recovery")
@@ -2011,10 +2098,11 @@ renvvv_prewarm <- renv3_prewarm
     rec <- lockfile_packages[[name]]
     is.null(rec) || (identical(rec$Source, "Repository") && is.null(rec$RemoteUsername))
   }, logical(1))
-  candidates <- attr(.filter_outdated_cran_pkgs(
-    names[repository], library = library, report = report, args = args,
+  lookup <- .filter_outdated_cran_pkgs(
+    names[repository], avail = review$source, library = library, report = report, args = args,
     with_candidates = TRUE
-  ), "candidates")
+  )
+  candidates <- attr(lookup, "candidates")
   confirmed <- character()
   held <- character()
   present <- function(name) !is.na(.pkg_installed_version(name, stage))
@@ -2028,6 +2116,7 @@ renvvv_prewarm <- renv3_prewarm
   # once staged changes have been published (moved) there.
   outstanding <- function(batch, lib = stage) {
     batch[vapply(batch, function(name) {
+      if (name %in% skip) return(FALSE)
       version <- .pkg_installed_version(name, lib)
       if (is.na(version)) return(TRUE)
       if (!repository[[name]]) return(!name %in% setdiff(confirmed, names(held)))
@@ -2071,6 +2160,9 @@ renvvv_prewarm <- renv3_prewarm
     call_args$library <- .backend_pak_libraries(stage, backend == "pak", guard)
     call_args <- call_args[!duplicated(names(call_args))]
     call_args <- call_args[names(call_args) %in% names(formals(fun))]
+    if ("exclude" %in% names(formals(fun))) {
+      call_args$exclude <- union(call_args$exclude, c(skip, "renv"))
+    }
     before <- vapply(batch, commit, "")
     if (!is.null(report)) {
       event <- length(report$events) + 1L
@@ -2092,6 +2184,23 @@ renvvv_prewarm <- renv3_prewarm
       cli::cli_alert_warning("Update attempt failed for {.pkg {batch}}: {conditionMessage(e)}")
       FALSE
     })
+    # A solver may have added a held dependency even in a failed batch.
+    # Restore it before any subsequent retry sees the staging library.
+    protected <- intersect(list.files(stage), c(skip, "renv"))
+    revert(protected[!vapply(protected, same, FALSE)])
+    if (length(review$binaries)) {
+      for (pkg in changes()) {
+        path <- file.path(stage, pkg)
+        if (!.recovery_origin(path) %in% c("repository", "bioconductor")) next
+        fields <- read.dcf(file.path(path, "DESCRIPTION"),
+                           fields = c("Version", "NeedsCompilation", "OS_type"))[1L, ]
+        reason <- .update_binary_hold(pkg, fields[["Version"]], review$binaries, fields)
+        if (!is.null(reason)) {
+          revert(pkg, reason)
+          skip <<- union(skip, pkg)
+        }
+      }
+    }
     if (backend == "pak") {
       if (length(remote) && is.list(result)) {
         unexpected <- setdiff(result$package[result$direct %in% TRUE], batch)
@@ -2208,9 +2317,15 @@ renvvv_prewarm <- renv3_prewarm
   remaining <- outstanding(names, library)
   if (length(remaining)) {
     cli::cli_alert_danger("Not updated: {.pkg {remaining}}")
-  } else {
-    cli::cli_alert_success("All requested packages are installed and current.")
   }
+  if (!isTRUE(attr(lookup, "index_ok"))) {
+    unknown <- intersect(names(candidates)[is.na(candidates)], setdiff(installed, changed))
+    if (length(unknown)) {
+      cli::cli_alert_warning("Could not verify repository candidates for {.pkg {unknown}}.")
+      remaining <- union(remaining, unknown)
+    }
+  }
+  if (!length(remaining)) cli::cli_alert_success("All requested packages are installed and current.")
   invisible(remaining)
 }
 

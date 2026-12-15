@@ -1332,16 +1332,18 @@
                             repos = getOption("repos"),
                             user_agent = getOption("HTTPUserAgent")) {
   opts <- list()
+  if (identical(getOption("renvvv.provider.type", .provider_type(os = sysname)), "source")) {
+    return(opts)
+  }
+  override <- .repository_override()
+  if (!is.null(override)) repos <- opts$repos <- override
   if (identical(sysname, "Linux")) {
     agent <- .provider_agent(user_agent)
     if (!identical(agent, user_agent)) opts$HTTPUserAgent <- agent
-  } else if (sysname %in% c("Darwin", "Windows")) {
-    opts$pkgType <- "both"
   }
   if (!isTRUE(getOption("renvvv.provision.keep_repos"))) {
-    plan <- .binary_providers(repos, platform = .provider_platform(NULL, repos, sysname,
-                                                                  os_release_path))
-    if (any(grepl("^PPM", names(plan$indexes)))) opts$renv.config.ppm.enabled <- TRUE
+    platform <- .provider_platform(NULL, repos, sysname, os_release_path)
+    plan <- .binary_providers(repos, explicit = !is.null(override), platform = platform)
     if ((length(plan$indexes) || "extraSource" %in% names(plan$repos)) &&
         !identical(plan$repos, repos)) opts$repos <- plan$repos
   }
@@ -1429,19 +1431,13 @@
                                        report = NULL, args = list(),
                                        with_candidates = FALSE) {
   if (length(pkgs) == 0L) return(character(0))
-  index_ok <- TRUE
   if (is.null(avail)) {
     query <- args[intersect(c("repos", "type"), names(args))]
     # Query the repositories renv will use, with or without a report.
     if (is.null(query$repos)) query$repos <- renv::config$repos.override()
-    avail <- tryCatch(
-      withCallingHandlers(
-        do.call(utils::available.packages, query),
-        warning = function(w) index_ok <<- FALSE
-      ),
-      error = function(e) NULL
-    )
+    avail <- .update_available(query)
   }
+  index_ok <- !isTRUE(attr(avail, "incomplete"))
   if (is.null(avail) || !("Version" %in% colnames(avail))) {
     if (!with_candidates) return(pkgs)
     return(structure(pkgs, candidates = stats::setNames(
@@ -1476,7 +1472,8 @@
 
   if (!with_candidates) return(pkgs[keep])
   names <- vapply(pkgs, .extract_pkg_name, character(1))
-  structure(pkgs[keep], candidates = stats::setNames(unname(avail_versions[names]), names))
+  structure(pkgs[keep], candidates = stats::setNames(unname(avail_versions[names]), names),
+            index_ok = index_ok && nrow(avail) > 0L)
 }
 
 .parse_dep_field <- function(field_val) {
