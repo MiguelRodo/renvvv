@@ -96,8 +96,8 @@ complete.
 It cannot be combined with
 transactional installation or different target libraries. With this
 option, use only \code{library} in \code{args_install}, \code{args_restore}, and
-\code{args_update}. Standalone \code{\link[=renv3_restore]{renv3_restore()}} also accepts
-\code{args_restore$project} to select the project. Other arguments such
+\code{args_update}. Standalone \code{\link[=renv3_restore]{renv3_restore()}} and \code{\link[=renv3_update]{renv3_update()}} also accept
+\code{args_restore$project} and \code{args_update$project}, respectively. Other arguments such
 as \code{rebuild}, \code{lock}, and \code{clean} are rejected. If specifying a fallback or
 update library for a restore, also supply it in \code{args_restore$library}.
 The newest cached version of each package and of its cached hard
@@ -143,7 +143,9 @@ Default is \code{3}.}
 metadata and source repository indexes. Does not activate the project,
 invoke an installer, start a worker, probe namespaces or write the
 project, library or lockfile. Repository metadata may be downloaded.
-Does not simulate builds, cache selection or solver decisions.}
+Does not simulate builds, cache selection or solver decisions.
+If a worker might target a different library, supply an explicit
+\code{args_update$library}. Conflicting repository candidates are unverified.}
 }
 \value{
 With \code{check = TRUE}, a list with \code{preview = TRUE}, \code{status} and
@@ -171,7 +173,8 @@ types for explicit filters. It holds a compiled repository update when
 its exact candidate version is unverified on a required platform. A client
 is also held when the installed dependency cannot satisfy the new constraint.
 A package with \code{NeedsCompilation: no} is exempt. Filtered updates run in
-this session so that retries respect settings supplied in memory. On
+this session so that retries respect settings supplied in memory. They
+reject \code{lock = TRUE} in either argument list before installation. On
 renv 1.3.1, reading a saved filter requires the optional jsonlite package.
 }
 
