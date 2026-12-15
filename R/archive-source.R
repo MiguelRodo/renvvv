@@ -235,10 +235,11 @@
     })
   }
   on.exit(options(old), add = TRUE)
+  strong <- c("Depends", "Imports", "LinkingTo")
   if (!is.null(args$dependencies)) {
     fields <- args$dependencies
-    if (isTRUE(fields)) fields <- c("Depends", "Imports", "LinkingTo", "Suggests")
-    if (identical(fields, NA) || identical(fields, "strong")) fields <- c("Depends", "Imports", "LinkingTo")
+    if (isTRUE(fields)) fields <- c(strong, "Suggests")
+    if (identical(fields, NA) || identical(fields, "strong")) fields <- strong
     if (isFALSE(fields)) fields <- character()
     prior <- options(renv.settings.package.dependency.fields = fields)
     on.exit(options(prior), add = TRUE)
@@ -268,7 +269,18 @@
                                            lockfile = lockfile))
   if (!all(roots %in% names(files))) stop("Missing source archive.")
   if (isFALSE(args$dependencies)) files <- files[roots]
-  lapply(names(files), function(pkg) {
+  warm <- if (!isFALSE(args$dependencies)) {
+    Filter(function(pkg) any(file.exists(file.path(.libPaths(), pkg, "DESCRIPTION"))),
+           setdiff(names(pins), names(files)))
+  }
+  if (length(warm)) {
+    if (is.null(args$dependencies)) fields <- renv::settings$package.dependency.fields(project = args$project)
+    if ("strong" %in% fields) fields <- c(fields, strong)
+    if (any(c("most", "all") %in% fields)) fields <- c(fields, strong, "Suggests")
+    if ("all" %in% fields) fields <- c(fields, "Enhances")
+  }
+  needed <- character()
+  records <- lapply(names(files), function(pkg) {
     path <- files[[pkg]]
     pin <- pins[[pkg]]
     git <- .policy_git(pin)
@@ -282,6 +294,10 @@
       if (is.null(desc) || normalizePath(dirname(path), winslash = "/") != dir) {
         stop("Cannot verify source archive for ", pkg)
       }
+    }
+    if (length(warm)) {
+      selected <- if (pkg %in% roots) fields else strong
+      needed <<- union(needed, .recovery_hard_deps(desc[selected])$package)
     }
     # renv can replace a pin that conflicts with a client's requirements.
     version <- unname(desc["Version"])
@@ -315,4 +331,34 @@
          RemoteType = "standard", RemoteRepos = repos[[index]],
          RemoteReposName = names(repos)[index], Cacheable = cacheable)
   })
+
+  # retrieve() omits installed dependencies and may match only name and version.
+  # Follow their imports as well, without checking pins unrelated to this retry.
+  seen <- c(names(files), "R", NA_character_)
+  while (length(warm) && length(needed)) {
+    pkg <- needed[[1L]]
+    needed <- needed[-1L]
+    if (pkg %in% seen) next
+    seen <- c(seen, pkg)
+    descriptions <- file.path(.libPaths(), pkg, "DESCRIPTION")
+    path <- descriptions[file.exists(descriptions)][1L]
+    if (is.na(path)) next
+    desc <- read.dcf(path)[1L, ]
+    needed <- union(needed, .policy_deps(desc)$package)
+    if (!pkg %in% warm) next
+    pin <- pins[[pkg]]
+    if (!is.null(pin$Version) && !identical(unname(desc["Version"]), pin$Version)) {
+      stop("Installed source pin version mismatch for ", pkg)
+    }
+    matches <- if (.policy_git(pin)) {
+      .policy_origin(desc, pin, NA_character_, NULL)
+    } else {
+      allowed <- .source_pin_repositories(pin, repos)
+      !identical(pin$Source, "Local") &&
+        any(vapply(allowed, function(url) .recovery_same_origin(desc, pkg, url), FALSE))
+    }
+    if (!matches) stop("Cannot verify installed source origin for ", pkg)
+    warm <- setdiff(warm, pkg)
+  }
+  records
 }

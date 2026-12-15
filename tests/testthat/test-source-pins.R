@@ -57,3 +57,44 @@ test_that("a repository-qualified dependency rejects another repository's namesa
   expect_false(any(dir.exists(file.path(sb$library, c("dcProbe", "dcProbeUser")))))
   expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "1.0.0")
 })
+
+test_that("warm dependencies cannot bypass source pins or block independent roots", {
+  skip_on_cran()
+  skip_if_not(.source_can_retrieve())
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  run <- function(refs, exclude = NULL) {
+    args <- list(project = sb$project, library = sb$library, type = "source",
+                 repos = c(CRAN = fx$repo), exclude = exclude)
+    suppressMessages(renv3_install(refs, args_install = args, details = TRUE))
+  }
+  expect_identical(run(c("dcProbe", "dcDep"))$status, "complete")
+  paths <- file.path(sb$library, c("dcProbe", "dcDep"), "DESCRIPTION")
+  before <- tools::md5sum(paths)
+  result <- run(c("internal::dcProbe@1.0.0", "dcProbeUser", "dcDep@1.0.0", "dcRight", "dcZAfter"),
+                exclude = c("dcProbe", "dcDep"))
+  expect_identical(result$status, "partial")
+  expect_false(any(dir.exists(file.path(sb$library, c("dcProbeUser", "dcRight")))))
+  expect_identical(tools::md5sum(paths), before)
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
+  expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "1.0.0")
+
+  expect_identical(run(c("cran::dcProbe", "dcProbeUser"), "dcProbe")$status, "complete")
+  expect_identical(.recovery_run_fixture(sb$library, "dcProbeUser"), "1.0.0")
+})
+
+test_that("warm transitive dependencies respect the requested repository", {
+  skip_on_cran()
+  skip_if_not(.source_can_retrieve())
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  args <- list(project = sb$project, library = sb$library, type = "source", repos = c(CRAN = fx$repo))
+  installed <- renv3_install(c("dcLeft", "dcDep@1.0.0"), args_install = args, details = TRUE)
+  expect_identical(installed$status, "complete")
+  args$exclude <- "dcDep"
+  result <- suppressMessages(renv3_install(c("internal::dcDep@1.0.0", "dcLeftUser"),
+                                           args_install = args, details = TRUE))
+  expect_identical(result$status, "failed")
+  expect_false(dir.exists(file.path(sb$library, "dcLeftUser")))
+  expect_identical(.recovery_run_fixture(sb$library, "dcLeft"), "1.0.0")
+})
