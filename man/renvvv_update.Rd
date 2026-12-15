@@ -225,8 +225,9 @@ lockfile, the staged updater uses native renv on installed records only.
 An explicitly supplied lockfile path must exist.
 
 The project's renv pin is never updated, a lockfile pinning pak uses native
-renv, the lockfile is not written (\code{lock = FALSE} unless supplied in
-\code{args_update}) and no automatic snapshot is taken. With \code{details = TRUE},
+renv and no automatic snapshot is taken. Staged updates and updates
+with package holds reject \code{lock = TRUE} in either argument list. Snapshot
+the verified library separately. With \code{details = TRUE},
 installed packages also have their namespace loadability checked in a
 fresh R process.
 }
