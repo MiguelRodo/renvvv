@@ -219,12 +219,13 @@ renv3_restore_relaxed <- renv3_populate
 #' @export
 renv3_restore_exact <- function(project = getwd(), library = NULL, lockfile = NULL,
                                  prefer_binaries = TRUE, ncpus = NULL, details = TRUE,
-                                 packages = NULL, exclude = character()) {
+                                 packages = NULL, exclude = character(),
+                                 git_sources = NULL) {
   args <- list(project = project, library = library)
   args$packages <- packages
   args$lockfile <- lockfile
   renvvv_restore(
-    args_restore = args,
+    args_restore = args, git_sources = git_sources,
     skip = exclude, binary_policy = "exact", prefer_binaries = prefer_binaries,
     ncpus = ncpus, details = details
   )

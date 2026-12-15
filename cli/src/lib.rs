@@ -81,6 +81,12 @@ fn command() -> Command {
                 .arg(packages.clone().conflicts_with_all(["relaxed", "update"]).help("Restore only these roots and their locked dependencies"))
                 .arg(option("exclude", "Omit a root unless required as a dependency (repeatable)")
                     .global(false).action(ArgAction::Append).requires("packages"))
+                .arg(Arg::new("git-source")
+                    .long("git-source")
+                    .value_name("PACKAGE=PATH")
+                    .action(ArgAction::Append)
+                    .conflicts_with_all(["relaxed", "update"])
+                    .help("Read the locked commit from a matching local checkout (repeatable)"))
                 .arg(clap::arg!(--exact "Restore only exact lockfile pins"))
                 .arg(clap::arg!(--relaxed "Allow compatible alternatives and discover dependencies even without a lockfile"))
                 .arg(clap::arg!(--update "Run restore and update"))
@@ -206,6 +212,19 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
             _ => return Err("This command does not support --library."),
         }
         data["library"] = json!(libraries);
+    }
+    if let Ok(Some(sources)) = cmd.try_get_many::<String>("git-source") {
+        let mut entries = serde_json::Map::new();
+        for pair in sources {
+            let (name, path) = pair
+                .split_once('=')
+                .ok_or("Expected --git-source PACKAGE=PATH.")?;
+            if name.is_empty() || path.is_empty() || entries.contains_key(name) {
+                return Err("Expected unique package names and nonempty Git checkout paths.");
+            }
+            entries.insert(name.to_owned(), json!(path));
+        }
+        data["git_sources"] = Value::Object(entries);
     }
     if let Ok(Some(bioc)) = cmd.try_get_one::<String>("bioc") {
         data["bioc"] = json!(bioc);
@@ -763,6 +782,16 @@ mod tests {
             .try_get_matches_from(["renv3"].iter().chain(args))
             .map_err(|_| "invalid")?;
         request(&matches)
+    }
+
+    #[test]
+    fn git_checkout_remains_relative_to_the_selected_project() {
+        let request =
+            parse(&["restore", "--exact", "--git-source", "pkg=vendor/checkout"]).unwrap();
+        assert_eq!(request["git_sources"]["pkg"], "vendor/checkout");
+        assert!(parse(&["restore", "--git-source", "pkg"]).is_err());
+        assert!(parse(&["restore", "--git-source", "pkg=x", "--git-source", "pkg=y"]).is_err());
+        assert!(parse(&["restore", "--relaxed", "--git-source", "pkg=x"]).is_err());
     }
 
     #[test]

@@ -125,6 +125,13 @@ It never replaces an existing project renv. Use `upgrade` to change it.
 If DESCRIPTION requires renv directly, population verifies that the project
 copy loads, even without a lockfile. Check `scan.unresolved` for failures.
 
+To restore a locked Git commit from a checkout in the copied project, run
+`renv3 --project analysis restore --exact --git-source privateTools=vendor/mono`.
+Repeat `--git-source PACKAGE=PATH` as needed with plain or exact restore.
+Relative paths start at the selected project. The checkout must have the
+recorded origin and full commit. No working-tree edits are installed.
+For source archives see [Moving a project offline](../README.md#moving-a-project-offline).
+
 Only `populate` and `restore --relaxed` accept `--bioc RELEASE`. For
 example, `renv3 populate --bioc 3.22` requests a new release in memory
 for a project locked to an earlier release. Install BiocManager for the

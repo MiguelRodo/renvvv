@@ -130,6 +130,11 @@
 .policy_origin <- function(desc, record, repository, bioc, path = NULL) {
   if (!identical(unname(desc["Package"]), record$Package) ||
       !.policy_built(desc, .policy_installed_files(path))) return(FALSE)
+  if (identical(record$Source, "Local") && identical(record$RemoteType, "local")) {
+    return(!is.na(record$RemoteUrl) && identical(unname(desc["Version"]), record$Version) &&
+             identical(unname(desc["RemoteType"]), "local") &&
+             identical(unname(desc["RemoteUrl"]), record$RemoteUrl))
+  }
   if (identical(record$Source, "URL")) {
     fields <- c("Version", "RemoteType", "RemoteUrl", "RemotePkgRef",
                 "X-Binary-Source", "X-Binary-Revision", "X-Binary-Source-SHA256")
@@ -400,6 +405,8 @@
   versions <- vapply(records, "[[", "", "Version")
   if (!is.null(pin)) versions["renv"] <- lock$Packages[["renv"]]$Version
   base <- .recovery_base_packages()
+  local <- attr(lock, "renvvv.local", exact = TRUE)
+  local_failures <- character()
   choices <- records
   acquisition <- stats::setNames(rep("unknown", length(records)), names(records))
   reuse <- character()
@@ -439,11 +446,18 @@
     origin <- repo_of[[pkg]]
     git <- .policy_git(rec)
     url <- .policy_release_url(rec)
-    if (is.na(origin) && (!git || !isTRUE(grepl("^[[:xdigit:]]{40}$", rec$RemoteSha)))) next
+    portable <- pkg %in% names(local)
+    if (portable && !git && !identical(rec$Source, "Repository")) {
+      rec$Source <- "Local"
+      rec$RemoteType <- "local"
+      rec$RemoteUrl <- local[[pkg]]
+      records[[pkg]] <- rec
+    }
+    if (!portable && is.na(origin) && (!git || !isTRUE(grepl("^[[:xdigit:]]{40}$", rec$RemoteSha)))) next
     acceptable <- function(version) {
       if (!grepl("^[0-9]+([.-][0-9]+)+$", version)) return(FALSE)
       if (identical(version, rec$Version)) return(TRUE)
-      if (git || url || policy == "exact" || utils::compareVersion(version, rec$Version) <= 0L) return(FALSE)
+      if (portable || git || url || policy == "exact" || utils::compareVersion(version, rec$Version) <= 0L) return(FALSE)
       if (length(followup) && !pkg %in% followup) return(FALSE)
       # Reverse constraints matter too: an upgrade can break an exact consumer.
       all(vapply(deps, function(d) {
@@ -501,6 +515,34 @@
         acquisition[pkg] <- "cache"
         break
       }
+    }
+    if (portable) {
+      if (is.null(desc)) {
+        path <- tryCatch(suppressWarnings(.local_archive(rec, local[[pkg]], dir, origin)), error = function(e) {
+          if (.recovery_fatal(e)) stop(e)
+          NULL
+        })
+        if (is.null(path)) {
+          local_failures[pkg] <- if (git) {
+            "Missing checkout, mismatched origin or unavailable Git commit. Supply the full locked SHA."
+          } else if (identical(rec$Source, "Repository")) {
+            "Cannot verify cellar archive. Supply the locked repository URL in DESCRIPTION or a lock checksum."
+          } else "Missing or mismatched local package source or cellar archive."
+          next
+        }
+        if (identical(rec$Source, "Repository")) {
+          rec$RemoteType <- "standard"
+          rec$RemoteRepos <- origin
+        }
+        rec$Path <- path
+        rec$Source <- "Local"
+        rec$Cacheable <- FALSE
+        acquisition[pkg] <- if (git) "git_checkout" else if (identical(lock$Packages[[pkg]]$Source, "Local"))
+          "local" else "cellar"
+      }
+      rec$Requirements <- unique(c(unlist(rec$Requirements), deps[[pkg]]$package))
+      choices[[pkg]] <- rec
+      next
     }
     if (url) {
       if (is.null(desc)) acquisition[pkg] <- "binary"
@@ -572,8 +614,9 @@
   list(records = choices, requested = records, repositories = repositories,
        repo_of = repo_of, matches = matches, pin = pin, acquisition = acquisition, reuse = reuse,
        providers = rbind(providers$providers, pak_index$providers), policy = policy,
-       binary_only = binary_only, blocked = names(acquisition)[acquisition == "unknown" &
-         (is.na(repo_of) | names(repo_of) %in% binary_only)])
+       local_failures = local_failures, binary_only = binary_only,
+       blocked = names(acquisition)[acquisition == "unknown" &
+         (is.na(repo_of) | names(repo_of) %in% c(binary_only, names(local_failures)))])
 }
 
 
@@ -583,6 +626,14 @@
   dir <- tempfile("renvvv-binaries-")
   if (!dir.create(dir, mode = "0700")) stop("Cannot create the binary staging directory.")
   on.exit(.recovery_cleanup(dir))
+  if (length(attr(lock, "renvvv.local"))) {
+    # Local source downloads can share renv's package/version destination
+    # across checkouts. Keep intermediate archives out of the shared store.
+    source <- Sys.getenv("RENV_PATHS_SOURCE", unset = NA)
+    on.exit(if (is.na(source)) Sys.unsetenv("RENV_PATHS_SOURCE") else
+      Sys.setenv(RENV_PATHS_SOURCE = source), add = TRUE)
+    Sys.setenv(RENV_PATHS_SOURCE = file.path(dir, "source"))
+  }
   unresolved <- names(previous$states)[previous$states != "exact"]
   if (is.null(previous)) {
     .strategy(if (renv::config$cache.enabled()) "Check installed packages and cache entries first. " else
@@ -595,7 +646,8 @@
     plan <- .restore_alternatives(plan, previous, unresolved)
     if (is.null(plan)) return(previous)
   }
-  .strategy("Planned candidates by source. Local ", length(plan$reuse), ", binary ",
+  .strategy("Planned candidates by source. Local ",
+            length(plan$reuse) + sum(plan$acquisition %in% c("local", "cellar", "git_checkout")), ", binary ",
             sum(plan$acquisition == "binary"), ", source ", sum(plan$acquisition == "source"),
             ". Verify before publication.")
   warming <- is.null(library)
@@ -625,7 +677,8 @@
   # missing shared library). Retry failed alternatives once at locked source.
   failed <- names(run$states)[!grepl("^(exact|different@|substituted@)", run$states)]
   retry <- Filter(function(pkg) {
-    if (pkg %in% plan$binary_only || .policy_release_url(plan$records[[pkg]])) return(FALSE)
+    if (pkg %in% names(attr(lock, "renvvv.local")) || pkg %in% plan$binary_only ||
+        .policy_release_url(plan$records[[pkg]])) return(FALSE)
     # Keep a dependent's selected archive when only a prerequisite failed.
     if (length(intersect(setdiff(run$closures[[pkg]], pkg), failed))) return(FALSE)
     plan$acquisition[[pkg]] == "binary" ||
@@ -675,6 +728,7 @@
       }
     }
   }
+  run$local_failures <- plan$local_failures
   run$providers <- plan$providers
   run$acquisition <- plan$acquisition
   run$origin <- plan$repo_of
@@ -695,6 +749,9 @@
   result$providers <- run$providers
   result$packages <- lapply(result$packages, function(row) {
     pkg <- row$package
+    if (pkg %in% names(run$local_failures) && row$outcome != "skipped") {
+      row$reason <- run$local_failures[[pkg]]
+    }
     row$requested_version <- row$requested$version
     row$actual_version <- if (is.null(row$after)) NA_character_ else row$after$version
     row$acquisition <- if (row$outcome == "skipped") "skipped" else if (is.null(row$after)) {

@@ -226,9 +226,12 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
         target$exclude <- req$exclude
       }
       result <- if (req$operation == "restore_exact") {
+        target$git_sources <- unlist(req$git_sources)
         do.call(renvvv::renv3_restore_exact, target)
       } else {
-        renvvv::renv3_restore(args_restore = target, skip = "renv", details = TRUE)
+        args <- list(args_restore = target, skip = "renv", details = TRUE)
+        args$git_sources <- unlist(req$git_sources)
+        do.call(renvvv::renv3_restore, args)
       }
       result$lockfile <- lock
       if (!is.null(pin) && is.null(result$renv_pin)) {

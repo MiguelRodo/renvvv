@@ -1,3 +1,9 @@
+# renvvv (development version)
+
+* `renv3 restore PACKAGE...`, `renv3_restore(args_restore = list(packages = ...))`
+  and `renv3_restore_exact(packages = ...)` restore selected roots and their
+  transitive locked dependencies. Detailed results report subset scope (#144).
+
 # renvvv 0.15.0
 
 * `renv3 setup` and `renv3_setup()` initialise, restore, populate and
@@ -7,9 +13,6 @@
 * `renv3 restore` now tries exact pins first, then compatible newer versions
   for unresolved requests. Use `--exact` to require pins. `--relaxed` remains
   an alias for development population and dependency discovery.
-* `renv3 restore PACKAGE...`, `renv3_restore(args_restore = list(packages = ...))`
-  and `renv3_restore_exact(packages = ...)` restore selected roots and their
-  transitive locked dependencies. Detailed results report subset scope (#144).
 * Both exact passes can use a verified cache-aware renv worker with pak.
   The two newer-version policies account for upgrades selected together.
 * R and CLI operations explain their strategy and report fallbacks.

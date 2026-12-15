@@ -43,6 +43,10 @@
 #' will be prompted for confirmation before activation. In non-interactive
 #' sessions, activation occurs automatically.
 #'
+#' @param git_sources Optional named character vector mapping Git packages to
+#'   local checkout directories, relative to the selected project or absolute.
+#'   The origin must match and the full locked commit must be available.
+#'   Only the committed tree is used. No sibling directories are searched.
 #' @param github Logical. Whether to process GitHub packages. Default is `TRUE`.
 #' @param non_github Logical. Whether to process non-GitHub packages
 #'   (CRAN and Bioconductor). Default is `TRUE`.
@@ -227,7 +231,7 @@ renv3_restore <- function(github = TRUE,
                            skip_incompatible = FALSE,
                            split_depth = 3L,
                            retain_installed = FALSE,
-                           binary_policy = NULL) {
+                           binary_policy = NULL, git_sources = NULL) {
   packages <- args_restore[["packages"]]
   scope <- NULL
   defaults <- missing(binary_policy) && missing(prefer_cache) && missing(relaxed) &&
@@ -282,10 +286,20 @@ renv3_restore <- function(github = TRUE,
       return(invisible(result))
     }
   }
-  # Keep native support for local projects and other original renv sources
+  local <- .local_sources(args_restore$project, lock, git_sources)
+  if (length(local)) {
+    if (isTRUE(prefer_cache) || isTRUE(relaxed) || isTRUE(skip_incompatible)) {
+      stop("Local sources require staged exact or exact_or_newer restoration.")
+    }
+    if (is.null(binary_policy)) binary_policy <- "exact"
+    if (is.null(backend)) backend <- "native"
+    attr(lock, "renvvv.local") <- local
+    args_restore$lockfile <- lock
+  }
+  # Keep native support for other original renv sources
   # outside the binary planner. Explicit policies retain their own checks.
   configured_exact <- defaults && identical(policy, "exact") && identical(backend, "auto")
-  if (defaults && (first || configured_exact) && any(vapply(lock$Packages, function(rec) {
+  if (!length(local) && defaults && (first || configured_exact) && any(vapply(lock$Packages, function(rec) {
     !is.null(rec$Path) || !(isTRUE(rec$Source %in% c("Repository", "Bioconductor")) ||
                             .policy_git(rec) || .policy_release_url(rec))
   }, FALSE))) {
@@ -324,7 +338,9 @@ renv3_restore <- function(github = TRUE,
     any(vapply(lock$Packages[setdiff(active, c("R", "renv", "pak"))], function(rec) {
       identical(rec$Source, "Repository") && is.null(rec$Path) && !.policy_git(rec)
     }, FALSE))
-  native_reason <- if (release_urls) {
+  native_reason <- if (length(local)) {
+    "the project supplies local sources or cellar archives"
+  } else if (release_urls) {
     "preserve locked binary release URLs"
   } else if (identical(backend, "auto")) {
     if (!.recovery_cache_enabled(args_restore$project)) {

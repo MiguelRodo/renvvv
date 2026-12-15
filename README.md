@@ -295,6 +295,43 @@ a worker. The selected project's cache settings apply even when R starts
 in another project. Disabling the cache or requesting private copies also
 keeps automatic installs in the current session.
 
+### Moving a project offline
+
+The development version supports source-only projects with native staged
+renv (tested with 1.3.1). Keep the lockfile and the following inputs together
+when copying the project.
+
+* For a `Local` record use `Path` or `RemoteUrl` pointing to a package
+  directory or a source `.tar.gz`. Relative paths start at the selected
+  project, even from another working directory. Directories are built with
+  `R CMD build` in temporary storage.
+* For a `Cellar` record keep the exact `pkg_version.tar.gz` under
+  `renv/cellar/` or `renv/cellar/pkg/`. Native renv also checks the
+  corresponding legacy `renv/local/` layouts. A repository pin can use a
+  project cellar archive when its locked checksum or the source DESCRIPTION
+  verifies the repository URL. A package name and version alone cannot
+  establish that origin.
+* For a Git pin, supply a checkout explicitly. renvvv checks the checkout's
+  origin against the recorded Git URL or public GitHub repository, then
+  archives the locked 40-character commit and any recorded subdirectory.
+  The working tree can be dirty. Neighbouring directories are never searched.
+  Linked files and Git submodules in the selected tree are unsupported.
+
+```r
+report <- renvvv::renv3_restore_exact(
+  project = "analysis",
+  git_sources = c(privateTools = "vendor/monorepo"),
+  prefer_binaries = FALSE
+)
+report$packages
+```
+
+Use trusted checkouts and archives. Supply sources for all dependencies
+that are absent from the installed cache. The mapping keeps that Git
+request local. Other repository requests can still use their locked
+repositories. The report identifies missing sources and records the
+acquisition method. The lockfile stays unchanged.
+
 For a shared development cache, set `RENVVV_RESTORE_POLICY=prefer_cache` in
 the environment or choose a default in R. The R option takes precedence.
 
