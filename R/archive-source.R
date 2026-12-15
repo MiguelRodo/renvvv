@@ -238,10 +238,12 @@
     if (!identical(basename(path), paste0(pkg, "_", desc["Version"], ".tar.gz"))) {
       stop("Source archive version mismatch for ", pkg)
     }
-    # retrieve(destdir=) bypasses the installed cache. Permit renv to cache
-    # the verified build only when no entry can be reused or overwritten.
+    # A forced rebuild can overwrite another writer's build even if the
+    # version directory is empty when we plan this install.
     version <- unname(desc["Version"])
-    cacheable <- cache && all(.recovery_absent(file.path(renv::paths$cache(), pkg, version)))
+    rebuild <- isTRUE(args$rebuild) || pkg %in% args$rebuild
+    cacheable <- cache && !rebuild &&
+      all(.recovery_absent(file.path(renv::paths$cache(), pkg, version)))
     list(Package = pkg, Version = version, Source = "Local", Path = path,
          RemoteType = "standard", RemoteRepos = repos[[index]],
          RemoteReposName = names(repos)[index], Cacheable = cacheable)

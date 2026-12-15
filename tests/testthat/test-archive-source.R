@@ -141,6 +141,22 @@ test_that("verified direct source builds populate an empty cache for offline res
   build("changed")
   expect_identical(install(TRUE), "changed")
   expect_identical(renv3_cache_list(pkg), cached)
+
+  # Simulate another writer publishing the original build after planning
+  # but before renv installs the forced rebuild.
+  version <- dirname(dirname(cached$path))
+  waiting <- paste0(version, "-waiting")
+  plan <- .source_requests
+  testthat::local_mocked_bindings(.source_requests = function(...) {
+    records <- plan(...)
+    stopifnot(file.rename(waiting, version))
+    records
+  })
+  for (rebuild in list(TRUE, c("other", pkg))) {
+    expect_true(file.rename(version, waiting))
+    expect_identical(install(rebuild), "changed")
+    expect_identical(.recovery_run_fixture(dirname(cached$path), pkg), "original")
+  }
   expect_true(file.rename("repo", "offline"))
   lock <- list(R = list(Version = as.character(getRversion()), Repositories = as.list(repo)),
                Packages = list(directSource = list(Package = pkg, Version = "1.0", Hash = cached$hash,
