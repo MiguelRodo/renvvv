@@ -144,8 +144,13 @@ renvvv_setup <- renv3_setup
 
 .setup_verify <- function(phases, library, requirements) {
   rows <- list()
+  failures <- c("failed", "failed_retained", "unverified", "missing", "dependency_blocked")
   for (phase in phases) for (row in phase$packages) {
-    if (!identical(row$outcome, "skipped")) rows[[row$package]] <- row
+    if (identical(row$outcome, "skipped")) next
+    previous <- rows[[row$package]]
+    if (row$outcome %in% c("already_current", "update_unavailable", "held_back") &&
+        !is.null(previous) && previous$outcome %in% failures) next
+    rows[[row$package]] <- row
   }
   pin <- phases$populate$renv_pin
   if (is.null(pin)) pin <- phases$restore$renv_pin
@@ -164,8 +169,7 @@ renvvv_setup <- renv3_setup
     row <- rows[[pkg]]
     if (pkg == "renv" && identical(pin$action, "blocked")) {
       issues[[pkg]] <- pin$reason
-    } else if (!is.null(row) && row$outcome %in%
-               c("failed", "failed_retained", "unverified", "missing", "dependency_blocked")) {
+    } else if (!is.null(row) && row$outcome %in% failures) {
       issues[[pkg]] <- if (is.null(row$reason)) "Could not verify the package." else row$reason
     } else if (!.recovery_usable(pkg, library, character(), probe, base)) {
       issues[[pkg]] <- "Missing or unusable in the final library."
