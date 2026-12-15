@@ -1,4 +1,4 @@
-# renvvv (development version)
+# renvvv 0.15.0
 
 * `renv3 setup` and `renv3_setup()` initialise, restore, populate and
   verify a development project. Optionally upgrade project renv before
