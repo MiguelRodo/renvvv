@@ -47,11 +47,17 @@
   })
 }
 
-.source_description <- function(path, pkg, tmp, remote = FALSE) {
+.source_description <- function(path, pkg, tmp, remote = FALSE, subdir = NULL) {
+  if (!is.null(subdir) && !isTRUE(grepl(
+    "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$", subdir
+  ))) return(NULL)
   files <- utils::untar(path, list = TRUE, tar = "internal")
-  member <- grep("^[A-Za-z0-9_.-]+/DESCRIPTION$", files, value = TRUE)
-  if (length(member) != 1L || dirname(member) %in% c(".", "..") ||
-      (!remote && dirname(member) != pkg) || any(grepl("^[^/]+/Meta(/|$)", files))) return(NULL)
+  prefix <- if (is.null(subdir)) "" else paste0(subdir, "/")
+  relative <- sub("^[A-Za-z0-9_.-]+/", "", files)
+  member <- files[relative != files & relative == paste0(prefix, "DESCRIPTION")]
+  if (length(member) != 1L || sub("/.*", "", member) %in% c(".", "..") ||
+      (!remote && dirname(member) != pkg) || any(relative == paste0(prefix, "Meta")) ||
+      any(startsWith(relative, paste0(prefix, "Meta/")))) return(NULL)
   utils::untar(path, files = member, exdir = tmp, tar = "internal")
   desc <- read.dcf(file.path(tmp, member))[1L, ]
   if (identical(unname(desc["Package"]), pkg) && is.na(desc["Built"])) desc
@@ -183,17 +189,31 @@
     renv::record(args$packages[git], lockfile = list(), project = args$project,
                  enrich = FALSE)$Packages
   }
-  download <- function(url, destfile, ...) {
+  check_url <- function(url, destfile = url) {
     hosts <- unlist(lapply(remotes, function(rec) if (.policy_git(rec)) rec$RemoteHost))
     candidates <- which(startsWith(url, paste0(repos, "/")))
     if (!length(candidates) && !(length(hosts) && any(startsWith(url, paste0("https://", hosts, "/"))))) {
       stop("Download outside selected repositories.")
     }
-    if (.policy_archive_download(url, destfile, override) != 0L) stop("Source download failed.")
     if (length(candidates)) origins[[basename(destfile)]] <<- candidates[which.max(nchar(repos[candidates]))]
-    0L
   }
-  old <- options(renv.download.override = download)
+  # renv adds Git credentials only after checking for a download override.
+  headers <- getOption("renv.download.headers")
+  old <- if (is.function(override) || (!length(remotes) && !length(pins))) {
+    options(renv.download.override = function(url, destfile, ...) {
+      check_url(url, destfile)
+      if (.policy_archive_download(url, destfile, override) != 0L) stop("Source download failed.")
+      0L
+    })
+  } else {
+    options(renv.download.headers = function(url) {
+      check_url(url)
+      if (!is.null(headers)) tryCatch(headers(url), error = function(e) {
+        if (.recovery_fatal(e)) stop("Source download failed an integrity check or access is denied.")
+        stop("Source headers failed.")
+      })
+    })
+  }
   on.exit(options(old), add = TRUE)
   if (!is.null(args$dependencies)) {
     fields <- args$dependencies
@@ -237,7 +257,9 @@
         if (dir.exists(file.path(path, "Meta"))) stop("Expected source for ", pkg)
         return(remote)
       }
-      if (is.null(.source_description(path, pkg, dir, remote = TRUE))) stop("Expected source for ", pkg)
+      if (is.null(.source_description(path, pkg, dir, remote = TRUE, subdir = remote$RemoteSubdir))) {
+        stop("Expected source for ", pkg)
+      }
       remote$Source <- "Local"
       remote$Path <- path
       return(remote)
