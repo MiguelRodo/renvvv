@@ -146,7 +146,8 @@ ul.task-list li input[type="checkbox"] {
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#renvvv-0.14.0" id="toc-renvvv-0.14.0" class="nav-link active" data-scroll-target="#renvvv-0.14.0">renvvv 0.14.0</a></li>
+  <li><a href="#renvvv-development-version" id="toc-renvvv-development-version" class="nav-link active" data-scroll-target="#renvvv-development-version">renvvv (development version)</a></li>
+  <li><a href="#renvvv-0.14.0" id="toc-renvvv-0.14.0" class="nav-link" data-scroll-target="#renvvv-0.14.0">renvvv 0.14.0</a></li>
   <li><a href="#renvvv-0.13.0" id="toc-renvvv-0.13.0" class="nav-link" data-scroll-target="#renvvv-0.13.0">renvvv 0.13.0</a></li>
   <li><a href="#renvvv-0.12.0" id="toc-renvvv-0.12.0" class="nav-link" data-scroll-target="#renvvv-0.12.0">renvvv 0.12.0</a></li>
   <li><a href="#renvvv-0.11.0" id="toc-renvvv-0.11.0" class="nav-link" data-scroll-target="#renvvv-0.11.0">renvvv 0.11.0</a></li>
@@ -171,6 +172,17 @@ ul.task-list li input[type="checkbox"] {
 
 
 
+<section id="renvvv-development-version" class="level1">
+<h1>renvvv (development version)</h1>
+<ul>
+<li><code>renv3 setup</code> and <code>renv3_setup()</code> initialise, restore, populate and verify a development project. Optionally upgrade project renv before restoration and update packages afterwards without snapshotting. Both setup and standalone upgrade accept stable, main or a release version.</li>
+<li><code>renv3 restore</code> now tries exact pins first, then compatible newer versions for unresolved requests. Use <code>--exact</code> to require pins. <code>--relaxed</code> remains an alias for development population and dependency discovery.</li>
+<li>Both exact passes can use a verified cache-aware renv worker with pak. The two newer-version policies account for upgrades selected together.</li>
+<li>R and CLI operations explain their strategy and report fallbacks. Use <code>options(renvvv.quiet = TRUE)</code> or the CLI flag <code>--quiet</code> to hide explanations. CLI progress goes to standard error.</li>
+<li>Population checks DESCRIPTION requirements and can recover a missing project renv dependency at its exact pin. <code>bioc</code> in R and <code>--bioc</code> in the CLI opt into a compatible Bioconductor release in memory. Verified official source and container builds can satisfy the same release pin.</li>
+<li>Restore reports include package-specific download and compiler diagnostics when available, and identify dependents blocked by a failure.</li>
+</ul>
+</section>
 <section id="renvvv-0.14.0" class="level1">
 <h1>renvvv 0.14.0</h1>
 <ul>
