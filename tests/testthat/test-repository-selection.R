@@ -230,6 +230,19 @@ test_that("selected Bioconductor mirrors retain the release and explicit origins
   rec$git_url <- "https://git.bioconductor.org/data/annotation/pkg"
   expect_identical(.policy_record_repository(rec, mirror, "3.20"), mirror[["BioCann"]])
   expect_error(.restore_repositories(lock, sub("3.20", "3.21", mirror)), "locked package origin")
+  named <- lock
+  named$Packages$pkg$Source <- "Repository"
+  for (label in names(mirror)) {
+    named$Packages$pkg$Repository <- label
+    expect_identical(.restore_repositories(named, mirror)$R$Repositories, as.list(mirror))
+    wrong <- sub("3.20", "3.19", mirror, fixed = TRUE)
+    expect_error(.restore_repositories(named, wrong), "locked package origin")
+    expect_true(is.na(.policy_record_repository(named$Packages$pkg, wrong, "3.20")))
+  }
+  # A non-Bioconductor repository may use the same URL layout for its own releases.
+  named$Packages$pkg$Repository <- "Lab"
+  lab <- c(Lab = "https://mirror.invalid/packages/1.2/lab")
+  expect_identical(.restore_repositories(named, lab)$R$Repositories, as.list(lab))
   lock$Packages$pkg$RemoteRepos <- .policy_bioc_repos("3.20")[["BioCsoft"]]
   expect_error(.restore_repositories(lock, mirror), "locked package origin")
 })

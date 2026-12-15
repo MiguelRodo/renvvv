@@ -111,4 +111,15 @@ test_that("warm packages from named Bioconductor mirrors must match release and 
   check("3.19", pin$git_last_commit, "different")
   check("3.20", "abcdef0", "different")
   check("3.20", NULL, "unverified")
+
+  # Even when no release metadata was installed, the URL can disprove the pin.
+  wrong <- sub("3.20", "3.19", mirror, fixed = TRUE)
+  lock$R$Repositories$BioCsoft <- wrong
+  pin$git_branch <- pin$git_last_commit <- NULL
+  lock$Packages$dcProbe <- pin
+  writeLines(c(fields, "RemoteType: standard", paste("RemoteRepos:", wrong)), file)
+  expect_false(.status_source(path, pin, lock) == "match")
+  plan <- .policy_plan(lock, sb$library, "exact", FALSE, character(), sb$root)
+  expect_length(plan$reuse, 0L)
+  expect_identical(plan$acquisition[["dcProbe"]], "unknown")
 })

@@ -322,14 +322,19 @@
   NULL
 }
 
+# A named mirror can omit the release, but it cannot select a conflicting one.
+.policy_bioc_mirror_matches <- function(url, bioc) {
+  release <- regmatches(url, regexec("/packages/([0-9]+[.][0-9]+)(/|$)", url))[[1L]]
+  !length(release) || release[2L] == bioc
+}
+
 .policy_record_repository <- function(rec, repositories, bioc = NULL, pak_channel = NULL) {
   if (.policy_git(rec) || !is.null(rec$Path)) return(NA_character_)
   if (identical(rec$Source, "Bioconductor") && !is.null(bioc)) {
     url <- .policy_bioc_source(rec, bioc, repositories)
     if (!is.null(rec$Repository) && !rec$Repository %in%
         c(paste("Bioconductor", bioc), url, names(repositories)[repositories == url])) return(NA_character_)
-    if (grepl("/packages/[0-9]+[.][0-9]+/", url) &&
-        !grepl(paste0("/packages/", bioc, "/"), url, fixed = TRUE)) return(NA_character_)
+    if (!.policy_bioc_mirror_matches(url, bioc)) return(NA_character_)
     if (!is.null(rec$RemoteRepos) && !identical(.recovery_url(rec$RemoteRepos), url) &&
         !(identical(url, .policy_bioc_repos(bioc)[["BioCsoft"]]) &&
           identical(rec$RemoteRepos, .policy_bioc_repos(bioc)[["BioCcontainers"]]))) return(NA_character_)
@@ -343,6 +348,8 @@
                      .policy_cran_mirror(rec$Repository)) &&
       .policy_cran_mirror(repositories["CRAN"])) url <- unname(repositories["CRAN"])
   if (!is.null(bioc)) {
+    if (!is.na(url) && .policy_is_bioc(rec, url, bioc, repositories) &&
+        !.policy_bioc_mirror_matches(url, bioc)) return(NA_character_)
     prefix <- paste0("https://bioconductor.org/packages/", bioc, "/")
     if (identical(rec$Repository, paste0(prefix, "container-binaries/bioconductor_docker")) ||
         identical(url, paste0(prefix, "container-binaries/bioconductor_docker"))) {
