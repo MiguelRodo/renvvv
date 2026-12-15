@@ -62,6 +62,7 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
   sha <- strrep("a", 40L)
   ref <- "team/toolsRepo@v1"
   description <- file.path(fx$workspace, "dcProbe", "DESCRIPTION")
+  archive <- file.path(fx$workspace, "repo", "src", "contrib", "dcProbe_1.0.0.tar.gz")
   calls <- character()
   pat <- Sys.getenv("GITHUB_PAT", unset = NA)
   Sys.setenv(GITHUB_PAT = "offline-fixture")
@@ -75,7 +76,7 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
     } else if (endsWith(url, paste0("/contents/DESCRIPTION?ref=", sha))) {
       file.copy(description, destfile)
     } else if (endsWith(url, paste0("/tarball/", sha))) {
-      file.copy(file.path(fx$workspace, "repo", "src", "contrib", "dcProbe_1.0.0.tar.gz"), destfile)
+      file.copy(archive, destfile)
     } else stop("Unavailable")
     0L
   })
@@ -205,6 +206,26 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
   expect_true(run(refs, exclude = "dcProbe", library = warm, details = FALSE))
   expect_true(any(grepl("1 retained with unresolved source requirements", messages, fixed = TRUE)))
   expect_false(any(grepl("reported an error, but", messages, fixed = TRUE)))
+
+  # Git lookup succeeds, but both installs fail during lazy loading.
+  sha <- strrep("b", 40L)
+  utils::untar(archive, exdir = sb$root)
+  description <- file.path(sb$root, "dcProbe", "DESCRIPTION")
+  marker <- file.path(sb$root, "builds")
+  writeLines(c(sprintf('cat("build\\n", file = "%s", append = TRUE)', marker),
+               'stop("intentional Git build failure")'), file.path(sb$root, "dcProbe", "R", "fail.R"))
+  archive <- file.path(sb$root, "broken.tar.gz")
+  old_dir <- setwd(sb$root)
+  tryCatch(utils::tar(archive, "dcProbe", compression = "gzip", tar = "internal"),
+           finally = setwd(old_dir))
+  retained <- run(c("dcProbe=team/toolsRepo@v1", "dcProbeUser@1.0.0", "dcPakIndependent"),
+                  exclude = "dcProbe", library = warm)
+  expect_identical(readLines(marker), c("build", "build"))
+  expect_identical(retained$status, "partial")
+  expect_identical(retained$packages[[2L]]$outcome, "failed_retained")
+  expect_identical(tools::md5sum(desc), before)
+  expect_identical(.recovery_run_fixture(warm, "dcProbeUser"), "1.0.0")
+  expect_identical(.recovery_run_fixture(warm, "dcPakIndependent"), "1.0.0")
 
   unrelated <- run(c("dcProbe=team/privateTools@v1", "dcMissing"), include = "dcMissing")
   expect_match(unrelated$attempt_log[[1L]]$error$message, "dcMissing")
