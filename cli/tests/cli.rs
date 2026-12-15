@@ -67,6 +67,7 @@ fn both_launchers_work_without_r_and_reject_invalid_options() {
 fn isolated<'a>(cmd: &'a mut Command, root: &Path) -> &'a mut Command {
     cmd.current_dir(root)
         .env("RENV_PATHS_ROOT", root.join("root"))
+        .env("RENV_CONFIG_PAK_ENABLED", "false")
         .env("RENV_PATHS_SANDBOX", root.join("sandbox"))
         .env(
             "RENV_CONFIG_REPOS_OVERRIDE",
@@ -139,10 +140,7 @@ fn status_and_doctor_leave_the_project_untouched() {
     assert!(!path.join("renv.lock").exists());
 }
 
-#[test]
-fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
-    let dir = tempdir().unwrap();
-    let root = dir.path();
+fn restore_fixture(root: &Path) {
     let path = root.join("project");
     fs::create_dir(&path).unwrap();
     run(
@@ -152,6 +150,63 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
         ]),
         0,
     );
+}
+
+fn verify_fixture(root: &Path, target: &Path) {
+    let probe = "lib <- commandArgs(TRUE)[1]
+                     library(cliFixture, lib.loc = lib)
+                     stopifnot(probe() == 42L, packageVersion('cliFixture', lib.loc = lib) == '1.2.3')";
+    run(
+        isolated(&mut Command::new("Rscript"), root)
+            .args(["--vanilla", "-e", probe])
+            .arg(target),
+        0,
+    );
+}
+
+#[test]
+fn default_restore_uses_verified_pak_engine() {
+    let Some(engine) = env::var_os("RENVVV_TEST_PAK_ENGINE").filter(|p| !p.is_empty()) else {
+        eprintln!("Skipping pak restore without RENVVV_TEST_PAK_ENGINE");
+        return;
+    };
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root);
+    let profile = root.join("project/renv/profiles/fast");
+    fs::create_dir_all(&profile).unwrap();
+    let lock = profile.join("renv.lock");
+    fs::rename(root.join("project/renv.lock"), &lock).unwrap();
+    let bytes = fs::read(&lock).unwrap();
+    let progress = root.join("restore.log");
+    let target = root.join("pak library");
+    let result = json(
+        project(MAIN, root)
+            .env_remove("RENV_CONFIG_PAK_ENABLED")
+            .env_remove("RENVVV_PROVISION_RENV")
+            .env("RENVVV_TOOL_DIR", engine)
+            .args(["--profile", "fast", "restore", "--library"])
+            .arg(&target)
+            .stderr(fs::File::create(&progress).unwrap()),
+        "complete",
+    );
+    assert_eq!(result["selected_backend"], "pak", "{result}");
+    assert_eq!(
+        result["provisioner"]["commit"],
+        "1ca554e79ff7d075de9742ad777ce3f698098f6e"
+    );
+    let log = fs::read_to_string(progress).unwrap();
+    assert!(log.contains("restore cliFixture via pak"), "{log}");
+    verify_fixture(root, &target);
+    assert_eq!(fs::read(lock).unwrap(), bytes);
+}
+
+#[test]
+fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("project");
+    restore_fixture(root);
     let lock = path.join("renv.lock");
     let bytes = fs::read(&lock).unwrap();
     let startup = "stop('project startup ran')";
@@ -193,24 +248,20 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
     for library in ["first library", "fresh library"] {
         let target = root.join(library);
 
+        let progress = root.join("restore.log");
         let result = json(
             project(MAIN, root)
                 .args(["restore", "--library"])
-                .arg(&target),
+                .arg(&target)
+                .stderr(fs::File::create(&progress).unwrap()),
             "complete",
         );
         assert_eq!(result["packages"][0]["package"], "cliFixture");
         assert!(!target.join("missingFixture").exists());
-        let probe = "lib <- commandArgs(TRUE)[1]
-                     library(cliFixture, lib.loc = lib)
-                     stopifnot(probe() == 42L, packageVersion('cliFixture', lib.loc = lib) == '1.2.3')";
-        run(
-            isolated(&mut Command::new("Rscript"), root)
-                .args(["--vanilla", "-e", probe])
-                .arg(&target),
-            0,
-        );
+        verify_fixture(root, &target);
         if library == "first library" {
+            let log = fs::read_to_string(progress).unwrap();
+            assert!(log.contains("restore cliFixture via renv"), "{log}");
             let relaxed = || {
                 let mut cmd = project(MAIN, root);
                 cmd.args(["restore", "--relaxed", "--library"]).arg(&target);

@@ -43,6 +43,25 @@ renv3 restore --profile work
 renv3 --project "../another analysis" restore --profile work --json
 ```
 
+A plain `renv3 restore` uses the same exact policy as
+`renvvv::renv3_restore_exact()`. With pak 0.11.2, callr, fs and jsonlite
+available, it can run a verified, pinned build of upstream renv in a
+temporary library. It reuses a compatible installation first. For repeated
+runs, set `RENVVV_PROVISION_RENV=true` to keep that build in the user
+cache. Set `RENV_CONFIG_PAK_ENABLED=false` to use native renv, for
+example on an offline machine.
+
+In mixed lockfiles, pak can install batches of repository packages with
+eligible dependencies. Native renv handles pinned Git sources, selected
+archives, Bioconductor packages and recovery. A failed pin stays unresolved.
+
+Installation progress goes to stderr. You see the current package or batch
+size and backend, with an elapsed time update every 15 seconds during
+quiet stages. Short attempts can finish between updates. Use
+`renv3 restore --json > restore.json` to save the final report while
+watching progress. Check `effective_backends` for the installers that
+actually ran and `provisioner` for the isolated renv build, when used.
+
 Each invocation selects one lockfile. An explicit profile takes precedence
 over RENV_PROFILE and the saved renv/profile selection. Otherwise the root
 renv.lock is used. Restore requests locked versions and sources, including

@@ -522,7 +522,8 @@
 
 
 .policy_run <- function(lock, library, project, binary_policy, prefer_binaries,
-                        report, skip = character(), replace = TRUE, split_depth = 3L, previous = NULL) {
+                        report, skip = character(), replace = TRUE, split_depth = 3L, previous = NULL,
+                        backend = "native") {
   dir <- tempfile("renvvv-binaries-")
   if (!dir.create(dir, mode = "0700")) stop("Cannot create the binary staging directory.")
   on.exit(.recovery_cleanup(dir))
@@ -551,12 +552,12 @@
                  renv.settings.bioconductor.version = lock$Bioconductor$Version,
                  renv.bioconductor.version = NULL, renv.bioconductor.repos = bioc)
   on.exit(options(old), add = TRUE)
-  attempt <- function() {
-    .recovery_run(lock, library, if (warming) "prewarm" else "exact", "native",
+  attempt <- function(selected = "native") {
+    .recovery_run(lock, library, if (warming) "prewarm" else "exact", selected,
                   skip = skip, project = project, report = report, split_depth = split_depth,
                   replace = !warming && replace, plan = plan)
   }
-  run <- attempt()
+  run <- attempt(backend)
   # An archive can pass metadata checks and still fail to load (e.g. a
   # missing shared library). Retry failed alternatives once at locked source.
   failed <- names(run$states)[!grepl("^(exact|different@|substituted@)", run$states)]

@@ -303,6 +303,13 @@ NULL
     error = NULL, warnings = character()
   )
   report$events[[i]] <- event
+  # Only publish plain package names. A remote or local reference can contain secrets.
+  progress <- getOption("renvvv.cli.progress")
+  if (!is.null(progress)) {
+    count <- length(packages)
+    label <- if (count == 1L && grepl("^[A-Za-z][A-Za-z0-9.]{0,63}$", packages)) packages else count
+    try(suppressWarnings(writeLines(paste(i, kind, backend, label), progress)), silent = TRUE)
+  }
   on.exit({
     event$warnings <- I(event$warnings)
     event$elapsed <- proc.time()[["elapsed"]] - started

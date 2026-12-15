@@ -40,7 +40,9 @@
 #'   With these policies, `prefer_binaries = FALSE` skips binary discovery.
 #'   The policy takes precedence over `prefer_cache` and `relaxed`. Leave
 #'   `NULL` to preserve the original restore routes and their defaults.
-#'   Requires native renv with `restore(strict, retry)`.
+#'   Requires renv with `restore(strict, retry)`. For `"exact"` the automatic
+#'   backend can use cache-aware pak for eligible repository packages in
+#'   the project lockfile. Native renv handles pinned archives and retries.
 #' @param ncpus Integer or `NULL`. Number of CPUs for parallel source builds.
 #'   When `NULL` (default), respects any existing `getOption("Ncpus")`,
 #'   otherwise uses scheduler environment variables (`SLURM_CPUS_PER_TASK`,
@@ -216,6 +218,12 @@ renv3_restore <- function(github = TRUE,
     if (is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
     cli::cli_alert_info("Using native renv to preserve locked binary release URLs.")
   }
+  # Only the project's own lock can run in the isolated worker. The
+  # project pak pin itself is restored by native renv, never by the tool.
+  pak_exact <- identical(binary_policy, "exact") && is.null(args_restore$lockfile) &&
+    any(vapply(lock$Packages[setdiff(active, c("R", "renv", "pak"))], function(rec) {
+      identical(rec$Source, "Repository") && is.null(rec$Path) && !.policy_git(rec)
+    }, FALSE))
   if (!is.null(backend) && !release_urls) {
     delegated <- .backend_delegate("restore", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
@@ -249,7 +257,8 @@ renv3_restore <- function(github = TRUE,
   selection <- NULL
   if (!is.null(backend)) {
     args_restore <- .provision_target_args(args_restore)
-    lock_packages <- names(.recovery_lock(args_restore)$Packages)
+    lock <- .recovery_lock(args_restore)
+    lock_packages <- names(lock$Packages)
     selection <- if (release_urls) {
       list(requested = backend, selected = "native", reason = "preserve locked binary release URLs")
     } else .backend_select(backend, lock_packages)
@@ -258,7 +267,7 @@ renv3_restore <- function(github = TRUE,
         records <- .provision_lockfile(args_restore)
         skip <- union(skip, names(Filter(.policy_git, records)))
       }
-      if (!first || !is.null(.recovery_blocker(.recovery_lock(args_restore)))) {
+      if (!(first || pak_exact) || !is.null(.recovery_blocker(lock, "exact"))) {
         selection <- .policy_backend(selection)
       }
     }

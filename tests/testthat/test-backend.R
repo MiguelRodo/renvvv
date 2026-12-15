@@ -308,3 +308,110 @@ test_that("CI bootstraps a missing pak only in scratch, respecting opt-out", {
   expect_error(.backend_tool_pak(scratch, FALSE), "unavailable")
   expect_identical(.backend_tool_pak(scratch, NA), file.path(scratch, "tools"))
 })
+
+test_that("exact restore delegates only the locked pass to cache-aware pak", {
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  lock <- list(
+    R = list(Version = as.character(getRversion()), Repositories = list(CRAN = .recovery_file_url(sb$root))),
+    Packages = list(gap = list(Package = "gap", Version = "1.0.0", Imports = "stats",
+                               Source = "Repository", Repository = "CRAN"))
+  )
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL)
+  on.exit(options(old), add = TRUE)
+  worker <- FALSE
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) if (!worker) "no cache integration",
+    .backend_engine = function(scratch) {
+      list(library = scratch, version = "1.3.1.9000", commit = "fixture", backend = "pak")
+    },
+    renvvv_provision = function(engine, operation, project, library, staged, binary_policy, ...) {
+      expect_identical(operation, "restore")
+      expect_true(staged)
+      expect_identical(binary_policy, "exact")
+      worker <<- TRUE
+      on.exit(worker <<- FALSE)
+      result <- renv3_restore(args_restore = list(project = project, library = library),
+                              binary_policy = binary_policy, backend = engine$backend, details = TRUE)
+      list(engine = engine, result = result)
+    },
+    .recovery_run = function(lock, library, mode, backend, ...) {
+      expect_identical(library, sb$library)
+      expect_identical(lock$Packages$gap$Requirements, "stats")
+      expect_identical(mode, "exact")
+      expect_identical(backend, "pak")
+      list(states = c(gap = "missing"), rows = list())
+    },
+    .policy_run = function(lock, library, project, binary_policy, ...) {
+      expect_identical(binary_policy, "exact")
+      list(states = c(gap = "missing"), rows = list())
+    }
+  )
+  run <- function() renv3_restore_exact(sb$project, sb$library)
+  result <- run()
+  expect_identical(result$provisioner$commit, "fixture")
+  expect_identical(result$selected_backend, "pak")
+  expect_identical(result$recovery$mode, "exact")
+  expect_identical(result$status, "failed")
+  options(renv.config.pak.enabled = FALSE)
+  expect_identical(run()$selected_backend, "native")
+  options(renv.config.pak.enabled = NULL)
+  expect_identical(renv3_restore_exact(sb$project, sb$library, path)$selected_backend, "native")
+  lock$Packages$pinned <- list(Package = "pinned", Version = "1.0", Source = "GitHub",
+                               RemoteSha = strrep("a", 40L))
+  renv::lockfile_write(lock, path)
+  expect_identical(run()$selected_backend, "pak")
+  lock$Packages$renv <- list(Package = "renv", Version = "0.0.1", Source = "Repository",
+                             Repository = "CRAN")
+  renv::lockfile_write(lock, path)
+  dir.create(file.path(sb$library, "renv"))
+  expect_identical(run()$selected_backend, "native")
+  lock$Packages$gap <- NULL
+  lock$Packages$renv <- NULL
+  renv::lockfile_write(lock, path)
+  expect_identical(run()$selected_backend, "native")
+  lock$Packages <- list()
+  renv::lockfile_write(lock, path)
+  expect_identical(run()$selected_backend, "native")
+})
+
+test_that("mixed exact restores keep pins and their dependents out of pak", {
+  skip_if_not_installed("pak")
+  sb <- .recovery_sandbox()
+  repo <- .recovery_file_url(sb$root)
+  record <- function(pkg) list(Package = pkg, Version = "1.0.0",
+                               Source = "Repository", Repository = "CRAN")
+  lock <- list(
+    R = list(Version = as.character(getRversion()), Repositories = list(CRAN = repo)),
+    Bioconductor = list(Version = "3.20"),
+    Packages = list(
+      plain = record("plain"),
+      dependent = c(record("dependent"), list(Imports = "pinned")),
+      pinned = list(Package = "pinned", Version = "1.0.0", Source = "GitHub",
+                    RemoteUsername = "owner", RemoteRepo = "pinned", RemoteSha = strrep("a", 40))
+    )
+  )
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  testthat::local_mocked_bindings(.backend_pak_problem = function(...) NULL)
+  attempts <- list()
+  testthat::local_mocked_bindings(
+    restore = function(lockfile, packages, strict, retry, ...) {
+      expect_true(strict)
+      expect_false(retry)
+      pak <- isTRUE(getOption("renv.config.pak.enabled"))
+      if (pak) expect_identical(names(lockfile$Packages), "plain")
+      attempts[[length(attempts) + 1L]] <<- list(pak = pak, packages = packages)
+      # Nothing installed. The same exact pin must still get a native retry.
+    }, .package = "renv"
+  )
+  result <- renv3_restore_exact(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_identical(attempts[[1L]], list(pak = TRUE, packages = "plain"))
+  expect_false(any(vapply(attempts[-1L], `[[`, FALSE, "pak")))
+  expect_setequal(attempts[[2L]]$packages, names(lock$Packages))
+  expect_identical(result$status, "failed")
+  expect_identical(tools::md5sum(path), before)
+})

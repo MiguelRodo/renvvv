@@ -3,7 +3,9 @@ use clap::{Arg, ArgAction, ArgMatches, Command, builder::NonEmptyStringValuePars
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
-    fs, path,
+    fs,
+    io::{Read, Write},
+    path,
     process::{self, ExitCode, Stdio},
 };
 
@@ -200,15 +202,77 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     Ok(data)
 }
 
-#[cfg(unix)]
+// R overwrites a private, single-line snapshot for each attempt. Ignore partial
+// writes and validate every field before it can reach the terminal.
+fn attempt(path: &path::Path) -> Option<String> {
+    let mut line = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(128)
+        .read_to_string(&mut line)
+        .ok()?;
+    let mut fields = line.strip_suffix('\n')?.trim_end_matches('\r').split(' ');
+    let id = fields.next()?.parse::<u32>().ok()?;
+    let kind = fields.next()?;
+    let backend = fields.next()?;
+    let label = fields.next()?;
+    if fields.next().is_some()
+        || !matches!(kind, "install" | "restore" | "update" | "cache")
+        || !matches!(backend, "pak" | "renv" | "renv-cache" | "BiocManager")
+    {
+        return None;
+    }
+    let target = if let Ok(count) = label.parse::<u32>() {
+        format!("{count} package{}", if count == 1 { "" } else { "s" })
+    } else if label.len() <= 64
+        && label.as_bytes().first()?.is_ascii_alphabetic()
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.')
+    {
+        label.to_string()
+    } else {
+        return None;
+    };
+    Some(format!("attempt {id}  {kind} {target} via {backend}"))
+}
+
 fn wait_for_r(
     mut child: process::Child,
-    signals: &mut signal_hook::iterator::Signals,
+    #[cfg(unix)] signals: &mut signal_hook::iterator::Signals,
+    operation: &str,
+    progress: &path::Path,
 ) -> Result<process::ExitStatus, &'static str> {
+    #[cfg(unix)]
     use rustix::process::{Pid, Signal, kill_process_group};
-    use std::{thread, time::Duration};
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
 
+    let show = matches!(
+        operation,
+        "restore"
+            | "restore_relaxed"
+            | "restore_and_update"
+            | "populate"
+            | "install"
+            | "update"
+            | "prewarm"
+            | "init"
+            | "upgrade"
+    );
+    let start = Instant::now();
+    let mut last = start;
+    let mut previous = String::new();
+    let mut poll = start;
+    // A closed stderr must not abandon a running installer.
+    let mut stderr = std::io::stderr().lock();
+    if show {
+        let _ = writeln!(stderr, "renv3: starting {operation}");
+    }
     loop {
+        #[cfg(unix)]
         if let Some(signal) = signals.pending().next() {
             let group = Pid::from_child(&child);
             let signal = if signal == signal_hook::consts::SIGINT {
@@ -225,7 +289,25 @@ fn wait_for_r(
                 .map_err(|_| "Cannot wait for cancelled Rscript.")?;
             return Err("Rscript operation cancelled.");
         }
-        if let Some(status) = child.try_wait().map_err(|_| "Cannot wait for Rscript.")? {
+        let status = child.try_wait().map_err(|_| "Cannot wait for Rscript.")?;
+        if show && (status.is_some() || Instant::now() >= poll) {
+            poll = Instant::now() + Duration::from_millis(200);
+            if let Some(message) = attempt(progress)
+                && message != previous
+            {
+                let _ = writeln!(stderr, "renv3: {message}");
+                previous = message;
+                last = Instant::now();
+            } else if status.is_none() && last.elapsed() >= Duration::from_secs(15) {
+                let _ = writeln!(
+                    stderr,
+                    "renv3: {operation} still running ({}s elapsed)",
+                    start.elapsed().as_secs()
+                );
+                last = Instant::now();
+            }
+        }
+        if let Some(status) = status {
             return Ok(status);
         }
         thread::sleep(Duration::from_millis(25));
@@ -278,13 +360,13 @@ fn dispatch(rscript: &str, data: &Value) -> Result<Value, &'static str> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "Cannot launch Rscript. Install R or set --rscript to its executable.")?;
-    #[cfg(unix)]
-    let status = wait_for_r(child, &mut signals)?;
-    #[cfg(not(unix))]
-    let status = {
-        let mut child = child;
-        child.wait().map_err(|_| "Cannot wait for Rscript.")?
-    };
+    let status = wait_for_r(
+        child,
+        #[cfg(unix)]
+        &mut signals,
+        data["operation"].as_str().unwrap(),
+        &dir.path().join("progress"),
+    )?;
     if !status.success() {
         return Err(
             "Rscript failed. Check the R installation and make sure jsonlite is in the tool library.",
@@ -381,6 +463,26 @@ fn summary(result: &Value) -> String {
     let operation = result["operation"].as_str().unwrap_or("?");
     let status = result["status"].as_str().unwrap_or("?");
     let mut lines = vec![format!("{operation} {status}")];
+    if let Some(backend @ ("native" | "pak" | "renv")) = result["selected_backend"].as_str() {
+        lines.push(format!("backend  {backend}"));
+    }
+    let engine = &result["provisioner"];
+    if let Some(version) = engine["version"].as_str()
+        && !version.is_empty()
+        && version.len() <= 32
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-'))
+    {
+        let mut line = format!("provisioner  renv {version}");
+        if let Some(commit) = engine["commit"].as_str()
+            && commit.len() == 40
+            && commit.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            line.push_str(&format!(" ({commit})"));
+        }
+        lines.push(line);
+    }
     for key in [
         "project",
         "profile",
@@ -516,6 +618,7 @@ mod tests {
     fn concise_results_keep_failures_and_substitutions() {
         let result = json!({"operation":"restore_relaxed","status":"partial",
         "attempt_log":[{"warnings":"noise"}],
+        "selected_backend":"pak", "provisioner":{"version":"1.3.2","commit":"0123456789012345678901234567890123456789","url":"noise"},
         "packages":[
             {"package":"a","library":"/lib","outcome":"substituted","requested":{"version":"1.0"},"after":{"version":"2.0"}},
             {"package":"b","library":"/lib","outcome":"missing","reason":"Installation failed."}
@@ -523,9 +626,34 @@ mod tests {
         let text = summary(&result);
         assert!(text.contains("a  2.0  substituted (requested 1.0)"));
         assert!(text.contains("Installation failed."));
+        assert!(text.contains("backend  pak"));
+        assert!(
+            text.contains("provisioner  renv 1.3.2 (0123456789012345678901234567890123456789)")
+        );
         assert_eq!(text.matches("/lib").count(), 1);
         assert!(text.contains("2 total  1 missing, 1 substituted"));
         assert!(!text.contains("noise"));
+    }
+
+    #[test]
+    fn ignores_partial_or_untrusted_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("progress");
+        for line in [
+            "1 install pak fixture",
+            "1 install pak https://user:secret@host/\n",
+            "1 install pak fixture\nsecret\n",
+            "1 install pak fixture\x1b[31m\n",
+            "1 install secret fixture\n",
+        ] {
+            fs::write(&path, line).unwrap();
+            assert!(attempt(&path).is_none());
+        }
+        fs::write(&path, "1 install renv fixture\r\n").unwrap();
+        assert_eq!(
+            attempt(&path).unwrap(),
+            "attempt 1  install fixture via renv"
+        );
     }
 
     #[test]

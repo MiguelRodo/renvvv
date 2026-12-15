@@ -133,7 +133,7 @@ renvvv_provisioner <- renv3_provisioner
     # R 4.0's .libPaths() cannot exclude .Library.site after startup.
     env[["R_LIBS_SITE"]] <- tempfile("renvvv-empty-site-")
   }
-  result <- callr::r(function(fun, args, isolate_site, ncpus) {
+  result <- callr::r(function(fun, args, isolate_site, ncpus, progress) {
     scratch <- tempfile("renvvv-worker-")
     if (!dir.create(scratch, mode = "0700")) stop("Unable to create a worker directory.")
     wd <- setwd(scratch)
@@ -155,10 +155,11 @@ renvvv_provisioner <- renv3_provisioner
                    "RENV_CACHE_VERSION", "RENV_LOG_FILE", "RENV_EXT_ENABLED"))
     Sys.setenv(RENV_PATHS_ROOT = file.path(scratch, "root"),
                RENV_PATHS_SANDBOX = file.path(scratch, "sandbox"))
-    options(Ncpus = ncpus, renv.config.sandbox.enabled = FALSE, renvvv.provision.original_root = root)
+    options(Ncpus = ncpus, renv.config.sandbox.enabled = FALSE,
+            renvvv.provision.original_root = root, renvvv.cli.progress = progress)
     tryCatch(list(value = do.call(fun, args)),
              error = function(e) list(error = conditionMessage(e)))
-  }, list(fun, args, isolate_site, getOption("Ncpus")),
+  }, list(fun, args, isolate_site, getOption("Ncpus"), getOption("renvvv.cli.progress")),
   cmdargs = c("--vanilla", "--slave"), user_profile = FALSE,
   repos = repos, show = show, env = env)
   if (!is.null(result$error)) stop(result$error, call. = FALSE)

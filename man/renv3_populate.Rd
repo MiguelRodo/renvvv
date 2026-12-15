@@ -116,8 +116,11 @@ All three functions are also available with the \code{renvvv_} prefix.
 }
 \details{
 \code{renv3_restore_exact()} requires a lockfile, skips discovery and requests
-the staged \code{exact} policy. It can replace existing versions to restore
-the pins. Both policies preserve Git pins and leave lockfiles alone.
+the staged \code{exact} policy. It tries cache-aware pak for eligible repository
+packages in the project lockfile and uses native renv for pinned archives,
+unsupported records and recovery. An explicit \code{lockfile} uses native renv.
+It can replace existing versions to restore the pins. Both policies
+preserve Git pins and leave lockfiles alone.
 
 With no project lockfile, relaxed restoration calls \code{\link[=renvvv_init]{renvvv_init()}} with
 \code{snapshot = FALSE}. This initialises the project and may add renv startup

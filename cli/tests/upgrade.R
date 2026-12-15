@@ -27,7 +27,8 @@ upgrade <- function(candidate) {
   output <- suppressWarnings(system2(bin, shQuote(c(
     "--json", "--tool-library", tools, "--project", project, "upgrade", "--repo",
     paste0("CRAN=", url)
-  )), stdout = TRUE))
+  )), stdout = TRUE, stderr = file.path(root, "upgrade.log")))
+  stopifnot(any(grepl("starting upgrade", readLines(file.path(root, "upgrade.log")), fixed = TRUE)))
   jsonlite::fromJSON(output)
 }
 stopifnot(upgrade("0.0.1")$status == "error",

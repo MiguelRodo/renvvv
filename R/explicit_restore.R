@@ -7,8 +7,11 @@
 #' All three functions are also available with the `renvvv_` prefix.
 #'
 #' `renv3_restore_exact()` requires a lockfile, skips discovery and requests
-#' the staged `exact` policy. It can replace existing versions to restore
-#' the pins. Both policies preserve Git pins and leave lockfiles alone.
+#' the staged `exact` policy. It tries cache-aware pak for eligible repository
+#' packages in the project lockfile and uses native renv for pinned archives,
+#' unsupported records and recovery. An explicit `lockfile` uses native renv.
+#' It can replace existing versions to restore the pins. Both policies
+#' preserve Git pins and leave lockfiles alone.
 #'
 #' With no project lockfile, relaxed restoration calls [renvvv_init()] with
 #' `snapshot = FALSE`. This initialises the project and may add renv startup
@@ -112,8 +115,10 @@ renv3_restore_relaxed <- renv3_populate
 #' @export
 renv3_restore_exact <- function(project = getwd(), library = NULL, lockfile = NULL,
                                  prefer_binaries = TRUE, ncpus = NULL, details = TRUE) {
+  args <- list(project = project, library = library)
+  args$lockfile <- lockfile
   renvvv_restore(
-    args_restore = list(project = project, library = library, lockfile = lockfile),
+    args_restore = args,
     binary_policy = "exact", prefer_binaries = prefer_binaries,
     ncpus = ncpus, details = details
   )

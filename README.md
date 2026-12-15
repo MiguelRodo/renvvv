@@ -184,6 +184,13 @@ and release URLs stay pinned. Use `renv3_restore_exact()` for a strict run.
 A report with substitutions is partial. Inspect `result$packages` before
 deciding whether to take a new snapshot.
 
+The CLI's `renv3 restore` and the R helper `renv3_restore_exact()` also
+try cache-aware pak for eligible repository packages in a project's lockfile.
+Both stop after exact recovery. Native renv handles pinned archives and
+other records that cannot safely go to pak. An explicit `lockfile` argument
+to the helper uses native renv. Check `result$effective_backends` for the
+installers that ran.
+
 A compatible installed engine is reused first. With installed renvvv, callr,
 fs, jsonlite and pak 0.11.2, a missing cache-aware renv can be bootstrapped
 from a verified upstream main revision in a temporary directory. Cleanup runs

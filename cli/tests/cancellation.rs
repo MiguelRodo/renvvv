@@ -11,7 +11,7 @@ use std::{
 };
 
 #[test]
-fn launcher_forwards_interrupt_and_termination_and_cleans_up() {
+fn live_progress_preserves_json_and_cancellation() {
     let bin = env::var_os("RENV3_TEST_BIN_DIR")
         .map(|dir| PathBuf::from(dir).join("renv3"))
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_renv3")));
@@ -26,6 +26,9 @@ trap 'echo TERM > received; exit 0' TERM
 trap 'echo INT > received; exit 0' INT
 echo $$ > pid
 echo "$3" > request
+echo 'https://user:secret@host/' >&2
+echo 'token=secret'
+echo '1 restore pak 12' > "$(dirname "$3")/progress"
 sleep 15
 exit 1
 "#,
@@ -35,8 +38,9 @@ exit 1
         let mut launcher = Command::new(&bin)
             .current_dir(root)
             .env("TMPDIR", root)
-            .args(["doctor", "--json", "--rscript"])
+            .args(["restore", "--json", "--rscript"])
             .arg(&script)
+            .stderr(fs::File::create(root.join("stderr")).unwrap())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -44,12 +48,15 @@ exit 1
         let request = loop {
             if let Ok(path) = fs::read_to_string(root.join("request"))
                 && !path.trim().is_empty()
+                && fs::read_to_string(root.join("stderr"))
+                    .unwrap()
+                    .contains("restore 12 packages via pak")
             {
                 break PathBuf::from(path.trim());
             }
             assert!(
                 start.elapsed() < Duration::from_secs(5),
-                "Rscript did not start"
+                "No live progress before cancellation"
             );
             thread::sleep(Duration::from_millis(20));
         };
@@ -78,6 +85,9 @@ exit 1
             expected
         );
         assert!(!request.parent().unwrap().exists());
+        let progress = fs::read_to_string(root.join("stderr")).unwrap();
+        assert!(progress.contains("starting restore"));
+        assert!(!progress.contains("secret"));
         assert_eq!(output.status.code(), Some(1));
         let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(json["status"], "error");

@@ -144,7 +144,9 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   profile <- .profile(project, req$profile)
   Sys.setenv(RENV_PROFILE = profile)
   if (!is.null(req$cache)) Sys.setenv(RENV_PATHS_CACHE = req$cache)
-  options(renvvv.provision_renv = FALSE, renv.config.auto.snapshot = FALSE)
+  options(renv.config.auto.snapshot = FALSE,
+          renvvv.cli.progress = file.path(dirname(paths[[1L]]), "progress"))
+  if (req$operation != "restore") options(renvvv.provision_renv = FALSE)
   if (!is.null(req$repos)) {
     repos <- unlist(req$repos)
     options(repos = repos, renv.config.repos.override = repos, renvvv.provision.keep_repos = TRUE)
@@ -187,8 +189,9 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
       on.exit(if (!file.exists(selector)) writeBin(saved, selector), add = TRUE)
     }
   }
-  # Loaded tools remain available without placing their library on the target search path.
-  .libPaths(ambient)
+  # The isolated restore worker needs the installed copy of renvvv. Other
+  # operations, including snapshots, inspect only the ambient libraries.
+  if (req$operation != "restore") .libPaths(ambient)
   library <- req$library
   target <- list(project = project, library = library)
   backend <- if (is.null(req$backend)) "auto" else req$backend

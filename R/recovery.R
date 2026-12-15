@@ -1117,6 +1117,23 @@
   if (relaxed) publish_cached(FALSE)
   pending <- missing(packages)
   if (length(sources$failed)) pending <- Filter(Negate(blocked), pending)
+  if (use_pak && !is.null(policy)) {
+    # Only plain repository packages with a fully eligible dependency tree
+    # may go to pak. Native renv consumes the selected paths and any pins.
+    eligible <- Filter(function(p) {
+      rec <- policy$requested[[p]]
+      policy$acquisition[[p]] == "source" && identical(rec$Source, "Repository") &&
+        is.null(rec$Path) && !any(startsWith(names(rec), "Remote")) &&
+        repo_of[[p]] %in% repositories && all(requirements[[p]] %in% c(packages, base, "R"))
+    }, setdiff(packages, "pak"))
+    batch <- Filter(function(p) all(closure(p) %in% eligible), pending)
+    if (length(batch)) {
+      hints <- attempt(batch, TRUE)
+      split_batch(batch, split_depth, hints)
+      pending <- missing(packages)
+    }
+    use_pak <- FALSE
+  }
   if (use_pak && "pak" %in% packages) {
     # The upstream pak backend ignores pak itself: keep these closures native,
     # where the provisioning pak cannot satisfy the project's pin.
@@ -1478,12 +1495,23 @@
                      use_pak = selection$selected == "pak")
   }
   .provision_note(report, intersect(skip, references), "skipped", "Listed in skip.")
-  policy <- !is.null(binary_policy) && !(first && is.null(.recovery_blocker(lock)) &&
-                                          selection$selected == "pak")
+  # Full lockfiles can carry DESCRIPTION fields instead of Requirements.
+  # Include these edges when choosing and verifying a pak batch.
+  if (!is.null(binary_policy) && selection$selected == "pak") {
+    lock$Packages <- lapply(lock$Packages, function(rec) {
+      deps <- .policy_deps(rec)$package
+      if (length(deps)) rec$Requirements <- union(unlist(rec$Requirements), deps)
+      rec
+    })
+  }
+  # Mixed locks need the planner to resolve origins and isolate pinned archives.
+  policy <- !is.null(binary_policy) &&
+    (selection$selected == "native" || !is.null(.recovery_blocker(lock)))
   run <- .with_fast_options(prefer_binaries = FALSE, ncpus = ncpus, code = {
     if (policy) {
       .with_backend("native", .policy_run(lock, library, project,
-        if (first) "exact" else binary_policy, prefer_binaries, report, skip, replace, split_depth))
+        if (first) "exact" else binary_policy, prefer_binaries, report, skip, replace, split_depth,
+        backend = selection$selected))
     } else {
       .with_backend(selection$selected, .recovery_run(
         lock, library, mode, selection$selected, split_depth = split_depth,

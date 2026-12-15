@@ -170,9 +170,10 @@
 # A failed bootstrap can fall back before the operation starts. Never replay
 # an operation after the worker has started modifying the target.
 .backend_delegate <- function(operation, backend, env) {
+  native_policy <- !is.null(env$binary_policy) &&
+    !identical(env$binary_policy, "exact_then_newer") && !isTRUE(env$pak_exact)
   if (backend == "native" || isTRUE(getOption("renvvv.provision.keep_repos")) ||
-      (backend == "auto" && ((!is.null(env$binary_policy) &&
-                              !identical(env$binary_policy, "exact_then_newer")) || .backend_opted_out() ||
+      (backend == "auto" && (native_policy || .backend_opted_out() ||
                              identical(.backend_opt_in(), FALSE))) ||
       (is.null(.backend_pak_problem(renv_only = TRUE)) && is.null(.backend_pak_problem()))) {
     return(NULL)
@@ -225,6 +226,16 @@
     local <- tryCatch(.provision_check_sources(renv::lockfile_read(path)), error = identity)
     if (inherits(local, "error")) return(give_up(conditionMessage(local)))
   }
+  if (is.null(library) && operation != "prewarm") {
+    library <- renv::paths$library(project = project)
+  }
+  if (isTRUE(env$pak_exact)) {
+    pin <- env$lock$Packages[["renv"]]$Version
+    if (length(pin) && dir.exists(file.path(library, "renv")) &&
+        !identical(.pkg_installed_version("renv", library), pin)) {
+      return(give_up("the worker requires a matching project renv pin"))
+    }
+  }
   scratch <- tempfile("renvvv-tools-")
   on.exit(unlink(scratch, recursive = TRUE), add = TRUE)
   engine <- .backend_engine(scratch)
@@ -237,9 +248,6 @@
   if (interactive() && is.null(getOption("renv.consent")) &&
       !nzchar(Sys.getenv("RENV_PATHS_ROOT")) && !nzchar(Sys.getenv("RENV_PATHS_CACHE")) &&
       !dir.exists(renv::paths$root())) renv::consent()
-  if (is.null(library) && operation != "prewarm") {
-    library <- renv::paths$library(project = project)
-  }
   for (route in routes) args[[route]][c("library", "project")] <- NULL
   args[c("backend", "use_pak", "prompt", "biocmanager_install", "lockfile", "project")] <- NULL
   cli::cli_alert_info("Using isolated renv {engine$version} ({engine$commit}) with pak.")

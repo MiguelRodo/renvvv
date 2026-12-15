@@ -138,7 +138,9 @@ cached or binary versions from the same origin. Git pins remain exact.
 With these policies, \code{prefer_binaries = FALSE} skips binary discovery.
 The policy takes precedence over \code{prefer_cache} and \code{relaxed}. Leave
 \code{NULL} to preserve the original restore routes and their defaults.
-Requires native renv with \code{restore(strict, retry)}.}
+Requires renv with \code{restore(strict, retry)}. For \code{"exact"} the automatic
+backend can use cache-aware pak for eligible repository packages in
+the project lockfile. Native renv handles pinned archives and retries.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package
