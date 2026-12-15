@@ -34,6 +34,14 @@
   " from the session library"
 }
 
+.strategy_package_type <- function(prefer_binaries = NULL) {
+  type <- getOption("renvvv.provider.type")
+  if (identical(type, "source")) return(" Use source packages only.")
+  if (identical(type, "binary")) return(" Use binary packages only.")
+  if (is.null(prefer_binaries)) return("")
+  if (isTRUE(prefer_binaries)) " Prefer binaries when available." else " Use session package types."
+}
+
 .strategy_start <- function(operation, project = NULL, library = NULL, lockfile = NULL,
                             ..., profile = NULL, lock = NULL) {
   if (.strategy_quiet() || isTRUE(getOption("renvvv.strategy.started"))) return(invisible(NULL))

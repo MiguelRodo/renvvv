@@ -123,7 +123,7 @@ renv3_install <- function(packages,
   .strategy_start("Installing packages", args_install$project, args_install$library, NULL,
     "Try a batch first and retry only missing or unchanged packages after an error.",
     if (isTRUE(prefer_cache)) " Prefer the newest eligible cached versions, even across sources.",
-    if (isTRUE(prefer_binaries)) " Prefer binaries when available." else " Use session package types.",
+    .strategy_package_type(prefer_binaries),
     if (isTRUE(args_install$lock)) " Allow renv to update the lockfile." else " No snapshot requested.")
   if (!is.null(backend) && is.null(native_reason)) {
     delegated <- .backend_delegate("install", backend, environment())

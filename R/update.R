@@ -236,7 +236,7 @@ renv3_update <- function(github = TRUE,
     if (missing_lock) "No lockfile. Update installed packages." else
       "Use lockfile sources to look for newer versions.",
     if (use_cache) " Try cached versions first.",
-    if (isTRUE(prefer_binaries)) " Prefer binaries when available." else " Use session package types.",
+    .strategy_package_type(prefer_binaries),
     if (isTRUE(args_update[["lock"]]) || isTRUE(args_install[["lock"]]))
       " Allow renv to update the lockfile." else " No snapshot requested.")
   # A session-only project filter cannot be reconstructed in the worker.

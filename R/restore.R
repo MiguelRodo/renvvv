@@ -352,6 +352,7 @@ renv3_restore <- function(github = TRUE,
       if (isTRUE(relaxed)) "Allow compatible alternatives and keep installed packages." else
       if (!is.null(backend)) "Exact versions only. No substitutions." else
         "Try locked versions, then retry individual failures.",
+    if (is.null(binary_policy)) .strategy_package_type(),
     " Preserve the lockfile.", lock = lock
   )
   # Only the project's own lock can run in the isolated worker. The
