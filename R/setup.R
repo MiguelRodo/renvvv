@@ -17,6 +17,7 @@
 #'   snapshot is taken, so installed versions can differ from the lockfile.
 #' @param repos Optional named repositories for initialisation, upgrade and
 #'   update. Restoration uses the project's recorded origins.
+#' @inheritParams renv3_populate
 #' @inheritParams renv3_restore
 #' @return Invisibly, the overall status, selected paths, named `phases` and
 #'   effective backends. Check `phases$verify` for outstanding requirements.
@@ -33,7 +34,9 @@
 #' @rdname renvvv_setup
 #' @aliases renvvv_setup
 renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, update = FALSE,
-                        repos = NULL, details = TRUE, prefer_binaries = TRUE, ncpus = NULL) {
+                        repos = NULL, details = TRUE, prefer_binaries = TRUE, ncpus = NULL,
+                        dev = FALSE, extra = character()) {
+  .check_discovery(dev, extra)
   .provision_project(project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
   if (!is.logical(update) || length(update) != 1L || is.na(update)) stop("update must be TRUE or FALSE.")
@@ -75,7 +78,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     phases$upgrade <- renv3_upgrade(project, upgrade, repos)
   }
   lock <- if (file.exists(path)) renv::lockfile_read(path)
-  requirements <- .populate_requirements(project, lock)
+  requirements <- .populate_requirements(project, lock, dev)
   if (!is.null(lock)) {
     # A locked runtime dependency on renv must be met by the project, never by the worker.
     pin <- .populate_renv(lock, library, project, project_requires = requirements$renv)
@@ -88,7 +91,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     }
     empty <- .provision_result(.provision_begin("populate", character(), library = library, use_pak = FALSE))
     phases$populate <- .populate_discover(c(target, list(lockfile = lock)), requirements, pin,
-                                         empty, prefer_binaries, ncpus, TRUE)
+                                         empty, prefer_binaries, ncpus, TRUE, dev, extra)
   }
   if (!is.null(repos) && (is.null(lock) || update)) {
     # Apply explicit repositories only after locked restoration and discovery.
@@ -96,7 +99,8 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     on.exit(options(repo_opts), add = TRUE)
   }
   if (is.null(lock)) {
-    phases$populate <- renv3_populate(project, prefer_binaries = prefer_binaries, ncpus = ncpus)
+    phases$populate <- renv3_populate(project, prefer_binaries = prefer_binaries, ncpus = ncpus,
+                                      dev = dev, extra = extra)
     phases$populate$operation <- "populate"
   }
   if (update) {

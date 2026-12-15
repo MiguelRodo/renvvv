@@ -36,6 +36,13 @@ fn command() -> Command {
     )
     .global(false)
     .value_name("RELEASE");
+    let dev = clap::arg!(--dev "Include development dependencies such as Suggests");
+    let extra = Arg::new("extra")
+        .long("extra")
+        .value_name("PACKAGE")
+        .value_parser(NonEmptyStringValueParser::new())
+        .action(ArgAction::Append)
+        .help("Discover an additional package by name (repeatable)");
     let repo = Arg::new("repo")
         .long("repo")
         .value_name("NAME=URL")
@@ -90,6 +97,8 @@ fn command() -> Command {
                 .arg(clap::arg!(--exact "Restore only exact lockfile pins"))
                 .arg(clap::arg!(--relaxed "Allow compatible alternatives and discover dependencies even without a lockfile"))
                 .arg(clap::arg!(--update "Run restore and update"))
+                .arg(dev.clone().requires("relaxed"))
+                .arg(extra.clone().requires("relaxed"))
                 .arg(bioc.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
                 .group(clap::ArgGroup::new("mode").args(["exact", "relaxed", "update"])),
         )
@@ -103,6 +112,8 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("populate")
+                .arg(dev.clone())
+                .arg(extra.clone())
                 .arg(bioc)
                 .arg(library.clone())
                 .about("Populate a development library without snapshotting"),
@@ -141,6 +152,8 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("setup")
+                .arg(dev)
+                .arg(extra)
                 .about("Initialize, restore, populate and verify a development library without snapshotting")
                 .arg(library)
                 .arg(repo.clone())
@@ -256,6 +269,12 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
             return Err("Expected stable, main, or a release version such as 1.1.5.");
         }
         data["upgrade"] = json!(version);
+    }
+    if matches!(operation, "setup" | "populate" | "restore_relaxed") {
+        data["dev"] = json!(cmd.get_flag("dev"));
+        if let Some(extra) = cmd.get_many::<String>("extra") {
+            data["extra"] = json!(extra.collect::<Vec<_>>());
+        }
     }
     if name == "setup" {
         data["update"] = json!(cmd.get_flag("update"));
@@ -968,6 +987,18 @@ mod tests {
         assert!(text.contains("example=Missing from library."));
         let upgrade = json!({"operation":"upgrade","status":"complete","commit":"a".repeat(40)});
         assert!(summary(&upgrade).contains(&format!("rstudio/renv@{}", "a".repeat(40))));
+    }
+
+    #[test]
+    fn discovery_options_are_limited_to_population() {
+        for args in [&["setup"][..], &["populate"], &["restore", "--relaxed"]] {
+            let input = [args, &["--dev", "--extra", "a", "--extra", "b"]].concat();
+            let data = parse(&input).unwrap();
+            assert_eq!(data["dev"], true);
+            assert_eq!(data["extra"], json!(["a", "b"]));
+        }
+        assert!(parse(&["restore", "--dev"]).is_err());
+        assert!(parse(&["restore", "--exact", "--extra", "a"]).is_err());
     }
 
     #[test]

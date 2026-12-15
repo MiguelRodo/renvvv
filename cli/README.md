@@ -132,6 +132,14 @@ Relative paths start at the selected project. The checkout must have the
 recorded origin and full commit. No working-tree edits are installed.
 For source archives see [Moving a project offline](../README.md#moving-a-project-offline).
 
+Use `renv3 setup --dev --extra quarto --extra knitr` for development
+dependencies and helpers missed by static discovery. The same flags work
+with `populate` and `restore --relaxed`. For deployment use
+`renv3 --profile prod populate` with that profile's DESCRIPTION dependencies
+and explicit snapshot type. A lockfile still requests every pin. Inspect
+`scan.selected` in JSON output (under `phases.populate` for setup) for the
+source of each discovery.
+
 Only `populate` and `restore --relaxed` accept `--bioc RELEASE`. For
 example, `renv3 populate --bioc 3.22` requests a new release in memory
 for a project locked to an earlier release. Install BiocManager for the

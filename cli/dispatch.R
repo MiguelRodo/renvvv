@@ -243,6 +243,8 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
     populate = {
       target$details <- TRUE
       target$bioc <- req$bioc
+      target$dev <- isTRUE(req$dev)
+      target$extra <- as.character(req$extra)
       do.call(renvvv::renv3_populate, target)
     },
     restore_and_update = renvvv::renv3_restore_and_update(
@@ -255,7 +257,8 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
     prewarm = renvvv::renv3_prewarm(project = project, backend = backend),
     init = renvvv::renv3_init(project, snapshot = isTRUE(req$snapshot), details = TRUE),
     setup = renvvv::renv3_setup(project, library, upgrade = req$upgrade, update = isTRUE(req$update),
-                               repos = repos, details = TRUE),
+                               repos = repos, details = TRUE, dev = isTRUE(req$dev),
+                               extra = as.character(req$extra)),
     upgrade = renvvv::renv3_upgrade(project, version = req$upgrade, repos = repos, details = TRUE),
     stop("Unsupported operation.")
   )

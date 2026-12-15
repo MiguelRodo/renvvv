@@ -131,6 +131,43 @@ references in its own tests. Explicit requests and renv's include-self
 settings still apply. Setup checks hard DESCRIPTION requirements even if
 you manage those packages separately.
 
+### Choosing dependencies without a lockfile
+
+With the development version, run from the package directory. To limit
+discovery to DESCRIPTION, configure the selected profile once. For example,
+put production-only imports in
+`Config/renv/profiles/prod/dependencies` and run the following in a fresh
+R session.
+
+```r
+Sys.setenv(RENV_PROFILE = "prod")
+renv::settings$snapshot.type("explicit", project = getwd())
+result <- renvvv::renv3_setup()
+result$phases$populate$scan$selected
+```
+
+The default excludes Suggests. Use `dev = TRUE` for development dependencies.
+For a packaged app, renv's `Config/renv/snapshot/include-self: true`
+includes the package name in discovery. The package must be available
+from an installation source. Set `options(renv.snapshot.ignore.self = TRUE)`
+to exclude it.
+
+For an analysis, use implicit discovery from the app directory. List any
+development directories or sibling apps to exclude in its `.renvignore`.
+Include dynamically loaded helpers by name.
+
+```r
+result <- renvvv::renv3_populate(extra = c("knitr", "quarto"))
+result$scan$selected
+```
+
+The report shows each package's source filename, DESCRIPTION field or
+`extra` request. A broken script leaves a discovery issue while readable
+files still contribute packages. Project exclusions apply to extras.
+Setup and population never snapshot. With a lock, both still restore all
+pins for the selected profile before adding discoveries. Keep a separate
+production lock for a lean deployment. Exact restoration uses only the lock.
+
 Population keeps the locked Bioconductor release by default. To try a
 newer release compatible with your R, pass its version explicitly, for
 example `renv3_populate(bioc = "3.22")`. This needs BiocManager, a lock
