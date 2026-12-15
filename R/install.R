@@ -200,7 +200,8 @@ renv3_install <- function(packages,
 renvvv_install <- renv3_install
 
 .renv_install_robust_impl <- function(packages, prompt, args_install, report = NULL,
-                                      selection = NULL, split_depth = 3L) {
+                                      selection = NULL, split_depth = 3L,
+                                      windows = .Platform$OS.type == "windows") {
   # Extract pure package names from references (e.g. "user/repo@v1" -> "repo")
   pkg_names <- vapply(packages, .extract_pkg_name, character(1))
   pins <- list()
@@ -261,22 +262,19 @@ renvvv_install <- renv3_install
     call_args$library <- .backend_pak_libraries(call_args$library, TRUE, tools)
   }
 
-  install_failed <- FALSE
-  tryCatch(
+  batch_error <- tryCatch({
     .provision_attempt(report, packages, args_install$library, "renv", "install",
-                       .install_request(call_args, pins)),
-    error = function(e) {
-      .strategy("Batch install failed. Checking for missing or unchanged packages before retrying.")
-      message("Error: ", .condition_message(e))
-      install_failed <<- TRUE
-    }
-  )
+                       .install_request(call_args, pins))
+    NULL
+  }, error = identity)
 
-  if (!install_failed) {
+  if (is.null(batch_error)) {
     if (is.null(report)) .strategy("The install batch returned without error.")
     return(invisible(TRUE))
   }
 
+  .strategy("Batch install failed. Checking for missing or unchanged packages before retrying.")
+  message("Error: ", .condition_message(batch_error))
   new_versions <- vapply(
     pkg_names, .pkg_installed_version, character(1), library = args_install$library
   )
@@ -349,6 +347,12 @@ renvvv_install <- renv3_install
 
   failed_final <- character(0)
 
+  # When source resolution failed, the individual call is the first install.
+  retry_worker <- windows && isTRUE(attr(batch_error, "renvvv.resolution_failed")) &&
+    !.recovery_fatal(batch_error) && identical(selection$selected, "native") &&
+    length(args_install$library) == 1L && isFALSE(prompt) &&
+    is.null(args_install$transactional) && !isTRUE(args_install$lock) &&
+    (is.null(args_install$rebuild) || isFALSE(args_install$rebuild))
   for (i in seq_along(pkgs_to_retry)) {
     rem <- pkgs_to_retry[i]
     nm <- names_to_retry[i]
@@ -358,14 +362,23 @@ renvvv_install <- renv3_install
     single_call_args <- c(list(packages = rem, prompt = prompt), args_install)
     single_call_args <- single_call_args[!duplicated(names(single_call_args))]
 
+    install_one <- function() .with_backend(
+      if (!is.null(selection)) "native",
+      .provision_attempt(report, rem, args_install$library, "renv", "install",
+                         strategy = if (!is.null(selection)) "native_fallback" else "individual",
+                         .install_request(single_call_args, pins))
+    )
     tryCatch(
       {
-        .with_backend(
-          if (!is.null(selection)) "native",
-          .provision_attempt(report, rem, args_install$library, "renv", "install",
-                             strategy = if (!is.null(selection)) "native_fallback" else "individual",
-                             .install_request(single_call_args, pins))
-        )
+        tryCatch(install_one(), error = function(e) {
+          if (!retry_worker || !grepl("^[A-Za-z][A-Za-z0-9.]*$", rem) || nm %in% names(pins) ||
+              sum(names_to_retry == nm) != 1L || !is.na(old_versions[[nm]]) ||
+              isTRUE(attr(e, "renvvv.resolution_failed")) ||
+              !identical(conditionMessage(e), paste0("package installation failed\n- ", nm)) ||
+              !isTRUE(.recovery_absent(file.path(args_install$library, nm)))) stop(e)
+          .strategy("Retrying the failed native installation of ", nm, " once.")
+          install_one()
+        })
 
         # Validate successful installation natively without loading namespaces
         if (is.na(.pkg_installed_version(nm, args_install$library))) {

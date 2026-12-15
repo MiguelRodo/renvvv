@@ -158,7 +158,10 @@
   retrieve <- "retrieve" %in% getNamespaceExports("renv") &&
     "destdir" %in% names(formals(renv::retrieve))
   if (retrieve) {
-    args$packages <- .source_requests(args, dir, repos, pins)
+    args$packages <- tryCatch(.source_requests(args, dir, repos, pins), error = function(e) {
+      attr(e, "renvvv.resolution_failed") <- TRUE
+      stop(e)
+    })
     if (!length(args$packages)) return(invisible(list()))
     # The verified records already contain the requested dependencies.
     args$dependencies <- FALSE
