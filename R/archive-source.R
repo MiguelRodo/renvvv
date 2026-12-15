@@ -47,10 +47,11 @@
   })
 }
 
-.source_description <- function(path, pkg, tmp) {
+.source_description <- function(path, pkg, tmp, remote = FALSE) {
   files <- utils::untar(path, list = TRUE, tar = "internal")
   member <- grep("^[A-Za-z0-9_.-]+/DESCRIPTION$", files, value = TRUE)
-  if (length(member) != 1L || dirname(member) %in% c(".", "..") || any(grepl("^[^/]+/Meta(/|$)", files))) return(NULL)
+  if (length(member) != 1L || dirname(member) %in% c(".", "..") ||
+      (!remote && dirname(member) != pkg) || any(grepl("^[^/]+/Meta(/|$)", files))) return(NULL)
   utils::untar(path, files = member, exdir = tmp, tar = "internal")
   desc <- read.dcf(file.path(tmp, member))[1L, ]
   if (identical(unname(desc["Package"]), pkg) && is.na(desc["Built"])) desc
@@ -162,7 +163,7 @@
       if (.policy_archive_download(url, destfile, override) != 0L) stop("Source download failed.")
       if (grepl("[.]tar[.]gz$", destfile)) {
         pkg <- sub("_.*", "", basename(destfile))
-        if (is.null(.source_description(destfile, pkg, dir))) stop("Expected source for ", pkg)
+        if (is.null(.source_description(destfile, pkg, dir, remote = TRUE))) stop("Expected source for ", pkg)
       }
       0L
     })
@@ -181,9 +182,12 @@
     renv::record(args$packages[git], lockfile = list(), project = args$project,
                  enrich = FALSE)$Packages
   }
+  hosts <- unlist(lapply(remotes, function(rec) if (.policy_git(rec)) rec$RemoteHost))
   download <- function(url, destfile, ...) {
     candidates <- which(startsWith(url, paste0(repos, "/")))
-    if (!length(candidates) && !length(remotes)) stop("Download outside selected repositories.")
+    if (!length(candidates) && !(length(hosts) && any(startsWith(url, paste0("https://", hosts, "/"))))) {
+      stop("Download outside selected repositories.")
+    }
     if (.policy_archive_download(url, destfile, override) != 0L) stop("Source download failed.")
     if (length(candidates)) origins[[basename(destfile)]] <<- candidates[which.max(nchar(repos[candidates]))]
     0L
@@ -193,13 +197,17 @@
   if (!is.null(args$dependencies)) {
     fields <- args$dependencies
     if (isTRUE(fields)) fields <- c("Depends", "Imports", "LinkingTo", "Suggests")
+    if (identical(fields, NA) || identical(fields, "strong")) fields <- c("Depends", "Imports", "LinkingTo")
     if (isFALSE(fields)) fields <- character()
     prior <- options(renv.settings.package.dependency.fields = fields)
     on.exit(options(prior), add = TRUE)
   }
   paths <- .libPaths()
-  on.exit(.libPaths(paths), add = TRUE)
-  .libPaths(c(args$library, .Library))
+  set_paths <- if ("include.site" %in% names(formals(.libPaths))) {
+    function(x) .libPaths(x, include.site = FALSE)
+  } else .libPaths
+  on.exit(set_paths(paths), add = TRUE)
+  set_paths(c(args$library, .Library))
   specs <- c(as.list(args$packages[!git]), unname(remotes))
   files <- suppressWarnings(renv::retrieve(specs, project = args$project, destdir = dir))
   roots <- c(vapply(args$packages[!git], .extract_pkg_name, ""), names(remotes))
@@ -215,14 +223,16 @@
         if (dir.exists(file.path(path, "Meta"))) stop("Expected source for ", pkg)
         return(remote)
       }
-      if (is.null(.source_description(path, pkg, dir))) stop("Expected source for ", pkg)
+      if (is.null(.source_description(path, pkg, dir, remote = TRUE))) stop("Expected source for ", pkg)
       remote$Source <- "Local"
       remote$Path <- path
       return(remote)
     }
     desc <- .source_description(path, pkg, dir)
     index <- origins[[basename(path)]]
-    if (is.null(desc) || is.null(index)) stop("Cannot verify source archive for ", pkg)
+    if (is.null(desc) || is.null(index) || normalizePath(dirname(path), winslash = "/") != dir) {
+      stop("Cannot verify source archive for ", pkg)
+    }
     if (!identical(basename(path), paste0(pkg, "_", desc["Version"], ".tar.gz"))) {
       stop("Source archive version mismatch for ", pkg)
     }
