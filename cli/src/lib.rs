@@ -97,8 +97,8 @@ fn command() -> Command {
                 .arg(clap::arg!(--exact "Restore only exact lockfile pins"))
                 .arg(clap::arg!(--relaxed "Allow compatible alternatives and discover dependencies even without a lockfile"))
                 .arg(clap::arg!(--update "Run restore and update"))
-                .arg(dev.clone().requires("relaxed"))
-                .arg(extra.clone().requires("relaxed"))
+                .arg(dev.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
+                .arg(extra.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
                 .arg(bioc.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
                 .group(clap::ArgGroup::new("mode").args(["exact", "relaxed", "update"])),
         )
@@ -998,7 +998,10 @@ mod tests {
             assert_eq!(data["extra"], json!(["a", "b"]));
         }
         assert!(parse(&["restore", "--dev"]).is_err());
-        assert!(parse(&["restore", "--exact", "--extra", "a"]).is_err());
+        for flag in ["--exact", "--update"] {
+            assert!(parse(&["restore", flag, "--extra", "a"]).is_err());
+            assert!(parse(&["restore", flag, "--dev"]).is_err());
+        }
     }
 
     #[test]
