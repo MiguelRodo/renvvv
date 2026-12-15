@@ -164,7 +164,8 @@ renvvv_setup <- renv3_setup
     row <- rows[[pkg]]
     if (pkg == "renv" && identical(pin$action, "blocked")) {
       issues[[pkg]] <- pin$reason
-    } else if (!is.null(row) && row$outcome %in% c("failed", "unverified", "missing", "dependency_blocked")) {
+    } else if (!is.null(row) && row$outcome %in%
+               c("failed", "failed_retained", "unverified", "missing", "dependency_blocked")) {
       issues[[pkg]] <- if (is.null(row$reason)) "Could not verify the package." else row$reason
     } else if (!.recovery_usable(pkg, library, character(), probe, base)) {
       issues[[pkg]] <- "Missing or unusable in the final library."

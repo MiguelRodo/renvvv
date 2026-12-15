@@ -495,6 +495,32 @@ test_that("setup verifies DESCRIPTION requirements without a lock", {
   expect_match(run$phases$verify$unresolved$renv, ">= 99.1.1")
 })
 
+test_that("setup leaves a failed restore unresolved when the retained version loads", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  repos <- c(CRAN = fx$repo)
+  old <- options(renv.config.pak.enabled = FALSE, repos = repos, renv.config.repos.override = repos)
+  on.exit(options(old), add = TRUE)
+  writeLines("library(dcABefore)", file.path(sb$project, "analysis.R"))
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(fx$cases$unavailable, path)
+  before <- tools::md5sum(path)
+  renv::install("dcABefore", project = sb$project, library = sb$library, repos = repos, prompt = FALSE)
+
+  run <- .fixture_diagnostics(
+    renv3_setup(sb$project, sb$library, prefer_binaries = FALSE),
+    "could not resolve dependencies for dcABefore 9.0.0; using dependencies from the latest version (1.0.0)"
+  )
+  expect_identical(run$phases$restore$packages[[1L]]$outcome, "failed_retained")
+  expect_identical(run$phases$verify$status, "failed")
+  expect_identical(run$phases$verify$verified, 0L)
+  expect_identical(names(run$phases$verify$unresolved), "dcABefore")
+  expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+  expect_identical(tools::md5sum(path), before)
+})
+
 test_that("verification checks direct dependencies absent from a stale lock and ignores skipped updates", {
   sb <- .recovery_sandbox()
   skipped <- list(package = "renv", outcome = "skipped")
