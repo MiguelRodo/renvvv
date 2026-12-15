@@ -5,7 +5,9 @@ Sys.unsetenv("R_TESTS")
 source("testthat/helper-recovery-fixture.R")
 cat(R.version.string, "| renv", as.character(packageVersion("renv")), "\n")
 local({
-  fx <- .recovery_update_fixture()
+  # renv 1.0 does not add RemoteRepos to an installed source package.
+  # Supply a repository label in the archive so the pin can be verified.
+  fx <- .recovery_update_fixture(repository = "CRAN")
   sb <- .recovery_sandbox()
   old <- c(CRAN = fx$old)
   new <- c(CRAN = fx$new)
@@ -55,11 +57,7 @@ local({
   for (pkg in pkgs) {
     lock$Packages[[pkg]]$Hash <- cached$hash[match(pkg, cached$package)]
     desc <- packageDescription(pkg, lib.loc = sb$library)
-    # A source build may record only RemoteRepos. Keep the fixture's
-    # original label when no Repository field is installed.
-    stopifnot(old[[1L]] %in% c(desc$RemoteRepos, desc$Repository) ||
-              identical(desc$Repository, "CRAN"))
-    if (!is.null(desc$Repository)) lock$Packages[[pkg]]$Repository <- desc$Repository
+    stopifnot(identical(desc$Repository, "CRAN") || old[[1L]] %in% desc$RemoteRepos)
     lock$Packages[[pkg]]$Requirements <- "R"
   }
   renv::lockfile_write(lock, lockfile)
