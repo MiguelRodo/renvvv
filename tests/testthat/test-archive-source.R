@@ -113,8 +113,9 @@ test_that("verified direct source builds populate an empty cache for offline res
   writeLines("export(fixture)", file.path(pkg, "NAMESPACE"))
   index <- file.path("repo", "src", "contrib")
   dir.create(index, recursive = TRUE)
-  build <- function(marker) {
-    writeLines(sprintf('fixture <- function() "%s"', marker), file.path(pkg, "R", "f.R"))
+  build <- function(marker, broken = FALSE) {
+    writeLines(c(sprintf('fixture <- function() "%s"', marker), if (broken) 'stop("broken rebuild")'),
+               file.path(pkg, "R", "f.R"))
     utils::tar(file.path(index, "directSource_1.0.tar.gz"), pkg, compression = "gzip", tar = "internal")
     tools::write_PACKAGES(index, type = "source")
   }
@@ -122,8 +123,7 @@ test_that("verified direct source builds populate an empty cache for offline res
   repo <- c(CRAN = .recovery_file_url("repo"))
   opts <- options(renv.config.repos.override = repo, renv.config.cache.enabled = FALSE)
   on.exit(options(opts), add = TRUE)
-  install <- function(rebuild = FALSE) {
-    library <- tempfile(tmpdir = sb$root)
+  install <- function(rebuild = FALSE, library = tempfile(tmpdir = sb$root)) {
     args <- list(project = sb$project, library = library, repos = repo, type = "source", rebuild = rebuild)
     result <- renv3_install(pkg, args_install = args, backend = "native", details = TRUE)
     expect_identical(result$status, "complete")
@@ -132,9 +132,18 @@ test_that("verified direct source builds populate an empty cache for offline res
   expect_identical(install(), "original")
   expect_equal(nrow(renv3_cache_list(pkg)), 0L)
   options(renv.config.cache.enabled = TRUE)
-  expect_identical(install(), "original")
+  retained <- tempfile(tmpdir = sb$root)
+  expect_identical(install(library = retained), "original")
   cached <- renv3_cache_list(pkg)
   expect_identical(cached$version, "1.0")
+
+  build("broken", broken = TRUE)
+  args <- list(project = sb$project, library = retained, repos = repo, type = "source", rebuild = TRUE)
+  failed <- renv3_install("directSource@1.0", args_install = args, backend = "native", details = TRUE)
+  expect_identical(failed$status, "failed")
+  expect_identical(failed$packages[[1L]]$outcome, "failed_retained")
+  expect_identical(.recovery_run_fixture(retained, pkg), "original")
+  expect_identical(renv3_cache_list(pkg), cached)
 
   # Rebuilding changed source with the same version cannot use or replace
   # the first build. Its marker must survive both requests.
