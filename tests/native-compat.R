@@ -55,7 +55,11 @@ local({
   for (pkg in pkgs) {
     lock$Packages[[pkg]]$Hash <- cached$hash[match(pkg, cached$package)]
     desc <- packageDescription(pkg, lib.loc = sb$library)
-    lock$Packages[[pkg]]$Repository <- desc$Repository
+    # A source build may record only RemoteRepos. Keep the fixture's
+    # original label when no Repository field is installed.
+    stopifnot(old[[1L]] %in% c(desc$RemoteRepos, desc$Repository) ||
+              identical(desc$Repository, "CRAN"))
+    if (!is.null(desc$Repository)) lock$Packages[[pkg]]$Repository <- desc$Repository
     lock$Packages[[pkg]]$Requirements <- "R"
   }
   renv::lockfile_write(lock, lockfile)
@@ -84,8 +88,8 @@ local({
   stopifnot(repeat_update$status == "partial", version("dcUp") == "2.0.0")
   unlink(file.path(sb$library, "dcUp"), recursive = TRUE)
   combined <- elapsed("Combined restore and update:", renvvv_restore_and_update(
-    args_update = target, backend = "native", details = TRUE,
-    prefer_binaries = FALSE
+    args_restore = list(repos = old), args_update = target,
+    backend = "native", details = TRUE, prefer_binaries = FALSE
   ))
   stopifnot(combined$phases$restore$status == "complete", combined$phases$update$status == "partial",
             version("dcUp") == "2.0.0", version("dcFail") == "1.0.0",
