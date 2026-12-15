@@ -106,12 +106,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
       dependencies <- if (is.na(ok)) "unknown" else if (ok) "satisfied" else "blocked"
       if (check_load && isTRUE(ok) && grepl("^[A-Za-z][A-Za-z0-9.]*$", pkg)) {
         location <- paste(unique(c(library, dirname(path))), collapse = .Platform$path.sep)
-        imports <- tempfile(tmpdir = tmp)
-        loaded <- tryCatch(
-          .recovery_loadable(pkg, location, probe, imports) &&
-            file.exists(imports) && pkg %in% readLines(imports, warn = FALSE),
-          error = function(e) FALSE
-        )
+        loaded <- tryCatch(.recovery_loadable(pkg, location, probe), error = function(e) FALSE)
         load <- if (loaded) "loadable" else "failed"
       }
     }

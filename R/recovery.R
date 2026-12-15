@@ -366,14 +366,21 @@
   }, add = TRUE)
   empty <- tempfile()
   do.call(Sys.setenv, as.list(stats::setNames(rep(empty, 3L), variables)))
+  # A package hook can terminate R with exit code zero before the load
+  # completes. Require the namespace list written after loadNamespace().
+  if (is.null(imports)) {
+    imports <- tempfile("loaded-")
+    on.exit(unlink(imports), add = TRUE)
+  } else if (file.exists(imports)) {
+    writeLines(character(), imports)
+  }
   status <- system2(
     file.path(R.home("bin"), "Rscript"),
-    c("--vanilla", shQuote(script), shQuote(lib), shQuote(pkg),
-      if (!is.null(imports)) shQuote(imports)),
+    c("--vanilla", shQuote(script), shQuote(lib), shQuote(pkg), shQuote(imports)),
     stdout = FALSE, stderr = FALSE
   )
   if (!status %in% c(0L, 2L)) stop("Cannot verify ", pkg, ": Rscript exited ", status, call. = FALSE)
-  status == 0L
+  status == 0L && file.exists(imports) && pkg %in% readLines(imports, warn = FALSE)
 }
 
 .recovery_probe_script <- function(dir) {
