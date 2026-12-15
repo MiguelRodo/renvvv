@@ -434,11 +434,24 @@ package in a repository or subdirectory. A selected client still needs
 its dependencies, including any pinned version or Git commit you excluded
 as a root. The temporary dependency lock leaves the project lock untouched.
 
+After a failed source install, a public repository package can have the
+same name and version as a pinned Git dependency. Check each requested
+package's final `outcome` and `reason` in `packages`, then inspect
+`attempt_log` for earlier errors. Use `details = TRUE` in `renv3_install()`
+or run `renv3 install owner/repo@ref --json` with your Git reference.
+
+If the Git pin still fails verification after any retries, even through
+an already installed intermediate dependency, a newly installed root
+reports `failed`. A root whose previous version and source appear unchanged
+reports `failed_retained`. Neither outcome confirms the requested commit.
+
 On Windows, a failure to resolve the batch can leave the individual
 attempt as a package's first actual installation. For a missing repository
 package in one explicit library, renvvv can retry a generic native
-installation failure once. Check `attempt_log` with `details = TRUE`.
-The retry excludes Git pins, rebuilds and interactive requests.
+installation failure once. This retry excludes Git pins, rebuilds and
+interactive requests. Native renv 1.3.1 can report `error reading from connection`
+even after retries. Check the final outcomes and retry only unresolved
+requests with their original pins. Leave the cache intact and skip snapshotting.
 
 ### Moving a project offline
 
