@@ -128,7 +128,8 @@ test_that("restore reports skips and blocked dependencies without changing the l
   expect_identical(rows$resultskip$attempts, 0L)
   expect_identical(tools::md5sum(lock), original)
   expect_error(renvvv_restore(backend = NULL,
-    args_restore = list(lockfile = paste0(lock, ".missing")), details = TRUE
+    args_restore = list(project = project, library = target, lockfile = paste0(lock, ".missing")),
+    details = TRUE
   ), "Cannot read the requested renv lockfile")
 })
 
@@ -360,7 +361,9 @@ test_that("the documented JSON encoding preserves arrays and null values", {
   encode <- function(result) {
     jsonlite::toJSON(result, auto_unbox = TRUE, null = "null", na = "null")
   }
-  empty <- suppressMessages(renvvv_install(character(), details = TRUE))
+  empty <- suppressMessages(renvvv_install(
+    character(), args_install = list(library = target), details = TRUE
+  ))
   for (field in c("packages", "attempt_log", "effective_backends")) {
     expect_match(encode(empty), paste0('"', field, '":[]'), fixed = TRUE)
   }
