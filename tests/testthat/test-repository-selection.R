@@ -149,6 +149,17 @@ test_that("ordinary and strict restores use the selected origin cold and warm", 
   result <- renv3_install(pkg, args_install = args, details = TRUE)
   expect_identical(result$status, "complete")
   expect_identical(.recovery_run_fixture(sb$library, pkg), "locked")
+  rebuilt <- 0L
+  args$rebuild <- TRUE
+  testthat::local_mocked_bindings(install = function(packages, rebuild, ...) {
+    expect_true(rebuild)
+    expect_identical(packages[[1L]]$RemoteRepos, unname(locked))
+    expect_true(file.exists(packages[[1L]]$Path))
+    rebuilt <<- rebuilt + 1L
+    if (rebuilt == 1L) stop("fixture build failure")
+  }, .package = "renv")
+  suppressWarnings(renv3_install(pkg, args_install = args))
+  expect_identical(rebuilt, 2L)
   expect_identical(renv::config$repos.override(), archive)
 })
 
@@ -283,4 +294,20 @@ test_that("a project renv origin can verify a local pin without joining the down
   result <- .populate_renv(selected, sb$library, sb$project, project_requires = TRUE)
   expect_identical(result$action, "blocked")
   expect_false(result$native_attempted)
+})
+
+test_that("direct source installation preserves a Git commit and caller settings", {
+  .recovery_skip()
+  sb <- .recovery_sandbox()
+  remote <- .recovery_git_fixture()
+  paths <- .libPaths()
+  source <- Sys.getenv("RENV_PATHS_SOURCE", unset = NA)
+  args <- list(type = "source", project = sb$project, library = sb$library,
+               repos = c(Local = .recovery_file_url(sb$root)), dependencies = FALSE, rebuild = TRUE)
+  renv3_install(paste0("git::", remote$url, "@", remote$first), args_install = args)
+  expect_identical(.recovery_run_fixture(sb$library, "dcRemote"), "A")
+  desc <- read.dcf(file.path(sb$library, "dcRemote", "DESCRIPTION"))
+  expect_identical(unname(desc[1L, "RemoteSha"]), remote$first)
+  expect_identical(.libPaths(), paths)
+  expect_identical(Sys.getenv("RENV_PATHS_SOURCE", unset = NA), source)
 })

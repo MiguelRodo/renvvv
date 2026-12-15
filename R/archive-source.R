@@ -48,9 +48,9 @@
 }
 
 .source_description <- function(path, pkg, tmp) {
-  member <- paste0(pkg, "/DESCRIPTION")
   files <- utils::untar(path, list = TRUE, tar = "internal")
-  if (sum(files == member) != 1L || any(grepl("^[^/]+/Meta(/|$)", files))) return(NULL)
+  member <- grep("^[A-Za-z0-9_.-]+/DESCRIPTION$", files, value = TRUE)
+  if (length(member) != 1L || dirname(member) %in% c(".", "..") || any(grepl("^[^/]+/Meta(/|$)", files))) return(NULL)
   utils::untar(path, files = member, exdir = tmp, tar = "internal")
   desc <- read.dcf(file.path(tmp, member))[1L, ]
   if (identical(unname(desc["Package"]), pkg) && is.na(desc["Built"])) desc
@@ -124,8 +124,8 @@
   plan
 }
 
-# A plain src/contrib can serve prebuilt Linux packages. Retrieve the graph
-# without installing it, then give renv only the files we actually checked.
+# renv's older sequential installer passes every download through its
+# override. Newer parallel installs need a separate retrieve and verify step.
 .install_request <- function(args) {
   if (!identical(getOption("renvvv.provider.type"), "source")) {
     return(do.call(renv::install, args))
@@ -133,42 +133,101 @@
   dir <- tempfile("renvvv-source-")
   if (!dir.create(dir, mode = "0700")) stop("Cannot stage source packages.")
   on.exit(.recovery_cleanup(dir), add = TRUE)
+  dir <- normalizePath(dir, winslash = "/")
+  # Avoid picking up an unverified same-name download from a prior install.
+  source <- Sys.getenv("RENV_PATHS_SOURCE", unset = NA_character_)
+  on.exit(if (is.na(source)) Sys.unsetenv("RENV_PATHS_SOURCE") else
+    Sys.setenv(RENV_PATHS_SOURCE = source), add = TRUE)
+  Sys.setenv(RENV_PATHS_SOURCE = file.path(dir, "source"))
   repos <- sub("/__linux__/[^/]+/", "/", getOption("repos"))
   repos[repos == "@CRAN@"] <- "https://cloud.r-project.org"
   repos <- sub("/+$", "", repos)
-  override <- getOption("renv.download.override")
-  origins <- list()
-  download <- function(url, destfile, ...) {
-    candidates <- which(startsWith(url, paste0(repos, "/")))
-    if (!length(candidates)) stop("Download outside selected repositories.")
-    index <- candidates[which.max(nchar(repos[candidates]))]
-    status <- .policy_archive_download(url, destfile, override)
-    if (status != 0L) stop("Source download failed.")
-    origins[[basename(destfile)]] <<- index
-    status
-  }
   old <- options(repos = repos, renv.config.repos.override = repos, pkgType = "source",
                  renv.config.ppm.enabled = FALSE, renv.settings.ppm.enabled = FALSE,
-                 renv.config.crandb.enabled = FALSE, renv.download.override = download,
-                 renv.verbose = FALSE)
+                 renv.config.crandb.enabled = FALSE, renv.config.install.shortcuts = FALSE,
+                 renv.config.cache.enabled = FALSE, renv.verbose = FALSE)
   on.exit(options(old), add = TRUE)
+  args$repos <- repos
+  retrieve <- "retrieve" %in% getNamespaceExports("renv") &&
+    "destdir" %in% names(formals(renv::retrieve))
+  if (retrieve) {
+    args$packages <- .source_requests(args, dir, repos)
+    if (!length(args$packages)) return(invisible(list()))
+    # The verified records already contain the requested dependencies.
+    args$dependencies <- FALSE
+    args$include <- NULL
+  } else {
+    override <- getOption("renv.download.override")
+    prior <- options(renv.download.override = function(url, destfile, ...) {
+      if (.policy_archive_download(url, destfile, override) != 0L) stop("Source download failed.")
+      if (grepl("[.]tar[.]gz$", destfile)) {
+        pkg <- sub("_.*", "", basename(destfile))
+        if (is.null(.source_description(destfile, pkg, dir))) stop("Expected source for ", pkg)
+      }
+      0L
+    })
+    on.exit(options(prior), add = TRUE)
+  }
+  .with_backend("native", do.call(renv::install, args))
+}
+
+.source_requests <- function(args, dir, repos) {
+  override <- getOption("renv.download.override")
+  origins <- list()
+  # Resolve Git remotes with native credentials, keeping the commit and
+  # remote fields. Never treat a Git checkout as a repository package.
+  git <- grepl("/", args$packages, fixed = TRUE)
+  remotes <- if (any(git)) {
+    renv::record(args$packages[git], lockfile = list(), project = args$project,
+                 enrich = FALSE)$Packages
+  }
+  download <- function(url, destfile, ...) {
+    candidates <- which(startsWith(url, paste0(repos, "/")))
+    if (!length(candidates) && !length(remotes)) stop("Download outside selected repositories.")
+    if (.policy_archive_download(url, destfile, override) != 0L) stop("Source download failed.")
+    if (length(candidates)) origins[[basename(destfile)]] <<- candidates[which.max(nchar(repos[candidates]))]
+    0L
+  }
+  old <- options(renv.download.override = download)
+  on.exit(options(old), add = TRUE)
+  if (!is.null(args$dependencies)) {
+    fields <- args$dependencies
+    if (isTRUE(fields)) fields <- c("Depends", "Imports", "LinkingTo", "Suggests")
+    if (isFALSE(fields)) fields <- character()
+    prior <- options(renv.settings.package.dependency.fields = fields)
+    on.exit(options(prior), add = TRUE)
+  }
   paths <- .libPaths()
   on.exit(.libPaths(paths), add = TRUE)
-  .libPaths(c(args$library, .Library), include.site = FALSE)
-  files <- suppressWarnings(renv::retrieve(args$packages, project = args$project, destdir = dir))
-  roots <- vapply(args$packages, .extract_pkg_name, "")
+  .libPaths(c(args$library, .Library))
+  specs <- c(as.list(args$packages[!git]), unname(remotes))
+  files <- suppressWarnings(renv::retrieve(specs, project = args$project, destdir = dir))
+  roots <- c(vapply(args$packages[!git], .extract_pkg_name, ""), names(remotes))
   if (!all(roots %in% names(files))) stop("Missing source archive.")
   if (isFALSE(args$dependencies)) files <- files[roots]
+  if (length(args$include)) files <- files[!names(files) %in% setdiff(roots, args$include)]
   files <- files[!names(files) %in% args$exclude]
-  args$packages <- lapply(names(files), function(pkg) {
+  lapply(names(files), function(pkg) {
     path <- files[[pkg]]
+    remote <- remotes[[pkg]]
+    if (.policy_git(remote)) {
+      if (dir.exists(path)) {
+        if (dir.exists(file.path(path, "Meta"))) stop("Expected source for ", pkg)
+        return(remote)
+      }
+      if (is.null(.source_description(path, pkg, dir))) stop("Expected source for ", pkg)
+      remote$Source <- "Local"
+      remote$Path <- path
+      return(remote)
+    }
     desc <- .source_description(path, pkg, dir)
     index <- origins[[basename(path)]]
     if (is.null(desc) || is.null(index)) stop("Cannot verify source archive for ", pkg)
+    if (!identical(basename(path), paste0(pkg, "_", desc["Version"], ".tar.gz"))) {
+      stop("Source archive version mismatch for ", pkg)
+    }
     list(Package = pkg, Version = unname(desc["Version"]), Source = "Local", Path = path,
          RemoteType = "standard", RemoteRepos = repos[[index]],
          RemoteReposName = names(repos)[index], Cacheable = FALSE)
   })
-  args$dependencies <- FALSE
-  .with_backend("native", do.call(renv::install, args))
 }
