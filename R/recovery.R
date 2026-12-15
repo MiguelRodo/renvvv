@@ -2079,7 +2079,7 @@ renvvv_prewarm <- renv3_prewarm
 # transitively. Publication swaps entries in with backup and rollback.
 .recovery_update <- function(references, selection, split_depth, library, args,
                              report, lockfile_packages, skip = character(), bioc = NULL,
-                             review = NULL) {
+                             review = NULL, windows = .Platform$OS.type == "windows") {
   .recovery_check_args(split_depth, "exact", FALSE)
   # Named references (package names) keep remote specs unambiguous.
   names <- names(references)
@@ -2194,17 +2194,18 @@ renvvv_prewarm <- renv3_prewarm
     remote <- batch[!repository[batch]]
     bioc_batch <- backend == "pak" && any(startsWith(packages, "bioc::"))
     result <- NULL
-    completed <- tryCatch({
+    failure <- tryCatch({
       result <- .with_backend(backend, .provision_attempt(
         report, packages, library, if (backend == "pak") "pak" else "renv", kind,
         strategy = strategy, if (bioc_batch) .update_pak_bioc(call_args, bioc) else do.call(fun, call_args)
       ))
-      TRUE
+      NULL
     }, error = function(e) {
       if (.recovery_fatal(e)) stop(e)
       cli::cli_alert_warning("Update attempt failed for {.pkg {batch}}: {conditionMessage(e)}")
-      FALSE
+      conditionMessage(e)
     })
+    completed <- is.null(failure)
     # A solver may have added a held dependency even in a failed batch.
     # Restore it before any subsequent retry sees the staging library.
     protected <- intersect(list.files(stage), c(skip, "renv"))
@@ -2250,6 +2251,7 @@ renvvv_prewarm <- renv3_prewarm
         held[[name]] <<- "native update could not verify the recorded source"
       }
     }
+    invisible(failure)
   }
   updatable <- function(batch) batch[repository[batch] | vapply(batch, present, FALSE)]
 
@@ -2269,7 +2271,14 @@ renvvv_prewarm <- renv3_prewarm
   if (length(pending)) {
     strategy <- if (selection$selected == "pak") "native_fallback" else "batch"
     .strategy("Updating ", length(pending), " outstanding packages with native renv.")
-    call(renv::update, pending, "native", "update", strategy)
+    failure <- call(renv::update, pending, "native", "update", strategy)
+    # Windows renv can print a worker socket error but report only this
+    # installation failure. Retry once if the original entry is still staged.
+    if (windows && length(pending) == 1L && repository[[pending]] &&
+        identical(failure, paste0("package installation failed\n- ", pending)) &&
+        same(pending) && length(outstanding(pending))) {
+      call(renv::update, pending, "native", "update", "native_fallback")
+    }
   }
   if (length(pending) > 1L) {
     for (name in updatable(outstanding(names))) {
