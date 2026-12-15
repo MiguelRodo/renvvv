@@ -46,6 +46,21 @@ To install the latest development version, run:
 devtools::install_github("MiguelRodo/renvvv")
 ```
 
+## Restore from the terminal
+
+With the [renv3 CLI](https://github.com/MiguelRodo/renvvv/tree/main/cli)
+installed, run these commands from a trusted project directory.
+
+```sh
+renv3 restore                  # Restore renv.lock
+renv3 restore --profile work   # Restore renv/profiles/work/renv.lock
+renv3 status                   # Inspect installed and locked versions
+```
+
+The CLI uses Rscript and a private tool library. Installing the R package
+alone does not add a command to PATH. Use `renv3 upgrade` only when you
+want to change the project's renv pin and activation files.
+
 ## Usage
 
 Use the `renv3_*` functions in new code. The package name remains

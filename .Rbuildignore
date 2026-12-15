@@ -27,3 +27,4 @@
 ^\.git$
 ^tests/testthat/test-helpers\.R\.orig$
 ^tests/testthat/testthat-problems\.rds$
+^cli$

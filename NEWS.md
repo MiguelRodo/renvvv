@@ -1,3 +1,9 @@
+# renvvv (development version)
+
+* The standalone Rust commands `renv3` and `renvvv` restore root and profile
+  lockfiles from a terminal. Use `restore --relaxed` for development,
+  `upgrade` to change the project's renv pin and `--json` for automation.
+
 # renvvv 0.13.0
 
 * `renv3_snapshot()` and `renvvv_snapshot()` record dependencies from an existing

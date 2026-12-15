@@ -1,0 +1,11 @@
+{
+  "name": "renv3 CLI (Rust and R)",
+  "image": "ghcr.io/miguelrodo/devcontainers-projcli@sha256:d1d2ac07c8ff60cd1e84f28d10b9557f091ff28940af41b6aae6e61f523b5af1",
+  "remoteUser": "rstudio",
+  "containerEnv": { "CARGO_BUILD_JOBS": "2" },
+  "customizations": {
+    "vscode": {
+      "extensions": ["rust-lang.rust-analyzer", "Posit.air-vscode"]
+    }
+  }
+}

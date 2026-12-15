@@ -1,0 +1,366 @@
+use serde_json::Value;
+use std::{env, fs, path::Path, process::Command};
+use tempfile::tempdir;
+
+const MAIN: &str = env!("CARGO_BIN_EXE_renv3");
+const ALIAS: &str = env!("CARGO_BIN_EXE_renvvv");
+
+fn cli(bin: &str) -> Command {
+    match env::var_os("RENV3_TEST_BIN_DIR") {
+        Some(dir) => Command::new(Path::new(&dir).join(Path::new(bin).file_name().unwrap())),
+        None => Command::new(bin),
+    }
+}
+
+fn run(cmd: &mut Command, code: i32) -> String {
+    let output = cmd.output().unwrap();
+    assert_eq!(output.status.code(), Some(code), "{cmd:?}\n{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn json(cmd: &mut Command, status: &str) -> Value {
+    let code = match status {
+        "complete" => 0,
+        "error" => 1,
+        _ => 2,
+    };
+    let stdout = run(cmd.arg("--json"), code);
+    let value: Value = serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}"));
+    assert_eq!(value["protocol"], 1);
+    assert_eq!(value["status"], status, "{stdout}");
+    if code == 1 {
+        assert!(!value["message"].as_str().unwrap().is_empty());
+    }
+    value
+}
+
+#[test]
+fn both_launchers_work_without_r_and_reject_invalid_options() {
+    for bin in [MAIN, ALIAS] {
+        let launcher = || {
+            let mut cmd = cli(bin);
+            cmd.args(["--rscript", "no-such-Rscript"]);
+            cmd
+        };
+        assert!(run(launcher().arg("--help"), 0).contains("snapshot"));
+        assert_eq!(
+            run(launcher().arg("--version"), 0).trim(),
+            concat!("renv3 ", env!("CARGO_PKG_VERSION"))
+        );
+        for args in [
+            &["restore", "--relaxed", "--update"][..],
+            &["restore", "--backend", "pak"],
+            &["install", "--backend", "bogus", "x"],
+            &["install"],
+            &["upgrade", "--library", "x"],
+            &["update", "--unknown"],
+            &["restore", "--library", "x", "--library", "y"],
+        ] {
+            let err = json(launcher().args(args), "error");
+            assert!(!err["message"].as_str().unwrap().contains("Rscript"));
+        }
+        let err = json(launcher().arg("doctor"), "error");
+        assert!(err["message"].as_str().unwrap().contains("Rscript"));
+    }
+}
+
+fn isolated<'a>(cmd: &'a mut Command, root: &Path) -> &'a mut Command {
+    cmd.current_dir(root)
+        .env("RENV_PATHS_ROOT", root.join("root"))
+        .env("RENV_PATHS_SANDBOX", root.join("sandbox"))
+        .env(
+            "RENV_CONFIG_REPOS_OVERRIDE",
+            format!(
+                "file://{}{}/repo",
+                if cfg!(windows) { "/" } else { "" },
+                root.to_string_lossy().replace('\\', "/")
+            ),
+        )
+        .env_remove("RENV_PATHS_LIBRARY")
+        .env_remove("RENV_PATHS_LIBRARY_ROOT")
+        .env_remove("RENV_PATHS_LOCKFILE")
+        .env_remove("RENV_PROJECT")
+        .env_remove("RENV_PROFILE")
+}
+
+fn project(bin: &str, root: &Path) -> Command {
+    let mut cmd = cli(bin);
+    isolated(&mut cmd, root)
+        .arg("--project")
+        .arg(root.join("project"))
+        .arg("--cache")
+        .arg(root.join("shared cache"))
+        .arg("--tool-library")
+        .arg(
+            env::var_os("RENV3_TEST_TOOL_LIBRARY")
+                .expect("Set RENV3_TEST_TOOL_LIBRARY to the installed renvvv library"),
+        );
+    cmd
+}
+
+#[test]
+fn status_and_doctor_leave_the_project_untouched() {
+    let dir = tempfile::Builder::new()
+        .prefix("a user's data & ")
+        .tempdir()
+        .unwrap();
+    let root = dir.path();
+    let path = root.join("project");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("analysis.R"), "library(missingFixture)").unwrap();
+    fs::create_dir(root.join("empty")).unwrap();
+    let status = json(
+        project(MAIN, root).args(["status", "--library", "empty"]),
+        "complete",
+    );
+    assert_eq!(status["packages"][0]["package"], "missingFixture");
+    assert_eq!(status["packages"][0]["discovered"], true);
+    assert!(status["packages"][0]["installed"].is_null());
+    let doctor = json(
+        project(ALIAS, root).args(["doctor", "--rscript", "Rscript"]),
+        "complete",
+    );
+    assert_eq!(doctor["versions"]["renvvv"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(fs::read_dir(root.join("project")).unwrap().count(), 1);
+    assert!(!root.join("shared cache").exists());
+    let missing = json(
+        isolated(&mut cli(MAIN), root).args(["doctor", "--tool-library", "empty"]),
+        "error",
+    );
+    assert!(
+        missing["message"]
+            .as_str()
+            .unwrap()
+            .contains("tool library")
+    );
+    json(project(MAIN, root).arg("restore"), "error");
+    let blocked = json(project(MAIN, root).arg("upgrade"), "error");
+    assert!(blocked["message"].as_str().unwrap().contains("lockfile"));
+    assert!(!path.join("renv.lock").exists());
+}
+
+#[test]
+fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("project");
+    fs::create_dir(&path).unwrap();
+    run(
+        isolated(&mut Command::new("Rscript"), root).args([
+            "--vanilla",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixture.R"),
+        ]),
+        0,
+    );
+    let lock = path.join("renv.lock");
+    let bytes = fs::read(&lock).unwrap();
+    let startup = "stop('project startup ran')";
+    let activation = path.join("renv/activate.R");
+    fs::create_dir_all(activation.parent().unwrap()).unwrap();
+    fs::write(&activation, startup).unwrap();
+    fs::write(root.join(".Rprofile"), startup).unwrap();
+    fs::write(path.join(".Rprofile"), startup).unwrap();
+    fs::write(path.join("analysis.R"), "library(missingFixture)").unwrap();
+    let unrelated = path.join("cliFixture");
+    fs::create_dir(&unrelated).unwrap();
+    fs::write(unrelated.join("work.txt"), "preserve").unwrap();
+    json(
+        project(MAIN, root).args(["restore", "--library", "project"]),
+        "error",
+    );
+    assert_eq!(
+        fs::read_to_string(unrelated.join("work.txt")).unwrap(),
+        "preserve"
+    );
+    let pin = root.join("first library/renv/DESCRIPTION");
+    let before = fs::read(&pin).unwrap();
+    let blocked = json(
+        project(MAIN, root)
+            .arg("upgrade")
+            .env("RENV_PATHS_LIBRARY", root.join("first library")),
+        "error",
+    );
+    assert!(
+        blocked["message"]
+            .as_str()
+            .unwrap()
+            .contains("project-local"),
+        "{blocked}"
+    );
+    assert_eq!(fs::read(&pin).unwrap(), before);
+    assert_eq!(fs::read(&lock).unwrap(), bytes);
+
+    for library in ["first library", "fresh library"] {
+        let target = root.join(library);
+
+        let result = json(
+            project(MAIN, root)
+                .args(["restore", "--library"])
+                .arg(&target),
+            "complete",
+        );
+        assert_eq!(result["packages"][0]["package"], "cliFixture");
+        assert!(!target.join("missingFixture").exists());
+        let probe = "lib <- commandArgs(TRUE)[1]
+                     library(cliFixture, lib.loc = lib)
+                     stopifnot(probe() == 42L, packageVersion('cliFixture', lib.loc = lib) == '1.2.3')";
+        run(
+            isolated(&mut Command::new("Rscript"), root)
+                .args(["--vanilla", "-e", probe])
+                .arg(&target),
+            0,
+        );
+        if library == "first library" {
+            let relaxed = || {
+                let mut cmd = project(MAIN, root);
+                cmd.args(["restore", "--relaxed", "--library"]).arg(&target);
+                cmd
+            };
+            let partial = json(&mut relaxed(), "partial");
+            assert!(
+                partial["scan"]["unresolved"]["missingFixture"].is_string(),
+                "{partial}"
+            );
+            assert!(run(&mut relaxed(), 2).contains("missingFixture"));
+            let cache = json(
+                project(MAIN, root).args(["cache", "list", "cliFixture"]),
+                "complete",
+            );
+            assert_eq!(cache["entries"].as_array().unwrap().len(), 1);
+            fs::remove_dir_all(root.join("repo")).unwrap();
+        } else {
+            assert_eq!(result["packages"][0]["acquisition"], "cache");
+        }
+        assert_eq!(fs::read(&lock).unwrap(), bytes);
+        assert_eq!(fs::read_to_string(path.join(".Rprofile")).unwrap(), startup);
+        assert_eq!(fs::read_to_string(&activation).unwrap(), startup);
+    }
+
+    let profile = path.join("renv/profiles/work");
+    fs::create_dir_all(&profile).unwrap();
+    let snapshot = |bin| {
+        let mut cmd = project(bin, root);
+        cmd.args([
+            "--profile",
+            "work",
+            "snapshot",
+            "--library",
+            "first library",
+            "--library",
+            "fresh library",
+            "cliFixture",
+        ]);
+        cmd
+    };
+    json(&mut snapshot(MAIN), "complete");
+    let profile_lock = profile.join("renv.lock");
+    let good = fs::read(&profile_lock).unwrap();
+    let parsed: Value = serde_json::from_slice(&good).unwrap();
+    assert_eq!(parsed["Packages"]["cliFixture"]["Version"], "1.2.3");
+    let partial = json(snapshot(ALIAS).arg("missingFixture"), "partial");
+    assert!(partial["omitted"].get("missingFixture").is_some());
+    assert_eq!(fs::read(&profile_lock).unwrap(), good);
+    assert_eq!(fs::read(&lock).unwrap(), bytes);
+    assert_eq!(fs::read(&pin).unwrap(), before);
+
+    // Use the same repository record in a profile with no existing library or root lock.
+    let offline = path.join("renv/profiles/offline");
+    fs::create_dir(&offline).unwrap();
+    let profile_lock = offline.join("renv.lock");
+    fs::rename(lock, &profile_lock).unwrap();
+    let restored = json(
+        project(ALIAS, root).args(["--profile", "offline", "restore"]),
+        "complete",
+    );
+    assert_eq!(restored["packages"][0]["acquisition"], "cache");
+    assert_eq!(fs::read(profile_lock).unwrap(), bytes);
+    assert!(offline.join("renv/library").is_dir());
+    let demo = Path::new(restored["packages"][0]["library"].as_str().unwrap()).join("demo.R");
+    fs::write(demo, "library(onlyInPackageDemo)").unwrap();
+    let status = json(
+        isolated(&mut cli(MAIN), root)
+            .current_dir(&path)
+            .arg("--tool-library")
+            .arg(env::var_os("RENV3_TEST_TOOL_LIBRARY").unwrap())
+            .args(["--profile", "offline", "status"]),
+        "complete",
+    );
+    assert!(!status.to_string().contains("onlyInPackageDemo"));
+}
+
+#[test]
+fn initialising_a_profile_keeps_the_saved_selection() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("project/renv")).unwrap();
+    let selector = root.join("project/renv/profile");
+    fs::write(&selector, "work\n").unwrap();
+    json(
+        project(MAIN, root).args(["restore", "--relaxed"]),
+        "complete",
+    );
+    assert_eq!(fs::read_to_string(selector).unwrap(), "work\n");
+    assert!(!root.join("project/renv.lock").exists());
+    assert!(!root.join("project/renv/profiles/work/renv.lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn initialisation_does_not_follow_a_shared_startup_file() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("project")).unwrap();
+    let shared = root.join("shared.R");
+    fs::write(&shared, "options(width = 100)\n").unwrap();
+    std::os::unix::fs::symlink(&shared, root.join("project/.Rprofile")).unwrap();
+    for args in [&["init"][..], &["populate"], &["restore", "--relaxed"]] {
+        json(project(MAIN, root).args(args), "error");
+        assert_eq!(
+            fs::read_to_string(&shared).unwrap(),
+            "options(width = 100)\n"
+        );
+        assert!(!root.join("project/renv").exists());
+    }
+}
+
+#[test]
+fn status_reports_a_missing_configured_library_without_creating_it() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("project");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join(".Rprofile"), "source('renv/activate.R')").unwrap();
+    fs::write(path.join("renv.lock"), r#"{"R":{"Version":"4.6.2"},"Packages":{"cli":{"Package":"cli","Version":"3.6.6","Source":"Repository","Repository":"CRAN"}}}"#).unwrap();
+    let libraries = root.join("empty-root");
+    for configured in [false, true] {
+        let mut cmd = project(MAIN, root);
+        if configured {
+            cmd.env("RENV_PATHS_LIBRARY_ROOT", &libraries);
+        }
+        let result = json(cmd.arg("status"), "complete");
+        let expected = if configured {
+            libraries.clone()
+        } else {
+            path.join("renv")
+        };
+        let actual = Path::new(result["libraries"][0].as_str().unwrap());
+        // R expands short Windows user names and resolves /var on macOS.
+        // The expected library root itself must not exist yet.
+        let parent = expected.parent().unwrap().canonicalize().unwrap();
+        assert!(
+            actual.ancestors().any(|dir| {
+                dir.file_name() == expected.file_name()
+                    && dir.parent().and_then(|p| p.canonicalize().ok()).as_ref() == Some(&parent)
+            }),
+            "{result}"
+        );
+        let cli = result["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["package"] == "cli")
+            .unwrap();
+        assert!(cli["installed"].is_null());
+        assert!(!expected.exists());
+    }
+}

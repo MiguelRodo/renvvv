@@ -69,6 +69,8 @@ jobs:
 
           git switch -c "$branch"
           sed -i "s/^Version: .*/Version: $new/" DESCRIPTION
+          sed -i "s/^version = .*/version = \"$new\"/" cli/Cargo.toml
+          sed -i '/^name = "renv3-cli"$/ { n; s/^version = .*/version = "'"$new"'"/; }' cli/Cargo.lock
           # Name the release in NEWS.md, replacing a development heading.
           if [[ -f NEWS.md ]] && ! head -n 1 NEWS.md | grep -qx "# renvvv $new"; then
             if head -n 1 NEWS.md | grep -q '^# renvvv .*development'; then
