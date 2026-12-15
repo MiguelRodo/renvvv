@@ -220,10 +220,14 @@ renv3_restore <- function(github = TRUE,
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   if ((isTRUE(relaxed) || !is.null(binary_policy)) && is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
-  # Detect explicit binary URL pins before a pak worker can reinterpret the
-  # GitHub download path as a source repository and subdirectory.
-  lock <- tryCatch(.recovery_lock(args_restore), error = function(e) NULL)
-  lock <- .restore_repositories(lock, .repository_override(args_restore$repos))
+  # Check the caller's path before replacing it with a disposable mirror or
+  # release plan. An unreadable explicit lock must never select the default.
+  if (is.character(args_restore$lockfile)) args_restore <- .provision_target_args(args_restore)
+  lock <- if (!is.null(args_restore$lockfile)) .recovery_lock(args_restore) else
+    tryCatch(.recovery_lock(args_restore), error = function(e) NULL)
+  skip <- union(skip, args_restore[["exclude"]])
+  excluded <- if (isTRUE(non_github)) skip else names(lock$Packages)
+  lock <- .restore_repositories(lock, .repository_override(args_restore$repos), excluded)
   # Keep native support for local projects and other original renv sources
   # outside the binary planner. Explicit policies retain their own checks.
   configured_exact <- defaults && identical(policy, "exact") && identical(backend, "auto")
@@ -234,8 +238,6 @@ renv3_restore <- function(github = TRUE,
     binary_policy <- NULL
     first <- configured_exact <- FALSE
   }
-  # Excluded roots must stay out of individual retries. Leave recursion to renv.
-  skip <- union(skip, args_restore[["exclude"]])
   active <- if (isTRUE(non_github)) setdiff(names(lock$Packages), skip)
   release_urls <- any(vapply(lock$Packages[active], .policy_release_url, FALSE))
   if (release_urls) {
@@ -344,7 +346,8 @@ renv3_restore <- function(github = TRUE,
         records <- .provision_lockfile(args_restore)
         skip <- union(skip, names(Filter(.policy_git, records)))
       }
-      if (!(first || pak_exact) || !is.null(.recovery_blocker(lock, "exact"))) {
+      if (!(first || pak_exact) || !is.null(getOption("renvvv.provider.type")) ||
+          !is.null(.recovery_blocker(lock, "exact"))) {
         selection <- .policy_backend(selection)
       }
     }

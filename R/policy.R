@@ -52,16 +52,21 @@
   ), url))
 }
 
-.policy_bioc_repos <- function(bioc) {
+.policy_bioc_repos <- function(bioc, repositories = NULL) {
   urls <- paste0("https://bioconductor.org/packages/", bioc, "/",
                  c("bioc", "data/annotation", "data/experiment", "workflows", "books",
                    "container-binaries/bioconductor_docker"))
   names(urls) <- c("BioCsoft", "BioCann", "BioCexp", "BioCworkflows", "BioCbooks", "BioCcontainers")
+  labels <- intersect(names(urls), names(repositories))
+  if (length(labels)) urls[labels] <- repositories[labels]
   urls
 }
 
-.policy_bioc_source <- function(record, bioc) {
-  urls <- .policy_bioc_repos(bioc)
+.policy_bioc_source <- function(record, bioc, repositories = NULL) {
+  urls <- .policy_bioc_repos(bioc, repositories)
+  if (isTRUE(record$Repository %in% setdiff(names(urls), "BioCcontainers"))) {
+    return(urls[[record$Repository]])
+  }
   remote <- record$RemoteRepos
   if (isTRUE(remote %in% urls) && remote != urls[["BioCcontainers"]]) return(remote)
   if (isTRUE(grepl("/data/annotation/", record$git_url))) return(urls[["BioCann"]])
@@ -71,17 +76,17 @@
 
 # Crossing transports or accepting a development marker left on a release
 # tarball requires the exact upstream revision, even on a release branch.
-.policy_bioc_branch <- function(desc, record, repository, bioc) {
+.policy_bioc_branch <- function(desc, record, repository, bioc, repositories = NULL) {
   branch <- unname(desc["git_branch"])
   release <- paste0("RELEASE_", chartr(".", "_", bioc))
-  urls <- .policy_bioc_repos(bioc)
+  urls <- .policy_bioc_repos(bioc, repositories)
   software <- urls[c("BioCsoft", "BioCcontainers")]
   origins <- c(record$RemoteRepos, unname(desc["RemoteRepos"]))
   origins <- origins[!is.na(origins)]
   allowed <- if (repository %in% software) software else repository
   if (!repository %in% urls || any(!origins %in% allowed) ||
       (identical(record$Source, "Bioconductor") && !is.null(record$Repository) &&
-       !identical(record$Repository, paste("Bioconductor", bioc))) ||
+       !record$Repository %in% c(paste("Bioconductor", bioc), repository, names(urls)[urls == repository])) ||
       (!is.na(desc["Repository"]) && startsWith(desc["Repository"], "Bioconductor ") &&
        desc["Repository"] != paste("Bioconductor", bioc)) ||
       (!is.null(record$RemoteSha) && !identical(record$RemoteSha, record$Version)) ||
@@ -127,7 +132,7 @@
     (target[5L] == "plain" || identical(releases[!is.na(releases)], sub("^Bioc", "", target[5L])))
 }
 
-.policy_origin <- function(desc, record, repository, bioc, path = NULL) {
+.policy_origin <- function(desc, record, repository, bioc, path = NULL, repositories = NULL) {
   if (!identical(unname(desc["Package"]), record$Package) ||
       !.policy_built(desc, .policy_installed_files(path))) return(FALSE)
   if (identical(record$Source, "URL")) {
@@ -165,10 +170,12 @@
   }
   if (!is.na(desc["RemoteSha"]) && desc["RemoteSha"] != desc["Version"]) return(FALSE)
   if (!is.null(bioc) && !is.na(repository) &&
-      startsWith(repository, paste0("https://bioconductor.org/packages/", bioc, "/"))) {
-    if (!.policy_bioc_branch(desc, record, repository, bioc)) return(FALSE)
+      (identical(record$Source, "Bioconductor") ||
+       startsWith(repository, paste0("https://bioconductor.org/packages/", bioc, "/")))) {
+    if (!.policy_bioc_branch(desc, record, repository, bioc, repositories)) return(FALSE)
     if (is.na(desc["RemoteRepos"])) {
-      return(identical(unname(desc["Repository"]), paste("Bioconductor", bioc)))
+      return(repository %in% .policy_bioc_repos(bioc) &&
+               identical(unname(desc["Repository"]), paste("Bioconductor", bioc)))
     }
     return(TRUE)
   }
@@ -242,7 +249,7 @@
   list(path = path, desc = desc)
 }
 
-.policy_binary <- function(record, origin, providers, acceptable, compatible, dir, bioc) {
+.policy_binary <- function(record, origin, providers, acceptable, compatible, dir, bioc, repositories = NULL) {
   p <- providers$providers
   candidates <- list()
   for (i in which(p$selected & (p$origin == origin | startsWith(p$name, "extra")))) {
@@ -274,8 +281,9 @@
     desc <- archive$desc
     if (!is.na(desc["RemoteRepos"]) && !.recovery_url(desc["RemoteRepos"]) %in%
         c(origin, .recovery_url(provider$url))) next
-    if (!is.null(bioc) && startsWith(origin, "https://bioconductor.org/") &&
-        !.policy_bioc_branch(desc, record, origin, bioc)) next
+    if (!is.null(bioc) && (identical(record$Source, "Bioconductor") ||
+                           startsWith(origin, "https://bioconductor.org/")) &&
+        !.policy_bioc_branch(desc, record, origin, bioc, repositories)) next
     return(archive)
   }
   NULL
@@ -284,7 +292,15 @@
 .policy_record_repository <- function(rec, repositories, bioc = NULL, pak_channel = NULL) {
   if (.policy_git(rec) || !is.null(rec$Path)) return(NA_character_)
   if (identical(rec$Source, "Bioconductor") && !is.null(bioc)) {
-    return(.policy_bioc_source(rec, bioc))
+    url <- .policy_bioc_source(rec, bioc, repositories)
+    if (!is.null(rec$Repository) && !rec$Repository %in%
+        c(paste("Bioconductor", bioc), url, names(repositories)[repositories == url])) return(NA_character_)
+    if (grepl("/packages/[0-9]+[.][0-9]+/", url) &&
+        !grepl(paste0("/packages/", bioc, "/"), url, fixed = TRUE)) return(NA_character_)
+    if (!is.null(rec$RemoteRepos) && !identical(.recovery_url(rec$RemoteRepos), url) &&
+        !(identical(url, .policy_bioc_repos(bioc)[["BioCsoft"]]) &&
+          identical(rec$RemoteRepos, .policy_bioc_repos(bioc)[["BioCcontainers"]]))) return(NA_character_)
+    return(url)
   }
   if (!identical(rec$Source, "Repository")) return(NA_character_)
   url <- .recovery_record_repository(rec, repositories)
@@ -369,6 +385,18 @@
   repositories
 }
 
+.policy_pending <- function(records, skip, deps = lapply(records, .policy_deps)) {
+  pending <- setdiff(names(records), skip)
+  repeat {
+    needed <- unique(unlist(lapply(records[pending], "[[", "Requirements")))
+    pending_deps <- unlist(lapply(deps[pending], "[[", "package"))
+    more <- intersect(setdiff(c(needed, pending_deps), pending), names(records))
+    if (!length(more)) break
+    pending <- c(pending, more)
+  }
+  pending
+}
+
 .policy_plan <- function(lock, library, policy, prefer_binaries, skip, dir, followup = NULL) {
   repositories <- .policy_repositories(lock)
   override <- .repository_override()
@@ -399,7 +427,8 @@
   pak_index <- NULL
   matches <- function(desc, pkg, path) {
     if (pkg == "renv") return(!is.null(pin) && identical(normalizePath(path, winslash = "/"), pin))
-    !is.null(records[[pkg]]) && .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path)
+    !is.null(records[[pkg]]) &&
+      .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path, repositories)
   }
   deps <- lapply(records, .policy_deps)
   versions <- vapply(records, "[[", "", "Version")
@@ -414,16 +443,10 @@
   binary_only <- union(binary_only, names(releases$assets))
   if (identical(type, "binary")) binary_only <- names(records)
   if (identical(type, "source")) {
-    binary_only <- union(binary_only, names(repo_of)[grepl("/__linux__/|/bin/linux/", repo_of)])
+    binary_only <- union(binary_only, names(repo_of)[grepl("/__linux__/|/bin/linux/", repo_of) |
+                                                   vapply(records, .policy_release_url, FALSE)])
   }
-  pending <- setdiff(names(records), skip)
-  repeat {
-    needed <- unique(unlist(lapply(records[pending], "[[", "Requirements")))
-    pending_deps <- unlist(lapply(deps[pending], "[[", "package"))
-    more <- intersect(setdiff(c(needed, pending_deps), pending), names(records))
-    if (!length(more)) break
-    pending <- c(pending, more)
-  }
+  pending <- .policy_pending(records, skip, deps)
   permitted <- getOption("renvvv.provision.allowed_repos")
   if (!is.null(permitted)) {
     if (any(!is.na(repo_of[pending]) & !repo_of[pending] %in% permitted)) {
@@ -512,7 +535,7 @@
       }
     }
     if (url) {
-      if (is.null(desc)) acquisition[pkg] <- "binary"
+      if (is.null(desc) && !identical(type, "source")) acquisition[pkg] <- "binary"
       rec$Requirements <- unique(c(unlist(rec$Requirements), deps[[pkg]]$package))
       choices[[pkg]] <- rec
       next
@@ -547,7 +570,8 @@
       candidate <- if (length(followup)) function(v) {
         !identical(v, rec$Version) && acceptable(v)
       } else acceptable
-      archive <- .policy_binary(records[[pkg]], origin, selected, candidate, compatible, dir, bioc)
+      archive <- .policy_binary(records[[pkg]], origin, selected, candidate, compatible, dir, bioc,
+                                repositories)
       if (is.null(archive) && !is.null(release)) stop("Rejected staged release for ", pkg)
       if (!is.null(archive)) {
         desc <- archive$desc
@@ -600,8 +624,8 @@
   if (!dir.create(dir, mode = "0700")) stop("Cannot create the binary staging directory.")
   on.exit(.recovery_cleanup(dir))
   unresolved <- names(previous$states)[previous$states != "exact"]
+  type <- getOption("renvvv.provider.type")
   if (is.null(previous)) {
-    type <- getOption("renvvv.provider.type")
     if (identical(type, "source")) prefer_binaries <- FALSE
     .strategy(if (renv::config$cache.enabled()) "Check installed packages and cache entries first. " else
                 "Check installed packages first. ",
@@ -614,6 +638,7 @@
     plan <- .restore_alternatives(plan, previous, unresolved)
     if (is.null(plan)) return(previous)
   }
+  if (identical(type, "source")) plan <- .policy_verify_sources(plan, dir)
   .strategy("Planned candidates by source. Local ", length(plan$reuse), ", binary ",
             sum(plan$acquisition == "binary"), ", source ", sum(plan$acquisition == "source"),
             ". Verify before publication.")
@@ -624,7 +649,7 @@
   # BiocManager installation before offline verification.
   bioc <- character()
   if (!is.null(lock$Bioconductor$Version)) {
-    urls <- .policy_bioc_repos(lock$Bioconductor$Version)
+    urls <- .policy_bioc_repos(lock$Bioconductor$Version, plan$repositories)
     selected <- plan$repo_of[plan$acquisition != "unknown"]
     bioc <- urls[urls %in% selected]
   }
@@ -651,7 +676,7 @@
       (plan$acquisition[[pkg]] %in% c("cache", "installed") &&
        !.policy_git(plan$records[[pkg]]) && !warming)
   }, failed)
-  candidates <- if (!warming && is.null(previous)) {
+  candidates <- if (!warming && is.null(previous) && !identical(type, "source")) {
     setdiff(failed[plan$acquisition[failed] == "source"], run$source_failures)
   }
   archives <- lapply(plan$requested[candidates], function(record) {
@@ -685,6 +710,7 @@
       }, setdiff(names(run$states), failed))
       plan$reuse[ready] <- file.path(normalizePath(library), ready)
     }
+    if (identical(type, "source")) plan <- .policy_verify_sources(plan, dir)
     run <- attempt()
     # A retry sees the first publication as pre-existing. Keep the new
     # verification evidence but report publication relative to the caller.

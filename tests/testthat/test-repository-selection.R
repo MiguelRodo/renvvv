@@ -108,3 +108,74 @@ test_that("ordinary and strict restores use the selected origin cold and warm", 
   expect_identical(.recovery_run_fixture(sb$library, pkg), "locked")
   expect_identical(renv::config$repos.override(), archive)
 })
+
+test_that("a mirror never redirects a broken lock or hides a protected lock path", {
+  sb <- .recovery_sandbox()
+  mirror <- c(CRAN = .recovery_file_url(sb$root))
+  opts <- options(renv.config.repos.override = mirror)
+  on.exit(options(opts), add = TRUE)
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = as.list(mirror)),
+               Packages = list(pkg = list(Package = "pkg", Version = "1.0", Source = "Repository",
+                                          Repository = "CRAN")))
+  default <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, default)
+  bad <- file.path(sb$root, "bad.lock")
+  writeLines("{", bad)
+  protected <- file.path(sb$library, "pkg", "other.lock")
+  dir.create(dirname(protected))
+  renv::lockfile_write(lock, protected)
+  bytes <- function() lapply(c(default, bad, protected), function(path) readBin(path, "raw", file.size(path)))
+  before <- bytes()
+  attempts <- 0L
+  testthat::local_mocked_bindings(.backend_delegate = function(...) {
+    attempts <<- attempts + 1L
+    stop("unexpected retrieval")
+  })
+  restore <- function(path) renv3_restore_exact(sb$project, sb$library, lockfile = path)
+  expect_error(restore(file.path(sb$root, "missing.lock")), "Cannot read the requested")
+  expect_error(restore(bad))
+  expect_error(restore(protected), "must not contain project metadata or a lockfile")
+  expect_identical(attempts, 0L)
+  expect_identical(bytes(), before)
+})
+
+test_that("only requested roots and their transitive dependencies require a mirror", {
+  repo <- c(CRAN = "file:///cran")
+  record <- function(name, label = "CRAN") {
+    list(Package = name, Version = "1.0", Source = "Repository", Repository = label)
+  }
+  lock <- list(R = list(Repositories = list(CRAN = "file:///cran", Lab = "file:///lab")),
+               Packages = list(client = record("client"), dep = record("dep"), other = record("other", "Lab")))
+  lock$Packages$client$Requirements <- "dep"
+  skip <- c("dep", "other")
+  expect_identical(.restore_repositories(lock, repo, skip)$R$Repositories, as.list(repo))
+  lock$Packages$dep$Imports <- "other (>= 1.0)"
+  expect_error(.restore_repositories(lock, repo, skip), "locked package origin")
+
+  lock$Packages <- lock$Packages["client"]
+  lock$Packages$client$Repository <- NULL
+  expect_error(.restore_repositories(lock, repo), "locked package origin")
+  lock$R$Repositories <- as.list(repo)
+  expect_identical(.restore_repositories(lock, unname(repo))$Packages$client$Repository, "CRAN")
+  expect_error(.restore_repositories(lock, c(CRAN = "file:///other")), "locked package origin")
+  lock$Packages$client$RemoteRepos <- "file:///other"
+  expect_error(.restore_repositories(lock, repo), "locked package origin")
+})
+
+test_that("selected Bioconductor mirrors retain the release and explicit origins", {
+  mirror <- c(BioCsoft = "https://mirror.invalid/packages/3.20/bioc",
+              BioCann = "https://mirror.invalid/packages/3.20/data/annotation")
+  lock <- list(R = list(Repositories = list(CRAN = "file:///cran")),
+               Bioconductor = list(Version = "3.20"),
+               Packages = list(pkg = list(Package = "pkg", Version = "1.0", Source = "Bioconductor",
+                                          Repository = "Bioconductor 3.20")))
+  selected <- .restore_repositories(lock, mirror)
+  expect_identical(selected$R$Repositories, as.list(mirror))
+  rec <- lock$Packages$pkg
+  expect_identical(.policy_record_repository(rec, mirror, "3.20"), mirror[["BioCsoft"]])
+  rec$git_url <- "https://git.bioconductor.org/data/annotation/pkg"
+  expect_identical(.policy_record_repository(rec, mirror, "3.20"), mirror[["BioCann"]])
+  expect_error(.restore_repositories(lock, sub("3.20", "3.21", mirror)), "locked package origin")
+  lock$Packages$pkg$RemoteRepos <- .policy_bioc_repos("3.20")[["BioCsoft"]]
+  expect_error(.restore_repositories(lock, mirror), "locked package origin")
+})

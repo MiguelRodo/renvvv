@@ -80,6 +80,17 @@ test_that("real indexed binary, exact source, prewarm and offline cache preserve
     result$packages[[1L]]
   }
   if (Sys.info()[["sysname"]] == "Linux") {
+    # A prebuilt Linux archive under src/contrib still isn't source.
+    binary_lock <- lock
+    binary_lock$Packages$procTest$Version <- "1.1"
+    renv::lockfile_write(binary_lock, path)
+    binary_bytes <- tools::md5sum(path)
+    miss <- restore("exact", sb$library, "source")
+    expect_identical(miss$acquisition, "missing")
+    expect_false(dir.exists(file.path(sb$library, "procTest")))
+    expect_identical(tools::md5sum(path), binary_bytes)
+    renv::lockfile_write(lock, path)
+
     # The source-only version must not be compiled when no binary matches.
     miss <- restore("exact", sb$library, "binary")
     expect_identical(miss$acquisition, "missing")
@@ -90,10 +101,13 @@ test_that("real indexed binary, exact source, prewarm and offline cache preserve
     expect_identical(row$outcome, "substituted")
     expect_identical(restore("exact_or_newer", sb$library)$acquisition, "installed")
   }
-  row <- restore("exact", sb$library)
+  row <- restore("exact", sb$library, "source")
   expect_identical(row$acquisition, "source")
   expect_identical(row$actual_version, "1.0")
   expect_identical(row$usability$loadability, "loadable")
+  # Verified local source archives bypass the shared cache. Populate the
+  # ordinary cache independently for the offline checks below.
+  expect_identical(restore("exact", file.path(sb$root, "cold"))$actual_version, "1.0")
   expect_true(file.rename(repo, paste0(repo, "-offline")))
   warm <- restore("exact_or_newer", file.path(sb$root, "second"))
   expect_identical(warm$actual_version, "1.0")
@@ -395,4 +409,54 @@ test_that("excluding Git leaves pins skipped without consulting the remote", {
   expect_identical(missing$status, "failed")
   expect_identical(missing$packages[[1L]]$acquisition, "missing")
   expect_identical(missing$attempts, 0L)
+})
+
+test_that("binary-only restores withhold clients of missing binaries before renv resolves the graph", {
+  skip_on_cran()
+  skip_if_not(identical(Sys.info()[["sysname"]], "Linux"))
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  old <- setwd(sb$root)
+  on.exit(setwd(old), add = TRUE, after = FALSE)
+  repo <- file.path(sb$root, "repo", "src", "contrib")
+  dir.create(repo, recursive = TRUE)
+  dir.create("builder")
+  marker <- file.path(sb$root, "source-built")
+  packages <- c("binDep", "binClient", "binOther")
+  for (pkg in packages) {
+    dir.create(file.path(pkg, "R"), recursive = TRUE)
+    writeLines(c(paste("Package:", pkg), "Version: 1.0", "Title: Binary Fixture",
+                 "Description: Binary fixture.", "License: CC0", "Author: Fixture",
+                 "Maintainer: Fixture <fixture@example.invalid>",
+                 if (pkg == "binClient") "Imports: binDep"), file.path(pkg, "DESCRIPTION"))
+    writeLines(c("export(fixture)", if (pkg == "binClient") "import(binDep)"),
+               file.path(pkg, "NAMESPACE"))
+    writeLines("fixture <- function() 'ready'", file.path(pkg, "R", "fixture.R"))
+    expect_equal(system2(file.path(R.home("bin"), "R"),
+                         c("CMD", "INSTALL", "-l", "builder", pkg),
+                         stdout = FALSE, stderr = FALSE), 0L)
+    if (pkg == "binDep") {
+      cat(sprintf("file.create('%s')\n", marker), file = file.path(pkg, "R", "fixture.R"), append = TRUE)
+    } else setwd("builder")
+    utils::tar(file.path(repo, paste0(pkg, "_1.0.tar.gz")), pkg, compression = "gzip", tar = "internal")
+    setwd(sb$root)
+  }
+  tools::write_PACKAGES(repo, type = "source", fields = "Built")
+  records <- stats::setNames(lapply(packages, function(pkg) {
+    list(Package = pkg, Version = "1.0", Source = "Repository", Repository = "CRAN")
+  }), packages)
+  records$binClient$Requirements <- "binDep"
+  lock <- list(R = list(Version = as.character(getRversion()),
+                        Repositories = list(CRAN = .recovery_file_url("repo"))), Packages = records)
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  result <- renv3_restore(args_restore = list(project = sb$project, library = sb$library),
+                          binary_policy = "exact", args_install = list(type = "binary"), details = TRUE)
+  expect_identical(result$status, "partial")
+  expect_identical(.recovery_run_fixture(sb$library, "binOther"), "ready")
+  expect_false(any(dir.exists(file.path(sb$library, c("binDep", "binClient")))))
+  expect_false(file.exists(marker))
+  expect_false(dir.exists(file.path(renv::paths$cache(), "binDep")))
+  expect_identical(tools::md5sum(path), before)
 })

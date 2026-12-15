@@ -17,9 +17,17 @@
       !any(grepl("^Remote(?!s$)", names(desc), perl = TRUE))
   }
   if (!selected && !length(.recovery_cache_entries(record, origin, unlabeled))) return(NULL)
+  .policy_source_file(record, origin, dir, archive = TRUE, valid = unlabeled,
+                      label = if (selected) record$Repository else "CRAN")
+}
+
+# A Linux src/contrib URL can deliver a binary. Give renv the very same
+# archive we inspected, including for repositories that change between reads.
+.policy_source_file <- function(record, origin, dir, archive, valid, label) {
   pkg <- record$Package
   file <- paste0(pkg, "_", record$Version, ".tar.gz")
-  url <- paste(origin, "src/contrib/Archive", pkg, file, sep = "/")
+  url <- if (archive) paste(origin, "src/contrib/Archive", pkg, file, sep = "/") else
+    paste(origin, "src/contrib", file, sep = "/")
   tmp <- tempfile("source-", tmpdir = dir)
   if (!dir.create(tmp, mode = "0700")) stop("Cannot stage archived source.")
   path <- file.path(tmp, file)
@@ -32,11 +40,13 @@
       stop("MD5 checksum mismatch for ", pkg)
     }
     member <- paste0(pkg, "/DESCRIPTION")
+    files <- utils::untar(path, list = TRUE, tar = "internal")
+    if (sum(files == member) != 1L || paste0(pkg, "/Meta/package.rds") %in% files) return(NULL)
     utils::untar(path, files = member, exdir = tmp, tar = "internal")
     desc <- read.dcf(file.path(tmp, member))[1L, ]
-    if (!unlabeled(desc, pkg, NULL) || !is.na(desc["Built"])) return(NULL)
-    list(Source = "Local", Path = path, Cacheable = FALSE, RemoteType = "standard", RemoteRepos = origin,
-         RemoteReposName = if (selected) record$Repository else "CRAN")
+    if (!valid(desc, pkg, NULL) || !is.na(desc["Built"])) return(NULL)
+    list(Source = "Local", Path = path, Cacheable = FALSE, RemoteType = "standard",
+         RemoteRepos = origin, RemoteReposName = label)
   }, error = function(e) {
     if (.recovery_fatal(e)) stop(e)
     cli::cli_alert_info("Cannot verify archived source for {pkg}.")
@@ -46,4 +56,28 @@
 
 .policy_archive_download <- function(url, path) {
   utils::download.file(url, path, mode = "wb", quiet = TRUE)
+}
+
+.policy_verify_sources <- function(plan, dir) {
+  for (pkg in names(plan$acquisition)[plan$acquisition == "source"]) {
+    record <- plan$requested[[pkg]]
+    if (.policy_git(record) || !is.null(plan$records[[pkg]]$Path) || pkg %in% plan$blocked) next
+    origin <- plan$repo_of[[pkg]]
+    valid <- function(desc, pkg, path) {
+      identical(unname(desc["Package"]), pkg) && identical(unname(desc["Version"]), record$Version) &&
+        (is.na(desc["RemoteRepos"]) || identical(.recovery_url(unname(desc["RemoteRepos"])), origin)) &&
+        (is.na(desc["RemoteType"]) || desc["RemoteType"] %in% c("standard", "cran", "bioc"))
+    }
+    for (archive in c(FALSE, TRUE)) {
+      source <- .policy_source_file(record, origin, dir, archive, valid, origin)
+      if (!is.null(source)) break
+    }
+    if (is.null(source)) {
+      plan$acquisition[pkg] <- "unknown"
+      plan$blocked <- union(plan$blocked, pkg)
+    } else {
+      plan$records[[pkg]][names(source)] <- source
+    }
+  }
+  plan
 }

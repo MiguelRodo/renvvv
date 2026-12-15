@@ -23,7 +23,10 @@ or `RENV_CONFIG_REPOS_OVERRIDE=Lab=https://mirror.example/lab`. Use the same
 label as the lock. An unnamed URL can replace the sole repository. With
 multiple origins, supply matching names. An explicit private URL in a
 package record must agree with the selected origin. Review a conflict
-before changing the override. These choices leave the lockfile untouched.
+before changing the override. Only requested packages and their required
+dependencies need a matching origin. Use `BioCsoft`, `BioCann` and other
+Bioconductor labels for mirrors of the locked release. These choices leave
+the lockfile untouched.
 
 Automatic delegation stays in the calling session when a repository override
 or package type requires it. An explicit `renv3_provision()` call still
@@ -42,6 +45,13 @@ with a source repository. With PPM disabled, supply the source URL directly
 because renv skips the conversion of Linux binary paths. For a staged restore use `prefer_binaries = FALSE`
 to skip additional binary discovery. Verified cache entries and explicit
 release pins still apply.
+
+For source-only staged acquisition use
+`renv3_restore(binary_policy = "exact", args_install = list(type = "source"))`.
+After checking installed and cached entries, the planner checks the exact
+source tarball at the selected repository and its archive. Prebuilt packages
+in `src/contrib` and binary-only release pins stay unresolved on a cache miss.
+The verified local tarball bypasses the shared cache during installation.
 
 For binary-only restoration use
 `renv3_restore(binary_policy = "exact", args_install = list(type = "binary"))`.

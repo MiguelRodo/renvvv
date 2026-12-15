@@ -909,6 +909,12 @@
     alternative <- !is.null(plan)
     warming <- prewarm || alternative
     if (is.null(plan)) {
+      # renv resolves dependencies before applying exclude. Keep blocked
+      # closures out of both its package requests and the disposable lock.
+      if (length(policy$blocked)) {
+        roots <- Filter(function(pkg) !any(closure(pkg) %in% policy$blocked), roots)
+        if (!length(roots)) return(NULL)
+      }
       roots <- closure(roots)
       plan <- lock
     } else {

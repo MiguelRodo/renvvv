@@ -16,7 +16,7 @@
 
 # A named mirror replaces a label, never an independent URL pin. Match an
 # unnamed mirror by URL, or by the sole repository label if unambiguous.
-.restore_repositories <- function(lock, repos = .repository_override()) {
+.restore_repositories <- function(lock, repos = .repository_override(), skip = character()) {
   if (is.null(repos) || is.null(lock)) return(lock)
   locked <- .policy_repositories(lock)
   labels <- names(repos)
@@ -30,13 +30,24 @@
   }
   if (anyDuplicated(labels)) stop("Supply a uniquely named mirror for each repository.", call. = FALSE)
   names(repos) <- labels
+  # Some local installs lack a Repository field. Only infer it when the
+  # sole named lock origin is unchanged and the record has no other pin.
+  sole <- length(lock$R$Repositories) == 1L && length(locked) == 1L &&
+    length(repos) == 1L && identical(unname(repos), unname(locked)) &&
+    isTRUE(nzchar(names(lock$R$Repositories)))
   lock$R$Repositories <- as.list(repos)
   selected <- .policy_repositories(lock)
-  for (record in lock$Packages) {
+  requested <- .policy_pending(lock$Packages, skip)
+  for (pkg in requested) {
+    record <- lock$Packages[[pkg]]
     if (!isTRUE(record$Source %in% c("Repository", "Bioconductor")) ||
         .policy_git(record) || !is.null(record$Path)) next
+    if (sole && identical(record$Source, "Repository") && is.null(record$Repository) &&
+        !any(grepl("^Remote|^git_", names(record)))) {
+      lock$Packages[[pkg]]$Repository <- record$Repository <- labels[[1L]]
+    }
     origin <- .policy_record_repository(record, selected, lock$Bioconductor$Version)
-    if (is.na(origin) || !origin %in% repos) {
+    if (is.na(origin) || !origin %in% repos || !is.null(record$RemoteUrl)) {
       stop("Repository selection conflicts with a locked package origin. Supply the matching named ",
            "repository or remove the override after reviewing the lockfile.", call. = FALSE)
     }
@@ -84,7 +95,10 @@
   repos <- .repository_override(args$repos)
   opts <- list(renvvv.provider.settings = settings, renvvv.provider.type = type)
   if (!is.null(args$type)) opts$pkgType <- args$type
-  if (!is.null(repos)) opts$repos <- opts$renv.config.repos.override <- repos
+  if (!is.null(repos)) {
+    opts$repos <- opts$renv.config.repos.override <- repos
+    opts$renv.bioconductor.repos <- repos[grep("^BioC", names(repos))]
+  }
   # Native install(type = "source") removes PPM's Linux binary suffix.
   # With PPM disabled the same URL would silently deliver binaries.
   source <- identical(type, "source")
