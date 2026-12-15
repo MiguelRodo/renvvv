@@ -45,6 +45,13 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
     library <- unique(normalizePath(library, winslash = "/", mustWork = TRUE))
   }
   installed <- utils::installed.packages(lib.loc = library, noCache = TRUE)
+  in_inventory <- function(desc, pkg, path) {
+    i <- match(pkg, rownames(installed))
+    !is.na(i) && identical(path, file.path(installed[i, "LibPath"], pkg)) &&
+      identical(unname(desc["Package"]), pkg) &&
+      identical(unname(desc["Version"]), unname(installed[i, "Version"])) &&
+      !is.na(numeric_version(desc["Version"], strict = FALSE))
+  }
   deps <- .project_dependencies(project, errors = "fatal")
   for (lib in unique(c(library, target))) {
     deps <- deps[!startsWith(deps$Source, paste0(lib, "/")), , drop = FALSE]
@@ -92,17 +99,25 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
     if (relevant && !is.null(path)) {
       if (!is.null(rec)) source <- .status_source(path, rec, lock)
       ok <- tryCatch(.recovery_deps_ok(pkg, library, NULL, base, path = path,
+        origin = in_inventory,
         problem = function(name, version, dep, ...) blockers <<- union(blockers, dep)),
         error = function(e) NA)
+      if (length(blockers)) ok <- FALSE
       dependencies <- if (is.na(ok)) "unknown" else if (ok) "satisfied" else "blocked"
       if (check_load && isTRUE(ok) && grepl("^[A-Za-z][A-Za-z0-9.]*$", pkg)) {
         location <- paste(unique(c(library, dirname(path))), collapse = .Platform$path.sep)
-        loaded <- tryCatch(.recovery_loadable(pkg, location, probe), error = function(e) FALSE)
+        imports <- tempfile(tmpdir = tmp)
+        loaded <- tryCatch(
+          .recovery_loadable(pkg, location, probe, imports) &&
+            file.exists(imports) && pkg %in% readLines(imports, warn = FALSE),
+          error = function(e) FALSE
+        )
         load <- if (loaded) "loadable" else "failed"
       }
     }
     list(package = pkg, installed = version, locked = rec$Version,
-         discovered = pkg %in% discovered, version_match = .status_version(version, rec$Version),
+         discovered = pkg %in% discovered,
+         version_match = .status_version(version, rec$Version, !is.null(rec)),
          source_match = source, requirements = dependencies, blocked_by = I(blockers),
          loadability = load, source_availability = "not_checked",
          stale = requirements$stale[[pkg]])
@@ -110,7 +125,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   current <- as.character(getRversion())
   r <- lock$R$Version
   failed <- vapply(rows, function(row) {
-    row$version_match %in% c("older", "newer", "equivalent", "missing") ||
+    row$version_match %in% c("older", "newer", "equivalent", "missing", "invalid") ||
       (row$discovered && row$version_match == "unlocked" && !row$package %in% base) ||
       row$source_match == "different" || row$requirements == "blocked" ||
       row$loadability == "failed" || !is.null(row$stale)
@@ -122,12 +137,15 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
                  r = list(current = current, locked = r), issues = issues))
 }
 
-.status_version <- function(installed, locked) {
+.status_version <- function(installed, locked, pinned = !is.null(locked)) {
   if (is.na(installed)) return("missing")
-  if (is.null(locked)) return("unlocked")
+  if (!pinned) return("unlocked")
+  if (!is.character(locked) || length(locked) != 1L) return("invalid")
+  versions <- numeric_version(c(installed, locked), strict = FALSE)
+  if (anyNA(versions)) return("invalid")
   if (identical(installed, locked)) return("match")
-  order <- utils::compareVersion(installed, locked)
-  if (order > 0L) "newer" else if (order < 0L) "older" else "equivalent"
+  if (versions[1L] == versions[2L]) return("equivalent")
+  if (versions[1L] > versions[2L]) "newer" else "older"
 }
 
 .status_source <- function(path, rec, lock) {
@@ -138,7 +156,14 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
     repo <- .policy_record_repository(rec, repositories, bioc)
     type <- tolower(unname(desc["RemoteType"]))
     git <- .policy_git(rec)
-    if (git && !is.na(type) && !.policy_git(list(RemoteType = type))) return("different")
+    if (git) {
+      providers <- c("github", "gitlab", "bitbucket")
+      pinned <- intersect(tolower(c(rec$Source, rec$RemoteType)), providers)
+      if (!is.na(type) && !type %in% c("git", providers)) return("different")
+      if (type %in% providers && any(pinned != type)) return("different")
+      if (is.null(rec$RemoteSubdir) && !is.na(desc["RemoteSubdir"]) &&
+          nzchar(desc["RemoteSubdir"])) return("different")
+    }
     if (.policy_origin(desc, rec, repo, bioc, path)) return("match")
     repository <- isTRUE(rec$Source %in% c("Repository", "Bioconductor"))
     if (repository && !is.na(type) && !type %in% c("standard", "cran", "bioc")) return("different")
@@ -154,9 +179,12 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
         !is.na(desc[key]) && !identical(unname(desc[key]), rec[[key]])
       }, FALSE))) return("different")
     }
-    if (!is.na(repo) && !is.na(desc["RemoteRepos"]) &&
-        !identical(.recovery_url(unname(desc["RemoteRepos"])), repo) &&
-        !(.policy_cran_mirror(repo) && .policy_cran_mirror(desc["RemoteRepos"]))) return("different")
+    origin <- unname(desc["RemoteRepos"])
+    if (is.na(origin) && grepl("^[A-Za-z][A-Za-z0-9+.-]*://", desc["Repository"])) {
+      origin <- unname(desc["Repository"])
+    }
+    if (!is.na(repo) && !is.na(origin) && !identical(.recovery_url(origin), repo) &&
+        !(.policy_cran_mirror(repo) && .policy_cran_mirror(origin))) return("different")
     "unverified"
   }, error = function(e) "unverified")
 }

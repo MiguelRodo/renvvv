@@ -46,10 +46,13 @@ test_that("offline status distinguishes exact versions, stale pins and failed lo
   expect_identical(as.character(rows$dcProbe$blocked_by), "dcMissing")
   expect_identical(rows$dcZAfter$loadability, "not_checked")
   expect_identical(rows$dcZAfter$source_availability, "not_checked")
-  writeLines("quit(status = 3)", file.path(library, "dcABefore", "R", "dcABefore"))
-  loaded <- inspect(TRUE)
-  expect_identical(loaded$dcABefore$loadability, "failed")
-  expect_identical(loaded$dcZAfter$loadability, "loadable")
+  for (status in c(0L, 3L)) {
+    writeLines(sprintf('quit(save = "no", status = %d)', status),
+               file.path(library, "dcABefore", "R", "dcABefore"))
+    loaded <- inspect(TRUE)
+    expect_identical(loaded$dcABefore$loadability, "failed")
+    expect_identical(loaded$dcZAfter$loadability, "loadable")
+  }
   # Require a runtime library that does not exist in this disposable build.
   writeLines('dyn.load("missing-dcZAfter-library")', file.path(library, "dcZAfter", "R", "dcZAfter"))
   expect_identical(inspect(TRUE)$dcZAfter$loadability, "failed")
@@ -133,6 +136,11 @@ test_that("status distinguishes conflicting sources from missing evidence", {
 test_that("different spellings of equal versions have no upgrade direction", {
   expect_identical(.status_version("1.0-1", "1.0.1"), "equivalent")
   expect_identical(.status_version("1.0.1", "1.0-1"), "equivalent")
+  expect_identical(.status_version("1.0", "1.0.0"), "equivalent")
+  expect_identical(.status_version("1.0.0", "1.0"), "equivalent")
+  expect_identical(.status_version("1.0", "bad"), "invalid")
+  expect_identical(.status_version("bad", "bad"), "invalid")
+  expect_identical(.status_version("1.0", NULL, pinned = TRUE), "invalid")
 })
 
 test_that("standalone locks do not imply a project import of renv", {
@@ -181,6 +189,12 @@ test_that("status normalizes custom repository URLs and checks the type of Git p
     writeLines(c(fields, paste("RemoteRepos:", url)), desc)
     expect_identical(.status_source(sb$library, rec, lock), "match")
   }
+  writeLines(c(fields, "Repository: Team"), desc)
+  expect_identical(.status_source(sb$library, rec, lock), "unverified")
+  writeLines(c(fields, "Repository: https://example.invalid/other"), desc)
+  expect_identical(.status_source(sb$library, rec, lock), "different")
+  writeLines(c(fields, paste("Repository:", url)), desc)
+  expect_identical(.status_source(sb$library, rec, lock), "match")
   git <- list(Package = "fixture", Version = "1.0.0", Source = "GitHub",
               RemoteUsername = "org", RemoteRepo = "fixture", RemoteSha = strrep("a", 40))
   writeLines(fields, desc)
@@ -190,4 +204,29 @@ test_that("status normalizes custom repository URLs and checks the type of Git p
   cat("RemoteUsername: org\nRemoteRepo: fixture\nRemoteSha: ", git$RemoteSha, "\n",
       file = desc, append = TRUE, sep = "")
   expect_identical(.status_source(sb$library, git, NULL), "different")
+  pinned <- c(fields, "RemoteUsername: org", "RemoteRepo: fixture", paste("RemoteSha:", git$RemoteSha))
+  writeLines(c(pinned, "RemoteType: gitlab"), desc)
+  expect_identical(.status_source(sb$library, git, NULL), "different")
+  writeLines(c(pinned, "RemoteType: github"), desc)
+  expect_identical(.status_source(sb$library, git, NULL), "match")
+  cat("RemoteSubdir: subpkg\n", file = desc, append = TRUE)
+  expect_identical(.status_source(sb$library, git, NULL), "different")
+})
+
+test_that("a leftover DESCRIPTION does not satisfy installed dependencies", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  utils::install.packages(c("dcProbe", "dcProbeUser"), lib = sb$library,
+                          repos = c(CRAN = fx$repo), type = "source", quiet = TRUE)
+  lock <- fx$cases$policy
+  lock$Packages <- lock$Packages[c("dcProbe", "dcProbeUser")]
+  renv::lockfile_write(lock, file.path(sb$project, "renv.lock"))
+  expect_true(file.remove(file.path(sb$library, "dcProbe", "Meta", "package.rds")))
+  report <- renv3_status(sb$project, sb$library, check_load = TRUE)
+  rows <- stats::setNames(report$packages, vapply(report$packages, `[[`, "", "package"))
+  expect_identical(rows$dcProbe$version_match, "missing")
+  expect_identical(rows$dcProbeUser$requirements, "blocked")
+  expect_identical(as.character(rows$dcProbeUser$blocked_by), "dcProbe")
+  expect_identical(rows$dcProbeUser$loadability, "not_checked")
 })
