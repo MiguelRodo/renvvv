@@ -175,8 +175,9 @@ NULL
 
 .provision_target_args <- function(args) {
   .provision_project(args$project)
-  if (!is.null(args$project) && is.null(args$library)) {
-    args$library <- renv::paths$library(project = args$project)
+  if (!is.null(args$project)) {
+    if (is.null(args$library)) args$library <- renv::paths$library(project = args$project)
+    .provision_check_project_library(.provision_library(args$project), .provision_library(args$library))
   }
   args
 }

@@ -96,8 +96,8 @@ renv3_provision <- function(engine, operation, project, library, ...,
                         dirname(installed), tool_libraries, user_libraries,
                         if (!is.null(engine$pak_path)) dirname(engine$pak_path)))
   protected <- vapply(protected[nzchar(protected)], .provision_path, "")
-  if (.provision_overlaps(library, protected) ||
-      library == project || startsWith(project, paste0(library, "/"))) {
+  .provision_check_project_library(project, library)
+  if (.provision_overlaps(library, protected)) {
     stop("library must not overlap a system, user, or provisioning library.")
   }
 
@@ -145,14 +145,22 @@ renvvv_provision <- renv3_provision
   vapply(paths[nzchar(paths)], .provision_path, "", USE.NAMES = FALSE)
 }
 
-.provision_overlaps <- function(path, protected) {
-  if (.Platform$OS.type == "windows") {
-    path <- tolower(path)
-    protected <- tolower(protected)
+.provision_prefix <- function(path) {
+  if (.Platform$OS.type == "windows") path <- tolower(path)
+  paste0(sub("/+$", "", path), "/")
+}
+
+.provision_check_project_library <- function(project, library) {
+  if (startsWith(.provision_prefix(project), .provision_prefix(library))) {
+    stop("The target library must not be the project directory or its ancestor.", call. = FALSE)
   }
-  prefix <- function(x) paste0(sub("/+$", "", x), "/")
-  any(path == protected | startsWith(path, prefix(protected)) |
-      startsWith(protected, prefix(path)))
+}
+
+.provision_overlaps <- function(path, protected) {
+  if (!length(protected)) return(FALSE)
+  path <- .provision_prefix(path)
+  protected <- .provision_prefix(protected)
+  any(startsWith(path, protected) | startsWith(protected, path))
 }
 
 .provision_check_args <- function(operation, args) {

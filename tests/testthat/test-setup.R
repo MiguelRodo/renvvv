@@ -38,6 +38,36 @@ test_that("bare setup keeps working project renv through initialisation and fail
   }
 })
 
+test_that("native setup and population reject libraries that contain the project", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  project <- file.path(sb$project, "dcABefore")
+  marker <- file.path(project, "dcABefore", "keep")
+  dir.create(dirname(marker), recursive = TRUE)
+  writeLines("project data", marker)
+  path <- file.path(project, "renv.lock")
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(c(marker, path))
+
+  targets <- c(project, sb$project)
+  alias <- file.path(sb$root, "alias")
+  if (suppressWarnings(file.symlink(project, alias))) targets <- c(targets, alias)
+  for (target in targets) {
+    expect_error(renv3_setup(project, target), "project directory or its ancestor")
+    expect_error(renv3_populate(project, target), "project directory or its ancestor")
+    expect_identical(tools::md5sum(c(marker, path)), before)
+  }
+
+  library <- file.path(project, "library")
+  renv3_setup(project, library, prefer_binaries = FALSE)
+  expect_identical(.recovery_run_fixture(library, "dcABefore"), "1.0.0")
+  expect_identical(tools::md5sum(c(marker, path)), before)
+})
+
 test_that("bare setup refuses an unidentified renv directory before writing", {
   skip_on_cran()
   sb <- .recovery_sandbox()
