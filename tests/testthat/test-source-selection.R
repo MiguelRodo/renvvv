@@ -227,6 +227,31 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
   expect_identical(.recovery_run_fixture(warm, "dcProbeUser"), "1.0.0")
   expect_identical(.recovery_run_fixture(warm, "dcPakIndependent"), "1.0.0")
 
+  # renv can reuse dcLeft and install its client despite the failed Git pin.
+  warm <- tempfile(tmpdir = sb$root)
+  expect_identical(run(c("dcDep@1.0.0", "dcLeft"), library = warm)$status, "complete")
+  desc <- file.path(warm, "dcDep", "DESCRIPTION")
+  before <- tools::md5sum(desc)
+  sha <- strrep("c", 40L)
+  utils::untar(file.path(fx$workspace, "repo", "src", "contrib", "Archive", "dcDep",
+                         "dcDep_1.0.0.tar.gz"), exdir = sb$root)
+  description <- file.path(sb$root, "dcDep", "DESCRIPTION")
+  writeLines('#error "intentional Git build failure"', file.path(sb$root, "dcDep", "src", "fixture.c"))
+  old_dir <- setwd(sb$root)
+  tryCatch(utils::tar(archive, "dcDep", compression = "gzip", tar = "internal"),
+           finally = setwd(old_dir))
+  batch <- run(c("dcDep=team/toolsRepo@v1", "dcLeftUser", "dcZAfter"),
+               exclude = "dcDep", transactional = FALSE, library = warm)
+  expect_identical(batch$status, "partial")
+  expect_identical(batch$packages[[1L]]$outcome, "skipped")
+  # Depending on build order the client itself may fail while dcDep is unavailable.
+  expect_true(batch$packages[[2L]]$outcome %in% c("failed", "dependency_blocked", "missing"))
+  expect_match(batch$packages[[2L]]$reason, "dcDep")
+  expect_identical(batch$packages[[3L]]$outcome, "installed")
+  expect_identical(tools::md5sum(desc), before)
+  expect_identical(.recovery_run_fixture(warm, "dcDep"), "1.0.0")
+  expect_identical(.recovery_run_fixture(warm, "dcZAfter"), "1.0.0")
+
   unrelated <- run(c("dcProbe=team/privateTools@v1", "dcMissing"), include = "dcMissing")
   expect_match(unrelated$attempt_log[[1L]]$error$message, "dcMissing")
   expect_false(any(grepl("Git metadata", messages, fixed = TRUE)))
