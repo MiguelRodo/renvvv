@@ -128,7 +128,8 @@ fn command() -> Command {
         .subcommand(
             Command::new("status")
                 .arg(library.clone())
-                .about("Compare installed packages with project requirements"),
+                .arg(clap::arg!(--load "Try loading trusted packages in separate R processes"))
+                .about("Compare installed, locked and required packages offline"),
         )
         .subcommand(
             Command::new("setup")
@@ -234,6 +235,9 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
             return Err("Expected stable, main, or a release version such as 1.1.5.");
         }
         data["upgrade"] = json!(version);
+    }
+    if name == "status" {
+        data["check_load"] = json!(cmd.get_flag("load"));
     }
     if name == "setup" {
         data["update"] = json!(cmd.get_flag("update"));
@@ -674,12 +678,22 @@ fn summary(result: &Value) -> String {
         lines.push(format!("{} records", records.len()));
     } else if let Some(rows) = result["packages"].as_array() {
         if operation == "status" {
+            if let Some(comparison) = result["comparison"].as_str() {
+                lines.push(format!(
+                    "Comparison  {comparison}  R {}  locked {}  source availability not checked",
+                    human(&result["r"]["current"]),
+                    result["r"]["locked"].as_str().unwrap_or("-")
+                ));
+                if !result["issues"].is_null() {
+                    lines.push(human(&result["issues"]));
+                }
+            }
             lines.push(format!(
                 "{:<24} {:<14} {:<14} Discovered",
                 "Package", "Installed", "Locked"
             ));
             for row in rows {
-                lines.push(format!(
+                let mut line = format!(
                     "{:<24} {:<14} {:<14} {}",
                     row["package"].as_str().unwrap_or("?"),
                     row["installed"].as_str().unwrap_or("-"),
@@ -689,7 +703,28 @@ fn summary(result: &Value) -> String {
                     } else {
                         "no"
                     }
-                ));
+                );
+                if let Some(version) = row["version_match"].as_str() {
+                    line.push_str(&format!(
+                        "  {version}  source {}  dependencies {}  load {}",
+                        human(&row["source_match"]),
+                        human(&row["requirements"]),
+                        human(&row["loadability"])
+                    ));
+                    if let Some(blockers) = row["blocked_by"].as_array().filter(|b| !b.is_empty()) {
+                        line.push_str(&format!(
+                            "  blocked by {}",
+                            blockers.iter().map(human).collect::<Vec<_>>().join(", ")
+                        ));
+                    }
+                    if let Some(required) = row["stale"]["required"].as_str() {
+                        line.push_str(&format!(
+                            "  stale lock, need {} {required}",
+                            human(&row["stale"]["operator"])
+                        ));
+                    }
+                }
+                lines.push(line);
             }
             lines.push(format!("{} total", rows.len()));
         } else {

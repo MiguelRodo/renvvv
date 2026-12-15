@@ -274,3 +274,39 @@ cargo test --locked --manifest-path cli/Cargo.toml
 
 See the [CLI workflow](../.github/workflows/cli.yml) for release packaging,
 installer tests and the local upgrade fixture.
+
+### Check a collaborator's environment
+
+In the development CLI, run `renv3 status` for an offline comparison.
+It shows installed and locked versions, source evidence, missing hard
+dependencies, stale DESCRIPTION constraints and the two R versions.
+The report lists required packages missing from the lockfile under
+`issues`, even when the installed dependency tree is satisfied.
+`complete` means the inspection finished. A comparison of `unverified`
+still needs a disposable restore before claiming reproducibility.
+
+`renv3 status --load` also probes relevant packages in separate R
+processes. Only do this for trusted installations, since package startup
+code runs. A version match alone can hide a different Git commit. A
+newer or older installation is a difference even when the package loads.
+Equivalent version spellings such as `1.0-1` and `1.0.1` are reported as
+`equivalent` and still count as an incomplete exact comparison.
+The JSON report distinguishes an unchecked source archive from a
+failed load. Neither command checks remote availability.
+
+For a stronger test, copy the trusted checkout (including untracked local
+sources) to scratch with no existing library, leaving your working tree
+alone. From that copy, select fresh, separate cache and library paths.
+Do this in an environment without external library or lockfile overrides.
+
+```sh
+scratch=$(mktemp -d)
+renv3 --cache "$scratch/cache" restore --exact --library "$scratch/first"
+renv3 --cache "$scratch/cache" status --load --library "$scratch/first"
+renv3 --cache "$scratch/cache" restore --exact --library "$scratch/second"
+```
+
+Compare the cold and warm reports. The warm run may succeed entirely
+from cache after an upstream archive disappears. Inspect any skipped
+project renv pin independently. A substitute or a partial restore cannot
+demonstrate an exact reproduction.
