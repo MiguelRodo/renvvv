@@ -434,6 +434,12 @@ package in a repository or subdirectory. A selected client still needs
 its dependencies, including any pinned version or Git commit you excluded
 as a root. The temporary dependency lock leaves the project lock untouched.
 
+On Windows, a failure to resolve the batch can leave the individual
+attempt as a package's first actual installation. For a missing repository
+package in one explicit library, renvvv can retry a generic native
+installation failure once. Check `attempt_log` with `details = TRUE`.
+The retry excludes Git pins, rebuilds and interactive requests.
+
 ### Moving a project offline
 
 The development version supports source-only projects with native staged

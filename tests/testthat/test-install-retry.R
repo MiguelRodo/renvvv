@@ -12,6 +12,7 @@ test_that("Windows retries one missing native source install after failed batch 
   })
   attempts <- 0L
   failure <- "package installation failed\n- dcZAfter"
+  local_mocked_bindings(record = function(...) stop("Offline fixture"), .package = "renv")
   local_mocked_bindings(install = function(packages, library, ...) {
     attempts <<- attempts + 1L
     if (attempts <= failures) stop(failure)

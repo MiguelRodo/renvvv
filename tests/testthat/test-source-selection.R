@@ -85,6 +85,11 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
                  type = "source", repos = c(CRAN = fx$repo), ...)
     suppressMessages(renv3_install(packages, args_install = args, details = TRUE))
   }
+  direct <- run(ref)
+  expect_identical(direct$status, "complete")
+  expect_identical(direct$packages[[1L]]$package, "dcProbe")
+  expect_identical(.recovery_run_fixture(direct$packages[[1L]]$library, "dcProbe"), "1.0.0")
+
   excluded <- run(c(ref, "dcZAfter"), exclude = "dcProbe")
   expect_identical(excluded$status, "complete")
   expect_identical(excluded$packages[[1L]]$package, "dcProbe")

@@ -131,9 +131,13 @@
   plan
 }
 
+.source_can_retrieve <- function() {
+  "retrieve" %in% getNamespaceExports("renv") && "destdir" %in% names(formals(renv::retrieve))
+}
+
 # renv's older sequential installer passes every download through its
 # override. Newer parallel installs need a separate retrieve and verify step.
-.install_request <- function(args, pins = character()) {
+.install_request <- function(args, pins = list()) {
   if (!identical(getOption("renvvv.provider.type"), "source")) {
     return(do.call(renv::install, args))
   }
@@ -155,9 +159,7 @@
                  renv.verbose = FALSE)
   on.exit(options(old), add = TRUE)
   args$repos <- repos
-  retrieve <- "retrieve" %in% getNamespaceExports("renv") &&
-    "destdir" %in% names(formals(renv::retrieve))
-  if (retrieve) {
+  if (.source_can_retrieve()) {
     args$packages <- tryCatch(.source_requests(args, dir, repos, pins), error = function(e) {
       attr(e, "renvvv.resolution_failed") <- TRUE
       stop(e)
@@ -181,19 +183,13 @@
   .with_backend("native", do.call(renv::install, args))
 }
 
-.source_requests <- function(args, dir, repos, pins = character()) {
+.source_requests <- function(args, dir, repos, pins = list()) {
   override <- getOption("renv.download.override")
   origins <- list()
   cache <- .recovery_cache_enabled(args$project)
-  # Resolve Git remotes with native credentials, keeping the commit and
-  # remote fields. Never treat a Git checkout as a repository package.
-  git <- grepl("/", args$packages, fixed = TRUE)
-  remotes <- if (any(git)) {
-    renv::record(args$packages[git], lockfile = list(), project = args$project,
-                 enrich = FALSE)$Packages
-  }
+  remotes <- Filter(function(pin) is.list(pin) && .policy_git(pin), pins)
+  hosts <- unlist(lapply(remotes, `[[`, "RemoteHost"))
   check_url <- function(url, destfile = url) {
-    hosts <- unlist(lapply(remotes, function(rec) if (.policy_git(rec)) rec$RemoteHost))
     candidates <- which(startsWith(url, paste0(repos, "/")))
     if (!length(candidates) && !(length(hosts) && any(startsWith(url, paste0("https://", hosts, "/"))))) {
       stop("Download outside selected repositories.")
@@ -202,7 +198,7 @@
   }
   # renv adds Git credentials only after checking for a download override.
   headers <- getOption("renv.download.headers")
-  old <- if (is.function(override) || (!length(remotes) && !length(pins))) {
+  old <- if (is.function(override) || !length(remotes)) {
     options(renv.download.override = function(url, destfile, ...) {
       check_url(url, destfile)
       if (.policy_archive_download(url, destfile, override) != 0L) stop("Source download failed.")
@@ -232,8 +228,8 @@
   } else .libPaths
   on.exit(set_paths(paths), add = TRUE)
   set_paths(c(args$library, .Library))
-  specs <- c(as.list(args$packages[!git]), unname(remotes))
-  roots <- c(vapply(args$packages[!git], .extract_pkg_name, ""), names(remotes))
+  specs <- as.list(args$packages)
+  roots <- vapply(args$packages, .extract_pkg_name, "", USE.NAMES = FALSE)
   lockfile <- NULL
   if (length(pins)) {
     # An omitted root can still pin a dependency. retrieve() needs a path
@@ -242,7 +238,6 @@
     specs <- specs[!roots %in% names(pins)]
     lock <- renv::record(c(specs, unname(pins)), project = args$project,
                          lockfile = list(), enrich = FALSE)
-    remotes <- Filter(.policy_git, lock$Packages)
     lockfile <- file.path(dir, "requests.lock")
     renv::lockfile_write(lock, lockfile)
     specs <- roots

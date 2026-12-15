@@ -207,14 +207,15 @@ renvvv_install <- renv3_install
   pins <- list()
   # Native renv filters roots before building the dependency graph. Filter
   # before logging attempts so individual retries honour the same selection.
-  if (identical(getOption("renvvv.provider.type"), "source") &&
-      (length(args_install$include) || length(args_install$exclude))) {
+  if (identical(getOption("renvvv.provider.type"), "source")) {
     # Git repositories can declare a different package name. Resolve once,
     # before filtering, so retries use both the same name and the same commit.
     git <- which(grepl("/", packages, fixed = TRUE))
-    if (length(git) && (!"retrieve" %in% getNamespaceExports("renv") ||
-                        !"destdir" %in% names(formals(renv::retrieve)))) {
-      stop("Filtered Git installs require renv::retrieve(destdir = ...).", call. = FALSE)
+    if (length(git) && !.source_can_retrieve()) {
+      if (length(args_install$include) || length(args_install$exclude)) {
+        stop("Filtered Git installs require renv::retrieve(destdir = ...).", call. = FALSE)
+      }
+      git <- integer()
     }
     for (i in git) {
       record <- tryCatch(suppressWarnings(renv::record(
