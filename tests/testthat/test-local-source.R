@@ -79,3 +79,17 @@ test_that("moved projects restore relative sources, exact cellar archives and lo
   rec$RemoteUrl <- "https://example.invalid/other/monorepo.git"
   expect_false(.local_git_archive(rec, file.path(moved, "vendor"), tempfile()))
 })
+
+test_that("local plans validate the original lock path before using parsed records", {
+  sb <- .recovery_sandbox()
+  dir.create(file.path(sb$library, "dcProbe"))
+  file <- file.path(sb$library, "dcProbe", "other.lock")
+  lock <- list(R = list(Version = as.character(getRversion())),
+               Packages = list(dcProbe = list(Package = "dcProbe", Version = "1.0.0",
+                                               Source = "Local", Path = "./dcProbe")))
+  renv::lockfile_write(lock, file)
+  before <- tools::md5sum(file)
+  expect_error(renv3_restore_exact(sb$project, sb$library, lockfile = file),
+               "must not contain project metadata or a lockfile")
+  expect_identical(tools::md5sum(file), before)
+})

@@ -293,6 +293,8 @@ renv3_restore <- function(github = TRUE,
     }
     if (is.null(binary_policy)) binary_policy <- "exact"
     if (is.null(backend)) backend <- "native"
+    # Preserve the original path for metadata and target overlap checks.
+    args_restore <- .provision_target_args(args_restore)
     attr(lock, "renvvv.local") <- local
     args_restore$lockfile <- lock
   }
