@@ -54,6 +54,9 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   if (!length(library) || any(!dir.exists(library))) stop("Expected existing snapshot libraries.")
   library <- unique(normalizePath(library, winslash = "/", mustWork = TRUE))
   if (dir.exists(target) || .recovery_is_link(target)) stop("Unsafe lockfile destination.")
+  .strategy_start("Snapshot", project, library, target, profile = profile,
+    "Validate a staged snapshot before replacing the lockfile.",
+    if (!managed) " Use a temporary project to avoid creating renv infrastructure.")
   result <- list(status = "failed", lockfile = target, candidate = NULL,
                  libraries = library, locations = list(),
                  packages = list(), omitted = character(), unresolved = list(),
@@ -74,9 +77,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     requested <- setdiff(requested, c(names(base), ignored))
     dependencies <- list()
     if (type %in% c("explicit", "implicit", "packrat") && length(desc)) {
-      fields <- c("Depends", "Imports", "LinkingTo", if (dev) "Suggests",
-                  if (nzchar(profile)) paste0("Config/renv/profiles/", profile, "/dependencies"))
-      dependencies$DESCRIPTION <- .recovery_hard_deps(desc[fields])
+      dependencies$DESCRIPTION <- .project_description_deps(desc, profile, dev)
     }
     # renv preserves platform-specific records from the previous lockfile.
     if (file.exists(target) && !file.copy(target, path, copy.mode = FALSE)) {
@@ -102,6 +103,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     snapshot <- tryCatch(take(requested, path), error = identity)
     if (inherits(snapshot, "error")) {
       result$snapshot_error <- conditionMessage(snapshot)
+      .strategy("File snapshot failed. Retrying in memory to recover readable records.")
       recovery <- .snapshot_recover(take, requested)
       result$omitted <- recovery$omitted
       snapshot <- recovery$snapshot
@@ -130,20 +132,28 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     }
     incomplete <- length(result$omitted) || length(result$unresolved) ||
       !is.null(result$snapshot_error)
-    if (incomplete && !length(records)) return(invisible(result))
+    if (incomplete && !length(records)) {
+      .strategy("Snapshot failed. No usable records found. Lockfile unchanged.")
+      return(invisible(result))
+    }
 
     if (incomplete) renv::lockfile_write(snapshot, path)
     result$packages <- .snapshot_validate(path, records)
     if (incomplete) {
       result$status <- "partial"
       result$candidate <- path
+      .strategy("Partial snapshot saved separately. Lockfile unchanged. Omitted ",
+                length(result$omitted), ", unresolved dependency groups ", length(result$unresolved), ".")
     } else {
       if (!file.rename(path, target)) stop("Cannot replace the project lockfile.")
       result$status <- "complete"
       result$candidate <- target
+      .strategy("Snapshot complete. Updated the lockfile with ", length(records),
+                if (length(records) == 1L) " package record." else " package records.")
     }
     invisible(result)
   }, error = function(e) {
+    .strategy("Snapshot failed. Lockfile unchanged.")
     result$snapshot_error <- conditionMessage(e)
     invisible(result)
   })
@@ -244,8 +254,7 @@ renvvv_snapshot <- renv3_snapshot
       implicit = , packrat = , explicit = {
         path <- if (type == "explicit") file.path(project, "DESCRIPTION") else project
         if (!file.exists(path)) stop("Missing project DESCRIPTION.")
-        deps <- renv::dependencies(path, root = project, errors = "fatal",
-                                   progress = FALSE, dev = dev)
+        deps <- .scan_dependencies(path, root = project, errors = "fatal", dev = dev)
         # A lockfile itself adds a synthetic renv dependency on a second scan.
         # Keep explicit uses and avoid dropping an existing project pin.
         synthetic <- deps$Package == "renv" & basename(deps$Source) == "renv.lock"
@@ -271,6 +280,7 @@ renvvv_snapshot <- renv3_snapshot
   snapshot <- tryCatch(take(requested), error = function(e) NULL)
   omitted <- character()
   if (is.null(snapshot)) {
+    .strategy("Batch snapshot failed. Trying each requested package separately.")
     for (pkg in requested) {
       part <- tryCatch(take(pkg), error = identity)
       if (inherits(part, "error")) {
@@ -295,6 +305,15 @@ renvvv_snapshot <- renv3_snapshot
     loaded_version = if (pkg %in% loaded) as.character(getNamespaceVersion(pkg)),
     loaded_path = if (pkg %in% loaded) getNamespaceInfo(pkg, "path")
   )
+}
+
+.project_description_fields <- function(profile, dev = FALSE) {
+  c("Depends", "Imports", "LinkingTo", if (dev) "Suggests",
+    if (nzchar(profile)) paste0("Config/renv/profiles/", profile, "/dependencies"))
+}
+
+.project_description_deps <- function(desc, profile, dev = FALSE) {
+  .recovery_hard_deps(desc[.project_description_fields(profile, dev)])
 }
 
 .snapshot_dependencies <- function(pkg, record, library) {

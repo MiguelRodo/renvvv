@@ -87,8 +87,7 @@ renv3_provision <- function(engine, operation, project, library, ...,
     "R_LIBS", "R_LIBS_SITE", "RENV_CONFIG_EXTERNAL_LIBRARIES"
   ))), renv::config$external.libraries())
   tool_libraries <- dirname(tool_paths)
-  if (identical(renv::project(), project) &&
-      identical(.provision_path(.libPaths()[1L]), library)) {
+  if (.provision_active_library(project, library)) {
     user_libraries <- setdiff(user_libraries, library)
     ambient_libraries <- setdiff(ambient_libraries, library)
     tool_libraries <- setdiff(tool_libraries, library)
@@ -97,8 +96,8 @@ renv3_provision <- function(engine, operation, project, library, ...,
                         dirname(installed), tool_libraries, user_libraries,
                         if (!is.null(engine$pak_path)) dirname(engine$pak_path)))
   protected <- vapply(protected[nzchar(protected)], .provision_path, "")
-  if (.provision_overlaps(library, protected) ||
-      library == project || startsWith(project, paste0(library, "/"))) {
+  .provision_check_project_library(project, library)
+  if (.provision_overlaps(library, protected)) {
     stop("library must not overlap a system, user, or provisioning library.")
   }
 
@@ -128,6 +127,11 @@ renv3_provision <- function(engine, operation, project, library, ...,
 #' @export
 renvvv_provision <- renv3_provision
 
+.provision_active_library <- function(project, library) {
+  identical(renv::project(), project) && requireNamespace("fs", quietly = TRUE) &&
+    identical(.provision_path(.libPaths()[1L]), library)
+}
+
 .provision_path <- function(path) {
   path <- as.character(fs::path_abs(path))
   if (file.exists(path)) return(as.character(fs::path_real(path)))
@@ -141,14 +145,36 @@ renvvv_provision <- renv3_provision
   vapply(paths[nzchar(paths)], .provision_path, "", USE.NAMES = FALSE)
 }
 
-.provision_overlaps <- function(path, protected) {
-  if (.Platform$OS.type == "windows") {
-    path <- tolower(path)
-    protected <- tolower(protected)
+.provision_prefix <- function(path) {
+  if (.Platform$OS.type == "windows") path <- tolower(path)
+  paste0(sub("/+$", "", path), "/")
+}
+
+.provision_check_project_library <- function(project, library, lockfile = NULL) {
+  target <- .provision_prefix(library)
+  if (startsWith(.provision_prefix(project), target)) {
+    stop("The target library must not be the project directory or its ancestor.", call. = FALSE)
   }
-  prefix <- function(x) paste0(sub("/+$", "", x), "/")
-  any(path == protected | startsWith(path, prefix(protected)) |
-      startsWith(protected, prefix(path)))
+
+  # Publishing a package can replace a whole profile, even an inactive one.
+  root <- .provision_library(.project_renv_root(project))
+  profiles <- .provision_library(file.path(root, "profiles"))
+  files <- c(renv::paths$lockfile(project = project), renv::paths$settings(project = project),
+             if (is.character(lockfile)) lockfile)
+  files <- files[file.exists(files)]
+  dirs <- dirname(c(files, normalizePath(files, winslash = "/", mustWork = TRUE)))
+  protected <- c(root, profiles, vapply(unique(dirs), .provision_library, ""))
+  if (any(startsWith(.provision_prefix(protected), target)) ||
+      .provision_prefix(dirname(library)) == .provision_prefix(profiles)) {
+    stop("The target library must not contain project metadata or a lockfile.", call. = FALSE)
+  }
+}
+
+.provision_overlaps <- function(path, protected) {
+  if (!length(protected)) return(FALSE)
+  path <- .provision_prefix(path)
+  protected <- .provision_prefix(protected)
+  any(startsWith(path, protected) | startsWith(protected, path))
 }
 
 .provision_check_args <- function(operation, args) {
@@ -186,6 +212,7 @@ renvvv_provision <- renv3_provision
   if (!startsWith(lockfile, paste0(project, "/"))) {
     stop("The selected lockfile must be inside the target project: ", lockfile)
   }
+  .provision_check_project_library(project, library)
   settings <- renv::paths$settings(project = project)
   external <- renv::settings$external.libraries(project = project)
   if (length(external)) {
@@ -194,6 +221,8 @@ renvvv_provision <- renv3_provision
   lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile)
   if (is.null(lock) && operation != "install") stop("No lockfile found at ", lockfile)
   pin <- lock$Packages[["renv"]]$Version
+  .strategy_start(operation, project, library, lockfile, profile = profile, lock = lock)
+  options(renvvv.strategy.started = TRUE)
   if (operation %in% c("restore", "restore_and_update", "prewarm")) {
     .provision_check_sources(lock)
   }
@@ -288,6 +317,10 @@ renvvv_provision <- renv3_provision
     if (any(vapply(packages, .extract_pkg_name, "") == "renv", na.rm = TRUE)) {
       stop("Changing the project renv pin is not a provisioning operation.")
     }
+    # Keep init's version constraints but use the worker's staged project settings.
+    if (!is.null(attr(packages, "init_constraints"))) {
+      attr(args$packages, "init_constraints")$project <- NULL
+    }
     local_paths <- file.path(project, packages)
     local <- file.exists(local_paths)
     args$packages[local] <- local_paths[local]
@@ -313,8 +346,8 @@ renvvv_provision <- renv3_provision
   # routes that record through native renv. Legacy calls lack this isolation.
   staged_lock <- isTRUE(args$.staged) && operation %in% c("restore", "prewarm")
   engine <- .provision_activate_backend(engine, library, if (!staged_lock) lock)
-  message("Worker: renv ", engine$version, " (", engine$commit, "); ", engine$backend,
-          "; project library ", library)
+  .strategy("Isolated worker uses renv ", engine$version, " from upstream commit ",
+            engine$commit, if (engine$backend == "pak") " with pak 0.11.2." else " with native renv.")
   staged <- isTRUE(args$.staged)
   args$.staged <- NULL
   if (staged) {
@@ -349,7 +382,7 @@ renvvv_provision <- renv3_provision
     return(engine)
   }
   if (!isTRUE(engine$fallback_native)) stop("Cannot use pak: ", reason, ".")
-  message("Using native renv: ", reason, ".")
+  .strategy("Falling back to native renv because ", .strategy_reason(reason), ".")
   engine$backend <- "native"
   engine$fallback_reason <- reason
   engine["pak_version"] <- list(NULL)
@@ -464,7 +497,7 @@ renvvv_provision <- renv3_provision
 .provision_profile <- function(project, profile) {
   if (is.null(profile)) {
     profile <- Sys.getenv("RENV_PROFILE")
-    path <- file.path(project, "renv", "profile")
+    path <- file.path(.project_renv_root(project), "profile")
     if (!nzchar(profile) && file.exists(path)) profile <- readLines(path, n = 1L, warn = FALSE)
   }
   if (length(profile) == 0L) profile <- ""

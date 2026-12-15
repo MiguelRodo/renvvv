@@ -3,7 +3,9 @@ use clap::{Arg, ArgAction, ArgMatches, Command, builder::NonEmptyStringValuePars
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
-    fs, path,
+    fs,
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    path,
     process::{self, ExitCode, Stdio},
 };
 
@@ -28,11 +30,20 @@ fn command() -> Command {
         .long("backend")
         .value_parser(["native", "auto", "pak"])
         .help("Select the provisioning backend");
+    let bioc = option(
+        "bioc",
+        "Target a compatible Bioconductor release during population",
+    )
+    .global(false)
+    .value_name("RELEASE");
     let repo = Arg::new("repo")
         .long("repo")
         .value_name("NAME=URL")
         .action(ArgAction::Append)
         .help("Use a named package repository (repeatable)");
+    let upgrade = Arg::new("upgrade")
+        .value_name("stable|main|VERSION")
+        .help("Update the renv pin and activation script using stable (default), main, or an exact release");
     Command::new("renv3")
         .bin_name("renv3")
         .version(env!("CARGO_PKG_VERSION"))
@@ -45,6 +56,7 @@ fn command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Emit one JSON result"),
         )
+        .arg(clap::arg!(--quiet "Hide progress and strategy explanations").global(true))
         .arg(option("project", "Project directory").default_value("."))
         .arg(option("profile", "renv profile"))
         .arg(option("cache", "renv cache directory"))
@@ -64,9 +76,13 @@ fn command() -> Command {
         .subcommand(
             Command::new("restore")
                 .arg(library.clone())
-                .about("Restore exact lockfile records")
-                .arg(clap::arg!(--relaxed "Allow compatible alternatives").conflicts_with("update"))
-                .arg(clap::arg!(--update "Run restore and update")),
+                .about("Restore from a required lockfile, trying compatible newer versions only for unresolved pins by default")
+                .after_help("Plain restore honors RENVVV_RESTORE_POLICY (default exact_then_newer).")
+                .arg(clap::arg!(--exact "Restore only exact lockfile pins"))
+                .arg(clap::arg!(--relaxed "Allow compatible alternatives and discover dependencies even without a lockfile"))
+                .arg(clap::arg!(--update "Run restore and update"))
+                .arg(bioc.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
+                .group(clap::ArgGroup::new("mode").args(["exact", "relaxed", "update"])),
         )
         .subcommand(
             Command::new("install")
@@ -78,6 +94,7 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("populate")
+                .arg(bioc)
                 .arg(library.clone())
                 .about("Populate a development library without snapshotting"),
         )
@@ -114,7 +131,16 @@ fn command() -> Command {
                 .about("Compare installed packages with project requirements"),
         )
         .subcommand(
+            Command::new("setup")
+                .about("Initialize, restore, populate and verify a development library without snapshotting")
+                .arg(library)
+                .arg(repo.clone())
+                .arg(upgrade.clone().long("upgrade").num_args(0..=1).default_missing_value("stable"))
+                .arg(clap::arg!(--update "Update packages after population")),
+        )
+        .subcommand(
             Command::new("upgrade")
+                .arg(upgrade.default_value("stable"))
                 .arg(repo)
                 .about("Upgrade the project renv pin, lockfile and activation script"),
         )
@@ -131,6 +157,7 @@ fn absolute(value: &String) -> Result<String, &'static str> {
 fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     let (name, cmd) = args.subcommand().unwrap();
     let operation = match name {
+        "restore" if cmd.get_flag("exact") => "restore_exact",
         "restore" if cmd.get_flag("relaxed") => "restore_relaxed",
         "restore" if cmd.get_flag("update") => "restore_and_update",
         "cache" => "cache_list",
@@ -138,6 +165,7 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     };
     let mut data =
         json!({"operation":operation, "project":absolute(args.get_one("project").unwrap())?});
+    data["quiet"] = json!(args.get_flag("quiet"));
     for key in ["tool-library", "cache"] {
         if let Some(value) = args.get_one(key) {
             data[key.replace('-', "_")] = json!(absolute(value)?);
@@ -168,13 +196,16 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     if !libraries.is_empty() {
         match name {
             "snapshot" | "status" => (),
-            "install" | "restore" | "update" | "populate" if libraries.len() == 1 => (),
-            "install" | "restore" | "update" | "populate" => {
+            "install" | "restore" | "update" | "populate" | "setup" if libraries.len() == 1 => (),
+            "install" | "restore" | "update" | "populate" | "setup" => {
                 return Err("Specify only one --library for this command.");
             }
             _ => return Err("This command does not support --library."),
         }
         data["library"] = json!(libraries);
+    }
+    if let Ok(Some(bioc)) = cmd.try_get_one::<String>("bioc") {
+        data["bioc"] = json!(bioc);
     }
     if let Ok(Some(backend)) = cmd.try_get_one::<String>("backend") {
         data["backend"] = json!(backend);
@@ -190,6 +221,23 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
         }
         data["repos"] = Value::Object(entries);
     }
+    if let Ok(Some(version)) = cmd.try_get_one::<String>("upgrade") {
+        if !libraries.is_empty() {
+            return Err("Cannot combine --upgrade with --library.");
+        }
+        if !matches!(version.as_str(), "stable" | "main")
+            && (version.split('.').count() != 3
+                || !version
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
+        {
+            return Err("Expected stable, main, or a release version such as 1.1.5.");
+        }
+        data["upgrade"] = json!(version);
+    }
+    if name == "setup" {
+        data["update"] = json!(cmd.get_flag("update"));
+    }
     if name == "init" && cmd.get_flag("snapshot") {
         data["snapshot"] = json!(true);
     }
@@ -200,15 +248,132 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     Ok(data)
 }
 
-#[cfg(unix)]
+// R appends complete lines. Resume at the last newline so a partial write can
+// finish on the next poll. Bound memory even for malformed progress records.
+fn progress_messages(path: &path::Path, offset: &mut u64, mut emit: impl FnMut(String)) {
+    let Ok(mut file) = fs::File::open(path) else {
+        return;
+    };
+    if file.seek(SeekFrom::Start(*offset)).is_err() {
+        return;
+    }
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    let mut bytes = 0;
+    loop {
+        line.clear();
+        let Ok(n) = reader.by_ref().take(1024).read_until(b'\n', &mut line) else {
+            return;
+        };
+        bytes += n;
+        if !line.ends_with(b"\n") {
+            if n < 1024 {
+                return;
+            }
+            continue;
+        }
+        *offset += bytes as u64;
+        let oversized = bytes != n;
+        bytes = 0;
+        if !oversized
+            && let Ok(text) = std::str::from_utf8(&line[..n - 1])
+            && let Some(message) = progress_message(text.strip_suffix('\r').unwrap_or(text))
+        {
+            emit(message);
+        }
+    }
+}
+
+fn progress_message(line: &str) -> Option<String> {
+    if let Some(message) = line.strip_prefix("strategy ") {
+        let lower = message.to_ascii_lowercase();
+        if message.is_empty()
+            || message.len() > 512
+            || !message.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
+            || message.contains("://")
+            || message.contains(['@', '='])
+            || [
+                "token",
+                "password",
+                "secret",
+                "authorization",
+                "bearer",
+                "api_key",
+            ]
+            .iter()
+            .any(|key| lower.contains(key))
+        {
+            return None;
+        }
+        return Some(message.to_owned());
+    }
+    let mut fields = line.split(' ');
+    let id = fields.next()?.parse::<u32>().ok()?;
+    let kind = fields.next()?;
+    let backend = fields.next()?;
+    let label = fields.next()?;
+    if fields.next().is_some()
+        || !matches!(kind, "install" | "restore" | "update" | "cache")
+        || !matches!(backend, "pak" | "renv" | "renv-cache" | "BiocManager")
+    {
+        return None;
+    }
+    let target = if let Ok(count) = label.parse::<u32>() {
+        format!("{count} package{}", if count == 1 { "" } else { "s" })
+    } else if label.len() <= 64
+        && label.as_bytes().first()?.is_ascii_alphabetic()
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.')
+    {
+        label.to_string()
+    } else {
+        return None;
+    };
+    Some(format!("attempt {id}  {kind} {target} via {backend}"))
+}
+
 fn wait_for_r(
     mut child: process::Child,
-    signals: &mut signal_hook::iterator::Signals,
+    #[cfg(unix)] signals: &mut signal_hook::iterator::Signals,
+    operation: &str,
+    quiet: bool,
+    progress: &path::Path,
 ) -> Result<process::ExitStatus, &'static str> {
+    #[cfg(unix)]
     use rustix::process::{Pid, Signal, kill_process_group};
-    use std::{thread, time::Duration};
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
 
+    let show = !quiet
+        && matches!(
+            operation,
+            "restore"
+                | "restore_exact"
+                | "snapshot"
+                | "restore_relaxed"
+                | "restore_and_update"
+                | "populate"
+                | "install"
+                | "update"
+                | "prewarm"
+                | "init"
+                | "setup"
+                | "upgrade"
+        );
+    let start = Instant::now();
+    let mut last = start;
+    let mut offset = 0;
+    let mut poll = start;
+    // A closed stderr must not abandon a running installer.
+    let mut stderr = std::io::stderr().lock();
+    if show {
+        let _ = writeln!(stderr, "renv3: starting {operation}");
+    }
     loop {
+        #[cfg(unix)]
         if let Some(signal) = signals.pending().next() {
             let group = Pid::from_child(&child);
             let signal = if signal == signal_hook::consts::SIGINT {
@@ -225,7 +390,23 @@ fn wait_for_r(
                 .map_err(|_| "Cannot wait for cancelled Rscript.")?;
             return Err("Rscript operation cancelled.");
         }
-        if let Some(status) = child.try_wait().map_err(|_| "Cannot wait for Rscript.")? {
+        let status = child.try_wait().map_err(|_| "Cannot wait for Rscript.")?;
+        if show && (status.is_some() || Instant::now() >= poll) {
+            poll = Instant::now() + Duration::from_millis(200);
+            progress_messages(progress, &mut offset, |message| {
+                let _ = writeln!(stderr, "renv3: {message}");
+                last = Instant::now();
+            });
+            if status.is_none() && last.elapsed() >= Duration::from_secs(15) {
+                let _ = writeln!(
+                    stderr,
+                    "renv3: {operation} still running ({}s elapsed)",
+                    start.elapsed().as_secs()
+                );
+                last = Instant::now();
+            }
+        }
+        if let Some(status) = status {
             return Ok(status);
         }
         thread::sleep(Duration::from_millis(25));
@@ -278,13 +459,14 @@ fn dispatch(rscript: &str, data: &Value) -> Result<Value, &'static str> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "Cannot launch Rscript. Install R or set --rscript to its executable.")?;
-    #[cfg(unix)]
-    let status = wait_for_r(child, &mut signals)?;
-    #[cfg(not(unix))]
-    let status = {
-        let mut child = child;
-        child.wait().map_err(|_| "Cannot wait for Rscript.")?
-    };
+    let status = wait_for_r(
+        child,
+        #[cfg(unix)]
+        &mut signals,
+        data["operation"].as_str().unwrap(),
+        data["quiet"] == true,
+        &dir.path().join("progress"),
+    )?;
     if !status.success() {
         return Err(
             "Rscript failed. Check the R installation and make sure jsonlite is in the tool library.",
@@ -330,8 +512,9 @@ fn package_lines(rows: &[Value]) -> Vec<String> {
             library = Some(path);
         }
         let package = row["package"].as_str().unwrap_or("?");
-        let state = row["outcome"]
+        let state = row["restore_outcome"]
             .as_str()
+            .or(row["outcome"].as_str())
             .or(row["state"].as_str())
             .unwrap_or("unknown");
         let (outcome, version) = state.split_once('@').unwrap_or((state, ""));
@@ -366,6 +549,9 @@ fn package_lines(rows: &[Value]) -> Vec<String> {
         } else if !row["blocked_by"].is_null() {
             line.push_str(&format!("  blocked by {}", human(&row["blocked_by"])));
         }
+        if let Some(error) = row["recovery"]["error"].as_str() {
+            line.push_str(&format!("  {error}"));
+        }
         lines.push(line);
     }
     let summary = counts
@@ -381,6 +567,47 @@ fn summary(result: &Value) -> String {
     let operation = result["operation"].as_str().unwrap_or("?");
     let status = result["status"].as_str().unwrap_or("?");
     let mut lines = vec![format!("{operation} {status}")];
+    if operation == "upgrade"
+        && let Some(commit) = result["commit"].as_str()
+        && commit.len() == 40
+        && commit.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        lines.push(format!("project renv  rstudio/renv@{commit}"));
+    }
+    if let Some(backend @ ("native" | "pak" | "renv")) = result["selected_backend"].as_str() {
+        lines.push(format!("selected backend  {backend}"));
+    }
+    if let Some(used) = result["effective_backends"].as_array() {
+        let known = ["pak", "renv", "renv-cache", "BiocManager"]
+            .into_iter()
+            .filter(|name| used.iter().any(|value| value == name))
+            .collect::<Vec<_>>();
+        let label = if used.is_empty() {
+            "none".to_string()
+        } else if known.len() == used.len() {
+            known.join(", ")
+        } else {
+            "unknown".to_string()
+        };
+        lines.push(format!("backends used  {label}"));
+    }
+    let engine = &result["provisioner"];
+    if let Some(version) = engine["version"].as_str()
+        && !version.is_empty()
+        && version.len() <= 32
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-'))
+    {
+        let mut line = format!("provisioner  renv {version}");
+        if let Some(commit) = engine["commit"].as_str()
+            && commit.len() == 40
+            && commit.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            line.push_str(&format!(" ({commit})"));
+        }
+        lines.push(line);
+    }
     for key in [
         "project",
         "profile",
@@ -407,9 +634,28 @@ fn summary(result: &Value) -> String {
             lines.push(format!("{key}  {text}"));
         }
     }
+    let bioc = &result["bioconductor"];
+    if let (Some(locked), Some(target)) = (bioc["locked"].as_str(), bioc["target"].as_str()) {
+        lines.push(format!("Bioconductor  locked {locked}  target {target}"));
+    }
+    if let Some(stale) = result["scan"]["stale"].as_object() {
+        for (package, item) in stale {
+            lines.push(format!(
+                "stale lock  {package}  locked {}  DESCRIPTION requires {} {}",
+                human(&item["locked"]),
+                human(&item["operator"]),
+                human(&item["required"])
+            ));
+        }
+    }
     let missing = &result["scan"]["unresolved"];
     if missing.as_object().is_some_and(|m| !m.is_empty()) {
         lines.push(format!("unresolved  {}", human(missing)));
+    }
+    if let (Some(verified), Some(checked)) =
+        (result["verified"].as_u64(), result["checked"].as_u64())
+    {
+        lines.push(format!("verified  {verified} of {checked} packages"));
     }
     if operation == "doctor" {
         for key in ["versions", "cache"] {
@@ -516,6 +762,7 @@ mod tests {
     fn concise_results_keep_failures_and_substitutions() {
         let result = json!({"operation":"restore_relaxed","status":"partial",
         "attempt_log":[{"warnings":"noise"}],
+        "selected_backend":"pak", "provisioner":{"version":"1.3.2","commit":"0123456789012345678901234567890123456789","url":"noise"},
         "packages":[
             {"package":"a","library":"/lib","outcome":"substituted","requested":{"version":"1.0"},"after":{"version":"2.0"}},
             {"package":"b","library":"/lib","outcome":"missing","reason":"Installation failed."}
@@ -523,14 +770,122 @@ mod tests {
         let text = summary(&result);
         assert!(text.contains("a  2.0  substituted (requested 1.0)"));
         assert!(text.contains("Installation failed."));
+        assert!(text.contains("selected backend  pak"));
+        assert!(
+            text.contains("provisioner  renv 1.3.2 (0123456789012345678901234567890123456789)")
+        );
         assert_eq!(text.matches("/lib").count(), 1);
         assert!(text.contains("2 total  1 missing, 1 substituted"));
         assert!(!text.contains("noise"));
     }
 
     #[test]
+    fn population_summary_includes_diagnostics_and_constraints() {
+        let result = json!({
+            "operation":"populate", "status":"partial",
+            "bioconductor":{"locked":"3.19","target":"3.20"},
+            "renv_pin":{"action":"blocked","reason":"Existing renv left unchanged."},
+            "scan":{"stale":{"a":{"locked":"1.0","operator":">=","required":"2.0"}}},
+            "packages":[
+                {"package":"a","reason":"Installation failed.","recovery":{"error":"a.c:3: error: missing header"}},
+                {"package":"b","recovery":{"error":"Download failed: HTTP 404"}}
+            ]
+        });
+        let text = summary(&result);
+        assert!(text.contains("Bioconductor  locked 3.19  target 3.20"));
+        assert!(text.contains("Existing renv left unchanged."));
+        assert!(text.contains("a  locked 1.0  DESCRIPTION requires >= 2.0"));
+        assert!(text.contains("Installation failed.  a.c:3: error: missing header"));
+        assert!(text.contains("Download failed: HTTP 404"));
+    }
+
+    #[test]
+    fn bioc_is_available_only_during_population() {
+        for args in [&["populate"][..], &["restore", "--relaxed"]] {
+            assert!(parse(args).unwrap().get("bioc").is_none());
+            assert_eq!(
+                parse(&[args, &["--bioc", "3.20"]].concat()).unwrap()["bioc"],
+                "3.20"
+            );
+        }
+        for args in [
+            &["restore"][..],
+            &["restore", "--exact"],
+            &["restore", "--update"],
+        ] {
+            assert!(parse(&[args, &["--bioc", "3.20"]].concat()).is_err());
+        }
+    }
+
+    #[test]
+    fn distinguishes_selected_and_used_backends() {
+        for (used, label) in [
+            (json!([]), "none"),
+            (json!(["renv"]), "renv"),
+            (json!(["renv", "pak"]), "pak, renv"),
+            (json!(["token=secret"]), "unknown"),
+        ] {
+            let result = json!({"selected_backend":"pak", "effective_backends":used});
+            assert!(
+                summary(&result)
+                    .ends_with(&format!("selected backend  pak\nbackends used  {label}"))
+            );
+        }
+    }
+
+    #[test]
+    fn ignores_partial_or_untrusted_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("progress");
+        for line in [
+            "1 install pak https://user:secret@host/",
+            "1 install pak fixture\x1b[31m",
+            "1 install secret fixture",
+            "strategy https://host/path",
+            "strategy TOKEN: abc",
+            "strategy clear\x1b[31m",
+            "retry 1 invalid",
+        ] {
+            assert!(progress_message(line).is_none());
+        }
+        let paths = r"Project /tmp/first project, library C:\R\Library.";
+        assert_eq!(
+            progress_message(&format!("strategy {paths}")).as_deref(),
+            Some(paths)
+        );
+        let mut seen = Vec::new();
+        let mut offset = 0;
+        fs::write(&path, "strategy Restoring pins.\n1 install renv fix").unwrap();
+        progress_messages(&path, &mut offset, |m| seen.push(m));
+        assert_eq!(seen, ["Restoring pins."]);
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"ture\r\nstrategy Published 2 packages.\nstrategy Keeping 2 exact.\n")
+            .unwrap();
+        progress_messages(&path, &mut offset, |m| seen.push(m));
+        progress_messages(&path, &mut offset, |m| seen.push(m));
+        assert_eq!(seen.len(), 4);
+        assert_eq!(seen[1], "attempt 1  install fixture via renv");
+        assert_eq!(seen[2], "Published 2 packages.");
+        assert!(seen[3].contains("Keeping 2 exact"));
+        fs::write(&path, "x".repeat(1024)).unwrap();
+        offset = 0;
+        progress_messages(&path, &mut offset, |m| seen.push(m));
+        assert_eq!(offset, 0);
+        fs::write(&path, format!("{}strategy truncated\n", "x".repeat(1024))).unwrap();
+        progress_messages(&path, &mut offset, |m| seen.push(m));
+        assert_eq!(seen.len(), 4);
+    }
+
+    #[test]
     fn policy_is_explicit() {
         assert_eq!(parse(&["restore"]).unwrap()["operation"], "restore");
+        assert_eq!(
+            parse(&["restore", "--exact"]).unwrap()["operation"],
+            "restore_exact"
+        );
         assert_eq!(
             parse(&["restore", "--relaxed"]).unwrap()["operation"],
             "restore_relaxed"
@@ -539,6 +894,8 @@ mod tests {
             parse(&["restore", "--update"]).unwrap()["operation"],
             "restore_and_update"
         );
+        assert!(parse(&["restore", "--exact", "--relaxed"]).is_err());
+        assert!(parse(&["restore", "--exact", "--update"]).is_err());
         assert!(parse(&["restore", "--relaxed", "--update"]).is_err());
         assert!(parse(&["restore", "--backend", "pak"]).is_err());
         assert!(parse(&["restore", "--library", "a", "--library", "b"]).is_err());
@@ -546,6 +903,54 @@ mod tests {
         assert!(parse(&["upgrade", "--library", "a"]).is_err());
         assert_eq!(parse(&["upgrade"]).unwrap()["operation"], "upgrade");
         assert!(parse(&["prewarm", "--library", "a"]).is_err());
+    }
+
+    #[test]
+    fn setup_summary_shows_final_verification_failures() {
+        let result = json!({"operation":"setup", "status":"partial", "phases":{
+            "init":{"operation":"init","status":"complete"},
+            "upgrade":{"operation":"upgrade","status":"complete"},
+            "restore":{"operation":"restore","status":"complete"},
+            "populate":{"operation":"populate","status":"complete"},
+            "update":{"operation":"update","status":"complete"},
+            "verify":{"operation":"verify","status":"partial","checked":2,"verified":1,
+                      "unresolved":{"example":"Missing from library."}}
+        }});
+        let text = summary(&result);
+        assert!(text.contains(concat!(
+            "init complete\nupgrade complete\nrestore complete\n",
+            "populate complete\nupdate complete\nverify partial"
+        )));
+        assert!(text.contains("verified  1 of 2 packages"));
+        assert!(text.contains("example=Missing from library."));
+        let upgrade = json!({"operation":"upgrade","status":"complete","commit":"a".repeat(40)});
+        assert!(summary(&upgrade).contains(&format!("rstudio/renv@{}", "a".repeat(40))));
+    }
+
+    #[test]
+    fn setup_only_upgrades_or_updates_on_request() {
+        let setup = parse(&["setup"]).unwrap();
+        assert!(setup.get("upgrade").is_none());
+        assert_eq!(setup["update"], false);
+        let both = parse(&["setup", "--upgrade", "--update"]).unwrap();
+        assert_eq!(both["upgrade"], "stable");
+        assert_eq!(both["update"], true);
+        assert_eq!(parse(&["upgrade"]).unwrap()["upgrade"], "stable");
+        for target in ["stable", "main", "1.1.5"] {
+            assert_eq!(
+                parse(&["setup", "--upgrade", target]).unwrap()["upgrade"],
+                target
+            );
+            assert_eq!(parse(&["upgrade", target]).unwrap()["upgrade"], target);
+        }
+        for target in ["", "latest", "1.1", "1..5", "1.1.5/"] {
+            assert!(parse(&["setup", "--upgrade", target]).is_err());
+            assert!(parse(&["upgrade", target]).is_err());
+        }
+        assert!(parse(&["--library", "a", "setup", "--upgrade"]).is_err());
+        assert!(parse(&["setup", "--snapshot"]).is_err());
+        assert!(parse(&["setup", "--library", "a", "--library", "b"]).is_err());
+        assert!(parse(&["upgrade", "--update"]).is_err());
     }
 
     #[test]

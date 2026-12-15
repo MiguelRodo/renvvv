@@ -16,7 +16,8 @@ renv3_populate(
   prefer_binaries = TRUE,
   ncpus = NULL,
   details = TRUE,
-  scan = TRUE
+  scan = TRUE,
+  bioc = NULL
 )
 
 renv3_restore_relaxed(
@@ -26,7 +27,8 @@ renv3_restore_relaxed(
   prefer_binaries = TRUE,
   ncpus = NULL,
   details = TRUE,
-  scan = TRUE
+  scan = TRUE,
+  bioc = NULL
 )
 
 renv3_restore_exact(
@@ -45,7 +47,8 @@ renvvv_populate(
   prefer_binaries = TRUE,
   ncpus = NULL,
   details = TRUE,
-  scan = TRUE
+  scan = TRUE,
+  bioc = NULL
 )
 
 renvvv_restore_relaxed(
@@ -55,7 +58,8 @@ renvvv_restore_relaxed(
   prefer_binaries = TRUE,
   ncpus = NULL,
   details = TRUE,
-  scan = TRUE
+  scan = TRUE,
+  bioc = NULL
 )
 
 renvvv_restore_exact(
@@ -89,21 +93,39 @@ otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 \item{details}{Logical. If \code{TRUE}, return a machine-readable
 \link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}
 
-\item{scan}{Discover dependencies absent from the lockfile using
-\code{\link[renv:dependencies]{renv::dependencies()}}. Use \code{FALSE} to limit restoration to the lockfile
+\item{scan}{Check DESCRIPTION version requirements, including the active
+profile's \verb{Config/renv/profiles/<profile>/dependencies} field, and
+discover dependencies absent from the lockfile using
+\code{\link[renv:dependencies]{renv::dependencies()}}. Discovery respects the project's ignored
+packages. If renv reports a parse problem, readable files still
+contribute requests and the report records an incomplete scan.
+Use \code{FALSE} to limit restoration to the lockfile
 or initialise a bare project when there is none. Newly discovered
 repository packages and their hard dependencies are considered in memory
 using installed packages, the renv cache and the lockfile's repository
 indexes. A project DESCRIPTION declaring Remotes requires explicit
 pins for missing dependencies. The additional pass never replaces an
 installed package, even if its version is incompatible.}
+
+\item{bioc}{Optional Bioconductor release, for example \code{"3.20"}. Only
+population and its relaxed alias can request an in-memory migration.
+By default the locked release is preserved. An explicit change requires
+an existing lockfile and a compatible release. Git pins stay fixed.}
 }
 \value{
 Invisibly, a provisioning result by default. For a scanned
 lockfile, \code{scan$requested} lists additional direct dependencies,
 \code{scan$planned} lists provisional records including transitive dependencies
-and \code{scan$unresolved} explains discovery failures. See \code{packages} for
-actual outcomes. Additions make the result a development environment,
+and \code{scan$unresolved} explains discovery failures. \code{scan$stale} reports
+locked versions outside the project's DESCRIPTION requirements. The
+\code{bioconductor} report records explicit release changes. See \code{packages} for
+actual outcomes. A required missing project renv pin is recovered only
+at its exact identity, into an empty destination. \code{renv_pin} describes
+that attempt. If DESCRIPTION requires renv directly, the scan also
+checks that it loads from the target library, even without a lockfile.
+\code{scan$discovery_issues} keeps failures found before version checks.
+\code{scan$version_only} is true when only version checks prevented completion.
+Additions make the result a development environment,
 never an exact restore. With \code{details = FALSE}, invisibly returns
 \code{TRUE} after the attempt, even on partial success.
 }
@@ -116,8 +138,11 @@ All three functions are also available with the \code{renvvv_} prefix.
 }
 \details{
 \code{renv3_restore_exact()} requires a lockfile, skips discovery and requests
-the staged \code{exact} policy. It can replace existing versions to restore
-the pins. Both policies preserve Git pins and leave lockfiles alone.
+the staged \code{exact} policy. It tries cache-aware pak for eligible repository
+packages in the project lockfile and uses native renv for pinned archives,
+unsupported records and recovery. An explicit \code{lockfile} uses native renv.
+It can replace existing versions to restore the pins. Both policies
+preserve Git pins and leave lockfiles alone.
 
 With no project lockfile, relaxed restoration calls \code{\link[=renvvv_init]{renvvv_init()}} with
 \code{snapshot = FALSE}. This initialises the project and may add renv startup

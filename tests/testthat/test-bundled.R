@@ -19,8 +19,24 @@ test_that("exact bundled recommended packages resolve in the project library off
   path <- file.path(sb$project, "renv.lock")
   renv::lockfile_write(lock, path)
   before <- tools::md5sum(path)
-  old <- options(renvvv.providers = function() stop("unexpected download"))
+  old <- options(renvvv.providers = function() stop("unexpected download"),
+                 renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL)
   on.exit(options(old), add = TRUE)
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) "no cache integration",
+    .backend_engine = function(...) stop("unexpected bootstrap")
+  )
+  automatic <- renv3_restore_exact(sb$project, sb$library)
+  expect_identical(automatic$status, "complete")
+  expect_identical(automatic$packages[[1L]]$acquisition, "installed")
+  previous <- options(renv.config.cache.symlinks = FALSE)
+  on.exit(options(previous), add = TRUE)
+  target <- file.path(sb$root, "private")
+  offline <- renv3_restore_exact(sb$project, target, prefer_binaries = FALSE)
+  expect_identical(offline$status, "complete")
+  expect_identical(offline$attempts, 0L)
+  expect_identical(offline$packages[[1L]]$usability$loadability, "loadable")
+  expect_identical(normalizePath(file.path(target, "foreign")), normalizePath(bundle))
   for (policy in c("exact", "exact_or_newer")) {
     result <- renvvv_restore(args_restore = list(lockfile = path, library = sb$library,
                                                 project = sb$project),

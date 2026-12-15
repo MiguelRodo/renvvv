@@ -47,6 +47,8 @@ jobs:
         shell: Rscript {0}
         run: |
           source("R/policy.R")
+          source("R/results.R")
+          source("R/strategy.R")
           source("R/provisioner.R")
           store <- file.path(Sys.getenv("RUNNER_TEMP"), "renvvv-pak-engine")
           renvvv_provisioner(

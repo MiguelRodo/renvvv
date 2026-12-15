@@ -109,14 +109,12 @@
     }
   }
   for (url in unique(repos)) {
-    if (grepl("^https://(packagemanager[.](posit|rstudio)[.]co|p3m[.]dev)/cran/__linux__/", url)) {
+    if (grepl("^https://(packagemanager[.](posit[.]co|rstudio[.]com)|p3m[.]dev)/cran/__linux__/", url)) {
       if (linux) {
         compatible <- !is.null(distro) && grepl(paste0("/__linux__/", distro, "/"), url)
         add("PPM", url, reason = if (!compatible) "different Linux distribution" else "")
       }
-    } else if (!explicit && linux &&
-               url %in% c("https://cloud.r-project.org", "https://cran.r-project.org",
-                          "https://cran.rstudio.com", "https://packagemanager.posit.co/cran/latest")) {
+    } else if (!explicit && linux && .policy_cran_mirror(url)) {
       if (is.null(distro) || platform$arch != "x86_64") {
         add("PPM", url, reason = "unsupported distribution or architecture")
       } else {

@@ -32,6 +32,9 @@ renv3_install_github_release_binary <- function(package, repo = NULL, catalogue 
   if (!"lock" %in% names(formals(renv::install))) stop("Update renv for explicit lock control.")
   parts <- strsplit(package, "@", fixed = TRUE)[[1L]]
   version <- if (parts[2L] != "latest") parts[2L]
+  .strategy_start("Install release binary", NULL, library, NULL,
+    if (is.null(version)) "Select the latest matching release." else "Require the exact release.",
+    " Verify the binary before installation. Skip dependencies and leave the lockfile unchanged.")
   asset <- .release_select(.release_catalogue(catalogue, repo), parts[1L], version)
   dir <- .release_directory()
   on.exit(.recovery_cleanup(dir))
@@ -53,6 +56,7 @@ renv3_install_github_release_binary <- function(package, repo = NULL, catalogue 
       !identical(unname(desc["RemoteUrl"]), asset$url) ||
       !identical(unname(desc["X-Binary-Source-SHA256"]), asset$source_sha256))
     stop("Installed package does not match the selected release.")
+  .strategy("Installed and verified the release version, origin and source checksum.")
   invisible(asset)
 }
 
@@ -146,6 +150,8 @@ renv3_prewarm_github_release_binaries <- function(lockfiles, catalogue = NULL, c
     stop("Supply existing lockfile paths.")
   if (!is.character(cache) || length(cache) != 1L || is.na(cache) || !nzchar(cache) ||
       grepl(.Platform$path.sep, cache, fixed = TRUE)) stop("Supply one cache directory.")
+  .strategy("Prewarm the image cache without changing lockfiles.",
+            if (!is.null(catalogue)) " Use catalogue binaries only for exact pins.")
   assets <- if (is.null(catalogue)) list() else .release_catalogue(catalogue)
   dir <- .release_directory()
   on.exit(.recovery_cleanup(dir))
@@ -167,12 +173,15 @@ renv3_prewarm_github_release_binaries <- function(lockfiles, catalogue = NULL, c
     if (relaxed && length(missing)) {
       # Only the original lock can select a release asset. The second pass
       # uses ordinary providers and cache entries, never a catalogue upgrade.
+      .strategy("Retry cache misses with compatible newer binaries outside the catalogue.")
       options(renvvv.release_provider = NULL, renvvv.warm_missing = missing)
       final <- renvvv_prewarm(lock, backend = "native", project = dir,
                               binary_policy = "exact_or_newer")
     }
     list(exact = first, result = final)
   })
+  .strategy("Image prewarm finished. Lockfiles processed ", length(passes),
+            ". Release assets downloaded ", length(downloads), ".")
   invisible(list(exact = lapply(passes, `[[`, "exact"), results = lapply(passes, `[[`, "result"),
                  assets = lapply(as.list(downloads), `[[`, "asset")))
 }

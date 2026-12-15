@@ -55,12 +55,18 @@ test_that("failed discovery and failed publication cannot empty the lockfile", {
   lock <- file.path(sb$project, "renv.lock")
   writeLines('{"R":{"Version":"4.0.0"},"Packages":{}}', lock)
   before <- tools::md5sum(lock)
-  writeLines("library(", file.path(sb$project, "analysis.R"))
-  result <- renv3_snapshot(sb$project, sb$library)
-  expect_identical(result$status, "failed")
-  expect_null(result$candidate)
-  expect_true(nzchar(result$snapshot_error))
-  expect_identical(tools::md5sum(lock), before)
+  writeLines("library(privateSentinel", file.path(sb$project, "analysis.R"))
+  # Repeat with a warm dependency cache so a cached parse error cannot look like an empty scan.
+  for (attempt in 1:2) {
+    output <- capture.output(messages <- capture.output(
+      result <- renv3_snapshot(sb$project, sb$library), type = "message"
+    ))
+    expect_identical(result$status, "failed")
+    expect_null(result$candidate)
+    expect_true(nzchar(result$snapshot_error))
+    expect_false(any(grepl("privateSentinel", c(output, messages, result$snapshot_error))))
+    expect_identical(tools::md5sum(lock), before)
+  }
 
   snapshot <- renv3_snapshot
   environment(snapshot) <- list2env(list(file.rename = function(...) FALSE),

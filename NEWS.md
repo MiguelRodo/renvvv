@@ -1,3 +1,24 @@
+# renvvv (development version)
+
+* `renv3 setup` and `renv3_setup()` initialise, restore, populate and
+  verify a development project. Optionally upgrade project renv before
+  restoration and update packages afterwards without snapshotting.
+  Both setup and standalone upgrade accept stable, main or a release version.
+* `renv3 restore` now tries exact pins first, then compatible newer versions
+  for unresolved requests. Use `--exact` to require pins. `--relaxed` remains
+  an alias for development population and dependency discovery.
+* Both exact passes can use a verified cache-aware renv worker with pak.
+  The two newer-version policies account for upgrades selected together.
+* R and CLI operations explain their strategy and report fallbacks.
+  Use `options(renvvv.quiet = TRUE)` or the CLI flag `--quiet` to hide
+  explanations. CLI progress goes to standard error.
+* Population checks DESCRIPTION requirements and can recover a missing
+  project renv dependency at its exact pin. `bioc` in R and `--bioc` in the
+  CLI opt into a compatible Bioconductor release in memory. Verified
+  official source and container builds can satisfy the same release pin.
+* Restore reports include package-specific download and compiler diagnostics
+  when available, and identify dependents blocked by a failure.
+
 # renvvv 0.14.0
 
 * The standalone Rust commands `renv3` and `renvvv` restore root and profile

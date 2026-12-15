@@ -48,7 +48,11 @@ operations. Default is \code{FALSE}.}
 \item{transactional}{Logical. Whether to use transactional package
 restoration. Default is \code{FALSE}.}
 
-\item{args_restore}{List. Arbitrary arguments to pass down to \code{renv::restore()}.}
+\item{args_restore}{List of arguments for \code{renv::restore()}. Use the
+top-level \code{prompt} and \code{transactional} arguments. Use \code{skip} to exclude
+packages. An \code{exclude} entry keeps independent packages out of retries,
+subject to renv's recursive dependency rules. A non-NULL \code{packages}
+entry is rejected. Use \code{renv::restore(packages = ...)} for a subset.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}
 when fallback installations occur.}
@@ -73,8 +77,10 @@ recorded) is restored as usual, linked from the cache; for a package
 whose locked version is not cached, the newest cached version is
 installed instead, as described in \code{\link[=renv3_install]{renv3_install()}}; packages with no
 cached version are restored as usual. The lockfile is not changed and
-substitutions are reported. The restrictions in \code{\link[=renv3_install]{renv3_install()}}
-apply. Default is \code{FALSE}.}
+substitutions are reported. Git pins stay with locked restore.
+Use \code{args_restore$project} to select a different project and its
+default library, or include \code{args_restore$library} to override that
+library. The restrictions in \code{\link[=renv3_install]{renv3_install()}} apply. Default is \code{FALSE}.}
 
 \item{details}{Logical. If \code{TRUE}, return a machine-readable
 \link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}
@@ -138,7 +144,10 @@ cached or binary versions from the same origin. Git pins remain exact.
 With these policies, \code{prefer_binaries = FALSE} skips binary discovery.
 The policy takes precedence over \code{prefer_cache} and \code{relaxed}. Leave
 \code{NULL} to preserve the original restore routes and their defaults.
-Requires native renv with \code{restore(strict, retry)}.}
+Requires renv with \code{restore(strict, retry)}. For both exact-first and
+exact-only restores the automatic backend can use cache-aware pak for
+eligible repository packages in the project lockfile. Native renv
+handles pinned archives, retries and compatible alternatives.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package
@@ -155,6 +164,13 @@ will be prompted for confirmation before activation. In non-interactive
 sessions, activation occurs automatically.
 }
 \section{Development defaults}{
+
+The newer-version policies check candidates against the versions selected
+for their dependencies. For example, a newer cached vctrs can use a newer
+rlang selected in the same pass. The planner revisits candidates when a
+prerequisite changes. Publication still requires a compatible, loadable
+dependency set. Exact successes and Git pins stay fixed in the second pass.
+A restore with substitutions has status \code{partial}.
 
 Set \code{options(renvvv.restore_policy = "prefer_cache")} or set
 \code{RENVVV_RESTORE_POLICY=prefer_cache} before starting R. The option wins.
@@ -212,8 +228,12 @@ preferences do not replace them, so the installed origin can be verified.
 
 \examples{
 \dontrun{
-# Restore all packages
-renv3_restore()
+# Try exact pins before compatible newer versions
+report <- renv3_restore(details = TRUE)
+report$status
+report$effective_backends
+# Require the locked versions and skip dependency discovery
+renv3_restore_exact()
 
 # Only restore non-GitHub packages
 renv3_restore(github = FALSE)

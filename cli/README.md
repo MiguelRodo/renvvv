@@ -34,30 +34,144 @@ Use `--offline` to require local dependencies. Re-run with the new bundle
 to upgrade the CLI or use `--remove` with the same prefix to uninstall it.
 Conflicting command names and modified installations are refused.
 
+## Set up a development project
+
+The development CLI has a single command for preparing a working library.
+
+```sh
+renv3 setup
+renv3 setup --update
+renv3 setup --upgrade
+renv3 setup --upgrade main --update
+renv3 setup --upgrade 1.3.1
+```
+
+Setup initialises a new project when necessary. If the library already
+contains a working renv, setup keeps it and configures activation for that
+version. Setup then optionally upgrades the project's renv, tries exact
+pins before compatible alternatives, discovers
+missing development dependencies, optionally updates packages and verifies
+the final library. Discovery reuses the restore result. It never snapshots
+package updates. Inspect the named `phases` in `--json` output for the
+individual outcomes and `phases.verify.unresolved` for remaining problems.
+For example, if the lock has 1.0 and DESCRIPTION requires at least 2.0,
+population records the shortfall. If `--update` installs a working 2.0
+and all other checks pass, setup exits successfully.
+
+If renv reports that it cannot parse a script, setup and
+populate keep packages found in readable files and exit 2. Fix the script
+and rerun the command. An incomplete scan prevents `init --snapshot` from
+writing a lockfile. Automatic discovery respects the project's
+`ignored.packages` setting. Setup still checks hard DESCRIPTION requirements.
+
+Only an explicit upgrade can change the project's renv pin and activation
+files. This is separate from downloading a cache-aware provisioning worker.
+Bare `--upgrade` selects the latest stable repository release. Use
+`--upgrade main` for rstudio/renv on GitHub or supply an exact release.
+The standalone commands are `renv3 upgrade`, `renv3 upgrade main` and
+`renv3 upgrade 1.3.1`. To move to an older release, supply its version
+explicitly. Upgrades stage the installation and project files, then verify
+the pin and activation script before discarding the previous versions.
+Review the changes and restart active R sessions.
+
+Use the default project library for initialisation and upgrades. With an
+existing lock, `setup --library DIR` supports a separate development target.
+
 ## Restore a project
 
 ```sh
 cd my-analysis
 renv3 restore
+renv3 restore --exact
+renv3 populate
 renv3 restore --profile work
 renv3 --project "../another analysis" restore --profile work --json
 ```
+
+| Command | Version policy | Scope |
+| --- | --- | --- |
+| `restore` | Try exact pins first. Only unresolved packages can use compatible newer versions. | The selected lockfile is required. |
+| `restore --exact` | Require exact pins. Failed pins stay unresolved. | The selected lockfile is required. |
+| `populate` or `restore --relaxed` | Accept compatible newer versions immediately. | Also discover missing dependencies. Without a lock, this can create renv startup files. |
+
+These are the development commands. In v0.14.0 plain `restore` is exact-only.
+Plain `restore` honors the R package's `RENVVV_RESTORE_POLICY` setting.
+Choose `exact_then_newer` (default), `exact`, `exact_or_newer` or `prefer_cache`.
+The `--exact` and `--relaxed` flags take precedence.
+The `prefer_cache` policy skips cache lookup when the selected project
+disables `use.cache` or you set `RENV_CONFIG_CACHE_ENABLED=false`.
+
+The default policy keeps successful exact restores and checks newer
+candidates against the dependencies selected in the same pass.
+Both newer-version modes preserve Git pins and the selected Bioconductor
+release by default. None of these commands takes a snapshot.
+
+Population checks DESCRIPTION version requirements, including
+`Config/renv/profiles/<profile>/dependencies` for the active profile. A locked dependency
+can be an exact match and still be too old for the project. See
+`scan.stale` for these conflicts and `scan.unresolved` for unmet requests.
+If a dependency needs renv and the project copy is absent, population
+tries the exact pin from a verified local copy or a supported source.
+It never replaces an existing project renv. Use `upgrade` to change it.
+If DESCRIPTION requires renv directly, population verifies that the project
+copy loads, even without a lockfile. Check `scan.unresolved` for failures.
+
+Only `populate` and `restore --relaxed` accept `--bioc RELEASE`. For
+example, `renv3 populate --bioc 3.22` requests a new release in memory
+for a project locked to an earlier release. Install BiocManager for the
+selected R first. It checks compatibility with that R version. The planner
+checks official indexes and rejects unknown origins and downgrades.
+Packages missing from the target index stay unresolved. See
+`bioconductor.unavailable` for the list.
+The `bioconductor` report records the locked and target releases. Migrated
+packages are substitutions and the original lockfile stays unchanged.
+
+The default and strict restore can use cache-aware pak for the exact pass.
+With pak 0.11.2, callr, fs and jsonlite
+available, it can run a verified, pinned build of upstream renv in a
+temporary library. It checks installed packages and the renv cache before
+downloading tools. Fully warmed restores need no bootstrap. For repeated
+cold runs, set `RENVVV_PROVISION_RENV=true` to keep that build in the user
+cache. Set `RENV_CONFIG_PAK_ENABLED=false` to use native renv, for
+example on an offline machine.
+
+Without a lockfile, setup checks the selected project's cache settings.
+Its automatic cache-first install stays in the CLI's R process, so a warm
+project can finish without downloading an isolated worker. Disabling cache
+links with `RENV_CONFIG_CACHE_SYMLINKS=false` requests private copies.
+
+In mixed lockfiles, pak can install batches of repository packages with
+eligible dependencies. Native renv handles pinned Git sources, selected
+archives, Bioconductor packages and recovery. Compatible substitutions
+use native renv. Development population uses the native planner throughout.
+
+R explains its plan before installing. It identifies the project, profile,
+target library, version policy, cache settings and backend. If it downloads
+or reuses an isolated engine, it reports the upstream renv revision.
+Progress goes to stderr, including batch retries, changes of strategy and
+an elapsed time update every 15 seconds during quiet stages. Use
+`renv3 restore --json > restore.json` to save the final report while
+watching progress. The summary lists the selected backend separately from
+the installers that actually ran. A cache hit can need no installer. The
+JSON report includes `effective_backends` and, for an isolated renv build,
+`provisioner`. Add `--quiet` to suppress progress and keep the final report.
 
 Each invocation selects one lockfile. An explicit profile takes precedence
 over RENV_PROFILE and the saved renv/profile selection. Otherwise the root
 renv.lock is used. Restore requests locked versions and sources, including
 Git pins, and leaves the lockfile alone. The project's own renv package
-is excluded from the exact restore. A reported `renv_pin` with action
-`skipped` means the CLI left that pin alone, even in a fresh library. It creates the target library
+is excluded from both locked restore modes. A reported `renv_pin` with action
+`skipped` means the CLI left that pin alone, even in a fresh library.
+An unavailable pin required by a package is reported as `blocked`.
+Restore creates the target library
 when needed. A missing lockfile is an error. Check the result for unresolved
 packages before running your analysis.
 
 | Command | Effect |
 | --- | --- |
-| `restore --relaxed` or `populate` | Allow compatible upgrades and discover missing dependencies. Without a lock this can initialise renv and write startup files. No snapshot. |
 | `install dplyr ggplot2` | Install package references into the selected target. |
 | `update` or `restore --update` | Update packages, optionally restoring first. No automatic snapshot. |
-| `upgrade` | Explicitly run renv's own upgrade on an existing local project library and lock. This can rewrite the selected lockfile, shared activation script and startup files. Review the diff before committing. |
+| `upgrade [stable\|main\|VERSION]` | Change the selected project's renv installation, lock record and activation script. |
 | `init` | Initialise a project. Add `--snapshot` to request a lockfile. |
 | `snapshot [PACKAGE ...]` | Write a complete lockfile or report incomplete results separately. Ordinary projects use the Rscript library search path. |
 | `status` | Inspect installed versions, lock records and discovered dependencies. This does not test namespace loadability. |
@@ -75,9 +189,9 @@ With a lockfile, status inspects the restore target even before it exists.
 To compare a standalone snapshot with your ordinary R library instead,
 pass that library explicitly. Use `--library DIR` for an explicit target, repeatable in search order for
 status and snapshot. Use `--cache DIR` for a cache root. Install, update and
-prewarm accept `--backend native|auto|pak`. Install, update and upgrade
-accept repeated `--repo NAME=URL`. Without an explicit repository, upstream
-renv upgrade may consult GitHub for a development version. Use repository
+prewarm accept `--backend native|auto|pak`. Install, update, setup and upgrade
+accept repeated `--repo NAME=URL`. An explicit renv version checks the
+repositories in order, including their archives. The main branch uses GitHub. Use repository
 URLs without embedded credentials. Restore uses the project's locked sources.
 Operations that can rewrite renv infrastructure require the standard
 project-local renv directory. Linked startup files are refused before
@@ -87,15 +201,52 @@ For disconnected systems, stage the matching bundle and dependencies, install
 with `--offline` and use the same writable cache root for prewarm and restore.
 A warmed operation needs no tool bootstrap. Missing packages can still cause
 network requests. Keep existing container lifecycle and mount commands in
-DevContainerFeatures. Use `renv3 restore` for an exact restore and
+DevContainerFeatures. Use `renv3 restore --exact` for an exact restore and
 `renv3 init --snapshot` for explicit initialisation with a snapshot.
+
+### Using the r-packages devcontainer feature
+
+The feature prewarms a cache during the image build. It sets the runtime
+storage paths in R's site profile. The CLI runs R with `--vanilla`, so
+it inherits exported variables but skips that profile. In a trusted
+feature image, use the R API from a normal R session or launch the CLI
+from R with the site profile enabled. This example creates the feature's
+library root on first use and resolves its workspace link before setup.
+
+```sh
+Rscript --no-environ --no-init-file -e '
+  root <- Sys.getenv("RENV_PATHS_LIBRARY_ROOT")
+  if (nzchar(root)) {
+    if (!dir.exists(root)) dir.create(root, recursive = TRUE, mode = "0700")
+    Sys.setenv(RENV_PATHS_LIBRARY_ROOT = normalizePath(root, mustWork = TRUE))
+  }
+  quit(status = system2("renv3", shQuote(commandArgs(TRUE))))
+' setup
+```
+
+Replace `setup` with `status` or `restore --exact` as needed. Check the
+reported library before installing. Project renv upgrades require the
+default project library and refuse an external library root. The feature
+does not install the runtime CLI or run a restore for you.
 
 ## Automation
 
 `--json` writes one JSON object with protocol 1, a status and operation-specific
-fields. Read `packages` for detailed outcomes. Exit 0 means the requested
+fields. Use `renv3 restore --quiet --json` in jobs that treat any stderr
+output as an error. Check the exit status and parse stdout separately.
+Restore rows include `restore_outcome` alongside the original R `outcome`.
+An `exact` match satisfies the lock. A `substituted` row includes the requested
+and actual versions. A `failed` request could not be verified or installed.
+A `blocked` request has an unavailable or incompatible dependency. Check
+`reason` and `recovery.blocked_by` for details. When the installer provides
+a recognizable download or compiler error, `recovery.error` includes a
+short diagnostic. Raw logs and URLs are excluded. Population can also report
+`added` packages. Explicitly excluded packages can be `skipped`.
+
+Exit 0 means the requested
 operation completed, 2 means a partial or failed package result, and 1 means
-a fatal input, configuration or execution error. Inventory completion does
+a fatal input, configuration or execution error. A restore with substitutions
+is partial even if all packages load. Inventory completion does
 not imply the environment matches its lockfile. Avoid concurrent writers
 to a project and inspect the project after interruption.
 

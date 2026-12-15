@@ -20,14 +20,17 @@ renv3_init(
 \item{packages}{Character vector of packages to install, with the references
 accepted by \code{\link[=renv3_install]{renv3_install()}}. \code{NULL} (default) installs the packages
 that \code{renv::dependencies()} finds in the project, other than base
-packages and renv. Discovery keeps installed versions satisfying hard
+packages, renv and the project's ignored packages. An incomplete scan
+retains readable discoveries and prevents a snapshot.
+Discovery keeps installed versions satisfying hard
 DESCRIPTION requirements and uses existing lockfile versions as minimums.
 For exact versions and source identities use \code{\link[=renvvv_restore]{renvvv_restore()}}.
 \code{character(0)} installs nothing.}
 
 \item{prefer_cache}{Logical. Prefer the newest cached version of each
 package, downloading only on a cache miss; see \code{\link[=renv3_install]{renv3_install()}}.
-Default is \code{TRUE}.}
+Default is \code{TRUE}. Disabling renv's installed-package cache disables
+this preference.}
 
 \item{snapshot}{Logical. Whether to write the lockfile with
 \code{renv::snapshot()} afterwards. Default is \code{TRUE}.}
@@ -60,8 +63,10 @@ lockfile.
 }
 \details{
 If the project has neither a lockfile nor \code{renv/activate.R}, it is set up
-with \code{renv::init(bare = TRUE)}, which copies the loaded renv into the
-project library rather than downloading one. An existing project, including
+with \code{renv::init(bare = TRUE)}. A new library receives a copy of the
+loaded renv. If a working project renv is already installed, initialisation
+preserves it and configures activation for that version. Initialisation
+stops if the existing installation cannot be verified. An existing project, including
 its lockfile and renv version, is used as it is. The current session's
 library paths and working directory are not changed and the project is not
 loaded. Dependencies that are installed only in the session's other

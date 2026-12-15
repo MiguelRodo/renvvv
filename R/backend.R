@@ -54,10 +54,9 @@
          "isolated cache-aware renv.", call. = FALSE)
   }
   selected <- if (backend == "native" || !is.null(reason)) "native" else "pak"
-  if (!is.null(reason)) {
-    cli::cli_alert_info("Using native renv: {reason}.")
-  }
-  list(requested = backend, selected = selected, reason = reason)
+  selection <- list(requested = backend, selected = selected, reason = reason)
+  .strategy_backend(selection)
+  selection
 }
 
 .with_backend <- function(selected, code) {
@@ -78,7 +77,9 @@
 }
 
 .backend_record <- function(result, selection) {
-  if (is.null(selection) || !is.list(result)) return(result)
+  if (!is.list(result)) return(result)
+  .strategy_result(result, selection)
+  if (is.null(selection)) return(result)
   result$requested_backend <- selection$requested
   result$selected_backend <- selection$selected
   result["backend_reason"] <- list(selection$reason)
@@ -120,8 +121,8 @@
   pak_path <- tryCatch(.backend_tool_pak(scratch, setting), error = identity)
   if (inherits(pak_path, "error")) return(list(reason = conditionMessage(pak_path)))
   select <- function(offline) {
-    tryCatch(suppressMessages(renvvv_provisioner(tool_dir, ref = ref, backend = "pak",
-                                                 offline = offline, pak_path = pak_path)),
+    tryCatch(renvvv_provisioner(tool_dir, ref = ref, backend = "pak",
+                                offline = offline, pak_path = pak_path),
              error = function(e) list(reason = conditionMessage(e)))
   }
   engine <- if (dir.exists(tool_dir)) select(offline = TRUE)
@@ -150,6 +151,7 @@
     ))
   }
   if (!approved) stop("pak 0.11.2 is unavailable for the isolated worker")
+  .strategy("Downloading pak 0.11.2 into temporary storage for this operation.")
   .provision_r(.backend_install_pak, list(file.path(scratch, "tools")))
 }
 
@@ -170,20 +172,24 @@
 # A failed bootstrap can fall back before the operation starts. Never replay
 # an operation after the worker has started modifying the target.
 .backend_delegate <- function(operation, backend, env) {
+  auto_restore <- backend == "auto" && operation == "restore"
+  native_policy <- (!is.null(env$binary_policy) || isTRUE(env$configured_exact)) &&
+    !isTRUE(env$pak_exact)
+  # Cache-first operations can finish locally before a worker would be available.
+  if (backend == "auto" && isTRUE(env$prefer_cache)) return(NULL)
   if (backend == "native" || isTRUE(getOption("renvvv.provision.keep_repos")) ||
-      (backend == "auto" && ((!is.null(env$binary_policy) &&
-                              !identical(env$binary_policy, "exact_then_newer")) || .backend_opted_out() ||
+      (backend == "auto" && (native_policy || .backend_opted_out() ||
                              identical(.backend_opt_in(), FALSE))) ||
       (is.null(.backend_pak_problem(renv_only = TRUE)) && is.null(.backend_pak_problem()))) {
     return(NULL)
   }
   explicit <- backend == "pak"
-  give_up <- function(reason) {
+  give_up <- function(reason, explanation = reason) {
+    .strategy("Skipping isolated renv because ", explanation, ".")
     if (explicit) {
       stop("backend = \"pak\" is unavailable: ", reason, ". Use backend = \"auto\" or ",
            "\"native\".", call. = FALSE)
     }
-    cli::cli_alert_info("Not using an isolated cache-aware renv: {reason}.")
     NULL
   }
   fun <- get(paste0("renvvv_", operation))
@@ -210,20 +216,57 @@
   if (is.null(blocker) && is.null(project)) blocker <- "no renv project is active or supplied"
   if (!is.null(blocker)) return(give_up(blocker))
   if (identical(getOption("renv.consent"), FALSE)) stop("renv consent has been withdrawn")
-  if (!explicit && operation != "install" && !file.exists(renv::paths$lockfile(project = project))) {
-    return(give_up("no project lockfile is available to the worker"))
+  if (!explicit && operation != "install") {
+    path <- renv::paths$lockfile(project = project)
+    if (!file.exists(path)) return(give_up("no project lockfile is available to the worker"))
+    if (!startsWith(normalizePath(path, winslash = "/"),
+                    paste0(normalizePath(project, winslash = "/"), "/"))) {
+      return(give_up("the lockfile is outside the project"))
+    }
   }
   if (!explicit && length(renv::settings$external.libraries(project = project))) {
     return(give_up("the project uses external libraries"))
   }
   if (!explicit && operation %in% c("restore", "prewarm", "restore_and_update")) {
-    path <- renv::paths$lockfile(project = project)
-    if (!startsWith(normalizePath(path, winslash = "/"),
-                    paste0(normalizePath(project, winslash = "/"), "/"))) {
-      return(give_up("the lockfile is outside the project"))
-    }
     local <- tryCatch(.provision_check_sources(renv::lockfile_read(path)), error = identity)
-    if (inherits(local, "error")) return(give_up(conditionMessage(local)))
+    if (inherits(local, "error")) {
+      return(give_up(conditionMessage(local), "the worker could not verify lockfile sources"))
+    }
+  }
+  if (is.null(library) && operation != "prewarm") {
+    library <- renv::paths$library(project = project)
+  }
+  auto_update <- !explicit && operation == "update"
+  if (!explicit && (!.recovery_cache_enabled(project) || .recovery_copy_cache())) {
+    return(give_up("the operation must preserve the caller's cache settings"))
+  }
+  if (!explicit && operation %in% c("restore", "update")) {
+    if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
+      return(give_up("the worker uses the default renv directory"))
+    }
+    target_path <- .provision_library(library)
+    if (target_path %in% .libPaths()) {
+      if (!.provision_active_library(normalizePath(project, winslash = "/"), target_path)) {
+        return(give_up("the worker protects libraries on the search path"))
+      }
+      if (any(dir.exists(file.path(library, c("renvvv", "pak"))))) {
+        return(give_up("the target library supplies the provisioning tools"))
+      }
+    }
+  }
+  if ((auto_update || auto_restore || isTRUE(env$pak_exact)) && dir.exists(file.path(library, "renv"))) {
+    lock <- if (auto_update) .recovery_lock(args$args_update) else env$lock
+    pin <- lock$Packages[["renv"]]$Version
+    if (length(pin) && !identical(.pkg_installed_version("renv", library), pin)) {
+      return(give_up("the worker requires a matching project renv pin"))
+    }
+  }
+  if (!explicit && isTRUE(env$pak_exact)) {
+    # Probe local candidates only, before a bootstrap can touch the network.
+    plan <- .policy_plan(env$lock, library, "exact", FALSE, args$skip, dir = NULL)
+    if (!length(.recovery_pak_sources(plan))) {
+      return(give_up("no remaining repository packages need pak"))
+    }
   }
   scratch <- tempfile("renvvv-tools-")
   on.exit(unlink(scratch, recursive = TRUE), add = TRUE)
@@ -231,18 +274,19 @@
   if (is.null(engine$library) || !identical(engine$backend, "pak")) {
     reason <- engine$reason
     if (is.null(reason)) reason <- "the provisioner did not select a verified pak backend"
-    return(give_up(reason))
+    return(give_up(reason, .strategy_reason(reason)))
   }
   if (!explicit) engine$fallback_native <- TRUE
   if (interactive() && is.null(getOption("renv.consent")) &&
       !nzchar(Sys.getenv("RENV_PATHS_ROOT")) && !nzchar(Sys.getenv("RENV_PATHS_CACHE")) &&
       !dir.exists(renv::paths$root())) renv::consent()
-  if (is.null(library) && operation != "prewarm") {
-    library <- renv::paths$library(project = project)
-  }
   for (route in routes) args[[route]][c("library", "project")] <- NULL
   args[c("backend", "use_pak", "prompt", "biocmanager_install", "lockfile", "project")] <- NULL
-  cli::cli_alert_info("Using isolated renv {engine$version} ({engine$commit}) with pak.")
+  # The caller already resolved the lock and library for this profile. An
+  # empty profile selects the root even when a different profile is saved.
+  if (operation == "restore" || auto_update) args$profile <- Sys.getenv("RENV_PROFILE")
+  previous <- options(renvvv.strategy.started = TRUE)
+  on.exit(options(previous), add = TRUE)
   run <- do.call(renvvv_provision, c(
     list(engine = engine, operation = operation, project = project, library = library,
          staged = TRUE),

@@ -52,7 +52,10 @@ With the [renv3 CLI](https://github.com/MiguelRodo/renvvv/tree/main/cli)
 installed, run these commands from a trusted project directory.
 
 ```sh
-renv3 restore                  # Restore renv.lock
+renv3 setup                    # Prepare and verify a development project
+renv3 restore                  # Exact first, then compatible newer versions for misses
+renv3 restore --exact          # Require the locked versions
+renv3 populate                 # Allow alternatives immediately and discover dependencies
 renv3 restore --profile work   # Restore renv/profiles/work/renv.lock
 renv3 status                   # Inspect installed and locked versions
 ```
@@ -60,6 +63,40 @@ renv3 status                   # Inspect installed and locked versions
 The CLI uses Rscript and a private tool library. Installing the R package
 alone does not add a command to PATH. Use `renv3 upgrade` only when you
 want to change the project's renv pin and activation files.
+
+The development CLI uses the R package's `exact_then_newer` policy for a
+plain restore. In v0.14.0 a plain restore is exact-only. Both restore modes
+require a lockfile. `renv3 restore --relaxed` is an alias for `renv3 populate`.
+It can initialise a new project without taking a snapshot.
+
+The development version also provides `renv3 setup` and
+`renvvv::renv3_setup()`. Setup initialises a project if necessary, restores
+locked packages exact-first, discovers missing dependencies and checks
+the final library. Add `--upgrade` to upgrade project renv to the latest
+stable release before restoration. Use `--upgrade main` for rstudio/renv
+on GitHub or name a release, for example `--upgrade 1.3.1`. Only an explicit
+upgrade may change the project pin. Add `--update` to update packages
+after population. If an update satisfies the project's minimum version,
+the earlier shortfall stays in the population report and final verification
+checks the updated version. Setup never takes a snapshot.
+
+If renv reports a script it cannot parse,
+setup keeps packages found in readable files and reports an incomplete scan
+in `result$phases$verify$unresolved`. Fix the script and rerun setup.
+An incomplete scan also prevents `renv3_init()` from writing a snapshot.
+
+```r
+result <- renvvv::renv3_setup(upgrade = "main", update = TRUE)
+result$phases$verify
+```
+
+R and the CLI explain the target, version policy, cache and backend choices
+as they run. A verified worker reports its renv revision. Check the final
+report for the installers that ran and any substitutions or failures.
+Set `options(renvvv.quiet = TRUE)` to hide strategy messages in R. For
+automation, `renv3 restore --quiet --json` keeps stdout for a single JSON
+result and hides progress on stderr. See the [CLI guide](cli/README.md)
+for package outcomes and exit codes.
 
 ## Usage
 
@@ -74,6 +111,33 @@ restores an existing lockfile and scans for missing dependencies. Use
 All three return a report by default and leave lockfiles untouched. They
 are available from 0.11.0. See [Getting started](articles/getting-started.qmd)
 for version checks and the distinction between population and snapshotting.
+
+In the development version, population reports locked versions that miss
+the project's DESCRIPTION constraints in `result$scan$stale`. A verified
+Git commit can still be too old. An unmet constraint leaves the result
+incomplete. If a package imports renv and the target has no project renv,
+population can copy or install the verified exact pin. It leaves any
+existing project renv alone. Check `result$renv_pin` for the outcome.
+When DESCRIPTION directly requires renv, a missing or unusable project
+copy appears in `result$scan$unresolved`, even without a lockfile.
+
+For tools that manage a separate study library, check the project renv
+pin independently. Staged restore excludes renv from its package totals.
+An invisible `TRUE` means the operation ran. Request `details = TRUE` and
+verify the study library before building. During dependency discovery,
+init and population respect the project's `ignored.packages` setting and
+ignore references to the package under development by default, including
+references in its own tests. Explicit requests and renv's include-self
+settings still apply. Setup checks hard DESCRIPTION requirements even if
+you manage those packages separately.
+
+Population keeps the locked Bioconductor release by default. To try a
+newer release compatible with your R, pass its version explicitly, for
+example `renv3_populate(bioc = "3.22")`. This needs BiocManager, a lock
+with a Bioconductor release and access to the official source indexes.
+The migration plan lives in memory. Each migrated package counts as a
+substitution, even if its version stayed the same. Check
+`result$bioconductor` and each package's `lockfile_match` before use.
 
 ``` r
 library(renvvv)
@@ -184,6 +248,18 @@ and release URLs stay pinned. Use `renv3_restore_exact()` for a strict run.
 A report with substitutions is partial. Inspect `result$packages` before
 deciding whether to take a new snapshot.
 
+Both newer-version policies evaluate dependencies together. A newer cached
+vctrs that requires rlang 1.1.7 can use rlang 1.3.0 selected in the same
+pass, even if the lockfile specified rlang 1.1.4. The planner rechecks
+affected candidates when a dependency changes. Each staged set must pass
+origin, dependency and loadability checks before publication.
+
+`renv3 restore --exact` and `renv3_restore_exact()` stop after exact
+recovery. Like ordinary restores, they can use cache-aware pak for eligible
+repository packages. Native renv handles pinned archives and recovery.
+Passing an explicit `lockfile` to the strict helper uses native renv.
+Check `result$effective_backends` for the installers that ran.
+
 A compatible installed engine is reused first. With installed renvvv, callr,
 fs, jsonlite and pak 0.11.2, a missing cache-aware renv can be bootstrapped
 from a verified upstream main revision in a temporary directory. Cleanup runs
@@ -195,6 +271,12 @@ independently. When pak 0.11.2 is unavailable, interactive sessions ask
 before installing a temporary tool from the r-lib stable feed. CI or explicit
 provisioning permission allows this without a prompt. Project pins stay intact.
 Explicit `backend = NULL` or an explicit `use_pak` preserves legacy behaviour.
+
+Automatic cache-first installs, including initialisation without a lock,
+stay in the current R session. They can use a warm cache without fetching
+a worker. The selected project's cache settings apply even when R starts
+in another project. Disabling the cache or requesting private copies also
+keeps automatic installs in the current session.
 
 For a shared development cache, set `RENVVV_RESTORE_POLICY=prefer_cache` in
 the environment or choose a default in R. The R option takes precedence.
@@ -208,7 +290,8 @@ renvvv::renv3_restore(prefer_cache = FALSE, details = TRUE) # exact for this cal
 
 * `prefer_cache` uses a cached pin first, otherwise the newest cached copy,
   even an older version, then restores misses. Inspect substitutions before
-  relying on results.
+  relying on results. Disabling the installed-package cache globally or
+  through the project's `use.cache` setting disables this lookup.
 * `exact_or_newer` allows eligible newer binaries or cached versions while
   preserving Git pins. Verified archive policies use native renv.
 * `exact_then_newer` is the ordinary default. It tries upgrades only after
@@ -217,6 +300,14 @@ renvvv::renv3_restore(prefer_cache = FALSE, details = TRUE) # exact for this cal
 
 Explicit restore choices win. These settings leave plain `renv::restore()`,
 image prewarming and the lockfile alone.
+
+When you pass `args_restore = list(exclude = ...)`, independent excluded
+packages stay out of retries. As in renv, a requested package can still
+require one of them as a dependency. For a specific subset, call
+`renv::restore(packages = ...)` directly. The development wrapper rejects
+`args_restore$packages` to avoid accidentally restoring the entire lock.
+The default R summary names failed
+packages and their blocked dependents. Use `details = TRUE` for the full list.
 
 ### Use a separate renv for provisioning
 

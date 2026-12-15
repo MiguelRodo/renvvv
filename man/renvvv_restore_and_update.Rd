@@ -52,7 +52,8 @@ operations. Default is \code{FALSE}.}
 \item{transactional}{Logical. Whether to use transactional package
 restoration. Default is \code{FALSE}.}
 
-\item{args_restore}{List. Arbitrary arguments to pass down to \code{renv::restore()}.}
+\item{args_restore}{List of restore arguments as in \code{\link[=renv3_restore]{renv3_restore()}}.
+Use \code{skip} for exclusions that should apply to both phases.}
 
 \item{args_update}{List. Arbitrary arguments to pass down for update operations.}
 

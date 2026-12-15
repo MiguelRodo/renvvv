@@ -5,6 +5,17 @@
 #' plain list rather than the legacy invisible `TRUE`. The same option is
 #' supported by the `renvvv_*` aliases.
 #'
+#' @section Progress and automation:
+#' Provisioning messages describe the selected project and strategy, changes
+#' of backend, and results. Set `options(renvvv.quiet = TRUE)` to suppress
+#' strategy messages, or use `suppressMessages()` to silence R messages from
+#' the operation as well. Check the structured result when automating a run.
+#' A completed call can leave packages unresolved.
+#'
+#' The CLI sends progress to standard error. Use `renv3 restore --quiet --json`
+#' to receive only the result on standard output. A partial or failed package
+#' result exits with code 2. Fatal errors exit with code 1.
+#'
 #' @section Result fields:
 #' - `operation` and `status`: `complete` when all non-skipped requests
 #'   succeeded under the selected policy and their dependency compatibility was
@@ -145,7 +156,12 @@ NULL
     stop("Target library is not a directory: ", path)
   }
   if (!dir.exists(path) && dirname(path) != path) {
-    return(file.path(.provision_library(dirname(path)), basename(path)))
+    # Keep absent descendants comparable to protected cache and library paths.
+    # Only the filesystem can safely resolve '..' across a link or junction.
+    leaf <- basename(path)
+    if (leaf == "..") stop("Cannot resolve '..' in a missing library path.")
+    parent <- .provision_library(dirname(path))
+    return(if (leaf == ".") parent else file.path(parent, leaf))
   }
   normalizePath(path, winslash = "/", mustWork = FALSE)
 }
@@ -161,6 +177,14 @@ NULL
   .provision_project(args$project)
   if (!is.null(args$project) && is.null(args$library)) {
     args$library <- renv::paths$library(project = args$project)
+  }
+  library <- .provision_library(args$library)
+  project <- args$project
+  if (is.null(project)) project <- renv::project(default = getwd())
+  .provision_check_project_library(.provision_library(project), library, args$lockfile)
+  # Publishing a package at the cache root would replace all its cached versions.
+  if (.provision_overlaps(library, vapply(renv::paths$cache(), .provision_library, ""))) {
+    stop("The target library must not overlap the renv cache.", call. = FALSE)
   }
   args
 }
@@ -215,7 +239,7 @@ NULL
   list(version = field("Version"), source = source, commit = commit)
 }
 
-.provision_installed <- function(package, library) {
+.provision_installed <- function(package, library, repositories = NULL) {
   if (!grepl("^[[:alnum:]][[:alnum:].]*$", package)) return(NULL)
   if (!file.exists(file.path(library, package, "DESCRIPTION"))) return(NULL)
   path <- find.package(package, lib.loc = library, quiet = TRUE)
@@ -224,7 +248,15 @@ NULL
     as.list(read.dcf(file.path(path[1L], "DESCRIPTION"))[1L, ]),
     error = function(e) NULL
   )
-  .provision_identity(record)
+  identity <- .provision_identity(record)
+  # Native renv can record only RemoteRepos, without the lock's repository label.
+  if (is.na(identity$source) && length(repositories) && !is.null(record$RemoteRepos)) {
+    matches <- names(repositories)[vapply(repositories, function(url) {
+      .recovery_same_origin(unlist(record), package, .recovery_url(url))
+    }, FALSE)]
+    if (length(matches) == 1L) identity$source <- matches
+  }
+  identity
 }
 
 .provision_request <- function(reference) {
@@ -246,9 +278,10 @@ NULL
 }
 
 .provision_begin <- function(operation, references, records = NULL, library,
-                             fallback = NULL, use_pak) {
+                             fallback = NULL, use_pak, repositories = NULL) {
   report <- new.env(parent = emptyenv())
   report$operation <- operation
+  report$repositories <- repositories
   report$started <- proc.time()[["elapsed"]]
   report$library <- .provision_library(library)
   report$libraries <- if (is.null(library)) {
@@ -271,7 +304,7 @@ NULL
     }
     list(
       package = package, reference = reference, requested = requested, lock = lock,
-      before = .provision_installed(package, report$library),
+      before = .provision_installed(package, report$library, repositories),
       fallback_before = if (report$fallback != report$library) {
         .provision_installed(package, report$fallback)
       }
@@ -285,6 +318,12 @@ NULL
   for (package in packages[nzchar(packages)]) {
     report$notes[[package]][[key]] <- value
   }
+}
+
+.provision_progress <- function(...) {
+  path <- getOption("renvvv.cli.progress")
+  if (is.null(path)) return(invisible(NULL))
+  try(suppressWarnings(cat(paste(...), file = path, sep = "\n", append = TRUE)), silent = TRUE)
 }
 
 .provision_attempt <- function(report, packages, library, backend, kind, code,
@@ -303,6 +342,12 @@ NULL
     error = NULL, warnings = character()
   )
   report$events[[i]] <- event
+  # Only publish plain package names. A remote or local reference can contain secrets.
+  if (!is.null(getOption("renvvv.cli.progress"))) {
+    count <- length(packages)
+    label <- if (count == 1L && grepl("^[A-Za-z][A-Za-z0-9.]{0,63}$", packages)) packages else count
+    .provision_progress(i, kind, backend, label)
+  }
   on.exit({
     event$warnings <- I(event$warnings)
     event$elapsed <- proc.time()[["elapsed"]] - started
@@ -322,7 +367,8 @@ NULL
 .provision_cached <- function(report, packages, library) {
   if (is.null(report)) return(invisible(NULL))
   for (package in packages) {
-    .provision_note(report, package, "cached", .provision_installed(package, library))
+    .provision_note(report, package, "cached",
+                    .provision_installed(package, library, report$repositories))
   }
 }
 
@@ -384,7 +430,7 @@ NULL
     package <- row$package
     note <- report$notes[[package]]
     library <- report$library
-    after <- .provision_installed(package, library)
+    after <- .provision_installed(package, library, report$repositories)
     events <- Filter(function(event) package %in% event$packages, report$events)
     primary <- Filter(function(event) event$library == library &&
                         event$backend != "renv-cache", events)

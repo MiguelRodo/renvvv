@@ -9,6 +9,19 @@ Use \code{details = TRUE} with \code{\link[=renv3_install]{renv3_install()}}, \c
 plain list rather than the legacy invisible \code{TRUE}. The same option is
 supported by the \verb{renvvv_*} aliases.
 }
+\section{Progress and automation}{
+
+Provisioning messages describe the selected project and strategy, changes
+of backend, and results. Set \code{options(renvvv.quiet = TRUE)} to suppress
+strategy messages, or use \code{suppressMessages()} to silence R messages from
+the operation as well. Check the structured result when automating a run.
+A completed call can leave packages unresolved.
+
+The CLI sends progress to standard error. Use \verb{renv3 restore --quiet --json}
+to receive only the result on standard output. A partial or failed package
+result exits with code 2. Fatal errors exit with code 1.
+}
+
 \section{Result fields}{
 
 \itemize{

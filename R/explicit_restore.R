@@ -7,8 +7,11 @@
 #' All three functions are also available with the `renvvv_` prefix.
 #'
 #' `renv3_restore_exact()` requires a lockfile, skips discovery and requests
-#' the staged `exact` policy. It can replace existing versions to restore
-#' the pins. Both policies preserve Git pins and leave lockfiles alone.
+#' the staged `exact` policy. It tries cache-aware pak for eligible repository
+#' packages in the project lockfile and uses native renv for pinned archives,
+#' unsupported records and recovery. An explicit `lockfile` uses native renv.
+#' It can replace existing versions to restore the pins. Both policies
+#' preserve Git pins and leave lockfiles alone.
 #'
 #' With no project lockfile, relaxed restoration calls [renvvv_init()] with
 #' `snapshot = FALSE`. This initialises the project and may add renv startup
@@ -19,20 +22,37 @@
 #'   requires the default project library.
 #' @param lockfile Optional lockfile path or parsed lockfile. Defaults to
 #'   the project's active profile.
-#' @param scan Discover dependencies absent from the lockfile using
-#'   [renv::dependencies()]. Use `FALSE` to limit restoration to the lockfile
+#' @param scan Check DESCRIPTION version requirements, including the active
+#'   profile's `Config/renv/profiles/<profile>/dependencies` field, and
+#'   discover dependencies absent from the lockfile using
+#'   [renv::dependencies()]. Discovery respects the project's ignored
+#'   packages. If renv reports a parse problem, readable files still
+#'   contribute requests and the report records an incomplete scan.
+#'   Use `FALSE` to limit restoration to the lockfile
 #'   or initialise a bare project when there is none. Newly discovered
 #'   repository packages and their hard dependencies are considered in memory
 #'   using installed packages, the renv cache and the lockfile's repository
 #'   indexes. A project DESCRIPTION declaring Remotes requires explicit
 #'   pins for missing dependencies. The additional pass never replaces an
 #'   installed package, even if its version is incompatible.
+#' @param bioc Optional Bioconductor release, for example `"3.20"`. Only
+#'   population and its relaxed alias can request an in-memory migration.
+#'   By default the locked release is preserved. An explicit change requires
+#'   an existing lockfile and a compatible release. Git pins stay fixed.
 #' @inheritParams renv3_restore
 #' @return Invisibly, a provisioning result by default. For a scanned
 #'   lockfile, `scan$requested` lists additional direct dependencies,
 #'   `scan$planned` lists provisional records including transitive dependencies
-#'   and `scan$unresolved` explains discovery failures. See `packages` for
-#'   actual outcomes. Additions make the result a development environment,
+#'   and `scan$unresolved` explains discovery failures. `scan$stale` reports
+#'   locked versions outside the project's DESCRIPTION requirements. The
+#'   `bioconductor` report records explicit release changes. See `packages` for
+#'   actual outcomes. A required missing project renv pin is recovered only
+#'   at its exact identity, into an empty destination. `renv_pin` describes
+#'   that attempt. If DESCRIPTION requires renv directly, the scan also
+#'   checks that it loads from the target library, even without a lockfile.
+#'   `scan$discovery_issues` keeps failures found before version checks.
+#'   `scan$version_only` is true when only version checks prevented completion.
+#'   Additions make the result a development environment,
 #'   never an exact restore. With `details = FALSE`, invisibly returns
 #'   `TRUE` after the attempt, even on partial success.
 #' @examples
@@ -45,33 +65,76 @@
 #' @export
 renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
                             prefer_binaries = TRUE, ncpus = NULL, details = TRUE,
-                            scan = TRUE) {
+                            scan = TRUE, bioc = NULL) {
   .provision_project(project)
   if (!is.logical(scan) || length(scan) != 1L || is.na(scan)) {
     stop("scan must be TRUE or FALSE.", call. = FALSE)
   }
   if (is.null(lockfile) && !file.exists(renv::paths$lockfile(project = project))) {
+    if (!is.null(bioc)) stop("Bioconductor migration requires a lockfile.")
     if (!is.null(library)) stop("Initialisation requires the default project library.")
-    return(renvvv_init(project = project, packages = if (!scan) character(),
-                       snapshot = FALSE, prefer_binaries = prefer_binaries,
-                       ncpus = ncpus, details = details))
+    .strategy("No lockfile. Initialising project infrastructure without taking a snapshot.")
+    result <- renvvv_init(project = project, packages = if (!scan) character(),
+                          snapshot = FALSE, prefer_binaries = prefer_binaries,
+                          ncpus = ncpus, details = details)
+    if (!scan) return(invisible(result))
+    return(.populate_finish(result, details, .populate_requirements(project, NULL),
+                            renv::paths$library(project = project)))
   }
   args <- .provision_target_args(list(project = project, library = library, lockfile = lockfile))
   args$lockfile <- .recovery_lock(args)
+  .strategy_start("Populating the project", project, args$library, lockfile,
+                  "Allow compatible newer versions immediately. Preserve Git pins and the lockfile.",
+                  if (scan) " Then scan for missing dependencies.", lock = args$lockfile)
+  old <- options(renvvv.strategy.started = TRUE)
+  on.exit(options(old), add = TRUE)
+  requirements <- if (scan) .populate_requirements(project, args$lockfile)
+  release <- .populate_bioc(args$lockfile, bioc)
+  unavailable <- release$report$unavailable
+  original <- args$lockfile$Packages[c(names(release$report$substitutions), names(unavailable))]
+  args$lockfile <- release$lock
+  pin <- .populate_renv(args$lockfile, args$library, project,
+                        project_requires = isTRUE(requirements$renv))
+  # Carry the original requests into the shared reporter, never into renv.
+  attr(args$lockfile, "renvvv.population") <- list(original = original, pin = pin,
+                                                   unavailable = unavailable)
   result <- renvvv_restore(
     args_restore = args, binary_policy = "exact_or_newer",
     prefer_binaries = prefer_binaries, ncpus = ncpus, details = details
   )
+  if (isTRUE(details) && !is.null(release$report)) result$bioconductor <- release$report
   if (!scan) return(invisible(result))
+  args$lockfile <- release$lock
+  .populate_discover(args, requirements, pin, result, prefer_binaries, ncpus, details)
+}
 
+.populate_discover <- function(args, requirements, pin, result, prefer_binaries, ncpus, details) {
   # Isolate the locked restore from solver repairs triggered by new packages.
   # Never publish replacements in the second pass, even for transitive deps.
+  project <- args$project
   lock <- args$lockfile
-  extra <- tryCatch(.restore_scan(project, lock, .provision_library(args$library)),
+  if (!.recovery_cache_enabled(project)) {
+    old <- options(renv.config.cache.enabled = FALSE)
+    on.exit(options(old), add = TRUE)
+  }
+  .strategy("Scanning for missing dependencies without replacing installed packages.")
+  extra <- tryCatch(.restore_scan(project, lock, args$library),
                     error = function(e) list(unresolved = c(scan = conditionMessage(e))))
   if (length(extra$records)) {
-    cli::cli_alert_info("Additional development requests: {.pkg {names(extra$records)}}")
+    .strategy("Adding ", length(extra$records), " development requests without snapshotting.")
     args$lockfile$Packages <- c(lock$Packages, extra$records)
+    # A newly discovered client can be the first package to require project renv.
+    clients <- names(Filter(function(record) "renv" %in% record$Requirements, extra$records))
+    if (length(clients)) {
+      if (is.null(pin)) {
+        pin <- .populate_renv(args$lockfile, args$library, project,
+                              skip = names(lock$Packages))
+      } else {
+        pin$dependents <- union(pin$dependents, clients)
+      }
+      attr(args$lockfile, "renvvv.population") <- list(pin = pin)
+      if (isTRUE(details)) result$renv_pin <- pin
+    }
     additions <- renvvv_restore(
       args_restore = args, binary_policy = "exact_or_newer", skip = names(lock$Packages),
       retain_installed = TRUE, prefer_binaries = prefer_binaries, ncpus = ncpus, details = details
@@ -93,13 +156,53 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       result <- .init_merge(result, additions)
     }
   }
-  for (pkg in names(extra$unresolved)) {
-    cli::cli_alert_warning("Cannot safely add {pkg}: {extra$unresolved[[pkg]]}")
+  if (requirements$renv && identical(pin$action, "blocked")) extra$unresolved["renv"] <- pin$reason
+  .populate_finish(result, details, requirements, args$library, extra)
+}
+
+.populate_versions <- function(requirements, library, base = .recovery_base_packages(),
+                               unresolved = NULL) {
+  stale <- requirements$stale
+  deps <- requirements$constraints
+  for (i in seq_len(nrow(deps))) {
+    pkg <- deps$package[i]
+    have <- if (pkg == "R") as.character(getRversion()) else
+      .pkg_installed_version(pkg, c(library, if (pkg %in% base) .Library))
+    if (!is.null(stale[[pkg]])) stale[[pkg]]$installed <- have
+    if (is.na(have) || !isTRUE(.recovery_version_ok(have, deps$operator[i], deps$version[i]))) {
+      actual <- if (is.na(have)) "it is missing" else paste("the installed version is", have)
+      reason <- paste("DESCRIPTION requires", pkg, deps$operator[i], deps$version[i], "but", actual)
+      if (pkg %in% names(unresolved)) reason <- paste(reason, unresolved[[pkg]], sep = ". ")
+      unresolved[pkg] <- reason
+    }
+  }
+  list(stale = stale, unresolved = unresolved)
+}
+
+.populate_finish <- function(result, details, requirements, library, extra = NULL) {
+  issues <- extra$unresolved
+  if (is.null(extra) && isTRUE(details)) issues <- unlist(result$scan$discovery_issues)
+  if (!is.null(requirements$description_issue)) issues["DESCRIPTION"] <- requirements$description_issue
+  # Without a lockfile, initialisation leaves renv to the project bootstrap.
+  if (is.null(extra) && requirements$renv && !.populate_renv_usable(library)) {
+    issues["renv"] <- "Missing or unusable in the final library."
+  }
+  scan <- .populate_versions(requirements, library, unresolved = issues)
+  for (pkg in names(scan$unresolved)) {
+    cli::cli_alert_warning("Unresolved {pkg}: {scan$unresolved[[pkg]]}")
   }
   if (isTRUE(details)) {
-    result$scan <- list(requested = extra$requested, planned = names(extra$records),
-                        unresolved = extra$unresolved)
-    if (length(extra$unresolved) && identical(result$status, "complete")) result$status <- "partial"
+    if (!is.null(extra)) scan <- c(list(requested = extra$requested, planned = names(extra$records)), scan)
+    if (length(issues)) scan$discovery_issues <- as.list(issues)
+    if (length(scan$unresolved) && identical(result$status, "complete")) {
+      if (!length(issues)) scan$version_only <- TRUE
+      result$status <- "partial"
+    }
+    result$scan <- scan
+    # Install failures live in the package rows, outside the discovery report.
+    .strategy("Population ", result$status, ".",
+              if (length(scan$planned)) paste0(" Additional packages planned: ", length(scan$planned), "."),
+              if (length(scan$unresolved)) paste0(" Discovery or version issues: ", length(scan$unresolved), "."))
   }
   invisible(result)
 }
@@ -112,8 +215,10 @@ renv3_restore_relaxed <- renv3_populate
 #' @export
 renv3_restore_exact <- function(project = getwd(), library = NULL, lockfile = NULL,
                                  prefer_binaries = TRUE, ncpus = NULL, details = TRUE) {
+  args <- list(project = project, library = library)
+  args$lockfile <- lockfile
   renvvv_restore(
-    args_restore = list(project = project, library = library, lockfile = lockfile),
+    args_restore = args,
     binary_policy = "exact", prefer_binaries = prefer_binaries,
     ncpus = ncpus, details = details
   )
@@ -131,16 +236,70 @@ renvvv_restore_relaxed <- renv3_restore_relaxed
 #' @export
 renvvv_restore_exact <- renv3_restore_exact
 
+# The active profile can impose a higher minimum than the root DESCRIPTION.
+# A locked Git commit can be exact and still be too old for the project.
+.populate_requirements <- function(project, lock) {
+  desc <- tryCatch(.snapshot_description(project, "explicit"), error = identity)
+  description_issue <- NULL
+  if (inherits(desc, "error")) {
+    description_issue <- "Could not read a single valid project DESCRIPTION record."
+    desc <- NULL
+  }
+  deps <- .project_description_deps(desc, Sys.getenv("RENV_PROFILE"))
+  malformed <- anyNA(deps$package)
+  direct <- deps[!is.na(deps$package), ]
+  renv <- "renv" %in% direct$package
+  deps <- direct[!is.na(direct$operator) & nzchar(direct$operator), ]
+  invalid <- is.na(numeric_version(deps$version, strict = FALSE))
+  if (malformed || any(invalid)) {
+    description_issue <- "Invalid dependency declaration in project DESCRIPTION."
+    deps <- deps[!invalid, ]
+  }
+  stale <- list()
+  for (i in seq_len(nrow(deps))) {
+    pkg <- deps$package[i]
+    version <- lock$Packages[[pkg]]$Version
+    if (length(version) != 1L) next
+    if (isTRUE(.recovery_version_ok(version, deps$operator[i], deps$version[i]))) next
+    stale[[pkg]] <- list(locked = version, operator = deps$operator[i], required = deps$version[i])
+    .strategy("Stale lockfile. ", pkg, " ", version, " does not meet the DESCRIPTION requirement ",
+              if (deps$operator[i] == ">=") "of at least " else "for version ", deps$version[i], ".")
+  }
+  list(renv = renv, direct = direct, constraints = deps, stale = stale,
+       description_issue = description_issue)
+}
+
 .restore_scan <- function(project, lock, library) {
-  deps <- renv::dependencies(project, progress = FALSE, errors = "fatal")
+  library <- .provision_library(library)
+  root <- NULL
+  path <- if (!is.null(project)) normalizePath(project, winslash = "/")
+  if (!is.null(path) && startsWith(library, paste0(path, "/"))) {
+    # Keep renv's project root and user patterns, including custom roots and raw regexes.
+    find_root <- get0("renv_dependencies_root", asNamespace("renv"), inherits = FALSE)
+    patterns <- get0("renv_renvignore_pattern_extra", asNamespace("renv"), inherits = FALSE)
+    if (is.function(find_root)) root <- find_root(project)
+    if (is.null(root)) root <- path
+    if (is.function(patterns)) {
+      exclude <- c(patterns("exclude", root), paste0("^\\Q", library, "/\\E$"))
+      old <- options(renv.renvignore.exclude = structure(exclude, asis = TRUE))
+      on.exit(options(old), add = TRUE)
+    }
+  }
+  scan <- .discover_dependencies(project, root = root)
+  deps <- scan$deps
+  issues <- if (!is.null(scan$issue)) c(scan = scan$issue)
   protected <- c(names(lock$Packages), .recovery_base_packages(), "renv", "R")
   requested <- setdiff(deps$Package, protected)
-  if (!length(requested)) return(list(requested = character()))
+  if (!length(requested)) return(list(requested = character(), unresolved = issues))
   repos <- .recovery_scope(list(R = lock$R), required = TRUE)
   repos <- repos[!grepl("/container-binaries/|/__linux__/", repos)]
   if (!length(repos)) stop("No source repository in the lockfile.")
   description <- file.path(project, "DESCRIPTION")
-  if (file.exists(description) && !is.na(read.dcf(description, "Remotes")[1L, 1L])) {
+  remotes <- if (file.exists(description)) tryCatch(
+    read.dcf(description, "Remotes"),
+    error = function(e) stop("Could not check project DESCRIPTION for Remotes.")
+  )
+  if (any(!is.na(remotes))) {
     stop("Project declares Remotes. Pin missing packages explicitly before scanning.")
   }
 
@@ -201,7 +360,7 @@ renvvv_restore_exact <- renv3_restore_exact
     unresolved[blocked] <- "Unresolved hard dependency."
     records[blocked] <- NULL
   }
-  list(requested = requested, records = records, unresolved = unresolved)
+  list(requested = requested, records = records, unresolved = c(issues, unresolved))
 }
 
 .scan_cached <- function(pkg, library, repos, bioc, acceptable) {

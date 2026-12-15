@@ -392,6 +392,40 @@ test_that("independent real cache hits survive an invalid batch offline", {
   expect_identical(tools::md5sum(cache_files), original_cache)
 })
 
+test_that("native cache restore refuses unrelated entries before moving packages", {
+  skip_if_not_installed("renv", "1.2.4")
+  box <- .recovery_sandbox()
+  repo <- c(CRAN = .empty_repo())
+  old <- options(repos = repo, renv.config.repos.override = repo)
+  on.exit(options(old), add = TRUE)
+  lockfile <- file.path(box$project, "renv.lock")
+  renv::lockfile_write(list(Packages = list(cacheFirst = list(
+    Package = "cacheFirst", Version = "1.0.0", Source = "Repository", Repository = "CRAN"
+  ))), file = lockfile)
+  original <- tools::md5sum(lockfile)
+  for (pkg in c("cacheFirst", "cliFixture")) {
+    path <- renv::paths$cache(pkg, "2.0.0", "testhash", pkg)
+    dir.create(file.path(path, "Meta"), recursive = TRUE)
+    desc <- c(Package = pkg, Version = "2.0.0")
+    if (pkg == "cacheFirst") desc <- c(desc, Imports = "cliFixture")
+    write.dcf(as.list(desc), file.path(path, "DESCRIPTION"))
+    .write_cache_metadata(path, desc)
+  }
+  marker <- file.path(box$library, "cliFixture", "keep")
+  dir.create(dirname(marker))
+  writeLines("original", marker)
+  testthat::local_mocked_bindings(
+    .renv_cache_rename = function(...) stop("Unexpected move"),
+    .renv_restore_update_actual = function(...) stop("Unexpected fallback")
+  )
+  expect_error(suppressMessages(renv3_restore(
+    backend = "native", prefer_cache = TRUE, prefer_binaries = FALSE,
+    args_restore = list(project = box$project, library = box$library)
+  )), "Refusing to replace an unrecognized library entry: .*cliFixture")
+  expect_identical(readLines(marker), "original")
+  expect_identical(tools::md5sum(lockfile), original)
+})
+
 test_that("cache errors restore library paths and permit fallback", {
   skip_if_not_installed("renv", "1.2.4")
   library <- tempfile("renvvv-library-")
@@ -422,6 +456,9 @@ test_that("cache errors restore library paths and permit fallback", {
 })
 
 test_that("cache misses retain normal installation and arguments", {
+  library <- tempfile("renvvv-library-")
+  dir.create(library)
+  on.exit(unlink(library, recursive = TRUE))
   calls <- list()
   cache_prompt <- NULL
   testthat::local_mocked_bindings(
@@ -439,10 +476,10 @@ test_that("cache misses retain normal installation and arguments", {
     prefer_cache = TRUE,
     prefer_binaries = FALSE,
     prompt = TRUE,
-    args_install = list(library = tempdir())
+    args_install = list(library = library)
   ))
   expect_equal(calls, list(
-    "missingpkg", TRUE, list(library = tempdir())
+    "missingpkg", TRUE, list(library = library)
   ))
   expect_true(cache_prompt)
 })
@@ -567,9 +604,31 @@ test_that("restore and update filter skips before cache lookup", {
       skip = "skippedpkg",
       prefer_cache = TRUE
     ))
-    expect_equal(cached, c("cachedpkg", "missingpkg"))
+    expect_equal(as.character(cached), c("cachedpkg", "missingpkg"))
+    expect_identical(attr(cached, "init_constraints")$retained,
+                     if (restore) c("skippedpkg", "renv"))
     expect_equal(remaining, "missingpkg")
   }
+})
+
+test_that("cache preference leaves direct and transitive Git pins to locked restore", {
+  records <- list(client = list(Package = "client", Source = "Repository"),
+                  pinned = list(Package = "pinned", Source = "GitHub", RemoteSha = strrep("a", 40)))
+  restored <- NULL
+  testthat::local_mocked_bindings(
+    .cache_locked_hits = function(records) character(),
+    .renv_install_cached = function(packages, ...) {
+      expect_identical(as.character(packages), "client")
+      expect_identical(attr(packages, "init_constraints")$retained, c("pinned", "renv"))
+      "client"
+    },
+    .renv_restore_update_actual = function(pkg, ...) restored <<- pkg
+  )
+  .renv_restore_or_update_actual_wrapper(
+    pkg = c("client", "owner/pinned"), act = TRUE, restore = TRUE, source = "CRAN",
+    biocmanager_install = FALSE, prefer_cache = TRUE, lockfile_packages = records
+  )
+  expect_identical(restored, "owner/pinned")
 })
 
 test_that("disabled sources never consult the cache", {
@@ -597,6 +656,69 @@ test_that("cache restore uses the requested project's library", {
     args_restore = list(project = project)
   ))
   expect_equal(target, renv::paths$library(project = project))
+})
+
+test_that("project cache opt-out skips exact and substitute lookups in restore and init", {
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.cache.enabled = TRUE, renv.settings.use.cache = NULL)
+  on.exit(options(old), add = TRUE)
+  renv::settings$use.cache(FALSE, project = sb$project)
+  lock <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(list(Packages = list(cacheFirst = list(
+    Package = "cacheFirst", Version = "1.0.0", Source = "Repository", Repository = "CRAN"
+  ))), file = lock)
+  original <- tools::md5sum(lock)
+  restored <- installed <- NULL
+  testthat::local_mocked_bindings(
+    .cache_locked_hits = function(...) stop("Unexpected lock lookup"),
+    .renv_install_cached = function(...) stop("Unexpected substitute lookup"),
+    .renv_restore_update_actual = function(pkg, ..., args_restore, args_install) {
+      restored <<- list(pkg, args_restore$library, args_install$library)
+    },
+    .renv_install_robust_impl = function(packages, ..., args_install) {
+      installed <<- list(packages, args_install$project, args_install$library)
+    }
+  )
+  suppressMessages(renv3_restore(
+    prefer_cache = TRUE, prefer_binaries = FALSE,
+    args_restore = list(project = sb$project, library = sb$library)
+  ))
+  expect_identical(restored, list("cacheFirst", sb$library, sb$library))
+  expect_identical(tools::md5sum(lock), original)
+
+  unlink(lock)
+  dir.create(file.path(sb$project, "renv"), showWarnings = FALSE)
+  file.create(file.path(sb$project, "renv", "activate.R"))
+  suppressMessages(renv3_init(sb$project, "cacheFirst", snapshot = FALSE,
+                               backend = "native", prefer_binaries = FALSE))
+  expect_identical(installed, list("cacheFirst", sb$project, renv::paths$library(project = sb$project)))
+  expect_false(file.exists(lock))
+})
+
+test_that("global cache opt-out reaches install, update and isolated workers", {
+  skip_if_not_installed("callr")
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.cache.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  expect_identical(.provision_r(function() Sys.getenv("RENV_CONFIG_CACHE_ENABLED")), "FALSE")
+  targets <- character()
+  testthat::local_mocked_bindings(
+    .check_renv_activation = function() NULL,
+    .renv_lockfile_read_pkgs = function() list(cacheFirst = list(Source = "Repository")),
+    .renv_install_cached = function(...) stop("Unexpected cache lookup"),
+    .renv_install_robust_impl = function(..., args_install) {
+      targets <<- c(targets, args_install$library)
+    },
+    .renv_restore_update_actual = function(..., args_update) {
+      targets <<- c(targets, args_update$library)
+    }
+  )
+  target <- list(library = sb$library)
+  suppressMessages(renv3_install("cacheFirst", args_install = target, backend = NULL,
+                                  prefer_cache = TRUE, prefer_binaries = FALSE))
+  suppressMessages(renv3_update(args_update = target, backend = NULL,
+                                 prefer_cache = TRUE, prefer_binaries = FALSE))
+  expect_identical(targets, rep(sb$library, 2L))
 })
 
 test_that("public restore and update forward cache preference", {

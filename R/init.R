@@ -7,8 +7,10 @@
 #' lockfile.
 #'
 #' If the project has neither a lockfile nor `renv/activate.R`, it is set up
-#' with `renv::init(bare = TRUE)`, which copies the loaded renv into the
-#' project library rather than downloading one. An existing project, including
+#' with `renv::init(bare = TRUE)`. A new library receives a copy of the
+#' loaded renv. If a working project renv is already installed, initialisation
+#' preserves it and configures activation for that version. Initialisation
+#' stops if the existing installation cannot be verified. An existing project, including
 #' its lockfile and renv version, is used as it is. The current session's
 #' library paths and working directory are not changed and the project is not
 #' loaded. Dependencies that are installed only in the session's other
@@ -18,13 +20,16 @@
 #' @param packages Character vector of packages to install, with the references
 #'   accepted by [renv3_install()]. `NULL` (default) installs the packages
 #'   that `renv::dependencies()` finds in the project, other than base
-#'   packages and renv. Discovery keeps installed versions satisfying hard
+#'   packages, renv and the project's ignored packages. An incomplete scan
+#'   retains readable discoveries and prevents a snapshot.
+#'   Discovery keeps installed versions satisfying hard
 #'   DESCRIPTION requirements and uses existing lockfile versions as minimums.
 #'   For exact versions and source identities use [renvvv_restore()].
 #'   `character(0)` installs nothing.
 #' @param prefer_cache Logical. Prefer the newest cached version of each
 #'   package, downloading only on a cache miss; see [renv3_install()].
-#'   Default is `TRUE`.
+#'   Default is `TRUE`. Disabling renv's installed-package cache disables
+#'   this preference.
 #' @param snapshot Logical. Whether to write the lockfile with
 #'   `renv::snapshot()` afterwards. Default is `TRUE`.
 #' @param details Logical. If `TRUE`, return the
@@ -73,21 +78,38 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   old <- options(renv.config.auto.snapshot = FALSE)
   on.exit(options(old), add = TRUE)
   lockfile <- renv::paths$lockfile(project = project)
-  if (!file.exists(lockfile) && !file.exists(file.path(project, "renv", "activate.R"))) {
-    cli::cli_alert_info("Initialising a bare renv project in {.path {project}}.")
+  prefer_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(project)
+  .strategy_start("Initialise", project, NULL, lockfile,
+    if (is.null(packages)) "Discover dependencies and retain versions meeting project requirements." else
+      "Use the supplied package list.",
+    if (isTRUE(prefer_cache)) " Prefer cached versions.",
+    if (isTRUE(snapshot)) " Snapshot the project afterwards." else " Skip the snapshot.")
+  root <- .project_renv_root(project)
+  if (!file.exists(lockfile) && !file.exists(file.path(root, "activate.R"))) {
+    .project_infrastructure_check(project)
+    .strategy("No lockfile or activation script found. Creating a bare renv project.")
     old_libpaths <- .libPaths()
     on.exit(.libPaths(old_libpaths), add = TRUE)
-    init_args <- list(project = project, bare = TRUE, restart = FALSE)
-    if ("load" %in% names(formals(renv::init))) init_args$load <- FALSE
-    do.call(renv::init, init_args)
+    # renv 1.3.1 can remove the saved profile while writing bare infrastructure.
+    selector <- file.path(root, "profile")
+    if (file.exists(selector)) {
+      saved <- readBin(selector, "raw", file.size(selector))
+      on.exit(if (.recovery_absent(selector)) writeBin(saved, selector), add = TRUE)
+    }
+    .init_bare(project, root)
   }
   library <- renv::paths$library(project = project)
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
 
+  check_dependencies <- is.null(packages) || length(packages) > 0L
+  scan_issue <- NULL
   bounds <- NULL
   retained <- character()
   if (is.null(packages)) {
-    deps <- renv::dependencies(project, progress = FALSE)
+    scan <- .discover_dependencies(project)
+    deps <- scan$deps
+    scan_issue <- scan$issue
+    if (!is.null(scan_issue)) .strategy(scan_issue, " Continuing with discovered packages.")
     base <- rownames(utils::installed.packages(priority = "base"))
     packages <- setdiff(unique(deps$Package), c("renv", base))
     bounds <- .init_bounds(deps, lockfile)
@@ -102,28 +124,36 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   args_install <- list(library = library)
   if (!isTRUE(prefer_cache)) args_install$project <- project
   install <- function(packages) {
-    # Carry discovery metadata with the request, including in isolated workers.
-    if (isTRUE(prefer_cache) && !is.null(bounds)) {
-      attr(packages, "init_constraints") <- list(bounds = bounds, retained = retained)
+    if (isTRUE(prefer_cache)) {
+      # A cached dependency must not replace the renv used for activation.
+      if (!is.na(.pkg_installed_version("renv", library)) &&
+          !"renv" %in% vapply(packages, .extract_pkg_name, character(1))) {
+        retained <- c(retained, "renv")
+      }
+      attr(packages, "init_constraints") <- list(
+        project = project, bounds = bounds, retained = retained
+      )
     }
+    previous <- options(renvvv.strategy.started = TRUE)
+    on.exit(options(previous))
     renvvv_install(packages, args_install = args_install, prefer_cache = prefer_cache,
                    details = details, ...)
   }
   result <- if (length(packages)) {
-    cli::cli_alert_info("Installing project dependencies: {.pkg {packages}}")
+    .strategy("Retaining ", length(retained), " packages. Requesting ", length(packages), ".")
     install(packages)
   } else {
-    cli::cli_alert_info("No packages to install.")
+    .strategy("No direct installs needed. Retaining ", length(retained), " packages.")
     if (isTRUE(details)) .provision_result(.provision_begin("init", character(), library = library, use_pak = FALSE))
   }
   # Dependencies satisfied only by the caller's libraries must also be in the
   # project library, or the project cannot load them and the snapshot fails.
   attempted <- character()
-  repeat {
+  while (check_dependencies) {
     missing <- setdiff(.init_missing_deps(library), attempted)
     if (!length(missing)) break
     attempted <- c(attempted, missing)
-    cli::cli_alert_info("Installing dependencies missing from the project library: {.pkg {missing}}")
+    .strategy("Adding ", length(missing), " dependencies missing from the project library.")
     result <- .init_merge(result, install(missing))
   }
 
@@ -151,10 +181,15 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     }
   }
 
+  if (!is.null(scan_issue) && isTRUE(details)) {
+    result$scan <- list(discovery_issues = list(scan = scan_issue))
+    if (identical(result$status, "complete")) result$status <- "partial"
+  }
   written <- FALSE
   snapshot_error <- NULL
   if (isTRUE(snapshot)) {
     written <- tryCatch({
+      if (!is.null(scan_issue)) stop(scan_issue, call. = FALSE)
       if (length(invalid)) stop("Unmet version requirements for ", paste(invalid, collapse = ", "))
       renv::snapshot(project = project, library = library, prompt = FALSE)
       TRUE
@@ -164,6 +199,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     })
   }
   if (!is.null(snapshot_error)) {
+    .strategy("Snapshot failed. The project lockfile was not written.")
     if (!isTRUE(details)) {
       stop("renvvv_init() did not complete: the lockfile was not written: ",
            snapshot_error, call. = FALSE)
@@ -171,6 +207,9 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     cli::cli_alert_danger("The lockfile was not written: {snapshot_error}")
     if (identical(result$status, "complete")) result$status <- "partial"
   }
+  .strategy("Initialisation ", if (isTRUE(details)) result$status else "attempts finished",
+            ". Retained ", length(retained), ", requested ", length(packages) + length(attempted),
+            if (written) ". Snapshot completed." else ". No snapshot written.")
   if (!isTRUE(details)) return(invisible(TRUE))
   result$operation <- "init"
   result$elapsed <- proc.time()[["elapsed"]] - started
@@ -182,7 +221,8 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
 }
 
 .init_bounds <- function(deps, lockfile) {
-  bounds <- deps[deps$Type %in% c("Depends", "Imports", "LinkingTo") &
+  fields <- .project_description_fields(Sys.getenv("RENV_PROFILE"))
+  bounds <- deps[deps$Type %in% fields &
                    nzchar(deps$Require), c("Package", "Require", "Version")]
   if (file.exists(lockfile)) {
     records <- renv::lockfile_read(lockfile)$Packages
@@ -226,4 +266,105 @@ renvvv_init <- renv3_init
   result$status <- .provision_status(result$packages)
   result$elapsed <- result$elapsed + extra$elapsed
   result
+}
+
+.init_bare <- function(project, root) {
+  args <- list(project = project, bare = TRUE, restart = FALSE)
+  if ("load" %in% names(formals(renv::init))) args$load <- FALSE
+  library <- renv::paths$library(project = project)
+  path <- file.path(library, "renv")
+  if (.recovery_absent(path)) return(do.call(renv::init, args))
+
+  # Bare init copies the running renv, even over a working project installation.
+  # Redirect that copy and point the generated bootstrap at the original pin.
+  file <- file.path(path, "DESCRIPTION")
+  desc <- if (file.exists(file)) tryCatch(read.dcf(file)[1L, ], error = function(e) NULL)
+  version <- unname(desc["Version"])
+  sha <- if (isTRUE(grepl("^[[:xdigit:]]{40}$", desc["RemoteSha"]))) unname(desc["RemoteSha"])
+  if (!identical(unname(desc["Package"]), "renv") ||
+      !isTRUE(grepl("^[0-9]+([.][0-9]+)+$", version)) || !.populate_renv_usable(library)) {
+    stop("Cannot verify the existing project renv. Initialisation stopped.")
+  }
+  scratch <- tempfile("renvvv-init-")
+  if (!dir.create(scratch, mode = "0700")) stop("Cannot isolate bare initialisation.")
+  scratch <- normalizePath(scratch, winslash = "/", mustWork = TRUE)
+  on.exit(.recovery_release(scratch), add = TRUE)
+  old <- Sys.getenv("RENV_PATHS_LIBRARY", unset = NA)
+  on.exit(if (is.na(old)) Sys.unsetenv("RENV_PATHS_LIBRARY") else
+    Sys.setenv(RENV_PATHS_LIBRARY = old), add = TRUE)
+  Sys.setenv(RENV_PATHS_LIBRARY = scratch)
+  if (!startsWith(renv::paths$library(project = project), paste0(scratch, "/"))) {
+    stop("Cannot isolate the existing project renv.")
+  }
+  .strategy("Keeping the existing project renv ", version, " during initialisation.")
+  do.call(renv::init, args)
+  activate <- file.path(root, "activate.R")
+  if (!.upgrade_activation_matches(activate, version, sha)) {
+    lock <- file.path(scratch, "renv.lock")
+    renv::lockfile_write(list(R = list(Version = as.character(getRversion())), Packages = list()), lock)
+    pin <- list(Package = "renv", Version = version)
+    attr(pin$Version, "sha") <- sha
+    renv::record(list(renv = pin), lockfile = lock, project = project)
+    if (!.upgrade_activation_matches(activate, version, sha)) {
+      stop("Cannot activate the existing project renv.")
+    }
+  }
+  invisible(project)
+}
+
+.project_renv_root <- function(project) {
+  root <- Sys.getenv("RENV_PATHS_RENV", "renv")
+  if (grepl("^([~/\\\\]|[[:alpha:]]:[/\\\\])", root)) path.expand(root) else file.path(project, root)
+}
+
+.scan_dependencies <- function(path, ...) {
+  # Cached file results omit parse problems on subsequent scans in this session.
+  old <- options(renv.config.filebacked.cache = FALSE)
+  on.exit(options(old))
+  # renv prints source excerpts before signalling discovery problems.
+  utils::capture.output(deps <- renv::dependencies(path, progress = FALSE, ...))
+  deps
+}
+
+.discover_dependencies <- function(project, ...) {
+  issue <- NULL
+  deps <- withCallingHandlers(.project_dependencies(project, errors = "reported", ...),
+    renv.dependencies.problems = function(cnd) {
+      issue <<- "Dependency discovery was incomplete."
+    }
+  )
+  list(deps = deps, issue = issue)
+}
+
+.project_dependencies <- function(project, ...) {
+  deps <- .scan_dependencies(project, ...)
+  path <- file.path(project, "DESCRIPTION")
+  desc <- if (file.exists(path)) tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
+  ignored <- c(renv::settings$ignored.packages(project = project), .snapshot_self(project, desc))
+  if (length(ignored)) deps <- deps[!deps$Package %in% ignored, , drop = FALSE]
+  # A custom renv directory may expose the bootstrap's own imports to discovery.
+  activate <- file.path(.project_renv_root(project), "activate.R")
+  if (!file.exists(activate)) return(deps)
+  deps[!deps$Source %in% normalizePath(activate, winslash = "/"), , drop = FALSE]
+}
+
+.project_infrastructure_check <- function(project, upgrade = FALSE) {
+  root <- .project_renv_root(project)
+  settings <- path.expand(renv::paths$settings(project = project))
+  files <- c(file.path(project, c(".Rprofile", ".Rbuildignore")),
+             file.path(root, c("profile", "activate.R", ".gitignore")),
+             settings, file.path(dirname(settings), ".gitignore"))
+  if (upgrade) files <- c(files, renv::paths$lockfile(project = project))
+  if (any(dir.exists(files))) stop("Expected project infrastructure files.")
+  library <- renv::paths$library(project = project)
+  paths <- c(files, if (upgrade || startsWith(library, paste0(project, "/"))) library)
+  while (length(paths)) {
+    existing <- paths[file.exists(paths)]
+    if (any(nzchar(Sys.readlink(paths), keepNA = TRUE), na.rm = TRUE) ||
+        any(normalizePath(existing, winslash = "/", mustWork = TRUE) != existing)) {
+      stop("Unsafe linked project infrastructure path.")
+    }
+    paths <- unique(dirname(paths[dirname(paths) != paths]))
+    paths <- paths[paths != project]
+  }
 }
