@@ -127,7 +127,7 @@
 
 # renv's older sequential installer passes every download through its
 # override. Newer parallel installs need a separate retrieve and verify step.
-.install_request <- function(args) {
+.install_request <- function(args, pins = character()) {
   if (!identical(getOption("renvvv.provider.type"), "source")) {
     return(do.call(renv::install, args))
   }
@@ -152,11 +152,11 @@
   retrieve <- "retrieve" %in% getNamespaceExports("renv") &&
     "destdir" %in% names(formals(renv::retrieve))
   if (retrieve) {
-    args$packages <- .source_requests(args, dir, repos)
+    args$packages <- .source_requests(args, dir, repos, pins)
     if (!length(args$packages)) return(invisible(list()))
     # The verified records already contain the requested dependencies.
     args$dependencies <- FALSE
-    args$include <- NULL
+    args[c("include", "exclude")] <- NULL
   } else {
     override <- getOption("renv.download.override")
     prior <- options(renv.config.cache.enabled = FALSE, renv.download.override = function(url, destfile, ...) {
@@ -172,7 +172,7 @@
   .with_backend("native", do.call(renv::install, args))
 }
 
-.source_requests <- function(args, dir, repos) {
+.source_requests <- function(args, dir, repos, pins = character()) {
   override <- getOption("renv.download.override")
   origins <- list()
   cache <- .recovery_cache_enabled(args$project)
@@ -183,8 +183,8 @@
     renv::record(args$packages[git], lockfile = list(), project = args$project,
                  enrich = FALSE)$Packages
   }
-  hosts <- unlist(lapply(remotes, function(rec) if (.policy_git(rec)) rec$RemoteHost))
   download <- function(url, destfile, ...) {
+    hosts <- unlist(lapply(remotes, function(rec) if (.policy_git(rec)) rec$RemoteHost))
     candidates <- which(startsWith(url, paste0(repos, "/")))
     if (!length(candidates) && !(length(hosts) && any(startsWith(url, paste0("https://", hosts, "/"))))) {
       stop("Download outside selected repositories.")
@@ -210,12 +210,22 @@
   on.exit(set_paths(paths), add = TRUE)
   set_paths(c(args$library, .Library))
   specs <- c(as.list(args$packages[!git]), unname(remotes))
-  files <- suppressWarnings(renv::retrieve(specs, project = args$project, destdir = dir))
   roots <- c(vapply(args$packages[!git], .extract_pkg_name, ""), names(remotes))
+  lockfile <- NULL
+  if (length(pins)) {
+    # An omitted root can still pin a dependency. retrieve() needs a path
+    # to distinguish these records from the roots it should download.
+    lock <- renv::record(c(specs, as.list(pins)), project = args$project,
+                         lockfile = list(), enrich = FALSE)
+    remotes <- Filter(.policy_git, lock$Packages)
+    lockfile <- file.path(dir, "requests.lock")
+    renv::lockfile_write(lock, lockfile)
+    specs <- roots
+  }
+  files <- suppressWarnings(renv::retrieve(specs, project = args$project, destdir = dir,
+                                           lockfile = lockfile))
   if (!all(roots %in% names(files))) stop("Missing source archive.")
   if (isFALSE(args$dependencies)) files <- files[roots]
-  if (length(args$include)) files <- files[!names(files) %in% setdiff(roots, args$include)]
-  files <- files[!names(files) %in% args$exclude]
   lapply(names(files), function(pkg) {
     path <- files[[pkg]]
     remote <- remotes[[pkg]]

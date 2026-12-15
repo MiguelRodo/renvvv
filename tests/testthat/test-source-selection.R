@@ -1,0 +1,55 @@
+test_that("source root filters run before downloads and apply to retries", {
+  skip_on_cran()
+  skip_if_not("retrieve" %in% getNamespaceExports("renv"))
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  urls <- character()
+  old <- options(renv.download.override = function(url, ...) {
+    urls <<- c(urls, url)
+    utils::download.file(url, ...)
+  })
+  on.exit(options(old), add = TRUE)
+  omitted <- c("dcProbeUser", "dcProbe")
+  for (filter in list(list(include = "dcZAfter"), list(exclude = "dcProbeUser"))) {
+    urls <- character()
+    library <- tempfile(tmpdir = sb$root)
+    args <- c(list(project = sb$project, library = library, type = "source",
+                   repos = c(CRAN = fx$repo)), filter)
+    result <- renv3_install(c("dcProbeUser", "dcZAfter"), args_install = args, details = TRUE)
+    expect_identical(result$status, "complete")
+    expect_identical(result$packages[[1L]]$outcome, "skipped")
+    expect_identical(.recovery_run_fixture(library, "dcZAfter"), "1.0.0")
+    expect_false(any(dir.exists(file.path(library, omitted))))
+    expect_equal(nrow(renv3_cache_list(omitted)), 0L)
+    expect_true(any(grepl("dcZAfter_", urls, fixed = TRUE)))
+    expect_false(any(grepl("dcProbe", urls, fixed = TRUE)))
+  }
+
+  args$library <- tempfile(tmpdir = sb$root)
+  result <- suppressMessages(renv3_install(c("dcProbeUser", "dcMissing", "dcZAfter"),
+                                           args_install = args, details = TRUE))
+  expect_identical(result$status, "partial")
+  expect_gt(result$attempts, 1L)
+  expect_false("dcProbeUser" %in% unlist(lapply(result$attempt_log, `[[`, "packages")))
+  expect_false(any(grepl("dcProbe", urls, fixed = TRUE)))
+  expect_false(any(dir.exists(file.path(args$library, omitted))))
+  expect_equal(nrow(renv3_cache_list(omitted)), 0L)
+  expect_identical(.recovery_run_fixture(args$library, "dcZAfter"), "1.0.0")
+})
+
+test_that("excluded roots remain available as pinned dependencies of selected clients", {
+  skip_on_cran()
+  skip_if_not("retrieve" %in% getNamespaceExports("renv"))
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  args <- list(project = sb$project, library = sb$library, type = "source",
+               repos = c(CRAN = fx$repo), exclude = "dcDep")
+  path <- renv::paths$lockfile(project = sb$project)
+  renv::lockfile_write(fx$cases$right, path)
+  before <- tools::md5sum(path)
+  result <- renv3_install(c("dcLeft", "dcDep@1.0.0"), args_install = args, details = TRUE)
+  expect_identical(tools::md5sum(path), before)
+  expect_identical(result$status, "complete")
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
+  expect_identical(.recovery_run_fixture(sb$library, "dcLeft"), "1.0.0")
+})

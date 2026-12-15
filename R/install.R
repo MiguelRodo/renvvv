@@ -203,6 +203,21 @@ renvvv_install <- renv3_install
                                       selection = NULL, split_depth = 3L) {
   # Extract pure package names from references (e.g. "user/repo@v1" -> "repo")
   pkg_names <- vapply(packages, .extract_pkg_name, character(1))
+  pins <- character()
+  # Native renv filters roots before building the dependency graph. Filter
+  # before logging attempts so individual retries honour the same selection.
+  if (identical(getOption("renvvv.provider.type"), "source") &&
+      (length(args_install$include) || length(args_install$exclude))) {
+    keep <- !pkg_names %in% args_install$exclude
+    if (length(args_install$include)) keep <- keep & pkg_names %in% args_install$include
+    .provision_note(report, pkg_names[!keep], "skipped", "Filtered by include or exclude.")
+    if (!any(keep)) return(invisible(TRUE))
+    if (!isFALSE(args_install$dependencies)) {
+      pins <- packages[!keep & !grepl("^[A-Za-z][A-Za-z0-9.]*$", packages)]
+    }
+    packages <- packages[keep]
+    pkg_names <- pkg_names[keep]
+  }
 
   # Record installed versions for requested packages before installation
   old_versions <- vapply(
@@ -222,7 +237,7 @@ renvvv_install <- renv3_install
   install_failed <- FALSE
   tryCatch(
     .provision_attempt(report, packages, args_install$library, "renv", "install",
-                       .install_request(call_args)),
+                       .install_request(call_args, pins)),
     error = function(e) {
       .strategy("Batch install failed. Checking for missing or unchanged packages before retrying.")
       message("Error: ", .condition_message(e))
@@ -283,7 +298,7 @@ renvvv_install <- renv3_install
       call_args$packages <- batch
       tryCatch(
         .provision_attempt(report, batch, args_install$library, "pak", "install",
-                           strategy = "bisection", .install_request(call_args)),
+                           strategy = "bisection", .install_request(call_args, pins)),
         error = function(e) {
           if (.recovery_fatal(e)) stop(e)
           cli::cli_alert_warning("Batch installation failed for {.pkg {batch}}.")
@@ -322,7 +337,7 @@ renvvv_install <- renv3_install
           if (!is.null(selection)) "native",
           .provision_attempt(report, rem, args_install$library, "renv", "install",
                              strategy = if (!is.null(selection)) "native_fallback" else "individual",
-                             .install_request(single_call_args))
+                             .install_request(single_call_args, pins))
         )
 
         # Validate successful installation natively without loading namespaces
