@@ -137,7 +137,7 @@ renvvv_setup <- renv3_setup
   .strategy("Verifying the target library and project requirements.")
   issues <- as.list(phases$populate$scan$unresolved)
   # Re-evaluate version requirements after any explicit package updates.
-  issues[setdiff(requirements$constraints$package, "renv")] <- NULL
+  issues[requirements$constraints$package] <- NULL
   dir <- tempfile("renvvv-verify-")
   if (!dir.create(dir, mode = "0700")) stop("Could not create a verification directory.")
   on.exit(unlink(dir, recursive = TRUE))
@@ -152,14 +152,7 @@ renvvv_setup <- renv3_setup
       issues[[pkg]] <- "Missing or unusable in the final library."
     }
   }
-  for (i in which(!is.na(deps$operator) & nzchar(deps$operator))) {
-    pkg <- deps$package[i]
-    actual <- if (pkg == "R") as.character(getRversion()) else
-      .pkg_installed_version(pkg, c(library, if (pkg %in% base) .Library))
-    if (!isTRUE(.recovery_version_ok(actual, deps$operator[i], deps$version[i]))) {
-      issues[[pkg]] <- paste("DESCRIPTION requires", pkg, deps$operator[i], deps$version[i])
-    }
-  }
+  issues <- .populate_versions(requirements, library, base, issues)$unresolved
   verified <- length(setdiff(packages, names(issues)))
   list(operation = "verify", status = if (!length(issues)) "complete" else if (verified) "partial" else "failed",
        checked = length(packages), verified = verified, unresolved = issues)

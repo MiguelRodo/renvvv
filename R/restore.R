@@ -287,6 +287,24 @@ renv3_restore <- function(github = TRUE,
   if (!explicit) .check_renv_activation()
   if (release_urls) args_restore$lockfile <- lock
 
+  # Native renv can rewrite the shared bootstrap using the active profile's pin.
+  # Keep the script selected by init or an explicit upgrade, even on an error.
+  project <- args_restore$project
+  if (is.null(project)) project <- renv::project(default = getwd())
+  root <- Sys.getenv("RENV_PATHS_RENV", "renv")
+  if (!grepl("^(/|[[:alpha:]]:[/\\\\]|\\\\\\\\)", root)) root <- file.path(project, root)
+  activate <- file.path(root, "activate.R")
+  if (file.exists(activate)) {
+    read_script <- function() {
+      if (.recovery_is_link(root) || .recovery_is_link(activate) || dir.exists(activate)) {
+        stop("Unsafe linked project activation path.")
+      }
+      if (file.exists(activate)) readBin(activate, "raw", file.size(activate))
+    }
+    original <- read_script()
+    on.exit(if (!identical(original, read_script())) writeBin(original, activate), add = TRUE)
+  }
+
   selection <- NULL
   if (!is.null(backend)) {
     args_restore <- .provision_target_args(args_restore)

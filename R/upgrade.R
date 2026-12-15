@@ -88,7 +88,20 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
     }
     if (identical(before$Source, "Repository") && identical(before$Version, record$Version) &&
         identical(before$Repository, record$Repository)) record <- before
-    changed <- !identical(before, record)
+    name <- record$Repository
+    selected <- repos[name]
+    .recovery_scope(list(R = list(Repositories = selected)), required = TRUE)
+    existing <- lock$R$Repositories[[name]]
+    if (!is.null(existing) && .recovery_url(existing) != .recovery_url(selected) &&
+        !(.policy_cran_mirror(existing) && .policy_cran_mirror(selected))) {
+      stop("Repository name already maps to another URL in the lockfile. Supply a distinct name.")
+    }
+    if (is.null(lock)) {
+      lock <- list(R = list(Version = as.character(getRversion()), Repositories = repos))
+    }
+    if (is.null(existing)) lock$R$Repositories[[name]] <- unname(selected)
+    write_lock <- is.null(existing) || !identical(before, record)
+    changed <- write_lock
   }
   # Native upgrade skips installation when the lock record already matches.
   if (!.upgrade_matches(library, record)) {
@@ -105,14 +118,11 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
   }
   activate <- file.path(project, "renv/activate.R")
   sha <- if (version == "main") record$RemoteSha
-  if (version != "main" && !identical(before, record)) {
-    if (is.null(lock)) {
-      lock <- list(R = list(Version = as.character(getRversion()), Repositories = repos),
-                   Packages = list(renv = record))
-      renv::lockfile_write(lock, lockfile)
-    }
-    renv::record(list(renv = record), lockfile = lockfile, project = project)
-  } else if (!.upgrade_activation_matches(activate, record$Version, sha)) {
+  if (version != "main" && write_lock) {
+    lock$Packages$renv <- record
+    renv::lockfile_write(lock, lockfile)
+  }
+  if (!.upgrade_activation_matches(activate, record$Version, sha)) {
     # record() refreshes activate.R even when targeting a private copy of the lock.
     scratch <- file.path(probe, "renv.lock")
     if (!file.copy(lockfile, scratch)) stop("Cannot stage the lockfile for activation.")

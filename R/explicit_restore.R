@@ -66,9 +66,12 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     if (!is.null(bioc)) stop("Bioconductor migration requires a lockfile.")
     if (!is.null(library)) stop("Initialisation requires the default project library.")
     .strategy("No lockfile. Initialising project infrastructure without taking a snapshot.")
-    return(renvvv_init(project = project, packages = if (!scan) character(),
-                       snapshot = FALSE, prefer_binaries = prefer_binaries,
-                       ncpus = ncpus, details = details))
+    result <- renvvv_init(project = project, packages = if (!scan) character(),
+                          snapshot = FALSE, prefer_binaries = prefer_binaries,
+                          ncpus = ncpus, details = details)
+    if (!scan) return(invisible(result))
+    return(.populate_finish(result, details, .populate_requirements(project, NULL),
+                            renv::paths$library(project = project)))
   }
   args <- .provision_target_args(list(project = project, library = library, lockfile = lockfile))
   args$lockfile <- .recovery_lock(args)
@@ -145,31 +148,41 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       result <- .init_merge(result, additions)
     }
   }
+  if (requirements$renv && identical(pin$action, "blocked")) extra$unresolved["renv"] <- pin$reason
+  .populate_finish(result, details, requirements, args$library, extra)
+}
+
+.populate_versions <- function(requirements, library, base = .recovery_base_packages(),
+                               unresolved = NULL) {
   stale <- requirements$stale
   deps <- requirements$constraints
   for (i in seq_len(nrow(deps))) {
     pkg <- deps$package[i]
-    have <- .pkg_installed_version(pkg, args$library)
+    have <- if (pkg == "R") as.character(getRversion()) else
+      .pkg_installed_version(pkg, c(library, if (pkg %in% base) .Library))
     if (!is.null(stale[[pkg]])) stale[[pkg]]$installed <- have
     if (is.na(have) || !isTRUE(.recovery_version_ok(have, deps$operator[i], deps$version[i]))) {
       actual <- if (is.na(have)) "it is missing" else paste("the installed version is", have)
-      extra$unresolved[pkg] <- paste("DESCRIPTION requires", pkg, deps$operator[i], deps$version[i],
-                                     "but", actual)
+      reason <- paste("DESCRIPTION requires", pkg, deps$operator[i], deps$version[i], "but", actual)
+      if (pkg %in% names(unresolved)) reason <- paste(reason, unresolved[[pkg]], sep = ". ")
+      unresolved[pkg] <- reason
     }
   }
-  if (requirements$renv && identical(pin$action, "blocked")) {
-    reason <- if ("renv" %in% names(extra$unresolved)) extra$unresolved[["renv"]]
-    extra$unresolved["renv"] <- paste(c(reason, pin$reason), collapse = ". ")
-  }
-  for (pkg in names(extra$unresolved)) {
-    cli::cli_alert_warning("Cannot safely add {pkg}: {extra$unresolved[[pkg]]}")
+  list(stale = stale, unresolved = unresolved)
+}
+
+.populate_finish <- function(result, details, requirements, library, extra = NULL) {
+  scan <- .populate_versions(requirements, library, unresolved = extra$unresolved)
+  for (pkg in names(scan$unresolved)) {
+    cli::cli_alert_warning("Unresolved {pkg}: {scan$unresolved[[pkg]]}")
   }
   if (isTRUE(details)) {
-    result$scan <- list(requested = extra$requested, planned = names(extra$records), stale = stale,
-                        unresolved = extra$unresolved)
-    if (length(extra$unresolved) && identical(result$status, "complete")) result$status <- "partial"
-    .strategy("Population ", result$status, ". Discovery planned ", length(extra$records),
-              " additions and left ", length(extra$unresolved), " unresolved requests.")
+    if (!is.null(extra)) scan <- c(list(requested = extra$requested, planned = names(extra$records)), scan)
+    result$scan <- scan
+    if (length(scan$unresolved) && identical(result$status, "complete")) result$status <- "partial"
+    .strategy("Population ", result$status, ". ",
+              if (!is.null(extra)) paste0(length(scan$planned), " planned, "),
+              length(scan$unresolved), " unresolved.")
   }
   invisible(result)
 }
@@ -210,8 +223,7 @@ renvvv_restore_exact <- renv3_restore_exact
   deps <- .policy_deps(desc)
   direct <- deps[!is.na(deps$package), ]
   renv <- "renv" %in% direct$package
-  constrained <- !is.na(deps$operator) & nzchar(deps$operator)
-  deps <- deps[deps$package %in% names(lock$Packages) & constrained, ]
+  deps <- direct[!is.na(direct$operator) & nzchar(direct$operator), ]
   stale <- list()
   for (i in seq_len(nrow(deps))) {
     pkg <- deps$package[i]

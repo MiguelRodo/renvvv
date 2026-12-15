@@ -1,3 +1,32 @@
+test_that("a cold native setup keeps the root activation script across profiles", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.pak.enabled = FALSE)
+  profile <- Sys.getenv("RENV_PROFILE", unset = NA)
+  on.exit({
+    options(old)
+    if (is.na(profile)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = profile)
+  }, add = TRUE)
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  lock$Packages$renv <- list(Package = "renv", Version = "1.3.1", Source = "Repository",
+                             Repository = "CRAN")
+  root <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, root)
+  Sys.setenv(RENV_PROFILE = "dev")
+  dev <- renv::paths$lockfile(project = sb$project)
+  dir.create(dirname(dev), recursive = TRUE)
+  lock$Packages$renv$Version <- "1.0.0"
+  renv::lockfile_write(lock, dev)
+  activate <- file.path(sb$project, "renv/activate.R")
+  writeLines(c("# shared bootstrap", 'version <- "1.3.1"'), activate)
+  before <- tools::md5sum(c(root, dev, activate))
+  result <- renv3_setup(sb$project, prefer_binaries = FALSE)
+  expect_identical(result$status, "complete")
+  expect_identical(.recovery_run_fixture(result$library, "dcABefore"), "1.0.0")
+  expect_identical(tools::md5sum(c(root, dev, activate)), before)
+})
+
 test_that("setup restores once, adds discoveries and verifies actual project requirements", {
   skip_on_cran()
   skip_if_not("strict" %in% names(formals(renv::restore)))

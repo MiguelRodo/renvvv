@@ -101,9 +101,13 @@ test_that("a scan cannot replace Git records, alter pinned dependencies or mask 
   expect_length(extra$records, 0L)
   expect_setequal(names(extra$unresolved), c("dcRight", "dcMissing"))
   lock$Packages$dcABefore <- NULL
+  writeLines(c("Package: Example", "Version: 1.0", "Imports: dcMissing (>= 1.0)"),
+             file.path(sb$project, "DESCRIPTION"))
   run <- renvvv_restore_relaxed(sb$project, sb$library, lock, prefer_binaries = FALSE)
   expect_identical(run$status, "partial")
   expect_setequal(names(run$scan$unresolved), c("dcRight", "dcMissing"))
+  expect_match(run$scan$unresolved[["dcMissing"]], "requires dcMissing >= 1.0.*No verified local candidate")
+  expect_length(run$scan$stale, 0L)
   expect_identical(.recovery_run_fixture(sb$library, "dcLeft"), "1.0.0")
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
   expect_false(dir.exists(file.path(sb$library, "dcRight")))
@@ -153,4 +157,39 @@ test_that("relaxed restoration repairs an older library and never downgrades a n
   expect_length(run$scan$stale, 0L)
   expect_match(run$scan$unresolved[["dcDep"]], "requires dcDep == 1.0.0.*installed.*2.0.0")
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
+})
+
+test_that("scanned population checks R and base constraints outside the lock", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(list(Packages = list()), path)
+  before <- tools::md5sum(path)
+  writeLines(c("Package: Example", "Version: 1.0", "Depends: R (>= 99.0)",
+               "Imports: stats (>= 99.0), utils (>= 3.0)"), file.path(sb$project, "DESCRIPTION"))
+  run <- renv3_populate(sb$project, sb$library)
+  expect_identical(run$status, "partial")
+  expect_setequal(names(run$scan$unresolved), c("R", "stats"))
+  expect_length(run$scan$stale, 0L)
+  expect_identical(renv3_populate(sb$project, sb$library, scan = FALSE)$status, "complete")
+  expect_identical(tools::md5sum(path), before)
+})
+
+test_that("scanned population checks the project renv version after bare init", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  previous <- Sys.getenv("RENV_PATHS_LIBRARY", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENV_PATHS_LIBRARY") else
+    Sys.setenv(RENV_PATHS_LIBRARY = previous), add = TRUE)
+  Sys.setenv(RENV_PATHS_LIBRARY = sb$library)
+  writeLines(c("Package: Example", "Version: 1.0", "Imports: renv (>= 99.0)"),
+             file.path(sb$project, "DESCRIPTION"))
+  run <- renv3_populate(sb$project)
+  expect_identical(run$status, "partial")
+  expect_match(run$scan$unresolved[["renv"]], "requires renv >= 99.0", fixed = TRUE)
+  expect_length(run$scan$stale, 0L)
+  expect_null(renv3_populate(sb$project, scan = FALSE)$scan)
+  expect_identical(withVisible(renv3_populate(sb$project, details = FALSE)),
+                   list(value = TRUE, visible = FALSE))
+  expect_false(file.exists(run$lockfile))
 })
