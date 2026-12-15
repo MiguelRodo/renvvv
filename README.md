@@ -131,6 +131,33 @@ references in its own tests. Explicit requests and renv's include-self
 settings still apply. Setup checks hard DESCRIPTION requirements even if
 you manage those packages separately.
 
+### Private dependencies during discovery
+
+In the development version, name each private package in DESCRIPTION.
+For example, put the package in Imports and supply its source in Remotes.
+Replace the example SHA with the full commit ID.
+
+```dcf
+Imports: privateTools, cli
+Remotes: privateTools=owner/monorepo/packages/privateTools@0123456789abcdef0123456789abcdef01234567
+```
+
+For a Git server, use
+`privateTools=git::https://git.example.org/team/mono.git:packages/privateTools@<commit>`.
+Supply credentials through Git or renv outside DESCRIPTION. The active
+profile can override a named source with
+`Config/renv/profiles/<profile>/remotes`.
+
+Population, setup and discovery during init use renv's in-memory record
+resolution and staged restore (tested with renv 1.3.1). They check the
+repository, subdirectory, package name and Git commit before using an
+addition. If a named source is inaccessible or conflicts with a public
+lock record, its package fails and hard dependents are blocked while
+independent packages can proceed. See `scan$unresolved` and `packages`.
+An unresolved unnamed remote prevents safe discovery of additions.
+Name it explicitly or supply a matching Git pin in the lock and select
+lock-only restoration. Exact restore continues to follow the lock.
+
 ### Choosing dependencies without a lockfile
 
 With the development version, run from the package directory. To limit

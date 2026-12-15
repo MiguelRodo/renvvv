@@ -83,7 +83,8 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     # A locked runtime dependency on renv must be met by the project, never by the worker.
     pin <- .populate_renv(lock, library, project, project_requires = requirements$renv)
     .strategy("Restoring locked packages. Only unresolved requests may use compatible newer versions.")
-    phases$restore <- renv3_restore(args_restore = target, skip = "renv", details = TRUE,
+    phases$restore <- renv3_restore(args_restore = target, skip = c("renv", requirements$remotes$held),
+                                   details = TRUE,
                                    prefer_binaries = prefer_binaries, ncpus = ncpus)
     if (!is.null(pin)) phases$restore$renv_pin <- pin
     if (isTRUE(pin$native_attempted)) {
@@ -124,7 +125,8 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
       if (!is.null(repos)) {
         .strategy("Use the supplied update repositories in the current session.")
       }
-      phases$update <- renv3_update(args_update = args, args_install = target, skip = "renv",
+      phases$update <- renv3_update(args_update = args, args_install = target,
+                                   skip = c("renv", names(requirements$remotes$specs), requirements$remotes$held),
                                    backend = if (missing_override) "native" else "auto",
                                    prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
     }

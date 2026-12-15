@@ -24,6 +24,9 @@
 #'   retains readable discoveries and prevents a snapshot.
 #'   Discovery keeps installed versions satisfying hard
 #'   DESCRIPTION requirements and uses existing lockfile versions as minimums.
+#'   For Git Remotes, discovery uses the staged [renv3_populate()] policy,
+#'   with `prefer_binaries` and `ncpus` from `...`. The staged policy handles
+#'   cache selection and backend choice. A failed source prevents snapshotting.
 #'   For exact versions and source identities use [renvvv_restore()].
 #'   `character(0)` installs nothing.
 #' @param dev Include development dependencies discovered by
@@ -106,6 +109,23 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   library <- renv::paths$library(project = project)
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
 
+  remote_result <- NULL
+  desc <- if (is.null(packages)) tryCatch(.snapshot_description(project, "explicit"), error = identity)
+  if (inherits(desc, "error") || length(.project_remotes(desc))) {
+    # A bare install or missing-dependency retry by name can select a public
+    # namesake. Use the same verified in-memory plan as locked population.
+    args <- list(...)
+    lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile) else {
+      repos <- getOption("repos")
+      repos[repos == "@CRAN@"] <- "https://cloud.r-project.org"
+      list(R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
+           Packages = list())
+    }
+    target <- list(project = project, library = library, lockfile = lock)
+    remote_result <- .populate_locked(target, !identical(args$prefer_binaries, FALSE),
+                                      args$ncpus, TRUE, TRUE, NULL, dev, extra)
+    packages <- character()
+  }
   selected <- NULL
   check_dependencies <- is.null(packages) || length(packages) > 0L
   scan_issue <- NULL
@@ -146,7 +166,10 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     renvvv_install(packages, args_install = args_install, prefer_cache = prefer_cache,
                    details = details, ...)
   }
-  result <- if (length(packages)) {
+  result <- if (!is.null(remote_result)) {
+    if (!identical(remote_result$status, "complete")) scan_issue <- "Remote population was incomplete."
+    remote_result
+  } else if (length(packages)) {
     .strategy("Retaining ", length(retained), " packages. Requesting ", length(packages), ".")
     install(packages)
   } else {
@@ -188,7 +211,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     }
   }
 
-  if (!is.null(scan_issue) && isTRUE(details)) {
+  if (is.null(remote_result) && !is.null(scan_issue) && isTRUE(details)) {
     result$scan <- list(discovery_issues = list(scan = scan_issue))
     if (identical(result$status, "complete")) result$status <- "partial"
   }
