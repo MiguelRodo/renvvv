@@ -47,6 +47,14 @@
       lock$Packages[[pkg]]$Repository <- record$Repository <- labels[[1L]]
     }
     origin <- .policy_record_repository(record, selected, lock$Bioconductor$Version)
+    # Project renv is never a restore candidate. Keep its original repository
+    # only for checking a local pin, e.g. after an explicit setup upgrade.
+    if (pkg == "renv" && is.na(origin) && identical(record$Source, "Repository")) {
+      if (!is.na(.policy_record_repository(record, locked))) {
+        attr(lock$Packages$renv, "renvvv.pin_repos") <- locked
+      }
+      next
+    }
     if (is.na(origin) || !origin %in% repos || !is.null(record$RemoteUrl)) {
       stop("Repository selection conflicts with a locked package origin. Supply the matching named ",
            "repository or remove the override after reviewing the lockfile.", call. = FALSE)

@@ -333,6 +333,8 @@
   desc <- tryCatch(read.dcf(file)[1L, ], error = function(e) NULL)
   if (!identical(unname(desc["Version"]), record$Version)) return(NULL)
   url <- .policy_record_repository(record, repositories)
+  local <- attr(record, "renvvv.pin_repos", exact = TRUE)
+  if (is.na(url) && length(local)) url <- .policy_record_repository(record, local)
   if (!.policy_git(record)) {
     if (is.na(url)) return(NULL)
     # A CRAN bootstrap may have only the repository label in DESCRIPTION.
