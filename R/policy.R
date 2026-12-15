@@ -43,6 +43,15 @@
   any(tolower(c(record$Source, record$RemoteType)) %in% c("git", "github", "gitlab", "bitbucket"))
 }
 
+.policy_git_conflict <- function(desc, record) {
+  type <- tolower(unname(desc["RemoteType"]))
+  providers <- c("github", "gitlab", "bitbucket")
+  pinned <- intersect(tolower(c(record$Source, record$RemoteType)), providers)
+  (!is.na(type) && !type %in% c("git", providers)) ||
+    (type %in% providers && any(pinned != type)) ||
+    (is.null(record$RemoteSubdir) && !is.na(desc["RemoteSubdir"]) && nzchar(desc["RemoteSubdir"]))
+}
+
 # These endpoints publish the same public CRAN release stream. Never
 # generalize this across snapshots, custom repositories, or PPM /all.
 .policy_cran_mirror <- function(url) {
@@ -74,6 +83,27 @@
   urls[["BioCsoft"]]
 }
 
+.policy_is_bioc <- function(record, repository, bioc, repositories) {
+  identical(record$Source, "Bioconductor") ||
+    (!is.null(bioc) && (repository %in% .policy_bioc_repos(bioc, repositories) ||
+                        isTRUE(startsWith(repository, "https://bioconductor.org/"))))
+}
+
+# NA distinguishes missing or malformed revision evidence from a known conflict.
+.policy_bioc_identity <- function(desc, record, bioc) {
+  if (!is.null(bioc) && isTRUE(startsWith(desc["Repository"], "Bioconductor ")) &&
+      desc["Repository"] != paste("Bioconductor", bioc)) return(FALSE)
+  for (field in c("git_url", "git_branch")) {
+    if (!is.null(record[[field]]) && !is.na(desc[field]) &&
+        !identical(record[[field]], unname(desc[field]))) return(FALSE)
+  }
+  if (is.null(record$git_last_commit)) return(TRUE)
+  expected <- tolower(record$git_last_commit)
+  actual <- tolower(unname(desc["git_last_commit"]))
+  if (length(expected) != 1L || !all(grepl("^[[:xdigit:]]{7,40}$", c(expected, actual)))) return(NA)
+  startsWith(expected, actual) || startsWith(actual, expected)
+}
+
 # Crossing transports or accepting a development marker left on a release
 # tarball requires the exact upstream revision, even on a release branch.
 .policy_bioc_branch <- function(desc, record, repository, bioc, repositories = NULL) {
@@ -87,8 +117,7 @@
   if (!repository %in% urls || any(!origins %in% allowed) ||
       (identical(record$Source, "Bioconductor") && !is.null(record$Repository) &&
        !record$Repository %in% c(paste("Bioconductor", bioc), repository, names(urls)[urls == repository])) ||
-      (!is.na(desc["Repository"]) && startsWith(desc["Repository"], "Bioconductor ") &&
-       desc["Repository"] != paste("Bioconductor", bioc)) ||
+      !isTRUE(.policy_bioc_identity(desc, record, bioc)) ||
       (!is.null(record$RemoteSha) && !identical(record$RemoteSha, record$Version)) ||
       (identical(record$Package, "BiocVersion") &&
        !isTRUE(startsWith(unname(desc["Version"]), paste0(bioc, "."))))) return(FALSE)
@@ -160,8 +189,7 @@
     return(TRUE)
   }
   if (.policy_git(record)) {
-    if (is.null(record$RemoteSubdir) && !is.na(desc["RemoteSubdir"]) &&
-        nzchar(desc["RemoteSubdir"])) return(FALSE)
+    if (.policy_git_conflict(desc, record)) return(FALSE)
     sha <- record$RemoteSha
     fields <- intersect(names(record), c("RemoteUrl", "RemoteHost", "RemoteRepo",
                                          "RemoteUsername", "RemoteSubdir"))
@@ -177,8 +205,7 @@
   }
   if (!is.na(desc["RemoteSha"]) && desc["RemoteSha"] != desc["Version"]) return(FALSE)
   if (!is.null(bioc) && !is.na(repository) &&
-      (identical(record$Source, "Bioconductor") ||
-       startsWith(repository, paste0("https://bioconductor.org/packages/", bioc, "/")))) {
+      .policy_is_bioc(record, repository, bioc, repositories)) {
     if (!.policy_bioc_branch(desc, record, repository, bioc, repositories)) return(FALSE)
     if (is.na(desc["RemoteRepos"])) {
       return(repository %in% .policy_bioc_repos(bioc) &&
@@ -288,8 +315,7 @@
     desc <- archive$desc
     if (!is.na(desc["RemoteRepos"]) && !.recovery_url(desc["RemoteRepos"]) %in%
         c(origin, .recovery_url(provider$url))) next
-    if (!is.null(bioc) && (identical(record$Source, "Bioconductor") ||
-                           startsWith(origin, "https://bioconductor.org/")) &&
+    if (!is.null(bioc) && .policy_is_bioc(record, origin, bioc, repositories) &&
         !.policy_bioc_branch(desc, record, origin, bioc, repositories)) next
     return(archive)
   }

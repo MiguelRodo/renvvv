@@ -181,14 +181,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
     repo <- .policy_record_repository(rec, repositories, bioc)
     type <- tolower(unname(desc["RemoteType"]))
     git <- .policy_git(rec)
-    if (git) {
-      providers <- c("github", "gitlab", "bitbucket")
-      pinned <- intersect(tolower(c(rec$Source, rec$RemoteType)), providers)
-      if (!is.na(type) && !type %in% c("git", providers)) return("different")
-      if (type %in% providers && any(pinned != type)) return("different")
-      if (is.null(rec$RemoteSubdir) && !is.na(desc["RemoteSubdir"]) &&
-          nzchar(desc["RemoteSubdir"])) return("different")
-    }
+    if (git && .policy_git_conflict(desc, rec)) return("different")
     release <- identical(rec$Source, "URL")
     binary <- c("X-Binary-Source", "X-Binary-Revision", "X-Binary-Source-SHA256")
     if (release && !is.na(type) && type != "url") return("different")
@@ -200,25 +193,9 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
       }, FALSE))) return("different")
       if (release && any(vapply(rec[binary], is.null, FALSE))) return("unverified")
     }
-    revision_known <- TRUE
-    if (identical(rec$Source, "Bioconductor") ||
-        (!is.null(bioc) && repo %in% .policy_bioc_repos(bioc, repositories))) {
-      if (!is.null(bioc) && isTRUE(startsWith(desc["Repository"], "Bioconductor ")) &&
-          desc["Repository"] != paste("Bioconductor", bioc)) return("different")
-      for (field in c("git_url", "git_branch")) {
-        if (!is.null(rec[[field]]) && !is.na(desc[field]) &&
-            !identical(rec[[field]], unname(desc[field]))) return("different")
-      }
-      if (!is.null(rec$git_last_commit)) {
-        expected <- tolower(rec$git_last_commit)
-        actual <- tolower(unname(desc["git_last_commit"]))
-        revision_known <- length(expected) == 1L &&
-          all(grepl("^[[:xdigit:]]{7,40}$", c(expected, actual)))
-        if (revision_known && !startsWith(expected, actual) &&
-            !startsWith(actual, expected)) return("different")
-      }
-    }
-    if (revision_known && .policy_origin(desc, rec, repo, bioc, path, repositories)) return("match")
+    if (.policy_is_bioc(rec, repo, bioc, repositories) &&
+        isFALSE(.policy_bioc_identity(desc, rec, bioc))) return("different")
+    if (.policy_origin(desc, rec, repo, bioc, path, repositories)) return("match")
     repository <- isTRUE(rec$Source %in% c("Repository", "Bioconductor"))
     if (repository && !is.na(type) && !type %in% c("standard", "cran", "bioc")) return("different")
     origin <- unname(desc["RemoteRepos"])

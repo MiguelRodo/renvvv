@@ -56,7 +56,7 @@ test_that("a package importing renv can use the installed project pin without re
   expect_identical(restore("exact_or_newer"), "installed")
 })
 
-test_that("a warm Git subdirectory installation cannot satisfy a root pin", {
+test_that("warm Git builds must match the pinned subdirectory and hosting provider", {
   skip_on_cran()
   sb <- .recovery_sandbox()
   fx <- .recovery_fixture()
@@ -77,4 +77,38 @@ test_that("a warm Git subdirectory installation cannot satisfy a root pin", {
   lock$Packages$dcProbe$RemoteSubdir <- "nested"
   expect_identical(plan()$reuse[["dcProbe"]], path)
   expect_identical(.status_source(path, lock$Packages$dcProbe, lock), "match")
+  desc <- file.path(path, "DESCRIPTION")
+  writeLines(sub("^RemoteType: github$", "RemoteType: gitlab", readLines(desc)), desc)
+  expect_identical(.status_source(path, lock$Packages$dcProbe, lock), "different")
+  expect_length(plan()$reuse, 0L)
+})
+
+test_that("warm packages from named Bioconductor mirrors must match release and revision", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  utils::install.packages("dcProbe", lib = sb$library, repos = c(CRAN = fx$repo),
+                          type = "source", quiet = TRUE)
+  path <- file.path(sb$library, "dcProbe")
+  expect_identical(.recovery_run_fixture(sb$library, "dcProbe"), "1.0.0")
+  mirror <- "https://mirror.invalid/packages/3.20/bioc"
+  pin <- list(Package = "dcProbe", Version = "1.0.0", Source = "Repository", Repository = "BioCsoft",
+              git_branch = "RELEASE_3_20", git_last_commit = "43c716a")
+  lock <- list(R = list(Repositories = list(BioCsoft = mirror)), Bioconductor = list(Version = "3.20"),
+               Packages = list(dcProbe = pin))
+  file <- file.path(path, "DESCRIPTION")
+  fields <- readLines(file)
+  check <- function(release, revision, expected) {
+    writeLines(c(fields, "RemoteType: standard", paste("RemoteRepos:", mirror),
+                 paste("Repository: Bioconductor", release), "git_branch: RELEASE_3_20",
+                 if (!is.null(revision)) paste("git_last_commit:", revision)), file)
+    expect_identical(.status_source(path, pin, lock), expected)
+    plan <- .policy_plan(lock, sb$library, "exact", FALSE, character(), sb$root)
+    if (expected == "match") expect_identical(plan$reuse[["dcProbe"]], path) else
+      expect_length(plan$reuse, 0L)
+  }
+  check("3.20", paste0(pin$git_last_commit, strrep("b", 33)), "match")
+  check("3.19", pin$git_last_commit, "different")
+  check("3.20", "abcdef0", "different")
+  check("3.20", NULL, "unverified")
 })
