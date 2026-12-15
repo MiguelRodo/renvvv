@@ -217,3 +217,18 @@ test_that("automatic workers receive the effective PPM decision without ambient 
                  "can compile source")
   }
 })
+
+test_that("direct binary pins are rejected even on native binary platforms", {
+  sb <- .recovery_sandbox()
+  calls <- 0L
+  testthat::local_mocked_bindings(.backend_delegate = function(...) {
+    calls <<- calls + 1L
+    stop("unexpected delegation")
+  })
+  for (type in c("binary", "win.binary", "mac.binary.big-sur-x86_64")) {
+    args <- list(library = sb$library, project = sb$project, type = type)
+    expect_error(renv3_install(c("other", "pinned@1.0"), args_install = args), "binary-only")
+  }
+  expect_identical(calls, 0L)
+  expect_length(list.files(sb$library), 0L)
+})

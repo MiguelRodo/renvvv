@@ -84,11 +84,14 @@
   NULL
 }
 
-.provider_options <- function(args, staged = FALSE) {
+.provider_options <- function(args, staged = FALSE, packages = NULL, locked = FALSE) {
   settings <- .provider_settings(args$project)
   type <- .provider_type(args$type)
-  if (!staged && identical(type, "binary") && .Platform$pkgType == "source") {
-    stop("This platform can compile source during a native binary-only request. ",
+  # With a version pin renv falls back to a source archive even on native
+  # binary platforms and with install.packages.check.source disabled.
+  pinned <- locked || any(!grepl("^[A-Za-z][A-Za-z0-9.]*$", packages))
+  if (!staged && identical(type, "binary") && (pinned || .Platform$pkgType == "source")) {
+    stop("Native installation can compile source during this binary-only request. ",
          "Use renv3_restore(binary_policy = 'exact', args_install = list(type = 'binary')) ",
          "with a lockfile and a compatible binary repository.", call. = FALSE)
   }
@@ -102,9 +105,12 @@
   # Native install(type = "source") removes PPM's Linux binary suffix.
   # With PPM disabled the same URL would silently deliver binaries.
   source <- identical(type, "source")
-  if (!staged && source && !settings$ppm &&
-      any(grepl("/__linux__/", if (is.null(repos)) getOption("repos") else repos))) {
-    stop("For source-only installs with PPM disabled, supply a source repository URL.", call. = FALSE)
+  if (!staged && source) {
+    urls <- if (is.null(repos)) getOption("repos") else repos
+    if (any(grepl("/bin/linux(/|$)", c(urls, packages))) ||
+        (!settings$ppm && any(grepl("/__linux__/", urls)))) {
+      stop("For source-only installs, supply a source repository URL.", call. = FALSE)
+    }
   }
   if (!settings$ppm || (!is.null(repos) && !source)) {
     opts$renv.settings.ppm.enabled <- opts$renv.config.ppm.enabled <- FALSE

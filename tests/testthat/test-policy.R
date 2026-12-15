@@ -91,6 +91,33 @@ test_that("real indexed binary, exact source, prewarm and offline cache preserve
     expect_identical(tools::md5sum(path), binary_bytes)
     renv::lockfile_write(lock, path)
 
+    # Direct requests must fail before renv can follow a binary path as
+    # source or fall back from a missing native binary pin to an archive.
+    binary_path <- file.path("universe", "bin", "linux", "noble-x86_64", "4.6")
+    dir.create(binary_path, recursive = TRUE)
+    expect_true(file.copy(file.path(sb$root, "repo", "src"), binary_path, recursive = TRUE))
+    direct <- list(project = sb$project, library = sb$library, type = "source",
+                   repos = c(Test = .recovery_file_url(binary_path)))
+    opts <- options(renv.config.ppm.enabled = TRUE)
+    on.exit(options(opts), add = TRUE)
+    for (ppm in c(TRUE, FALSE)) {
+      options(renv.config.ppm.enabled = ppm)
+      expect_error(renv3_install("procTest", args_install = direct), "supply a source repository")
+    }
+    options(opts)
+    # The direct binary pin cannot fall back to an archived source even
+    # though the repository advertises newer binary versions.
+    index <- file.path(binary_path, "src", "contrib")
+    archive <- file.path(index, "Archive", "procTest")
+    dir.create(archive, recursive = TRUE)
+    file <- "procTest_1.0.tar.gz"
+    expect_true(file.rename(file.path(index, file), file.path(archive, file)))
+    tools::write_PACKAGES(index, type = "source", fields = "Built")
+    direct$type <- "binary"
+    expect_error(renv3_install("procTest@1.0", args_install = direct), "binary-only")
+    expect_false(dir.exists(file.path(sb$library, "procTest")))
+    expect_false(dir.exists(file.path(renv::paths$cache(), "procTest")))
+
     # The source-only version must not be compiled when no binary matches.
     miss <- restore("exact", sb$library, "binary")
     expect_identical(miss$acquisition, "missing")
@@ -105,9 +132,6 @@ test_that("real indexed binary, exact source, prewarm and offline cache preserve
   expect_identical(row$acquisition, "source")
   expect_identical(row$actual_version, "1.0")
   expect_identical(row$usability$loadability, "loadable")
-  # Verified local source archives bypass the shared cache. Populate the
-  # ordinary cache independently for the offline checks below.
-  expect_identical(restore("exact", file.path(sb$root, "cold"))$actual_version, "1.0")
   expect_true(file.rename(repo, paste0(repo, "-offline")))
   warm <- restore("exact_or_newer", file.path(sb$root, "second"))
   expect_identical(warm$actual_version, "1.0")

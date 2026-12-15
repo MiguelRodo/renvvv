@@ -3,27 +3,24 @@
 # but no RemoteRepos URL. That label is not proof of origin. It is only a
 # signal to try a fresh, exact archive from the locked mirror.
 .policy_archive_retry <- function(record, origin, dir) {
-  selected <- isTRUE(origin %in% .repository_override())
   if (!identical(record$Source, "Repository") || !is.null(record$Path) ||
       any(grepl("^Remote(?!s$)|^git_", names(record), perl = TRUE)) ||
-      (!selected && !isTRUE(origin %in% c("https://cloud.r-project.org", "https://cran.r-project.org",
-                                           "https://cran.rstudio.com")))) return(NULL)
+      !isTRUE(origin %in% c("https://cloud.r-project.org", "https://cran.r-project.org",
+                            "https://cran.rstudio.com"))) return(NULL)
   unlabeled <- function(desc, pkg, path) {
     identical(unname(desc["Package"]), pkg) &&
       identical(unname(desc["Version"]), record$Version) &&
-      (identical(unname(desc["Repository"]), "CRAN") ||
-         (selected && (is.na(desc["Repository"]) || desc["Repository"] %in%
-                       c(record$Repository, origin)))) &&
+      identical(unname(desc["Repository"]), "CRAN") &&
       !any(grepl("^Remote(?!s$)", names(desc), perl = TRUE))
   }
-  if (!selected && !length(.recovery_cache_entries(record, origin, unlabeled))) return(NULL)
+  if (!length(.recovery_cache_entries(record, origin, unlabeled))) return(NULL)
   .policy_source_file(record, origin, dir, archive = TRUE, valid = unlabeled,
-                      label = if (selected) record$Repository else "CRAN")
+                      label = "CRAN", cacheable = FALSE)
 }
 
 # A Linux src/contrib URL can deliver a binary. Give renv the very same
 # archive we inspected, including for repositories that change between reads.
-.policy_source_file <- function(record, origin, dir, archive, valid, label) {
+.policy_source_file <- function(record, origin, dir, archive, valid, label, cacheable) {
   pkg <- record$Package
   file <- paste0(pkg, "_", record$Version, ".tar.gz")
   url <- if (archive) paste(origin, "src/contrib/Archive", pkg, file, sep = "/") else
@@ -45,7 +42,7 @@
     utils::untar(path, files = member, exdir = tmp, tar = "internal")
     desc <- read.dcf(file.path(tmp, member))[1L, ]
     if (!valid(desc, pkg, NULL) || !is.na(desc["Built"])) return(NULL)
-    list(Source = "Local", Path = path, Cacheable = FALSE, RemoteType = "standard",
+    list(Source = "Local", Path = path, Cacheable = cacheable, RemoteType = "standard",
          RemoteRepos = origin, RemoteReposName = label)
   }, error = function(e) {
     if (.recovery_fatal(e)) stop(e)
@@ -58,10 +55,28 @@
   utils::download.file(url, path, mode = "wb", quiet = TRUE)
 }
 
-.policy_verify_sources <- function(plan, dir) {
-  for (pkg in names(plan$acquisition)[plan$acquisition == "source"]) {
+# renv 1.3.1 consults public crandb for archived pins even when disabled.
+# Resolve restricted requests locally before handing the graph to renv.
+.policy_prepare_archives <- function(plan, dir, warming, verify_sources) {
+  if (!warming && !verify_sources) return(plan)
+  pending <- names(plan$acquisition)[plan$acquisition %in% c("source", "binary")]
+  for (pkg in setdiff(pending, c(plan$blocked, names(plan$reuse)))) {
+    rec <- plan$records[[pkg]]
+    # No verified cache entry was selected. A build with the same version
+    # may belong to a different origin or have failed validation.
+    if (renv::config$cache.enabled() &&
+        length(Sys.glob(file.path(renv::paths$cache(), pkg, rec$Version, "*", pkg)))) {
+      plan$records[[pkg]]$Cacheable <- FALSE
+    }
+    cacheable <- !isFALSE(plan$records[[pkg]]$Cacheable)
+    if (warming && !cacheable) {
+      plan$acquisition[pkg] <- "unknown"
+      plan$blocked <- union(plan$blocked, pkg)
+      next
+    }
     record <- plan$requested[[pkg]]
-    if (.policy_git(record) || !is.null(plan$records[[pkg]]$Path) || pkg %in% plan$blocked) next
+    if (!verify_sources || plan$acquisition[[pkg]] != "source" ||
+        .policy_git(record) || !is.null(rec$Path)) next
     origin <- plan$repo_of[[pkg]]
     valid <- function(desc, pkg, path) {
       identical(unname(desc["Package"]), pkg) && identical(unname(desc["Version"]), record$Version) &&
@@ -69,7 +84,7 @@
         (is.na(desc["RemoteType"]) || desc["RemoteType"] %in% c("standard", "cran", "bioc"))
     }
     for (archive in c(FALSE, TRUE)) {
-      source <- .policy_source_file(record, origin, dir, archive, valid, origin)
+      source <- .policy_source_file(record, origin, dir, archive, valid, origin, cacheable)
       if (!is.null(source)) break
     }
     if (is.null(source)) {

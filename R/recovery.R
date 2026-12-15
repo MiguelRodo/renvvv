@@ -1845,10 +1845,11 @@ renv3_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
   delegated <- .backend_delegate("prewarm", backend, environment())
   if (!is.null(delegated)) return(invisible(delegated))
   lock <- .restore_repositories(.recovery_lock(list(lockfile = lockfile, project = project)))
-  if (default && is.null(.recovery_blocker(lock, "exact")) &&
-      (identical(getOption("renvvv.provider.type"), "binary") ||
-       !is.null(lock$Bioconductor) || any(vapply(lock$Packages, .policy_git, FALSE)) ||
-       !is.null(getOption("renvvv.release_provider")))) {
+  if (default && (!is.null(getOption("renvvv.provider.type")) ||
+      (!is.null(.repository_override()) && is.null(.recovery_blocker(lock))) ||
+      (is.null(.recovery_blocker(lock, "exact")) &&
+       (!is.null(lock$Bioconductor) || any(vapply(lock$Packages, .policy_git, FALSE)) ||
+        !is.null(getOption("renvvv.release_provider")))))) {
     binary_policy <- "exact"
   }
   blocker <- .recovery_blocker(lock, binary_policy)

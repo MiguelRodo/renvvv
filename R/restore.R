@@ -248,10 +248,22 @@ renv3_restore <- function(github = TRUE,
     if (is.null(binary_policy)) binary_policy <- "exact"
     if (is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
   }
+  # Keep ordinary exact-only restores on the verified route when an
+  # override or type constraint prevents native archive resolution.
+  if (is.null(binary_policy) && !is.null(backend) && !isTRUE(transactional) &&
+      !isTRUE(relaxed) && !isTRUE(prefer_cache) && !isTRUE(biocmanager_install) &&
+      isTRUE(non_github) && !is.null(lock) &&
+      !length(setdiff(names(args_restore), c("project", "library", "lockfile", "repos", "exclude"))) &&
+      (!is.null(.repository_override(args_restore$repos)) || !is.null(.provider_type(args_install$type))) &&
+      is.null(.recovery_blocker(lock))) {
+    binary_policy <- "exact"
+    args_restore$exclude <- NULL
+  }
   use_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(args_restore$project)
   count <- length(setdiff(names(lock$Packages), c("renv", skip)))
   provider_opts <- .provider_options(c(args_restore, args_install["type"]),
-                                     staged = !is.null(binary_policy) && !isTRUE(transactional))
+                                     staged = !is.null(binary_policy) && !isTRUE(transactional),
+                                     locked = TRUE)
   on.exit(options(provider_opts), add = TRUE)
   .strategy_start(
     if (is.null(lock)) "Restoring packages" else

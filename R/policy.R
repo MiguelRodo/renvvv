@@ -544,11 +544,6 @@
       rec$Source <- "Repository"
       rec$Repository <- origin
       rec[grepl("^Remote", names(rec))] <- NULL
-      # renv can otherwise accept a rejected build by name and version alone.
-      if (is.null(desc) && !is.null(override)) {
-        cached <- .recovery_cache_entries(rec, origin, function(...) TRUE)
-        if (rec$Version %in% names(cached)) rec$Cacheable <- FALSE
-      }
     }
     release <- releases$assets[[pkg]]
     if (is.null(desc) && prefer_binaries && (!git || !is.null(release))) {
@@ -638,11 +633,12 @@
     plan <- .restore_alternatives(plan, previous, unresolved)
     if (is.null(plan)) return(previous)
   }
-  if (identical(type, "source")) plan <- .policy_verify_sources(plan, dir)
+  warming <- is.null(library)
+  verify_sources <- identical(type, "source") || !is.null(.repository_override())
+  plan <- .policy_prepare_archives(plan, dir, warming, verify_sources)
   .strategy("Planned candidates by source. Local ", length(plan$reuse), ", binary ",
             sum(plan$acquisition == "binary"), ", source ", sum(plan$acquisition == "source"),
             ". Verify before publication.")
-  warming <- is.null(library)
   if (!warming) plan$sources <- new.env(parent = emptyenv())
   # renv can infer Bioconductor from biocViews even for a local archive.
   # Supplying just the approved release origins prevents an implicit
@@ -676,7 +672,7 @@
       (plan$acquisition[[pkg]] %in% c("cache", "installed") &&
        !.policy_git(plan$records[[pkg]]) && !warming)
   }, failed)
-  candidates <- if (!warming && is.null(previous) && !identical(type, "source")) {
+  candidates <- if (!warming && is.null(previous) && !verify_sources) {
     setdiff(failed[plan$acquisition[failed] == "source"], run$source_failures)
   }
   archives <- lapply(plan$requested[candidates], function(record) {
@@ -710,7 +706,7 @@
       }, setdiff(names(run$states), failed))
       plan$reuse[ready] <- file.path(normalizePath(library), ready)
     }
-    if (identical(type, "source")) plan <- .policy_verify_sources(plan, dir)
+    plan <- .policy_prepare_archives(plan, dir, warming, verify_sources)
     run <- attempt()
     # A retry sees the first publication as pre-existing. Keep the new
     # verification evidence but report publication relative to the caller.

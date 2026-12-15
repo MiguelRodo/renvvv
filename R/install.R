@@ -115,7 +115,7 @@ renv3_install <- function(packages,
     args_install$project <- attr(packages, "init_constraints")$project
     prefer_cache <- .recovery_cache_enabled(args_install$project)
   }
-  provider_opts <- .provider_options(args_install)
+  provider_opts <- .provider_options(args_install, packages = packages)
   on.exit(options(provider_opts), add = TRUE)
   .strategy_start("Installing packages", args_install$project, args_install$library, NULL,
     "Try a batch first and retry only missing or unchanged packages after an error.",
