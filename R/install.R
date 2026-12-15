@@ -130,6 +130,13 @@ renv3_install <- function(packages,
   }
   provider_opts <- .provider_options(args_install, packages = packages)
   on.exit(options(provider_opts), add = TRUE)
+  if (is.null(native_reason) && identical(getOption("renvvv.provider.type"), "source")) {
+    if (identical(backend, "pak")) {
+      stop('backend = "pak" cannot install verified source archives. Use "auto" or "native".',
+           call. = FALSE)
+    }
+    native_reason <- "verified source archives require native renv"
+  }
   .strategy_start("Installing packages", args_install$project, args_install$library, NULL,
     "Try a batch first and retry only missing or unchanged packages after an error.",
     if (isTRUE(prefer_cache)) " Prefer the newest eligible cached versions, even across sources.",
@@ -146,7 +153,8 @@ renv3_install <- function(packages,
   .check_renv()
   .ensure_cli()
   selection <- if (!is.null(native_reason)) {
-    list(requested = backend, selected = "native", reason = native_reason)
+    requested <- if (!is.null(backend)) backend else if (isTRUE(use_pak)) "pak" else "renv"
+    list(requested = requested, selected = "native", reason = native_reason)
   } else if (!is.null(backend)) {
     .backend_select(backend, vapply(packages, .extract_pkg_name, character(1)))
   }
@@ -188,7 +196,7 @@ renv3_install <- function(packages,
   result <- .with_backend(selection$selected, .with_fast_options(
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
-    use_pak = use_pak,
+    use_pak = is.null(selection) && isTRUE(use_pak),
     .renv_install_robust_impl(
       packages = packages,
       prompt = prompt,
