@@ -302,7 +302,7 @@
     function(x) .libPaths(x, include.site = FALSE)
   } else .libPaths
   on.exit(set_paths(paths), add = TRUE)
-  set_paths(c(args$library, .Library))
+  if (!is.null(args$library)) set_paths(c(args$library, .Library))
   specs <- as.list(args$packages)
   roots <- vapply(args$packages, .extract_pkg_name, "", USE.NAMES = FALSE)
   lockfile <- NULL

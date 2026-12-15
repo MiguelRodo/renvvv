@@ -1,0 +1,46 @@
+test_that("source retrieval sees dependencies in the active target library only", {
+  skip_on_cran()
+  skip_if_not("retrieve" %in% getNamespaceExports("renv"))
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  wd <- setwd(sb$project)
+  paths <- .libPaths()
+  on.exit({
+    setwd(wd)
+    .libPaths(paths)
+  }, add = TRUE, after = FALSE)
+
+  repo <- file.path(sb$root, "repo")
+  contrib <- file.path(repo, "src", "contrib")
+  dir.create(contrib, recursive = TRUE)
+  archive <- file.path(fx$workspace, "repo", "src", "contrib", "dcProbeUser_1.0.0.tar.gz")
+  stopifnot(file.copy(archive, contrib))
+  tools::write_PACKAGES(contrib, type = "source")
+  args <- list(type = "source", repos = c(CRAN = .recovery_file_url(repo)))
+  urls <- character()
+  old <- options(renv.download.override = function(url, ...) {
+    urls <<- c(urls, url)
+    utils::download.file(url, ...)
+  })
+  on.exit(options(old), add = TRUE)
+  for (explicit in c(FALSE, TRUE)) {
+    target <- tempfile(tmpdir = sb$root)
+    dir.create(target)
+    utils::install.packages("dcProbe", lib = target, repos = c(CRAN = fx$repo),
+                            type = "source", quiet = TRUE)
+    .libPaths(c(target, paths))
+    active <- .libPaths()
+    if (explicit) args$library <- target
+    result <- renv3_install("dcProbeUser", args_install = args, details = TRUE)
+    expect_identical(.libPaths(), active)
+    expect_identical(result$status, "complete")
+    expect_identical(.recovery_run_fixture(target, "dcProbeUser"), "1.0.0")
+  }
+
+  expect_false(any(grepl("dcProbe_", urls, fixed = TRUE)))
+  args$library <- sb$library
+  result <- suppressMessages(renv3_install("dcProbeUser", args_install = args, details = TRUE))
+  expect_identical(.libPaths(), active)
+  expect_identical(result$status, "failed")
+  expect_false(any(dir.exists(file.path(sb$library, c("dcProbe", "dcProbeUser")))))
+})
