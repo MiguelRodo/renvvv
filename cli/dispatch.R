@@ -142,14 +142,16 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   if (package_version(getNamespaceVersion("renvvv")) < "0.13.0") {
     stop("renvvv 0.13.0 or newer is required.")
   }
-  if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv" &&
-      is.null(req$profile) && !nzchar(Sys.getenv("RENV_PROFILE")) &&
-      !exists(".project_renv_root", envir = asNamespace("renvvv"), inherits = FALSE)) {
-    stop("This renvvv tool library cannot find saved profiles under RENV_PATHS_RENV. ",
-         "Install the matching tool library or specify --profile.")
+  if (req$operation != "cache_list") {
+    if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv" &&
+        is.null(req$profile) && !nzchar(Sys.getenv("RENV_PROFILE")) &&
+        !exists(".project_renv_root", envir = asNamespace("renvvv"), inherits = FALSE)) {
+      stop("This renvvv tool library cannot find saved profiles under RENV_PATHS_RENV. ",
+           "Install the matching tool library or specify --profile.")
+    }
+    profile <- renvvv:::.provision_profile(project, req$profile)
+    Sys.setenv(RENV_PROFILE = profile)
   }
-  profile <- renvvv:::.provision_profile(project, req$profile)
-  Sys.setenv(RENV_PROFILE = profile)
   if ((setup || req$operation == "upgrade") &&
       !paste0("renv3_", req$operation) %in% getNamespaceExports("renvvv")) {
     stop("Install a matching renvvv tool library for ", req$operation, ".")

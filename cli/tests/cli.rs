@@ -652,6 +652,22 @@ fn setup_adds_an_unpinned_dependency_from_the_cache() {
 }
 
 #[test]
+fn cache_list_ignores_invalid_relocated_profile() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("project/custom")).unwrap();
+    fs::write(root.join("project/custom/profile"), "../invalid\n").unwrap();
+    let cache = json(
+        project(MAIN, root)
+            .env("RENV_PATHS_RENV", "custom")
+            .args(["cache", "list"]),
+        "complete",
+    );
+    assert_eq!(cache["operation"], "cache_list");
+    assert!(cache["entries"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn relocated_saved_profile_selects_the_status_and_install_target() {
     let dir = tempdir().unwrap();
     let root = dir.path();
