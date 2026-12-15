@@ -71,7 +71,7 @@ test_that("project update.filter holds an unavailable binary and its clients acr
     dir <- sub("^file:/+", if (.Platform$OS.type == "windows") "" else "/",
                utils::contrib.url(url, type))
     dir.create(dir, recursive = TRUE)
-    ok <- db[, "Package"] != "dcSkipped" | type == "win.binary"
+    ok <- db[, "Package"] != "dcSkipped"
     write.dcf(db[ok, ], file.path(dir, "PACKAGES"))
   }
   settings <- renv::paths$settings(project = sb$project)
@@ -81,6 +81,17 @@ test_that("project update.filter holds an unavailable binary and its clients acr
   on.exit(options(old), add = TRUE)
   args <- list(project = sb$project, library = sb$library)
   expect_error(renv3_restore_and_update(args_update = args, prefer_cache = TRUE), "update.filter")
+  git <- lock
+  git$Packages$dcSkipped <- list(
+    Package = "dcSkipped", Version = "1.0.0", Source = "GitHub",
+    RemoteUsername = "example", RemoteRepo = "dcSkipped", RemoteRef = "main"
+  )
+  preview <- renv3_update(check = TRUE, args_update = c(args, list(lockfile = git)))
+  outcomes <- stats::setNames(vapply(preview$packages, `[[`, "", "outcome"),
+                              vapply(preview$packages, `[[`, "", "package"))
+  expect_identical(outcomes[["dcSkipped"]], "unverified")
+  expect_identical(outcomes[["dcWant"]], "would_update")
+
   transitive <- lock
   transitive$Packages <- transitive$Packages["dcWant"]
   for (check in c(TRUE, FALSE)) {
@@ -88,11 +99,21 @@ test_that("project update.filter holds an unavailable binary and its clients acr
                            check = check, details = TRUE, backend = "native")
     expect_identical(client$packages[[1L]]$outcome, "held_back")
     expect_identical(client$attempts, 0L)
-    if (!check) expect_identical(client$status, "partial")
-    result <- renv3_update(args_update = args, check = check, prefer_binaries = FALSE, details = TRUE)
+    if (!check) {
+      expect_identical(client$status, "partial")
+      scripts <- file.path(sb$project, "scripts")
+      dir.create(scripts)
+      wd <- setwd(scripts)
+      on.exit(setwd(wd), add = TRUE, after = FALSE)
+      testthat::local_mocked_bindings(project = function(...) sb$project, .package = "renv")
+      args$project <- NULL
+      args$lockfile <- path
+    }
+    result <- renv3_update(args_update = args, check = check, prefer_binaries = FALSE,
+                           details = TRUE, backend = "native")
     rows <- stats::setNames(result$packages, vapply(result$packages, `[[`, "", "package"))
     expect_identical(rows$dcSkipped$outcome, "held_back")
-    expect_match(rows$dcSkipped$reason, "mac.binary.big-sur-arm64", fixed = TRUE)
+    for (type in types) expect_match(rows$dcSkipped$reason, type, fixed = TRUE)
     expect_identical(rows$dcWant$outcome, "held_back")
     expect_match(rows$dcWant$reason, "dcSkipped")
     attempts <- unlist(lapply(result$attempt_log, `[[`, "packages"))
@@ -103,4 +124,88 @@ test_that("project update.filter holds an unavailable binary and its clients acr
     expect_identical(.recovery_run_fixture(sb$library, "dcFail"), "1.0.0")
     expect_identical(tools::md5sum(path), before)
   }
+})
+
+test_that("a lockfile-only preview uses the native library and merged repositories", {
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  old <- options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new)
+  libs <- .libPaths()
+  wd <- setwd(sb$project)
+  on.exit({
+    options(old)
+    .libPaths(libs)
+    setwd(wd)
+  }, add = TRUE, after = FALSE)
+  .libPaths(c(sb$library, libs))
+  utils::install.packages("dcUp", lib = sb$library, repos = c(CRAN = fx$old),
+                          type = "source", quiet = TRUE)
+  path <- file.path(sb$root, "external.lock")
+  renv::lockfile_write(list(Packages = list(dcUp = list(
+    Package = "dcUp", Version = "1.0.0", Source = "Repository", Repository = "CRAN"
+  ))), path)
+  args <- list(lockfile = path)
+  install <- list(repos = c(CRAN = fx$old))
+  testthat::local_mocked_bindings(.check_renv_activation = function() stop("unexpected activation"))
+  for (check in c(TRUE, FALSE)) {
+    plan <- renv3_update(check = check, backend = "native", details = TRUE,
+                         args_update = args, args_install = install, prefer_binaries = FALSE)
+    expect_identical(if (check) plan$library else plan$packages[[1L]]$library, sb$library)
+    expect_identical(plan$packages[[1L]]$outcome, "already_current")
+    expect_identical(plan$attempts, 0L)
+  }
+  args$repos <- c(CRAN = fx$new)
+  plan <- renv3_update(check = TRUE, args_update = args, args_install = install)
+  expect_identical(plan$packages[[1L]]$candidate, "2.0.0")
+  expect_identical(plan$packages[[1L]]$actual_version, "1.0.0")
+})
+
+test_that("session holds reach delegated updates without skipping restoration", {
+  sb <- .recovery_sandbox()
+  old <- options(renv.settings.ignored.packages = "dcSkipped")
+  on.exit(options(old), add = TRUE)
+  renv::lockfile_write(list(Packages = list()), file.path(sb$project, "renv.lock"))
+  args <- list(project = sb$project, library = sb$library)
+  calls <- list()
+  testthat::local_mocked_bindings(
+    .backend_delegate = function(operation, backend, env) {
+      calls[[operation]] <<- env$skip
+      TRUE
+    },
+    renvvv_restore = function(skip, ...) {
+      calls$restore <<- skip
+      TRUE
+    }
+  )
+  renv3_update(skip = "dcOther", args_update = args)
+  expect_setequal(calls$update, c("dcOther", "dcSkipped"))
+  calls <- list()
+  renv3_restore_and_update(skip = "dcOther", args_restore = args, args_update = args)
+  expect_named(calls, c("restore", "update"))
+  expect_identical(calls$restore, "dcOther")
+  expect_setequal(calls$update, c("dcOther", "dcSkipped"))
+})
+
+test_that("an unavailable RDS index still allows gzip fallback and restores warn", {
+  old <- options(warn = 1L)
+  on.exit(options(old), add = TRUE)
+  requested <- character()
+  download <- function(url, destfile, ...) {
+    requested <<- c(requested, basename(url))
+    if (endsWith(url, "PACKAGES.rds")) {
+      warning("HTTP 404 for PACKAGES.rds")
+      stop("download failed")
+    }
+    if (!endsWith(url, "PACKAGES.gz")) stop("unexpected download")
+    gz <- gzfile(destfile, "wt")
+    on.exit(close(gz))
+    writeLines(c("Package: dcUp", "Version: 2.0.0"), gz)
+    0L
+  }
+  testthat::local_mocked_bindings(download.file = download, .package = "utils")
+  repo <- paste0("https://fixture.invalid/", basename(tempfile()))
+  index <- .update_index(repo, "source")
+  expect_identical(getOption("warn"), 1L)
+  expect_identical(requested, c("PACKAGES.rds", "PACKAGES.gz"))
+  expect_identical(index["dcUp", "Version"], "2.0.0")
 })

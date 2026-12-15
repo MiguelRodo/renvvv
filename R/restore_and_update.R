@@ -94,11 +94,12 @@ renv3_restore_and_update <- function(github = TRUE,
       " Prefer cached packages in both phases.")
   project <- args_update$project
   if (is.null(project)) project <- args_install$project
-  types <- .update_filter(project)
-  if (length(types) && (is.null(backend) || prefer_cache || biocmanager_install)) {
+  settings <- .update_settings(project)
+  if (length(settings$types) && (is.null(backend) || prefer_cache || biocmanager_install)) {
     stop("Project update.filter requires staged updates. Use backend = 'auto' or 'native'.")
   }
-  if (!is.null(backend) && !length(types)) {
+  # A combined worker has just one skip list shared by both phases.
+  if (!is.null(backend) && !length(settings$types) && !length(settings$ignored)) {
     delegated <- .backend_delegate("restore_and_update", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }

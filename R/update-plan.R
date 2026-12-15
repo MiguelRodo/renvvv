@@ -1,3 +1,11 @@
+# Resolve settings against the active project even from a subdirectory.
+# Keep this lookup separate from the caller's choice of target library.
+.update_settings <- function(project) {
+  if (is.null(project)) project <- renv::project(default = getwd())
+  list(types = .update_filter(project),
+       ignored = renv::settings$ignored.packages(project = project))
+}
+
 # Use the native project setting when available. Released renv 1.3.1
 # otherwise ignores the setting saved by a newer collaborator.
 .update_filter <- function(project) {
@@ -37,9 +45,12 @@
   if (!length(repos) || "@CRAN@" %in% repos) return(NULL)
   # Host architecture and OS filters would hide foreign binary packages.
   filters <- if (type == "source") c("R_version", "OS_type", "duplicates") else "R_version"
-  tryCatch(utils::available.packages(repos = repos, type = type, filters = filters,
-                                     fields = c("NeedsCompilation", "OS_type")),
-           warning = function(w) NULL, error = function(e) NULL)
+  # Let available.packages finish its fallback from PACKAGES.rds to PACKAGES.gz.
+  warn <- getOption("warn")
+  on.exit(options(warn = warn), add = TRUE)
+  tryCatch(suppressWarnings(utils::available.packages(
+    repos = repos, type = type, filters = filters, fields = c("NeedsCompilation", "OS_type")
+  )), error = function(e) NULL)
 }
 
 .update_binary_hold <- function(pkg, version, indexes, fields) {
@@ -73,7 +84,9 @@
   candidates <- intersect(plain, rownames(source))
   if (length(candidates)) {
     deps <- tools::package_dependencies(candidates, db = source, recursive = TRUE)
-    candidates <- union(candidates, intersect(unlist(deps), rownames(source)))
+    # A locked dependency already has a source, possibly a Git branch.
+    extra <- setdiff(unlist(deps), names(records))
+    candidates <- union(candidates, intersect(extra, rownames(source)))
   }
   current <- vapply(union(names(records), candidates), .pkg_installed_version, "", library = library)
   updates <- Filter(function(pkg) {

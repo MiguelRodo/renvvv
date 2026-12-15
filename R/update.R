@@ -167,8 +167,9 @@ renv3_update <- function(github = TRUE,
   args_install[c("packages", "prompt")] <- NULL
   if (is.null(args_update$project)) args_update$project <- args_install$project
   if (is.null(args_update$library)) args_update$library <- args_install$library
-  if (check && is.null(args_update$project)) args_update$project <- renv::project(default = getwd())
-  types <- .update_filter(args_update$project)
+  settings <- .update_settings(args_update$project)
+  types <- settings$types
+  skip <- union(skip, settings$ignored)
   if (!check && length(types) && (is.null(backend) || prefer_cache || biocmanager_install)) {
     stop("Project update.filter requires staged updates. Use backend = 'auto' or 'native'.")
   }
@@ -180,16 +181,19 @@ renv3_update <- function(github = TRUE,
   # An explicitly supplied project or lockfile is used as given, not the
   # project in the working directory.
   explicit <- !is.null(lock_args$project) || !is.null(lock_args$lockfile)
-  if (!explicit) .check_renv_activation()
+  if (!check && !explicit) .check_renv_activation()
   bioc <- NULL
   path <- lock_args$lockfile
   if (is.null(path)) path <- renv::paths$lockfile(project = lock_args$project)
   missing_lock <- (check || !is.null(backend)) && is.null(lock_args$lockfile) &&
     !nzchar(Sys.getenv("RENV_PATHS_LOCKFILE")) && !file.exists(path)
   if (check) {
-    records <- if (missing_lock) .update_installed_records(args_update) else .provision_lockfile(lock_args)
-    skip <- union(skip, renv::settings$ignored.packages(project = args_update$project))
-    return(.update_preview(records, args_update, skip, types, github, non_github))
+    args <- .update_target_args(args_update, args_install)
+    if (!explicit && !nzchar(Sys.getenv("RENV_PATHS_LOCKFILE"))) {
+      args$project <- renv::project(default = getwd())
+    }
+    records <- if (missing_lock) .update_installed_records(args) else .provision_lockfile(lock_args)
+    return(.update_preview(records, args, skip, types, github, non_github))
   }
   use_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(args_update$project)
   .strategy_start("Update", args_update$project, args_update$library, path,
@@ -340,12 +344,15 @@ renvvv_update <- renv3_update
   name
 }
 
+.update_target_args <- function(args_update, args_install) {
+  args <- c(args_update, args_install)
+  args[!duplicated(names(args))]
+}
+
 .renv_update_recover <- function(lock_packages, selection, split_depth, github, non_github,
                                  skip, args_update, args_install, prefer_binaries, ncpus,
                                  details, bioc = NULL, types = character()) {
-  args <- c(args_update, args_install)
-  args <- args[!duplicated(names(args))]
-  args[c("packages", "prompt")] <- NULL
+  args <- .update_target_args(args_update, args_install)
   if (is.null(args$lock)) args$lock <- FALSE
   # Resolve the target identically with or without details.
   args <- .provision_target_args(args)
@@ -365,7 +372,6 @@ renvvv_update <- renv3_update
                      fallback = library, use_pak = selection$selected == "pak")
   }
   names <- names(references)
-  skip <- union(skip, renv::settings$ignored.packages(project = args$project))
   .provision_note(report, intersect(skip, names), "skipped", "Skipped, excluded or ignored.")
   disabled <- setdiff(vapply(all_references, .extract_pkg_name, character(1)), names)
   .provision_note(report, disabled, "skipped", "Source disabled.")
