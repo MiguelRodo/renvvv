@@ -430,11 +430,17 @@ test_that("automatic exact restore uses warm cache and installed packages withou
   cold <- renv3_restore_exact(sb$project, sb$library, lockfile = path, prefer_binaries = FALSE)
   expect_identical(cold$status, "complete")
   old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
-                 renvvv.providers = function() stop("unexpected download"))
+                 renvvv.providers = function() stop("unexpected download"),
+                 renvvv.restore_policy = "exact")
   on.exit(options(old), add = TRUE)
+  bootstraps <- 0L
   testthat::local_mocked_bindings(
     .backend_pak_problem = function(...) "no cache integration",
-    .backend_engine = function(...) stop("unexpected bootstrap")
+    .backend_engine = function(scratch) {
+      bootstraps <<- bootstraps + 1L
+      list(library = scratch, backend = "pak")
+    },
+    renvvv_provision = function(...) stop("unexpected worker restore")
   )
   target <- file.path(sb$root, "fresh")
   for (source in c("cache", "installed")) {
@@ -443,6 +449,35 @@ test_that("automatic exact restore uses warm cache and installed packages withou
     expect_identical(warm$status, "complete")
     expect_identical(.recovery_run_fixture(target, "dcABefore"), "1.0.0")
   }
+
+  restore_plain <- function() {
+    before <- tools::md5sum(path)
+    for (policy in c("exact", "prefer_cache")) {
+      options(renvvv.restore_policy = policy)
+      library <- tempfile(tmpdir = sb$root)
+      dir.create(library)
+      if (!is.null(lock$Packages$renv)) {
+        expect_true(file.copy(find.package("renv"), library, recursive = TRUE))
+      }
+      installed <- .pkg_installed_version("renv", library)
+      args <- list(project = sb$project, library = library)
+      result <- renv3_restore(args_restore = args, skip = "renv", details = TRUE,
+                              prefer_binaries = FALSE)
+      expect_identical(result$selected_backend, "native")
+      expect_identical(.recovery_run_fixture(library, "dcABefore"), "1.0.0")
+      expect_identical(tools::md5sum(path), before)
+      expect_identical(.pkg_installed_version("renv", library), installed)
+    }
+  }
+  restore_plain()
+
+  # A warm cache must not conceal a missing project pin check.
+  testthat::local_mocked_bindings(.policy_plan = function(...) stop("unexpected cache probe"))
+  lock$Packages$renv <- list(Package = "renv", Version = "0.0.1", Source = "Repository",
+                             Repository = "CRAN")
+  renv::lockfile_write(lock, path)
+  restore_plain()
+  expect_identical(bootstraps, 0L)
 })
 
 test_that("plain pak restores enforce allowed origins and verify staged builds", {

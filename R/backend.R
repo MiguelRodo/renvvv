@@ -172,7 +172,10 @@
 # A failed bootstrap can fall back before the operation starts. Never replay
 # an operation after the worker has started modifying the target.
 .backend_delegate <- function(operation, backend, env) {
-  native_policy <- !is.null(env$binary_policy) && !isTRUE(env$pak_exact)
+  auto_restore <- backend == "auto" && operation == "restore"
+  native_policy <- (!is.null(env$binary_policy) || isTRUE(env$configured_exact)) &&
+    !isTRUE(env$pak_exact)
+  if (auto_restore && isTRUE(env$prefer_cache)) return(NULL)
   if (backend == "native" || isTRUE(getOption("renvvv.provision.keep_repos")) ||
       (backend == "auto" && (native_policy || .backend_opted_out() ||
                              identical(.backend_opt_in(), FALSE))) ||
@@ -250,7 +253,7 @@
       }
     }
   }
-  if ((auto_update || isTRUE(env$pak_exact)) && dir.exists(file.path(library, "renv"))) {
+  if ((auto_update || auto_restore || isTRUE(env$pak_exact)) && dir.exists(file.path(library, "renv"))) {
     lock <- if (auto_update) .recovery_lock(args$args_update) else env$lock
     pin <- lock$Packages[["renv"]]$Version
     if (length(pin) && !identical(.pkg_installed_version("renv", library), pin)) {

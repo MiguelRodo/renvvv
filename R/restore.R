@@ -214,12 +214,13 @@ renv3_restore <- function(github = TRUE,
   lock <- tryCatch(.recovery_lock(args_restore), error = function(e) NULL)
   # Keep native support for local projects and other original renv sources
   # outside the binary planner. Explicit policies retain their own checks.
-  if (defaults && first && any(vapply(lock$Packages, function(rec) {
+  configured_exact <- defaults && identical(policy, "exact") && identical(backend, "auto")
+  if (defaults && (first || configured_exact) && any(vapply(lock$Packages, function(rec) {
     !is.null(rec$Path) || !(isTRUE(rec$Source %in% c("Repository", "Bioconductor")) ||
                             .policy_git(rec) || .policy_release_url(rec))
   }, FALSE))) {
     binary_policy <- NULL
-    first <- FALSE
+    first <- configured_exact <- FALSE
   }
   active <- if (isTRUE(non_github)) setdiff(names(lock$Packages), skip)
   release_urls <- any(vapply(lock$Packages[active], .policy_release_url, FALSE))
@@ -246,7 +247,8 @@ renv3_restore <- function(github = TRUE,
   )
   # Only the project's own lock can run in the isolated worker. The
   # project pak pin itself is restored by native renv, never by the tool.
-  pak_exact <- (first || identical(binary_policy, "exact")) && is.null(args_restore$lockfile) &&
+  pak_exact <- (first || identical(binary_policy, "exact") || configured_exact) &&
+    is.null(args_restore$lockfile) &&
     any(vapply(lock$Packages[setdiff(active, c("R", "renv", "pak"))], function(rec) {
       identical(rec$Source, "Repository") && is.null(rec$Path) && !.policy_git(rec)
     }, FALSE))
@@ -264,6 +266,7 @@ renv3_restore <- function(github = TRUE,
     if (!is.null(delegated)) return(invisible(delegated))
   }
   if (isTRUE(prefer_cache)) {
+    if (identical(backend, "auto")) native_reason <- "prefer_cache uses its own cache installer"
     args_restore <- .provision_target_args(args_restore)
     # The project selects the lock and default library. Validate all other options.
     cache_args <- args_restore
