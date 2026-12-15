@@ -175,7 +175,8 @@
   auto_restore <- backend == "auto" && operation == "restore"
   native_policy <- (!is.null(env$binary_policy) || isTRUE(env$configured_exact)) &&
     !isTRUE(env$pak_exact)
-  if (auto_restore && isTRUE(env$prefer_cache)) return(NULL)
+  # Cache-first operations can finish locally before a worker would be available.
+  if (backend == "auto" && isTRUE(env$prefer_cache)) return(NULL)
   if (backend == "native" || isTRUE(getOption("renvvv.provision.keep_repos")) ||
       (backend == "auto" && (native_policy || .backend_opted_out() ||
                              identical(.backend_opt_in(), FALSE))) ||
@@ -236,12 +237,12 @@
     library <- renv::paths$library(project = project)
   }
   auto_update <- !explicit && operation == "update"
+  if (!explicit && (!.recovery_cache_enabled(project) || .recovery_copy_cache())) {
+    return(give_up("the operation must preserve the caller's cache settings"))
+  }
   if (!explicit && operation %in% c("restore", "update")) {
     if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
       return(give_up("the worker uses the default renv directory"))
-    }
-    if (auto_update && (!.recovery_cache_enabled(project) || .recovery_copy_cache())) {
-      return(give_up("the update must preserve the caller's cache settings"))
     }
     target_path <- .provision_library(library)
     if (target_path %in% .libPaths()) {

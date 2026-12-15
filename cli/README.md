@@ -135,6 +135,11 @@ cold runs, set `RENVVV_PROVISION_RENV=true` to keep that build in the user
 cache. Set `RENV_CONFIG_PAK_ENABLED=false` to use native renv, for
 example on an offline machine.
 
+Without a lockfile, setup checks the selected project's cache settings.
+Its automatic cache-first install stays in the CLI's R process, so a warm
+project can finish without downloading an isolated worker. Disabling cache
+links with `RENV_CONFIG_CACHE_SYMLINKS=false` requests private copies.
+
 In mixed lockfiles, pak can install batches of repository packages with
 eligible dependencies. Native renv handles pinned Git sources, selected
 archives, Bioconductor packages and recovery. Compatible substitutions

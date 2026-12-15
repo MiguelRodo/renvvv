@@ -647,6 +647,47 @@ test_that("automatic exact restores respect project cache and symlink settings c
   expect_true(renv::config$cache.enabled())
 })
 
+test_that("automatic installs respect cache opt-out and copy settings before bootstrap", {
+  sb <- .recovery_sandbox()
+  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
+                 renvvv.provision.keep_repos = FALSE, renv.config.cache.enabled = TRUE,
+                 renv.settings.use.cache = FALSE, renv.config.cache.symlinks = NULL)
+  on.exit(options(old), add = TRUE)
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) "no cache integration",
+    .backend_engine = function(...) stop("unexpected bootstrap"),
+    .renv_install_robust_impl = function(selection, ...) selection$selected
+  )
+  target <- list(project = sb$project, library = sb$library)
+  install <- function() renv3_install("fixture", args_install = target, prefer_binaries = FALSE)
+  expect_identical(install(), "native")
+  options(renv.settings.use.cache = TRUE, renv.config.cache.symlinks = FALSE)
+  expect_identical(install(), "native")
+})
+
+test_that("automatic unlocked setup uses a warm cache without bootstrap", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  cached <- renv::paths$cache("dcABefore", "1.0.0", "testhash")
+  dir.create(cached, recursive = TRUE)
+  utils::install.packages("dcABefore", lib = cached, repos = c(CRAN = .recovery_fixture()$repo),
+                          type = "source", quiet = TRUE)
+  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
+                 renvvv.provision.keep_repos = FALSE, renv.config.cache.enabled = TRUE,
+                 renv.settings.use.cache = TRUE, renv.config.cache.symlinks = NULL,
+                 repos = c(CRAN = .empty_repo()))
+  on.exit(options(old), add = TRUE)
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) "no cache integration",
+    .backend_engine = function(...) stop("unexpected bootstrap")
+  )
+  writeLines("library(dcABefore)", file.path(sb$project, "analysis.R"))
+  run <- renv3_setup(sb$project, prefer_binaries = FALSE)
+  expect_identical(run$status, "complete")
+  expect_identical(.recovery_run_fixture(run$library, "dcABefore"), "1.0.0")
+  expect_false(file.exists(run$lockfile))
+})
+
 test_that("automatic updates recheck the target renv pin and cache settings", {
   sb <- .recovery_sandbox()
   old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,

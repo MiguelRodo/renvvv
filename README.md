@@ -272,6 +272,12 @@ before installing a temporary tool from the r-lib stable feed. CI or explicit
 provisioning permission allows this without a prompt. Project pins stay intact.
 Explicit `backend = NULL` or an explicit `use_pak` preserves legacy behaviour.
 
+Automatic cache-first installs, including initialisation without a lock,
+stay in the current R session. They can use a warm cache without fetching
+a worker. The selected project's cache settings apply even when R starts
+in another project. Disabling the cache or requesting private copies also
+keeps automatic installs in the current session.
+
 For a shared development cache, set `RENVVV_RESTORE_POLICY=prefer_cache` in
 the environment or choose a default in R. The R option takes precedence.
 
