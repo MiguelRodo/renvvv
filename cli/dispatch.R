@@ -226,8 +226,6 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
       result <- if (req$operation == "restore_exact") {
         renvvv::renv3_restore_exact(project, library, details = TRUE)
       } else {
-        # Keep the R default's native fallback for sources outside the binary planner.
-        options(renvvv.restore_policy = "exact_then_newer")
         renvvv::renv3_restore(args_restore = target, skip = "renv", details = TRUE)
       }
       result$lockfile <- lock

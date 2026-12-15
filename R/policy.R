@@ -48,7 +48,7 @@
 .policy_cran_mirror <- function(url) {
   isTRUE(grepl(paste0(
     "^https://((cloud[.]r-project[.]org|cran[.](r-project[.]org|rstudio[.]com))|",
-    "(packagemanager[.](posit|rstudio)[.]co|p3m[.]dev)/cran/(__linux__/[a-z]+/)?latest)/?$"
+    "(packagemanager[.](posit[.]co|rstudio[.]com)|p3m[.]dev)/cran/(__linux__/[a-z]+/)?latest)/?$"
   ), url))
 }
 
@@ -335,8 +335,13 @@
   if (is.null(repositories)) repositories <- getOption("repos")
   repositories <- vapply(repositories, .recovery_url, "")
   if (!"CRAN" %in% names(repositories) && "PPM" %in% names(repositories) &&
-      grepl("^https://packagemanager[.](posit|rstudio)[.]co/cran/", repositories[["PPM"]])) {
+      .policy_cran_mirror(repositories[["PPM"]]) &&
+      startsWith(repositories[["PPM"]], "https://packagemanager.")) {
     repositories["CRAN"] <- repositories[["PPM"]]
+  } else if (identical(names(repositories), "REPO_NAME") &&
+             .policy_cran_mirror(repositories) &&
+             !grepl("/__linux__/", repositories, fixed = TRUE)) {
+    repositories["CRAN"] <- repositories[[1L]]
   }
   # Apply the same URL, name and version validation as staged recovery.
   .recovery_scope(list(R = list(Repositories = repositories)), required = TRUE)

@@ -89,10 +89,14 @@ renv3 --project "../another analysis" restore --profile work --json
 | `populate` or `restore --relaxed` | Accept compatible newer versions immediately. | Also discover missing dependencies. Without a lock, this can create renv startup files. |
 
 These are the development commands. In v0.14.0 plain `restore` is exact-only.
-The default uses the R package's `exact_then_newer` policy. It keeps exact
-successes and checks newer candidates against the dependencies selected in
-the same pass. Both newer-version modes preserve Git pins and the selected
-Bioconductor release by default. None of these commands takes a snapshot.
+Plain `restore` honors the R package's `RENVVV_RESTORE_POLICY` setting.
+Choose `exact_then_newer` (default), `exact`, `exact_or_newer` or `prefer_cache`.
+The `--exact` and `--relaxed` flags take precedence.
+
+The default policy keeps successful exact restores and checks newer
+candidates against the dependencies selected in the same pass.
+Both newer-version modes preserve Git pins and the selected Bioconductor
+release by default. None of these commands takes a snapshot.
 
 Population checks DESCRIPTION version requirements. A locked dependency
 can be an exact match and still be too old for the project. See
@@ -185,6 +189,31 @@ A warmed operation needs no tool bootstrap. Missing packages can still cause
 network requests. Keep existing container lifecycle and mount commands in
 DevContainerFeatures. Use `renv3 restore --exact` for an exact restore and
 `renv3 init --snapshot` for explicit initialisation with a snapshot.
+
+### Using the r-packages devcontainer feature
+
+The feature prewarms a cache during the image build. It sets the runtime
+storage paths in R's site profile. The CLI runs R with `--vanilla`, so
+it inherits exported variables but skips that profile. In a trusted
+feature image, use the R API from a normal R session or launch the CLI
+from R with the site profile enabled. This example creates the feature's
+library root on first use and resolves its workspace link before setup.
+
+```sh
+Rscript --no-environ --no-init-file -e '
+  root <- Sys.getenv("RENV_PATHS_LIBRARY_ROOT")
+  if (nzchar(root)) {
+    if (!dir.exists(root)) dir.create(root, recursive = TRUE, mode = "0700")
+    Sys.setenv(RENV_PATHS_LIBRARY_ROOT = normalizePath(root, mustWork = TRUE))
+  }
+  quit(status = system2("renv3", shQuote(commandArgs(TRUE))))
+' setup
+```
+
+Replace `setup` with `status` or `restore --exact` as needed. Check the
+reported library before installing. Project renv upgrades require the
+default project library and refuse an external library root. The feature
+does not install the runtime CLI or run a restore for you.
 
 ## Automation
 

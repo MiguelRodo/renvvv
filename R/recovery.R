@@ -1628,6 +1628,9 @@
   if (is.null(population) && !is.null(binary_policy)) {
     pin <- .populate_renv(lock, library, project, recover = FALSE, skip = skip)
   }
+  if (is.null(pin) && !is.null(lock$Packages[["renv"]])) {
+    .strategy("Skipping the project renv pin. Check it separately in an isolated target library.")
+  }
   # Without details track backend calls only, with no extra library inspection.
   report <- .provision_begin("restore", if (isTRUE(details)) references else character(),
                              lock$Packages, library = library, use_pak = selection$selected == "pak")

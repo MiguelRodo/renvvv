@@ -17,6 +17,23 @@ test_that("strategy explains the project, lock and session without reading a loc
   expect_identical(lines[7], "strategy Exact pins only.")
 })
 
+test_that("native study restores explain the exclusion of the project renv pin", {
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  lock <- list(R = list(Repositories = list(CRAN = .empty_repo())),
+               Packages = list(renv = list(Package = "renv", Version = "1.3.1",
+                                           Source = "Repository", Repository = "CRAN")))
+  progress <- file.path(sb$root, "progress")
+  old <- options(renvvv.cli.progress = progress)
+  on.exit(options(old))
+  target <- list(project = sb$project, library = sb$library)
+  result <- renv3_restore(args_restore = c(target, list(lockfile = lock)), args_install = target,
+                          backend = "native", binary_policy = NULL, prefer_cache = FALSE)
+  expect_true(result)
+  expect_true(any(grepl("Skipping the project renv pin", readLines(progress), fixed = TRUE)))
+  expect_false(dir.exists(file.path(sb$library, "renv")))
+})
+
 test_that("quiet operation suppresses strategy messages and progress in caller and worker", {
   skip_if_not_installed("callr")
   path <- tempfile()

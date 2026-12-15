@@ -116,6 +116,14 @@ existing project renv alone. Check `result$renv_pin` for the outcome.
 When DESCRIPTION directly requires renv, a missing or unusable project
 copy appears in `result$scan$unresolved`, even without a lockfile.
 
+For tools that manage a separate study library, check the project renv
+pin independently. Staged restore excludes renv from its package totals.
+An invisible `TRUE` means the operation ran. Request `details = TRUE` and
+verify the study library before building. During dependency discovery,
+init and population ignore references to the package under development
+by default, including references in its own tests. Explicit requests and
+renv's include-self settings still apply.
+
 Population keeps the locked Bioconductor release by default. To try a
 newer release compatible with your R, pass its version explicitly, for
 example `renv3_populate(bioc = "3.22")`. This needs BiocManager, a lock

@@ -70,6 +70,26 @@ test_that("bare setup rejects a linked startup file before initialising", {
   expect_false(file.exists(file.path(sb$project, "renv/activate.R")))
 })
 
+test_that("dependency discovery excludes the package under development unless requested", {
+  project <- .recovery_sandbox()$project
+  old <- options(renv.snapshot.ignore.self = NULL)
+  on.exit(options(old), add = TRUE)
+  desc <- file.path(project, "DESCRIPTION")
+  writeLines(c("Package: OwnPackage", "Version: 0.1.0", "Imports: jsonlite"), desc)
+  dir.create(file.path(project, "tests"))
+  writeLines(c("library(testthat)", "library(OwnPackage)"), file.path(project, "tests/testthat.R"))
+
+  packages <- .project_dependencies(project)$Package
+  expect_false("OwnPackage" %in% packages)
+  expect_true(all(c("testthat", "jsonlite") %in% packages))
+
+  options(renv.snapshot.ignore.self = FALSE)
+  expect_true("OwnPackage" %in% .project_dependencies(project)$Package)
+  options(renv.snapshot.ignore.self = NULL)
+  cat("Config/renv/snapshot/include-self: true\n", file = desc, append = TRUE)
+  expect_true("OwnPackage" %in% .project_dependencies(project)$Package)
+})
+
 test_that("bare initialisation preserves a custom renv directory's profile", {
   skip_on_cran()
   sb <- .recovery_sandbox()

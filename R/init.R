@@ -299,6 +299,10 @@ renvvv_init <- renv3_init
 
 .project_dependencies <- function(project, ...) {
   deps <- renv::dependencies(project, progress = FALSE, ...)
+  path <- file.path(project, "DESCRIPTION")
+  desc <- if (file.exists(path)) tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
+  self <- .snapshot_self(project, desc)
+  if (length(self)) deps <- deps[!deps$Package %in% self, , drop = FALSE]
   # A custom renv directory may expose the bootstrap's own imports to discovery.
   activate <- file.path(.project_renv_root(project), "activate.R")
   if (!file.exists(activate)) return(deps)

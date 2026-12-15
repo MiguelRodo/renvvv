@@ -83,6 +83,7 @@ fn isolated<'a>(cmd: &'a mut Command, root: &Path) -> &'a mut Command {
         .env("RENV_CONFIG_PAK_ENABLED", "false")
         .env("RENV_PATHS_SANDBOX", root.join("sandbox"))
         .env("RENV_CONFIG_REPOS_OVERRIDE", fixture_repo(root))
+        .env_remove("RENVVV_RESTORE_POLICY")
         .env_remove("RENV_PATHS_LIBRARY")
         .env_remove("RENV_PATHS_LIBRARY_ROOT")
         .env_remove("RENV_PATHS_LOCKFILE")
@@ -330,6 +331,18 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
             verify_fixture(root, &target);
         }
     }
+
+    let target = root.join("configured-exact");
+    let result = json(
+        project(MAIN, root)
+            .env("RENVVV_RESTORE_POLICY", "exact")
+            .args(["restore", "--library"])
+            .arg(&target),
+        "partial",
+    );
+    assert_eq!(result["recovery"]["mode"], "exact", "{result}");
+    assert!(!target.join("cliFixture").exists());
+    assert_eq!(fs::read(lock).unwrap(), bytes);
 }
 
 #[test]

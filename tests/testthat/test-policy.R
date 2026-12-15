@@ -278,6 +278,34 @@ test_that("historical repository labels are mapped within the locked release", {
   expect_error(plan(), "Invalid locked package")
 })
 
+test_that("legacy Package Manager labels resolve only on the public CRAN stream", {
+  sb <- .recovery_sandbox()
+  legacy <- "https://packagemanager.rstudio.com/cran/latest"
+  lock <- list(R = list(Repositories = list(CRAN = legacy)), Packages = list(
+    digest = list(Package = "digest", Version = "0.6.31", Source = "Repository", Repository = "RSPM"),
+    glue = list(Package = "glue", Version = "1.6.2", Source = "Repository", Repository = "PPM")
+  ))
+  plan <- function() .policy_plan(lock, sb$library, "exact_or_newer", FALSE, character(), sb$root)
+  expect_identical(unname(plan()$repo_of), rep(legacy, 2))
+  lock$R$Repositories <- list(PPM = legacy)
+  lock$Packages$glue$Repository <- "CRAN"
+  expect_identical(unname(plan()$repo_of), rep(legacy, 2))
+  for (url in c("https://packagemanager.rstudio.com/all/latest",
+                "https://packagemanager.rstudio.com/cran/2024-01-01",
+                "https://packagemanager.rstudio.co/cran/latest",
+                "https://packagemanager.example.org/cran/latest")) {
+    lock$R$Repositories <- list(PPM = url)
+    expect_true(all(is.na(plan()$repo_of)), info = url)
+  }
+  cloud <- "https://cloud.r-project.org"
+  lock$R$Repositories <- list(REPO_NAME = cloud)
+  expect_identical(unname(plan()$repo_of), rep(cloud, 2))
+  lock$R$Repositories$other <- "https://elsewhere.invalid"
+  expect_true(all(is.na(plan()$repo_of)))
+  lock$R$Repositories <- list(REPO_NAME = "https://p3m.dev/cran/__linux__/jammy/latest")
+  expect_true(all(is.na(plan()$repo_of)))
+})
+
 test_that("dependency bounds and repository overrides restrict installed package reuse", {
   sb <- .recovery_sandbox()
   repo <- "https://cloud.r-project.org"

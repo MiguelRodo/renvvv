@@ -76,7 +76,8 @@ fn command() -> Command {
         .subcommand(
             Command::new("restore")
                 .arg(library.clone())
-                .about("Restore from a required lockfile, trying compatible newer versions only for unresolved pins")
+                .about("Restore from a required lockfile, trying compatible newer versions only for unresolved pins by default")
+                .after_help("Plain restore honors RENVVV_RESTORE_POLICY (default exact_then_newer).")
                 .arg(clap::arg!(--exact "Restore only exact lockfile pins"))
                 .arg(clap::arg!(--relaxed "Allow compatible alternatives and discover dependencies even without a lockfile"))
                 .arg(clap::arg!(--update "Run restore and update"))

@@ -73,6 +73,21 @@ test_that("image repositories precede the matching release and never use devel",
   }
 })
 
+test_that("legacy public CRAN endpoints keep their origin when selecting Linux binaries", {
+  platform <- list(os = "Linux", arch = "x86_64", distro = "jammy",
+                   r = "4.3", bioc = NA_character_, type = "source")
+  candidates <- function(url) {
+    .provider_candidates(url, platform, character(), character(), FALSE)$providers
+  }
+  legacy <- "https://packagemanager.rstudio.com/cran/latest"
+  expect_identical(candidates(legacy)$origin, legacy)
+  expect_identical(candidates(legacy)$url, "https://packagemanager.posit.co/cran/__linux__/jammy/latest")
+  binary <- sub("cran/", "cran/__linux__/jammy/", legacy)
+  expect_identical(candidates(binary)$url, binary)
+  expect_equal(nrow(candidates(sub("cran/", "all/", legacy))), 0L)
+  expect_equal(nrow(candidates(sub("latest", "2021-01-01", legacy))), 0L)
+})
+
 test_that("unavailable R-universe binaries retain source and preserve a named PPM lock", {
   platform <- list(os = "Linux", arch = "x86_64", distro = "jammy",
                    r = "4.3", bioc = NA_character_, type = "source")
