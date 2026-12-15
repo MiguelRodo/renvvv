@@ -13,10 +13,10 @@
 #' @param prompt Logical. Whether to prompt for user confirmation during
 #'   installation. Default is `FALSE`.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
-#' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
-#'   binary package repositories (Posit Package Manager on supported Linux
-#'   distros, `pkgType = "both"` on macOS/Windows) and enables
-#'   `renv.config.ppm.enabled` for faster installations.
+#' @param prefer_binaries Logical. If `TRUE` (default), look for compatible
+#'   binaries within the caller's repository and package type settings.
+#'   On Linux, use `args_install = list(type = "source")` to request source,
+#'   since the default `pkgType = "source"` also serves Linux binaries.
 #' @param ncpus Integer or `NULL`. Number of CPUs for parallel source builds.
 #'   When `NULL` (default), respects any existing `getOption("Ncpus")`,
 #'   otherwise uses scheduler environment variables (`SLURM_CPUS_PER_TASK`,
@@ -115,6 +115,8 @@ renv3_install <- function(packages,
     args_install$project <- attr(packages, "init_constraints")$project
     prefer_cache <- .recovery_cache_enabled(args_install$project)
   }
+  provider_opts <- .provider_options(args_install)
+  on.exit(options(provider_opts), add = TRUE)
   .strategy_start("Installing packages", args_install$project, args_install$library, NULL,
     "Try a batch first and retry only missing or unchanged packages after an error.",
     if (isTRUE(prefer_cache)) " Prefer the newest eligible cached versions, even across sources.",

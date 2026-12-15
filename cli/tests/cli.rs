@@ -192,6 +192,37 @@ fn verify_fixture_version(root: &Path, target: &Path, version: &str) {
 }
 
 #[test]
+fn locked_restores_honor_repository_overrides_before_delegation() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let lock = root.join("project/renv.lock");
+    let bytes = fs::read(&lock).unwrap();
+    let mirror = root.join("mirror");
+    fs::create_dir(&mirror).unwrap();
+    fs::rename(root.join("repo"), mirror.join("repo")).unwrap();
+    for (name, flags) in [("ordinary", &[][..]), ("strict", &["--exact"])] {
+        let target = root.join(name);
+        let result = json(
+            project(MAIN, root)
+                .env_remove("RENV_CONFIG_PAK_ENABLED")
+                .env(
+                    "RENV_CONFIG_REPOS_OVERRIDE",
+                    format!("CRAN={}", fixture_repo(&mirror)),
+                )
+                .arg("restore")
+                .args(flags)
+                .arg("--library")
+                .arg(&target),
+            "complete",
+        );
+        assert_eq!(result["selected_backend"], "native", "{result}");
+        verify_fixture(root, &target);
+        assert_eq!(fs::read(&lock).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn locked_restores_use_verified_pak_engine() {
     let Some(engine) = env::var_os("RENVVV_TEST_PAK_ENGINE").filter(|p| !p.is_empty()) else {
         eprintln!("Skipping pak restore without RENVVV_TEST_PAK_ENGINE");
@@ -216,6 +247,7 @@ fn check_pak_restore(engine: &Path, flags: &[&str]) {
     let result = json(
         project(MAIN, root)
             .env_remove("RENV_CONFIG_PAK_ENABLED")
+            .env_remove("RENV_CONFIG_REPOS_OVERRIDE")
             .env_remove("RENVVV_PROVISION_RENV")
             .env("RENVVV_TOOL_DIR", engine)
             .args(["--profile", "fast", "restore"])
@@ -241,6 +273,7 @@ fn check_pak_restore(engine: &Path, flags: &[&str]) {
     let result = json(
         project(ALIAS, root)
             .env_remove("RENV_CONFIG_PAK_ENABLED")
+            .env_remove("RENV_CONFIG_REPOS_OVERRIDE")
             .env_remove("RENVVV_PROVISION_RENV")
             .env("RENVVV_TOOL_DIR", engine)
             .args(["--profile", "fast", "restore"])

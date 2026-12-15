@@ -30,11 +30,12 @@
 #'   subject to renv's recursive dependency rules. A non-NULL `packages`
 #'   entry is rejected. Use `renv::restore(packages = ...)` for a subset.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`
-#'   when fallback installations occur.
-#' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
-#'   binary package repositories (Posit Package Manager on supported Linux
-#'   distros, `pkgType = "both"` on macOS/Windows) and enables
-#'   `renv.config.ppm.enabled` for faster installations.
+#'   when fallback installations occur. A `type` of `"source"` or `"binary"`
+#'   also constrains staged acquisition. A binary-only miss stays unresolved.
+#' @param prefer_binaries Logical. If `TRUE` (default), look for compatible
+#'   binaries within the caller's repository and package type settings.
+#'   On Linux, use `args_install = list(type = "source")` to request source,
+#'   since the default `pkgType = "source"` also serves Linux binaries.
 #' @param binary_policy Staged policy. The default `"exact_then_newer"` first
 #'   attempts the locked set with normal splitting and recovery. Only unresolved
 #'   packages may then use a compatible newer installed, cached or binary
@@ -142,8 +143,10 @@
 #'   cached versions, and `usability` with separate dependency compatibility,
 #'   dependency provenance, namespace loadability and named issues.
 #'
-#' The lockfile's repositories are used for every attempt; binary
-#' preferences do not replace them, so the installed origin can be verified.
+#' Staged attempts use `args_restore$repos`, then the effective
+#' `renv::config$repos.override()`, then the lockfile repositories.
+#' Supply named mirrors matching the lockfile. A conflicting pinned private
+#' URL stops the operation before retrieval. Overrides apply in memory only.
 #'
 #' @return Invisibly returns `TRUE` by default, even after recoverable package
 #'   failures. With `details = TRUE`, returns a [provisioning result][provisioning_results].
@@ -201,7 +204,7 @@ renv3_restore <- function(github = TRUE,
     if (identical(policy, "prefer_cache")) {
       prefer_cache <- TRUE
     } else if (identical(policy, "exact_then_newer")) {
-      if (!length(setdiff(names(args_restore), c("project", "library", "lockfile"))))
+      if (!length(setdiff(names(args_restore), c("project", "library", "lockfile", "repos"))))
         binary_policy <- policy
     } else if (identical(policy, "exact_or_newer")) {
       binary_policy <- policy
@@ -220,6 +223,7 @@ renv3_restore <- function(github = TRUE,
   # Detect explicit binary URL pins before a pak worker can reinterpret the
   # GitHub download path as a source repository and subdirectory.
   lock <- tryCatch(.recovery_lock(args_restore), error = function(e) NULL)
+  lock <- .restore_repositories(lock, .repository_override(args_restore$repos))
   # Keep native support for local projects and other original renv sources
   # outside the binary planner. Explicit policies retain their own checks.
   configured_exact <- defaults && identical(policy, "exact") && identical(backend, "auto")
@@ -244,6 +248,9 @@ renv3_restore <- function(github = TRUE,
   }
   use_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(args_restore$project)
   count <- length(setdiff(names(lock$Packages), c("renv", skip)))
+  provider_opts <- .provider_options(c(args_restore, args_install["type"]),
+                                     staged = !is.null(binary_policy) && !isTRUE(transactional))
+  on.exit(options(provider_opts), add = TRUE)
   .strategy_start(
     if (is.null(lock)) "Restoring packages" else
       paste("Restoring", count, if (count == 1L) "package" else "packages"),
@@ -304,7 +311,7 @@ renv3_restore <- function(github = TRUE,
   # project in the working directory.
   explicit <- !is.null(args_restore$project) || !is.null(args_restore$lockfile)
   if (!explicit) .check_renv_activation()
-  if (release_urls) args_restore$lockfile <- lock
+  if (release_urls || !is.null(.repository_override())) args_restore$lockfile <- lock
 
   # Native renv can rewrite the shared bootstrap using the active profile's pin.
   # Keep the script selected by init or an explicit upgrade, even on an error.

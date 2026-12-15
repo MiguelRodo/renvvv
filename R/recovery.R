@@ -820,6 +820,7 @@
   }
 
   mirror <- if ("CRAN" %in% names(repositories)) repositories[["CRAN"]] else repositories[[1L]]
+  restrict <- !is.null(.repository_override())
   options_old <- options(
     repos = repositories, renv.config.repos.override = repositories,
     renv.config.crandb.enabled = FALSE, renv.config.ppm.enabled = FALSE,
@@ -827,6 +828,7 @@
   )
   variables <- c("RENV_CONFIG_PAK_ENABLED", "RENV_CONFIG_PPM_ENABLED",
                  "PKG_USE_BIOCONDUCTOR", "PKG_CRAN_MIRROR")
+  if (restrict) variables <- c(variables, "RENV_PATHS_SOURCE", "RENV_PATHS_BINARY")
   environment_old <- Sys.getenv(variables, unset = NA)
   on.exit({
     options(options_old)
@@ -835,6 +837,10 @@
       do.call(Sys.setenv, as.list(environment_old[!is.na(environment_old)]))
     }
   }, add = TRUE)
+  if (restrict) {
+    Sys.setenv(RENV_PATHS_SOURCE = file.path(guard, "source"),
+               RENV_PATHS_BINARY = file.path(guard, "binary"))
+  }
   Sys.setenv(RENV_CONFIG_PPM_ENABLED = "FALSE", PKG_USE_BIOCONDUCTOR = "false",
              PKG_CRAN_MIRROR = mirror)
 
@@ -1630,13 +1636,15 @@
     "transactional restores are delegated to renv"
   } else if (!isTRUE(non_github)) {
     "non_github = FALSE"
-  } else if (length(setdiff(names(args_restore), c("library", "project", "lockfile")))) {
-    "args_restore has entries other than library, project or lockfile"
+  } else if (length(setdiff(names(args_restore), c("library", "project", "lockfile", "repos")))) {
+    "args_restore has entries other than library, project, lockfile or repos"
   } else {
     .recovery_blocker(lock, binary_policy)
   }
   if (!is.null(blocker)) {
-    if (!first && !is.null(binary_policy)) stop("Cannot apply binary_policy: ", blocker, call. = FALSE)
+    if ((!first && !is.null(binary_policy)) || identical(getOption("renvvv.provider.type"), "binary")) {
+      stop("Cannot apply binary_policy: ", blocker, call. = FALSE)
+    }
     if (mode == "relaxed") stop("A relaxed restore is unavailable: ", blocker, call. = FALSE)
     .strategy("Using standard restore because staged recovery is unavailable.")
     return(NULL)
@@ -1821,6 +1829,8 @@ renv3_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
   .check_renv()
   .ensure_cli()
   backend <- .backend_args(backend, FALSE, FALSE)
+  provider_opts <- .provider_options(list(project = project), staged = TRUE)
+  on.exit(options(provider_opts), add = TRUE)
   .strategy_start("Prewarming the cache", project, "temporary", lockfile,
                   "Use disposable libraries. Preserve the project library and lockfile. ",
                   if (default && relaxed) "Try exact pins first, then compatible newer cache entries or binaries for misses." else
@@ -1828,9 +1838,10 @@ renv3_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
                       "Request exact pins only.")
   delegated <- .backend_delegate("prewarm", backend, environment())
   if (!is.null(delegated)) return(invisible(delegated))
-  lock <- .recovery_lock(list(lockfile = lockfile, project = project))
+  lock <- .restore_repositories(.recovery_lock(list(lockfile = lockfile, project = project)))
   if (default && is.null(.recovery_blocker(lock, "exact")) &&
-      (!is.null(lock$Bioconductor) || any(vapply(lock$Packages, .policy_git, FALSE)) ||
+      (identical(getOption("renvvv.provider.type"), "binary") ||
+       !is.null(lock$Bioconductor) || any(vapply(lock$Packages, .policy_git, FALSE)) ||
        !is.null(getOption("renvvv.release_provider")))) {
     binary_policy <- "exact"
   }

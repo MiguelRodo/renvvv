@@ -74,6 +74,8 @@ test_that("image repositories precede the matching release and never use devel",
 })
 
 test_that("legacy public CRAN endpoints keep their origin when selecting Linux binaries", {
+  old <- options(renv.config.ppm.enabled = TRUE)
+  on.exit(options(old), add = TRUE)
   platform <- list(os = "Linux", arch = "x86_64", distro = "jammy",
                    r = "4.3", bioc = NA_character_, type = "source")
   candidates <- function(url) {
@@ -89,6 +91,8 @@ test_that("legacy public CRAN endpoints keep their origin when selecting Linux b
 })
 
 test_that("unavailable R-universe binaries retain source and preserve a named PPM lock", {
+  old <- options(renv.config.ppm.enabled = TRUE)
+  on.exit(options(old), add = TRUE)
   platform <- list(os = "Linux", arch = "x86_64", distro = "jammy",
                    r = "4.3", bioc = NA_character_, type = "source")
   testthat::local_mocked_bindings(.provider_index = function(url, platform) {
@@ -103,4 +107,99 @@ test_that("unavailable R-universe binaries retain source and preserve a named PP
   expect_identical(plan$repos[["extraSource"]], extra)
   expect_false(anyDuplicated(names(plan$repos)) > 0L)
   expect_match(plan$providers$reason[2L], "unavailable")
+})
+
+test_that("PPM and Bioconductor settings are resolved before any index probes", {
+  old <- options(renv.config.ppm.enabled = NULL, renv.settings.ppm.enabled = NULL,
+                 renv.settings.ppm.ignored.urls = NULL, renv.settings.bioconductor.enabled = TRUE)
+  vars <- c("RENV_CONFIG_PPM_ENABLED", "RENV_PPM_ENABLED", "RENV_RSPM_ENABLED")
+  before <- Sys.getenv(vars, unset = NA)
+  Sys.unsetenv(vars)
+  on.exit({
+    options(old)
+    Sys.unsetenv(vars)
+    if (any(!is.na(before))) do.call(Sys.setenv, as.list(before[!is.na(before)]))
+  })
+  seen <- character()
+  testthat::local_mocked_bindings(.provider_index = function(url, platform) {
+    seen <<- c(seen, url)
+    NULL
+  })
+  platform <- list(os = "Linux", arch = "x86_64", distro = "noble",
+                   r = "4.6", bioc = NA_character_, type = "source")
+  cran <- c(CRAN = "https://cloud.r-project.org")
+  ppm <- "https://packagemanager.posit.co/cran/__linux__/noble/latest"
+  probes <- function(repos = cran) {
+    seen <<- character()
+    .binary_providers(repos, platform = platform, extra = character())
+    seen
+  }
+  expect_identical(probes(), ppm)
+  Sys.setenv(RENV_CONFIG_PPM_ENABLED = "FALSE")
+  expect_length(probes(), 0L)
+  expect_identical(probes(c(PPM = ppm)), ppm)
+  options(renv.config.ppm.enabled = TRUE)
+  expect_identical(probes(), ppm)
+  options(renv.config.ppm.enabled = FALSE)
+  expect_length(probes(), 0L)
+  options(renv.config.ppm.enabled = TRUE, renv.settings.ppm.enabled = FALSE)
+  if (is.function(renv::settings$ppm.enabled)) expect_length(probes(), 0L)
+  options(renv.settings.ppm.enabled = NULL, renv.settings.ppm.ignored.urls = paste0(cran, "/"))
+  if (is.function(renv::settings$ppm.ignored.urls)) expect_length(probes(), 0L)
+  platform$bioc <- "3.20"
+  expect_length(probes(c(CRAN = "https://example.invalid/combined")), 0L)
+  options(renv.config.ppm.enabled = FALSE, renv.settings.bioconductor.enabled = FALSE)
+  if (is.function(renv::settings$bioconductor.enabled)) expect_length(probes(), 0L)
+})
+
+test_that("type constraints survive operation planning and suppress automatic delegation", {
+  sb <- .recovery_sandbox()
+  opts <- options(pkgType = "source", renv.config.ppm.enabled = TRUE, renv.config.pak.enabled = NULL,
+                  renvvv.provision_renv = TRUE, repos = c(CRAN = "https://cloud.r-project.org"))
+  on.exit(options(opts))
+  seen <- character()
+  testthat::local_mocked_bindings(
+    .backend_engine = function(...) stop("unexpected worker bootstrap"),
+    .backend_pak_problem = function(...) "no cache integration",
+    .provider_index = function(url, ...) seen <<- c(seen, url),
+    .renv_install_robust_impl = function(args_install, selection, ...) {
+      expect_identical(selection$selected, "native")
+      expect_identical(args_install$type, "source")
+      expect_identical(getOption("renvvv.provider.type"), "source")
+      expect_false(renv::config$ppm.enabled())
+      TRUE
+    }
+  )
+  expect_true(renv3_install("fixture", args_install = list(type = "source", project = sb$project,
+                                                            library = sb$library)))
+  expect_length(seen, 0L)
+  expect_true(renv::config$ppm.enabled())
+  expect_null(getOption("renvvv.provider.type"))
+  for (os in c("Windows", "Darwin")) {
+    expect_identical(.binary_options(os), list())
+    expect_identical(.provider_type("binary", os), "binary")
+  }
+})
+
+test_that("automatic workers receive the effective PPM decision without ambient URLs", {
+  sb <- .recovery_sandbox()
+  opts <- options(renv.config.pak.enabled = NULL, renv.config.ppm.enabled = FALSE,
+                  renvvv.provision_renv = TRUE, renv.config.repos.override = NULL)
+  on.exit(options(opts))
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) "no cache integration",
+    .backend_engine = function(scratch) list(library = scratch, backend = "pak"),
+    renvvv_provision = function(engine, repos = NULL, ...) {
+      expect_null(repos)
+      expect_false(engine$ppm_enabled)
+      list(engine = engine, result = TRUE)
+    },
+    .renv_install_robust_impl = function(...) stop("unexpected native install")
+  )
+  expect_true(renv3_install("fixture", args_install = list(project = sb$project)))
+  expect_false(renv::config$ppm.enabled())
+  if (.Platform$pkgType == "source") {
+    expect_error(renv3_install("fixture", args_install = list(type = "binary")),
+                 "can compile source")
+  }
 })

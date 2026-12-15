@@ -126,6 +126,12 @@ Packages missing from the target index stay unresolved. See
 The `bioconductor` report records the locked and target releases. Migrated
 packages are substitutions and the original lockfile stays unchanged.
 
+For both locked restore modes, `RENV_CONFIG_REPOS_OVERRIDE=CRAN=https://mirror.example/cran`
+selects a mirror before any provider checks. Match the lockfile's repository
+names. The operation stays in the calling R process and a conflicting pinned
+private URL stops the restore. Set `RENV_CONFIG_PPM_ENABLED=FALSE` to disable
+automatic public PPM discovery while retaining explicitly configured URLs.
+
 The default and strict restore can use cache-aware pak for the exact pass.
 With pak 0.11.2, callr, fs and jsonlite
 available, it can run a verified, pinned build of upstream renv in a

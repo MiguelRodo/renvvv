@@ -43,6 +43,10 @@
 .backend_select <- function(backend, packages = character()) {
   reason <- if (backend == "native") {
     NULL
+  } else if (backend == "auto" && (!is.null(.repository_override()) ||
+                                    !is.null(getOption("renvvv.provider.type")) ||
+                                    identical(getOption("renvvv.provider.settings")$bioc, FALSE))) {
+    "repository or package type settings require native renv"
   } else if (backend == "auto" && .backend_opted_out()) {
     "pak is disabled by renv.config.pak.enabled or RENV_CONFIG_PAK_ENABLED"
   } else {
@@ -215,6 +219,11 @@
   if (is.null(project)) project <- renv::project(default = NULL)
   if (is.null(blocker) && is.null(project)) blocker <- "no renv project is active or supplied"
   if (!is.null(blocker)) return(give_up(blocker))
+  providers <- getOption("renvvv.provider.settings", .provider_settings(project))
+  if (!is.null(.repository_override()) || !is.null(.provider_type()) ||
+      !providers$bioc || length(providers$ignored)) {
+    return(give_up("the operation must preserve the caller's repository or package type settings"))
+  }
   if (identical(getOption("renv.consent"), FALSE)) stop("renv consent has been withdrawn")
   if (!explicit && operation != "install") {
     path <- renv::paths$lockfile(project = project)
@@ -277,6 +286,7 @@
     return(give_up(reason, .strategy_reason(reason)))
   }
   if (!explicit) engine$fallback_native <- TRUE
+  engine$ppm_enabled <- providers$ppm
   if (interactive() && is.null(getOption("renv.consent")) &&
       !nzchar(Sys.getenv("RENV_PATHS_ROOT")) && !nzchar(Sys.getenv("RENV_PATHS_CACHE")) &&
       !dir.exists(renv::paths$root())) renv::consent()

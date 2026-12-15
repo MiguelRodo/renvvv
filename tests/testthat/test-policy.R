@@ -74,13 +74,17 @@ test_that("real indexed binary, exact source, prewarm and offline cache preserve
   path <- file.path(sb$project, "renv.lock")
   renv::lockfile_write(lock, path)
   before <- tools::md5sum(path)
-  restore <- function(policy, target) {
+  restore <- function(policy, target, type = NULL) {
     result <- renvvv_restore(args_restore = list(lockfile = path, library = target, project = sb$project),
-                            binary_policy = policy, details = TRUE)
+                            binary_policy = policy, args_install = list(type = type), details = TRUE)
     result$packages[[1L]]
   }
   if (Sys.info()[["sysname"]] == "Linux") {
-    row <- restore("exact_or_newer", sb$library)
+    # The source-only version must not be compiled when no binary matches.
+    miss <- restore("exact", sb$library, "binary")
+    expect_identical(miss$acquisition, "missing")
+    expect_false(dir.exists(file.path(sb$library, "procTest")))
+    row <- restore("exact_or_newer", sb$library, "binary")
     expect_identical(row$acquisition, "binary")
     expect_identical(row$actual_version, "1.1")
     expect_identical(row$outcome, "substituted")

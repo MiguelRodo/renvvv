@@ -13,6 +13,43 @@ plan$repos
 lapply(plan$indexes, function(index) index[index[, "Package"] == "flowCore", ])
 ```
 
+## Choose the repositories before discovery
+
+For an ordinary restore, `args_restore$repos` takes priority. Both
+`renv3_restore()` and `renv3_restore_exact()` then use the effective
+`renv::config$repos.override()` before consulting the lockfile. Set it with
+`options(renv.config.repos.override = c(Lab = "https://mirror.example/lab"))`
+or `RENV_CONFIG_REPOS_OVERRIDE=Lab=https://mirror.example/lab`. Use the same
+label as the lock. An unnamed URL can replace the sole repository. With
+multiple origins, supply matching names. An explicit private URL in a
+package record must agree with the selected origin. Review a conflict
+before changing the override. These choices leave the lockfile untouched.
+
+Automatic delegation stays in the calling session when a repository override
+or package type requires it. An explicit `renv3_provision()` call still
+ignores ambient overrides. Supply that worker's trusted URLs with `repos`.
+
+Disable automatic PPM discovery with `options(renv.config.ppm.enabled = FALSE)`
+or `RENV_CONFIG_PPM_ENABLED=FALSE`. An explicit PPM binary URL remains usable.
+Project `ppm.enabled`, `ppm.ignored.urls` and `bioconductor.enabled` settings
+apply where supported by renv. A private combined repository alone does
+not trigger public Bioconductor discovery.
+
+On Windows and macOS the session's `pkgType` is preserved. On Linux the
+default `"source"` transport can also carry prebuilt packages. For a
+source build use `renv3_install("pkg", args_install = list(type = "source"))`
+with a source repository. For a staged restore use `prefer_binaries = FALSE`
+to skip additional binary discovery. Verified cache entries and explicit
+release pins still apply.
+
+For binary-only restoration use
+`renv3_restore(binary_policy = "exact", args_install = list(type = "binary"))`.
+The staged planner checks downloaded binaries and reports misses without a
+source retry. Native platforms with a binary package type also support
+`renv3_install("pkg", args_install = list(type = "binary"))`. Linux has no
+separate native binary type. Direct binary-only install and update requests
+stop before probing because renv can compile source from the same index.
+
 ## Choose an optional profile
 
 Set these variables before launching R, or use `Sys.setenv()` in the current

@@ -371,6 +371,10 @@
 
 .policy_plan <- function(lock, library, policy, prefer_binaries, skip, dir, followup = NULL) {
   repositories <- .policy_repositories(lock)
+  override <- .repository_override()
+  settings <- getOption("renvvv.provider.settings", .provider_settings())
+  type <- getOption("renvvv.provider.type", .provider_type())
+  if (identical(type, "source")) prefer_binaries <- FALSE
   # Apply the same URL, name and version validation as staged recovery.
   .recovery_scope(list(R = list(Repositories = repositories)), required = TRUE)
   records <- lock$Packages[setdiff(names(lock$Packages), "renv")]
@@ -387,6 +391,7 @@
       if (!.policy_release_target(rec, bioc)) return(NA_character_)
       return(rec$RemoteUrl)
     }
+    if (identical(rec$Source, "Bioconductor") && !settings$bioc) return(NA_character_)
     .policy_record_repository(rec, repositories, bioc, pak_channel)
   }, "")
   pin <- .policy_project_renv(lock$Packages[["renv"]], library, repositories)
@@ -407,6 +412,7 @@
   releases <- if (is.null(library)) getOption("renvvv.release_provider")
   if (is.null(library)) followup <- getOption("renvvv.warm_missing")
   binary_only <- union(binary_only, names(releases$assets))
+  if (identical(type, "binary")) binary_only <- names(records)
   pending <- setdiff(names(records), skip)
   repeat {
     needed <- unique(unlist(lapply(records[pending], "[[", "Requirements")))
@@ -512,18 +518,25 @@
       rec$Source <- "Repository"
       rec$Repository <- origin
       rec[grepl("^Remote", names(rec))] <- NULL
+      # renv can otherwise accept a rejected build by name and version alone.
+      if (is.null(desc) && !is.null(override)) {
+        cached <- .recovery_cache_entries(rec, origin, function(...) TRUE)
+        if (rec$Version %in% names(cached)) rec$Cacheable <- FALSE
+      }
     }
     release <- releases$assets[[pkg]]
     if (is.null(desc) && prefer_binaries && (!git || !is.null(release))) {
       if (!is.null(release)) {
         selected <- releases$provider
         origin <- releases$origins[[pkg]]
-      } else if (pkg %in% binary_only) {
+      } else if (identical(origin, pak_channel)) {
         pak_index <- .policy_pak_index(origin)
         selected <- pak_index
       } else {
         if (is.null(providers)) {
-          discover <- getOption("renvvv.providers", function() renvvv_providers(repositories, bioc))
+          discover <- getOption("renvvv.providers", function() {
+            .binary_providers(repositories, bioc, explicit = !is.null(override))
+          })
           providers <- discover()
         }
         selected <- providers
@@ -585,9 +598,12 @@
   on.exit(.recovery_cleanup(dir))
   unresolved <- names(previous$states)[previous$states != "exact"]
   if (is.null(previous)) {
+    type <- getOption("renvvv.provider.type")
+    if (identical(type, "source")) prefer_binaries <- FALSE
     .strategy(if (renv::config$cache.enabled()) "Check installed packages and cache entries first. " else
                 "Check installed packages first. ",
-              if (prefer_binaries) "Prefer verified binaries before building locked sources." else
+              if (identical(type, "binary")) "Only verified binaries may be acquired." else
+                if (prefer_binaries) "Prefer verified binaries before building locked sources." else
                 "Binary discovery disabled. Use locked sources for misses.")
   }
   plan <- .policy_plan(lock, library, binary_policy, prefer_binaries, skip, dir, unresolved)
