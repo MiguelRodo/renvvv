@@ -131,6 +131,18 @@
   plan
 }
 
+# An unversioned bioc:: request has no Repository field. renv can find a
+# namesake on CRAN, so verify its origin against the selected Bioc mirrors.
+.source_pin_repositories <- function(pin, repos) {
+  if (identical(pin$Source, "Bioconductor")) {
+    named <- names(repos) %in% c("BioCsoft", "BioCann", "BioCexp", "BioCworkflows", "BioCbooks")
+    official <- grepl("^https://bioconductor[.]org/packages/[0-9]+[.][0-9]+/(bioc|data/annotation|data/experiment|workflows|books)/?$", repos)
+    return(repos[union(which(named), which(official))])
+  }
+  if (!is.null(pin$Repository)) return(repos[tolower(names(repos)) == tolower(pin$Repository)])
+  repos
+}
+
 .source_can_retrieve <- function() {
   "retrieve" %in% getNamespaceExports("renv") && "destdir" %in% names(formals(renv::retrieve))
 }
@@ -288,7 +300,7 @@
       return(pin)
     }
     if (is.null(index) || identical(pin$Source, "Local") ||
-        (!is.null(pin$Repository) && !identical(tolower(pin$Repository), tolower(names(repos)[index])))) {
+        !repos[[index]] %in% .source_pin_repositories(pin, repos)) {
       stop("Cannot verify source repository for ", pkg)
     }
     if (!identical(basename(path), paste0(pkg, "_", version, ".tar.gz"))) {
