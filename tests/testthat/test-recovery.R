@@ -543,7 +543,9 @@ test_that("pak update recovery bisects, falls back to native and keeps failures"
     lock_md5 <- unname(tools::md5sum(.recovery_update_project(sb, fx)))
     old <- setwd(sb$root)
     on.exit(setwd(old), add = TRUE)
-    options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new)
+    # An explicit mirror override forces native resolution. This test exercises
+    # automatic pak on the same local repository recorded in the lock.
+    options(repos = c(CRAN = fx$new), renv.config.repos.override = NULL)
     result <- renvvv_update(args_update = list(project = sb$project, library = sb$library),
                             details = TRUE, prefer_binaries = FALSE, backend = "auto",
                             skip = "dcSkipped")
