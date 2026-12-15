@@ -158,6 +158,17 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
     fs::write(root.join(".Rprofile"), startup).unwrap();
     fs::write(path.join(".Rprofile"), startup).unwrap();
     fs::write(path.join("analysis.R"), "library(missingFixture)").unwrap();
+    let unrelated = path.join("cliFixture");
+    fs::create_dir(&unrelated).unwrap();
+    fs::write(unrelated.join("work.txt"), "preserve").unwrap();
+    json(
+        project(MAIN, root).args(["restore", "--library", "project"]),
+        "error",
+    );
+    assert_eq!(
+        fs::read_to_string(unrelated.join("work.txt")).unwrap(),
+        "preserve"
+    );
     let pin = root.join("first library/renv/DESCRIPTION");
     let before = fs::read(&pin).unwrap();
     let blocked = json(
@@ -197,6 +208,17 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
             0,
         );
         if library == "first library" {
+            let relaxed = || {
+                let mut cmd = project(MAIN, root);
+                cmd.args(["restore", "--relaxed", "--library"]).arg(&target);
+                cmd
+            };
+            let partial = json(&mut relaxed(), "partial");
+            assert!(
+                partial["scan"]["unresolved"]["missingFixture"].is_string(),
+                "{partial}"
+            );
+            assert!(run(&mut relaxed(), 2).contains("missingFixture"));
             let cache = json(
                 project(MAIN, root).args(["cache", "list", "cliFixture"]),
                 "complete",
@@ -249,4 +271,20 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
     assert_eq!(restored["packages"][0]["acquisition"], "cache");
     assert_eq!(fs::read(profile_lock).unwrap(), bytes);
     assert!(offline.join("renv/library").is_dir());
+}
+
+#[test]
+fn initialising_a_profile_keeps_the_saved_selection() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("project/renv")).unwrap();
+    let selector = root.join("project/renv/profile");
+    fs::write(&selector, "work\n").unwrap();
+    json(
+        project(MAIN, root).args(["restore", "--relaxed"]),
+        "complete",
+    );
+    assert_eq!(fs::read_to_string(selector).unwrap(), "work\n");
+    assert!(!root.join("project/renv.lock").exists());
+    assert!(!root.join("project/renv/profiles/work/renv.lock").exists());
 }

@@ -52,6 +52,7 @@
   dirs <- strsplit(Sys.getenv("PATH"), .Platform$path.sep, fixed = TRUE)[[1L]]
   names <- .binaries
   if (.windows) {
+    dirs <- sub('^"(.*)"$', "\\1", dirs)
     extensions <- strsplit(Sys.getenv("PATHEXT", ".EXE;.BAT;.CMD;.COM"), ";")[[1L]]
     names <- c(names, as.vector(outer(.commands, extensions, paste0)))
   }
@@ -86,7 +87,9 @@
   }
   if (length(missing)) {
     if (offline) stop("Missing offline dependencies: ", paste(missing, collapse = ", "))
-    utils::install.packages(missing, lib = lib, dependencies = FALSE)
+    repos <- getOption("repos")
+    repos[repos == "@CRAN@"] <- "https://cloud.r-project.org"
+    utils::install.packages(missing, lib = lib, repos = repos, dependencies = FALSE)
     for (pkg in missing) find.package(pkg, lib.loc = lib)
   }
   utils::install.packages(archive, repos = NULL, type = "source", lib = lib)

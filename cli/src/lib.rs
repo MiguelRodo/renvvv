@@ -200,7 +200,47 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     Ok(data)
 }
 
+#[cfg(unix)]
+fn wait_for_r(
+    mut child: process::Child,
+    signals: &mut signal_hook::iterator::Signals,
+) -> Result<process::ExitStatus, &'static str> {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    use std::{thread, time::Duration};
+
+    loop {
+        if let Some(signal) = signals.pending().next() {
+            let group = Pid::from_child(&child);
+            let signal = if signal == signal_hook::consts::SIGINT {
+                Signal::INT
+            } else {
+                Signal::TERM
+            };
+            let _ = kill_process_group(group, signal);
+            // Keep the leader unreaped until escalation so its group ID cannot be reused.
+            thread::sleep(Duration::from_secs(1));
+            let _ = kill_process_group(group, Signal::KILL);
+            child
+                .wait()
+                .map_err(|_| "Cannot wait for cancelled Rscript.")?;
+            return Err("Rscript operation cancelled.");
+        }
+        if let Some(status) = child.try_wait().map_err(|_| "Cannot wait for Rscript.")? {
+            return Ok(status);
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
 fn dispatch(rscript: &str, data: &Value) -> Result<Value, &'static str> {
+    #[cfg(unix)]
+    let mut signals = {
+        use signal_hook::{
+            consts::{SIGINT, SIGTERM},
+            iterator::Signals,
+        };
+        Signals::new([SIGINT, SIGTERM]).map_err(|_| "Cannot install cancellation handlers.")?
+    };
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
@@ -221,15 +261,30 @@ fn dispatch(rscript: &str, data: &Value) -> Result<Value, &'static str> {
     if let Some(tools) = data["tool_library"].as_str() {
         child.env("RENV3_TOOL_LIBRARY", tools);
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        child.process_group(0);
+        if signals.pending().next().is_some() {
+            return Err("Rscript operation cancelled.");
+        }
+    }
     // Package startup code and installers may print credentials on either stream.
-    let status = child
+    let child = child
         .arg("--vanilla")
         .args([&script, &input, &output])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .spawn()
         .map_err(|_| "Cannot launch Rscript. Install R or set --rscript to its executable.")?;
+    #[cfg(unix)]
+    let status = wait_for_r(child, &mut signals)?;
+    #[cfg(not(unix))]
+    let status = {
+        let mut child = child;
+        child.wait().map_err(|_| "Cannot wait for Rscript.")?
+    };
     if !status.success() {
         return Err(
             "Rscript failed. Check the R installation and make sure jsonlite is in the tool library.",
@@ -350,6 +405,10 @@ fn summary(result: &Value) -> String {
         if !text.is_empty() {
             lines.push(format!("{key}  {text}"));
         }
+    }
+    let missing = &result["scan"]["unresolved"];
+    if missing.as_object().is_some_and(|m| !m.is_empty()) {
+        lines.push(format!("unresolved  {}", human(missing)));
     }
     if operation == "doctor" {
         for key in ["versions", "cache"] {

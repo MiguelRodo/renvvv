@@ -7,10 +7,10 @@ windows <- .Platform$OS.type == "windows"
 commands <- paste0(c("renv3", "renvvv"), if (windows) ".exe" else "")
 binaries <- file.path(bin, commands)
 script <- file.path(bundle, "install.R")
-run <- function(..., failure = NULL) {
-  args <- c("--vanilla", shQuote(script), "--prefix", shQuote(prefix), "--offline", ...)
-  log <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), args,
-                                 stdout = TRUE, stderr = TRUE))
+rscript <- file.path(R.home("bin"), if (windows) "Rscript.exe" else "Rscript")
+run <- function(..., failure = NULL, offline = TRUE) {
+  args <- c("--vanilla", shQuote(script), "--prefix", shQuote(prefix), if (offline) "--offline", ...)
+  log <- suppressWarnings(system2(rscript, args, stdout = TRUE, stderr = TRUE))
   success <- is.null(attr(log, "status"))
   if (success != is.null(failure) || (!success && !any(grepl(failure, log, fixed = TRUE)))) {
     stop(paste(log, collapse = "\n"))
@@ -22,6 +22,7 @@ original <- Sys.getenv("PATH")
 other <- file.path(tempdir(), "other")
 stopifnot(dir.create(other), file.copy(file.path(bundle, commands[[2L]]), other))
 Sys.chmod(file.path(other, commands[[2L]]), "0755")
+if (windows) other <- paste0('"', other, '"')
 Sys.setenv(PATH = paste(original, other, sep = .Platform$path.sep))
 run(failure = "already on PATH")
 stopifnot(!file.exists(prefix))
@@ -49,13 +50,29 @@ for (exe in binaries) {
 }
 for (pkg in c("renv", "cli", "jsonlite")) find.package(pkg, lib.loc = library)
 
-# Force failure on the final upgrade move after both binaries were replaced.
+# Exercise two failure paths in a disposable copy of the release.
 broken <- file.path(tempdir(), "interrupted upgrade")
 stopifnot(dir.create(broken),
           all(file.copy(file.path(bundle, commands), broken)),
           file.copy(list.files(bundle, "tar[.]gz$", full.names = TRUE), broken))
 original_script <- script
 script <- file.path(broken, "install.R")
+
+# Intercept dependency installation before any network request.
+writeLines(c(
+  'options(repos = c(local = "file:///mirror", CRAN = "@CRAN@"))',
+  'find.package <- function(...) character()',
+  'trace("install.packages", where = asNamespace("utils"), tracer = quote({',
+  '  stopifnot(!interactive(), identical(pkgs, c("renv", "cli", "jsonlite")),',
+  '            identical(repos, c(local = "file:///mirror", CRAN = "https://cloud.r-project.org")))',
+  '  stop("Verified repository selection")',
+  '}))',
+  readLines(original_script)
+), script)
+run(failure = "Missing offline dependencies")
+run(offline = FALSE, failure = "Verified repository selection")
+
+# Force failure on the final upgrade move after both binaries were replaced.
 writeLines(c(
   'file.rename <- function(from, to) {',
   '  if (endsWith(from, "new/lib/renv3")) return(FALSE)',

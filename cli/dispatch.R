@@ -41,6 +41,31 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
        }))
 }
 
+# Package publication can replace or unlink existing children of the target.
+.check_library <- function(project, library) {
+  if (is.null(library)) library <- renv::paths$library(project = project)
+  canonical <- function(path) {
+    if (!dir.exists(path)) {
+      if (dirname(path) == path || basename(path) %in% c(".", "..") ||
+          isTRUE(nzchar(Sys.readlink(path), keepNA = TRUE))) {
+        stop("Cannot safely resolve the target library.")
+      }
+      path <- file.path(canonical(dirname(path)), basename(path))
+    } else {
+      path <- normalizePath(path, winslash = "/", mustWork = TRUE)
+    }
+    if (.Platform$OS.type == "windows") tolower(path) else path
+  }
+  target <- canonical(library)
+  tools <- canonical(dirname(find.package("renvvv", lib.loc = .libPaths())))
+  protected <- c(canonical(project), tools)
+  if (dirname(target) == target || target %in% protected ||
+      any(startsWith(protected, paste0(target, "/"))) ||
+      startsWith(target, paste0(tools, "/"))) {
+    stop("Unsafe target library. Choose a dedicated package library outside the tool library.")
+  }
+}
+
 .upgrade <- function(project) {
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
   lock <- renv::paths$lockfile(project = project)
@@ -64,11 +89,6 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
     stop("Upgrade requires safe project-local paths.")
   }
   before <- renv::lockfile_read(lock)$Packages$renv$Version
-  # renv 1.3.1 regenerates infrastructure with a NULL profile, deleting this file.
-  if (file.exists(selector)) {
-    saved <- readBin(selector, "raw", file.size(selector))
-    on.exit(if (!file.exists(selector)) writeBin(saved, selector), add = TRUE)
-  }
   .libPaths(c(library, ambient))
   if (!identical(.libPaths()[[1L]], library)) stop("Cannot select project library.")
   # On lookup failure renv 1.3.1 otherwise switches to GitHub development tags.
@@ -108,7 +128,21 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   for (pkg in c("renv", "cli", "renvvv")) {
     if (!requireNamespace(pkg, quietly = TRUE)) stop("Cannot load required R package ", pkg, ".")
   }
-  if (getNamespaceVersion("renvvv") < "0.13.0") stop("renvvv 0.13.0 or newer is required.")
+  if (package_version(getNamespaceVersion("renvvv")) < "0.13.0") {
+    stop("renvvv 0.13.0 or newer is required.")
+  }
+  if (req$operation %in% c("restore", "restore_relaxed", "restore_and_update", "populate",
+                           "install", "update", "init", "upgrade")) {
+    .check_library(project, req$library)
+  }
+  # renv 1.3.1 can remove the saved selector when writing project infrastructure.
+  if (req$operation %in% c("restore_relaxed", "populate", "init", "upgrade")) {
+    selector <- file.path(project, "renv/profile")
+    if (file.exists(selector)) {
+      saved <- readBin(selector, "raw", file.size(selector))
+      on.exit(if (!file.exists(selector)) writeBin(saved, selector), add = TRUE)
+    }
+  }
   # Loaded tools remain available without placing their library on the target search path.
   .libPaths(ambient)
   library <- req$library
@@ -165,6 +199,8 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
 result <- tryCatch(.dispatch(request), error = function(e) {
   list(status = "error", message = conditionMessage(e))
 })
+# jsonlite drops names on atomic vectors, including scan failure reasons.
+if (length(result$scan$unresolved)) result$scan$unresolved <- as.list(result$scan$unresolved)
 result$protocol <- 1L
 result$operation <- request$operation
 jsonlite::write_json(.redact(result), paths[[2L]], auto_unbox = TRUE, null = "null", na = "null")

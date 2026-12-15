@@ -36,3 +36,15 @@ result <- upgrade(version)
 stopifnot(result$status == "complete", result$installed == version,
           renv::lockfile_read(lock)$Packages$renv$Version == version,
           file.exists(file.path(project, "renv/activate.R")), readLines(selector) == "other")
+
+# A text comparison would incorrectly accept 0.9.0 as newer than 0.13.0.
+old <- file.path(root, "old")
+stopifnot(dir.create(old), file.copy(find.package("renvvv"), old, recursive = TRUE))
+metadata <- file.path(old, "renvvv/Meta/package.rds")
+desc <- readRDS(metadata)
+desc$DESCRIPTION["Version"] <- "0.9.0"
+saveRDS(desc, metadata)
+output <- suppressWarnings(system2(bin, shQuote(c(
+  "--json", "--tool-library", old, "doctor"
+)), stdout = TRUE))
+stopifnot(attr(output, "status") == 1L, grepl("0.13.0", jsonlite::fromJSON(output)$message, fixed = TRUE))
