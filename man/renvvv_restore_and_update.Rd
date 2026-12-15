@@ -53,6 +53,7 @@ operations. Default is \code{FALSE}.}
 restoration. Default is \code{FALSE}.}
 
 \item{args_restore}{List of restore arguments as in \code{\link[=renv3_restore]{renv3_restore()}}.
+Subset selection via \code{packages} is unavailable with update.
 Use \code{skip} for exclusions that should apply to both phases.}
 
 \item{args_update}{List. Update arguments as in \code{\link[=renv3_update]{renv3_update()}}.

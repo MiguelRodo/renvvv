@@ -11,7 +11,9 @@ renv3_init(
   prefer_cache = TRUE,
   snapshot = TRUE,
   details = FALSE,
-  ...
+  ...,
+  dev = FALSE,
+  extra = character()
 )
 }
 \arguments{
@@ -24,6 +26,9 @@ packages, renv and the project's ignored packages. An incomplete scan
 retains readable discoveries and prevents a snapshot.
 Discovery keeps installed versions satisfying hard
 DESCRIPTION requirements and uses existing lockfile versions as minimums.
+For Git Remotes, discovery uses the staged \code{\link[=renv3_populate]{renv3_populate()}} policy,
+with \code{prefer_binaries} and \code{ncpus} from \code{...}. The staged policy handles
+cache selection and backend choice. A failed source prevents snapshotting.
 For exact versions and source identities use \code{\link[=renvvv_restore]{renvvv_restore()}}.
 \code{character(0)} installs nothing.}
 
@@ -42,6 +47,12 @@ this preference.}
 
 \item{...}{Further arguments for \code{\link[=renv3_install]{renv3_install()}}, such as \code{backend},
 \code{prefer_binaries}, \code{ncpus} and \code{prompt}.}
+
+\item{dev}{Include development dependencies discovered by
+\code{\link[renv:dependencies]{renv::dependencies()}}, including DESCRIPTION Suggests.}
+
+\item{extra}{Additional package names to request during discovery, for
+example helpers loaded dynamically. Project exclusions still apply.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package

@@ -13,7 +13,9 @@ renv3_setup(
   repos = NULL,
   details = TRUE,
   prefer_binaries = TRUE,
-  ncpus = NULL
+  ncpus = NULL,
+  dev = FALSE,
+  extra = character()
 )
 }
 \arguments{
@@ -44,6 +46,12 @@ distros, \code{pkgType = "both"} on macOS/Windows) and enables
 When \code{NULL} (default), respects any existing \code{getOption("Ncpus")},
 otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 \code{PBS_NP}, \code{NSLOTS}, \code{MC_CORES}) or caps at \code{min(4L, cores - 1L)}.}
+
+\item{dev}{Include development dependencies discovered by
+\code{\link[renv:dependencies]{renv::dependencies()}}, including DESCRIPTION Suggests.}
+
+\item{extra}{Additional package names to request during discovery, for
+example helpers loaded dynamically. Project exclusions still apply.}
 }
 \value{
 Invisibly, the overall status, selected paths, named \code{phases} and

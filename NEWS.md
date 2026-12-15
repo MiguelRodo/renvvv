@@ -3,6 +3,10 @@
 * `renv3 restore PACKAGE...`, `renv3_restore(args_restore = list(packages = ...))`
   and `renv3_restore_exact(packages = ...)` restore selected roots and their
   transitive locked dependencies. Detailed results report subset scope (#144).
+* Ordinary and exact restore can use portable local paths, a project cellar
+  or explicitly mapped Git checkouts at the locked commit (#145).
+* Population and setup accept development dependencies and explicit extras.
+  Named Git Remotes are checked before considering public packages (#148, #151).
 
 # renvvv 0.15.0
 

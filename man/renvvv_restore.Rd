@@ -24,7 +24,8 @@ renv3_restore(
   skip_incompatible = FALSE,
   split_depth = 3L,
   retain_installed = FALSE,
-  binary_policy = NULL
+  binary_policy = NULL,
+  git_sources = NULL
 )
 }
 \arguments{
@@ -51,8 +52,14 @@ restoration. Default is \code{FALSE}.}
 \item{args_restore}{List of arguments for \code{renv::restore()}. Use the
 top-level \code{prompt} and \code{transactional} arguments. Use \code{skip} to exclude
 packages. An \code{exclude} entry keeps independent packages out of retries,
-subject to renv's recursive dependency rules. A non-NULL \code{packages}
-entry is rejected. Use \code{renv::restore(packages = ...)} for a subset.}
+subject to renv's recursive dependency rules. Set \code{packages} to locked
+root names to restore just those roots and their transitive locked
+dependencies. Missing names are errors and \code{character()} selects nothing.
+Both \code{exclude} and \code{skip} remove roots. A dependency still required by
+another root is restored and listed in \code{scope$required_exclusions}.
+With \code{details = TRUE}, \code{scope} identifies the subset. A complete result
+covers only that subset. The project renv pin is checked separately
+when required and cannot be selected as a root.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}
 when fallback installations occur.}
@@ -148,6 +155,11 @@ Requires renv with \code{restore(strict, retry)}. For both exact-first and
 exact-only restores the automatic backend can use cache-aware pak for
 eligible repository packages in the project lockfile. Native renv
 handles pinned archives, retries and compatible alternatives.}
+
+\item{git_sources}{Optional named character vector mapping Git packages to
+local checkout directories, relative to the selected project or absolute.
+The origin must match and the full locked commit must be available.
+Only the committed tree is used. No sibling directories are searched.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package
