@@ -138,7 +138,9 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   if (!locked && !setup) options(renvvv.provision_renv = FALSE)
   repos <- unlist(req$repos)
   if (!is.null(repos)) {
-    options(repos = repos, renv.config.repos.override = repos, renvvv.provision.keep_repos = TRUE)
+    Sys.unsetenv("RENV_CONFIG_REPOS_OVERRIDE")
+    options(repos = repos, renv.config.repos.override = repos,
+            renvvv.provision.keep_repos = setup || req$operation == "upgrade")
   }
   if (nzchar(tool) && !length(find.package("renvvv", lib.loc = tool, quiet = TRUE))) {
     stop("The selected tool library must contain renvvv.")
@@ -148,6 +150,10 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   }
   if (package_version(getNamespaceVersion("renvvv")) < "0.13.0") {
     stop("renvvv 0.13.0 or newer is required.")
+  }
+  if (locked && length(renv::config$repos.override()) &&
+      !exists(".repository_override", asNamespace("renvvv"), inherits = FALSE)) {
+    stop("Install a matching renvvv tool library before restoring with repository overrides.")
   }
   if (req$operation != "cache_list") {
     if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv" &&

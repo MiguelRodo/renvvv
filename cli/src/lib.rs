@@ -78,6 +78,7 @@ fn command() -> Command {
                 .arg(library.clone())
                 .about("Restore from a required lockfile, trying compatible newer versions only for unresolved pins by default")
                 .after_help("Plain restore honors RENVVV_RESTORE_POLICY (default exact_then_newer).")
+                .arg(repo.clone().conflicts_with_all(["relaxed", "update"]))
                 .arg(clap::arg!(--exact "Restore only exact lockfile pins"))
                 .arg(clap::arg!(--relaxed "Allow compatible alternatives and discover dependencies even without a lockfile"))
                 .arg(clap::arg!(--update "Run restore and update"))
@@ -941,6 +942,12 @@ mod tests {
         assert!(parse(&["restore", "--exact", "--update"]).is_err());
         assert!(parse(&["restore", "--relaxed", "--update"]).is_err());
         assert!(parse(&["restore", "--backend", "pak"]).is_err());
+        assert_eq!(
+            parse(&["restore", "--exact", "--repo", "CRAN=file:///mirror"]).unwrap()["repos"]["CRAN"],
+            "file:///mirror"
+        );
+        assert!(parse(&["restore", "--relaxed", "--repo", "a=1"]).is_err());
+        assert!(parse(&["restore", "--update", "--repo", "a=1"]).is_err());
         assert_eq!(parse(&["update", "--check"]).unwrap()["check"], true);
         assert!(parse(&["restore", "--update", "--check"]).is_err());
         assert!(parse(&["restore", "--library", "a", "--library", "b"]).is_err());

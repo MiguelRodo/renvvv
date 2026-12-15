@@ -322,7 +322,8 @@ renvvv_provision <- renv3_provision
   providers <- function() {
     .binary_providers(repos, lock$Bioconductor$Version, image_repos, explicit_repos)
   }
-  options(repos = repos, renv.config.repos.override = repos, renvvv.providers = providers)
+  options(repos = repos, renv.config.repos.override = repos, renvvv.providers = providers,
+          renvvv.provision.ppm = engine$ppm_enabled)
   if (operation == "install") {
     packages <- args$packages
     if (!is.character(packages) || !length(packages) || anyNA(packages)) {

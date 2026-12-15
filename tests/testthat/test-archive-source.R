@@ -79,3 +79,22 @@ test_that("archive retry rejects failed downloads, mismatched checksums and inco
   expect_error(retry(c(record, list(SHA256 = strrep("a", 64)))), "SHA256 checksum mismatch")
   expect_null(retry())
 })
+
+test_that("archive requests use URL-specific renv headers and redact hook errors", {
+  url <- "https://private.invalid/src/contrib/a.tar.gz"
+  old <- options(renv.download.override = NULL, renv.download.headers = function(request) {
+    expect_identical(request, url)
+    list(Authorization = "secret")
+  })
+  on.exit(options(old), add = TRUE)
+  received <- NULL
+  testthat::local_mocked_bindings(download.file = function(url, destfile, headers, ...) {
+    received <<- headers
+    0L
+  }, .package = "utils")
+  expect_identical(.policy_archive_download(url, tempfile()), 0L)
+  expect_identical(received, c(Authorization = "secret"))
+  options(renv.download.override = function(...) stop("401 Unauthorized: secret"))
+  error <- tryCatch(.policy_archive_download(url, tempfile()), error = identity)
+  expect_false(grepl("secret", as.character(error)))
+})

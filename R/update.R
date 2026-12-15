@@ -47,10 +47,10 @@
 #'   If a worker might target a different library, supply an explicit
 #'   `args_update$library`. Conflicting repository candidates are unverified.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
-#' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
-#'   binary package repositories (Posit Package Manager on supported Linux
-#'   distros, `pkgType = "both"` on macOS/Windows) and enables
-#'   `renv.config.ppm.enabled` for faster installations.
+#' @param prefer_binaries Logical. If `TRUE` (default), look for compatible
+#'   binaries within the caller's repository and package type settings.
+#'   On Linux, use `args_install = list(type = "source")` to request source,
+#'   since the default `pkgType = "source"` also serves Linux binaries.
 #' @param ncpus Integer or `NULL`. Number of CPUs for parallel source builds.
 #'   When `NULL` (default), respects any existing `getOption("Ncpus")`,
 #'   otherwise uses scheduler environment variables (`SLURM_CPUS_PER_TASK`,
@@ -229,6 +229,8 @@ renv3_update <- function(github = TRUE,
     return(.update_preview(records, args, skip, types, github, non_github, worker_repos))
   }
   use_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(args_update$project)
+  provider_opts <- .provider_options(c(args_update, args_install))
+  on.exit(options(provider_opts), add = TRUE)
   .strategy_start("Update", args_update$project, args_update$library, path,
     if (missing_lock) "No lockfile. Update installed packages." else
       "Use lockfile sources to look for newer versions.",
@@ -300,6 +302,11 @@ renv3_update <- function(github = TRUE,
           use_pak = use_pak
         )
       }
+      held <- .binary_update_held(lock_packages)
+      .provision_note(report, setdiff(held, skip), "held_back", "Binary-only update requires a repository binary.")
+      package_list <- lapply(package_list, function(refs) {
+        refs[!vapply(refs, .extract_pkg_name, "") %in% held]
+      })
       .renv_restore_or_update_impl(
         package_list = package_list,
         non_github = non_github,
@@ -381,6 +388,22 @@ renvvv_update <- renv3_update
   args[!duplicated(names(args))]
 }
 
+# renv builds source remotes even with type = "binary". Keep independent
+# repository updates, but withhold clients that would pull a remote back in.
+.binary_update_held <- function(records) {
+  if (!identical(getOption("renvvv.provider.type"), "binary")) return(character())
+  supported <- vapply(records, function(rec) {
+    identical(rec$Source, "Repository") && is.null(rec$Path) && is.null(rec$RemoteUrl) &&
+      is.null(rec$RemoteUsername) && !.policy_git(rec)
+  }, FALSE)
+  blocked <- names(records)[!supported]
+  if (!length(blocked)) return(character())
+  deps <- lapply(records, .policy_deps)
+  Filter(function(pkg) {
+    any(.policy_pending(records, setdiff(names(records), pkg), deps) %in% blocked)
+  }, names(records))
+}
+
 .renv_update_recover <- function(lock_packages, selection, split_depth, github, non_github,
                                  skip, args_update, args_install, prefer_binaries, ncpus,
                                  details, bioc = NULL, types = character()) {
@@ -419,6 +442,11 @@ renvvv_update <- renv3_update
     skip <- union(skip, names(review$held))
   }
   references <- references[!names %in% skip]
+  held <- .binary_update_held(lock_packages)
+  .provision_note(report, intersect(held, names(references)), "held_back",
+                  "Binary-only update requires a repository binary.")
+  references <- references[!names(references) %in% held]
+  skip <- union(skip, held)
   .provision_ensure_library(report, library)
   old <- options(renv.config.auto.snapshot = FALSE)
   if (!is.null(bioc)) {

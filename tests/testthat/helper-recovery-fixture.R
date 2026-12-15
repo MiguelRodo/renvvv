@@ -183,8 +183,8 @@
 
 # Two repositories for update recovery: `old` serves 1.0.0 releases, `new`
 # serves upgrades, including a deliberately broken one.
-.recovery_update_fixture <- function() {
-  if (!is.null(.recovery_fixture_env$update)) return(.recovery_fixture_env$update)
+.recovery_update_fixture <- function(repository = NULL) {
+  if (is.null(repository) && !is.null(.recovery_fixture_env$update)) return(.recovery_fixture_env$update)
   workspace <- normalizePath(tempfile("renvvv-update-"), winslash = "/", mustWork = FALSE)
   dir.create(workspace)
   old <- setwd(workspace)
@@ -197,6 +197,7 @@
     dir.create(file.path(src, "R"), recursive = TRUE)
     writeLines(c(paste("Package:", name), paste("Version:", version),
                  "Title: Update Fixture", "Description: Synthetic update fixture.",
+                 if (!is.null(repository)) paste("Repository:", repository),
                  "Author: Fixture Author",
                  "Maintainer: Fixture Author <fixture@example.invalid>", "License: CC0",
                  if (!is.null(imports)) paste("Imports:", imports)),
@@ -236,7 +237,7 @@
   }
   value <- list(old = .recovery_file_url(file.path(workspace, "old")),
                 new = .recovery_file_url(file.path(workspace, "new")), newer = newer)
-  .recovery_fixture_env$update <- value
+  if (is.null(repository)) .recovery_fixture_env$update <- value
   value
 }
 

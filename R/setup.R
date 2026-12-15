@@ -74,7 +74,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     .strategy("Upgrading project renv to ", upgrade, " before installing packages.")
     phases$upgrade <- renv3_upgrade(project, upgrade, repos)
   }
-  lock <- if (file.exists(path)) renv::lockfile_read(path)
+  lock <- if (file.exists(path)) .restore_repositories(renv::lockfile_read(path))
   requirements <- .populate_requirements(project, lock)
   if (!is.null(lock)) {
     # A locked runtime dependency on renv must be met by the project, never by the worker.

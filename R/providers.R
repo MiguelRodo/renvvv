@@ -92,7 +92,10 @@
     }
     add(name, url, root, reason)
   }
-  if (!explicit && !is.na(bioc)) {
+  settings <- getOption("renvvv.provider.settings", .provider_settings())
+  public <- !length(repos) || "BioCsoft" %in% names(repos) ||
+    any(vapply(repos, .policy_cran_mirror, FALSE))
+  if (!explicit && settings$bioc && public && !is.na(bioc)) {
     base <- paste0("https://bioconductor.org/packages/", bioc)
     source <- paste0(base, "/bioc")
     if (!"BioCsoft" %in% names(repos)) repos["BioCsoft"] <- source
@@ -109,17 +112,19 @@
     }
   }
   for (url in unique(repos)) {
-    if (grepl("^https://(packagemanager[.](posit[.]co|rstudio[.]com)|p3m[.]dev)/cran/__linux__/", url)) {
+    # Explicit enterprise PPM paths retain their own host and origin.
+    if (grepl("^https?://[^/?#@]+/[^?#]+/__linux__/", url)) {
       if (linux) {
         compatible <- !is.null(distro) && grepl(paste0("/__linux__/", distro, "/"), url)
         add("PPM", url, reason = if (!compatible) "different Linux distribution" else "")
       }
-    } else if (!explicit && linux && .policy_cran_mirror(url)) {
+    } else if (!explicit && linux && settings$ppm && !url %in% settings$ignored &&
+               .policy_cran_mirror(url)) {
       if (is.null(distro) || platform$arch != "x86_64") {
         add("PPM", url, reason = "unsupported distribution or architecture")
       } else {
-        add("PPM", paste0("https://packagemanager.posit.co/cran/__linux__/",
-                          distro, "/latest"), url)
+        ppm <- paste0("https://packagemanager.posit.co/cran/__linux__/", distro, "/latest")
+        if (!ppm %in% settings$ignored) add("PPM", ppm, url)
       }
     } else if (!linux || grepl("[.]r-universe[.]dev$|/bin/linux/|^file:///", url)) {
       universe("repository", url)
@@ -162,7 +167,10 @@
 renv3_providers <- function(repos = getOption("repos"), bioc = NULL,
                              profile = Sys.getenv("RENVVV_PROVIDER_PROFILE", "auto"),
                              urls = Sys.getenv("RENVVV_PROVIDER_URLS")) {
-  .binary_providers(repos, bioc, extra = .provider_urls(profile, urls))
+  override <- if (missing(repos)) .repository_override()
+  if (!is.null(override)) repos <- override
+  .binary_providers(repos, bioc, explicit = !is.null(override),
+                    extra = .provider_urls(profile, urls))
 }
 
 #' @export

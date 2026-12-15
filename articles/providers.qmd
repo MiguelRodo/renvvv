@@ -13,6 +13,62 @@ plan$repos
 lapply(plan$indexes, function(index) index[index[, "Package"] == "flowCore", ])
 ```
 
+## Choose the repositories before discovery
+
+For an ordinary restore, `args_restore$repos` takes priority. Both
+`renv3_restore()` and `renv3_restore_exact()` then use the effective
+`renv::config$repos.override()` before consulting the lockfile. Set it with
+`options(renv.config.repos.override = c(Lab = "https://mirror.example/lab"))`
+or `RENV_CONFIG_REPOS_OVERRIDE=Lab=https://mirror.example/lab`. Use the same
+label as the lock. An unnamed URL can replace the sole repository. With
+multiple origins, supply matching names. An explicit private URL in a
+package record must agree with the selected origin. Review a conflict
+before changing the override. Only requested packages and their required
+dependencies need a matching origin. Use `BioCsoft`, `BioCann` and other
+Bioconductor labels for mirrors of the locked release. These choices leave
+the lockfile untouched. Staged restore and prewarm resolve exact source
+archives directly against the selected mirror. A missing archive stays
+unresolved without querying public CRAN metadata for the pin.
+
+Automatic delegation stays in the calling session when a repository override
+or package type requires it. An explicit `renv3_provision()` call still
+ignores ambient overrides. Supply that worker's trusted URLs with `repos`.
+
+Disable automatic PPM discovery with `options(renv.config.ppm.enabled = FALSE)`
+or `RENV_CONFIG_PPM_ENABLED=FALSE`. An explicit PPM binary URL remains usable.
+Project `ppm.enabled`, `ppm.ignored.urls` and `bioconductor.enabled` settings
+apply where supported by renv. A private combined repository alone does
+not trigger public Bioconductor discovery.
+
+On Windows and macOS the session's `pkgType` is preserved. On Linux the
+default `"source"` transport can also carry prebuilt packages. For a
+source build use `renv3_install("pkg", args_install = list(type = "source"))`
+with a source repository. Direct source-only requests reject `/bin/linux/`
+paths, including R-universe binary repositories. With PPM disabled, supply
+the source URL directly because renv skips conversion of PPM binary paths.
+For a staged restore use `prefer_binaries = FALSE`
+to skip additional binary discovery. Verified cache entries and explicit
+release pins still apply.
+
+For source-only staged acquisition use
+`renv3_restore(binary_policy = "exact", args_install = list(type = "source"))`.
+After checking installed and cached entries, the planner checks the exact
+source tarball at the selected repository and its archive. Prebuilt packages
+in `src/contrib` and binary-only release pins stay unresolved on a cache miss.
+Verified cold builds can populate the shared cache. If a same-version cache
+entry fails verification, restoration can build privately. Prewarming leaves
+that entry alone and continues with independent packages.
+
+For binary-only restoration use
+`renv3_restore(binary_policy = "exact", args_install = list(type = "binary"))`.
+The staged planner checks downloaded binaries and reports misses without a
+source retry. Native platforms with a binary package type also support
+`renv3_install("pkg", args_install = list(type = "binary"))` for bare names.
+Direct binary-only pins such as `pkg@1.0` stop before renv can fall back to an
+archived source. Use a staged restore for exact binary pins. Linux has no
+separate native binary type. Direct binary-only install and update requests
+stop before probing because renv can compile source from the same index.
+
 ## Choose an optional profile
 
 Set these variables before launching R, or use `Sys.setenv()` in the current
