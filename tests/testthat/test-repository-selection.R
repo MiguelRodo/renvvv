@@ -297,7 +297,9 @@ test_that("a project renv origin can verify a local pin without joining the down
 })
 
 test_that("direct source installation preserves a Git commit and caller settings", {
-  .recovery_skip()
+  skip_on_cran()
+  skip_if_not_installed("pkgload")
+  skip_if_not("enrich" %in% names(formals(renv::record)))
   sb <- .recovery_sandbox()
   remote <- .recovery_git_fixture()
   paths <- .libPaths()
