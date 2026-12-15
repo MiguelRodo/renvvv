@@ -91,6 +91,39 @@ test_that("real indexed binary, exact source, prewarm and offline cache preserve
     expect_identical(tools::md5sum(path), binary_bytes)
     renv::lockfile_write(lock, path)
 
+    direct <- list(project = sb$project, library = sb$library, type = "source",
+                   repos = unlist(lock$R$Repositories))
+    rejected <- suppressWarnings(renv3_install("procTest@1.1", args_install = direct, details = TRUE))
+    expect_false(identical(rejected$status, "complete"))
+    expect_false(dir.exists(file.path(sb$library, "procTest")))
+    expect_false(dir.exists(file.path(renv::paths$cache(), "procTest")))
+
+    # Simulate a native binary platform, using the actual indexed prebuilt
+    # fixture for the only update permitted to reach renv.
+    local({
+      mixed <- lock
+      mixed$Packages$gitPin <- list(Package = "gitPin", Version = "1.0", Source = "GitHub",
+                                    RemoteUsername = "team", RemoteRepo = "gitPin", RemoteRef = "v1")
+      mixed$Packages$client <- list(Package = "client", Version = "1.0", Source = "Repository",
+                                    Requirements = "gitPin")
+      target <- tempfile(tmpdir = sb$root)
+      testthat::local_mocked_bindings(
+        .provider_options = function(args, ...) options(renvvv.provider.type = args$type),
+        .recovery_update = function(references, library, args, ...) {
+          expect_identical(references, c(procTest = "procTest"))
+          expect_identical(args$type, "binary")
+          utils::untar(file.path(repo, "procTest_1.1.tar.gz"), exdir = library, tar = "internal")
+          character()
+        }
+      )
+      result <- renv3_update(backend = "native", details = TRUE, args_update = list(
+        project = sb$project, library = target, lockfile = mixed, type = "binary"))
+      expect_identical(result$status, "partial")
+      expect_equal(sum(vapply(result$packages, function(row) row$outcome == "held_back", FALSE)), 2L)
+      expect_identical(.pkg_installed_version("procTest", target), "1.1")
+      expect_false(dir.exists(file.path(target, "gitPin")))
+    })
+
     # Direct requests must fail before renv can follow a binary path as
     # source or fall back from a missing native binary pin to an archive.
     binary_path <- file.path("universe", "bin", "linux", "noble-x86_64", "4.6")

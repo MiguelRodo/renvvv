@@ -233,6 +233,11 @@ renv3_update <- function(github = TRUE,
           use_pak = use_pak
         )
       }
+      held <- .binary_update_held(lock_packages)
+      .provision_note(report, setdiff(held, skip), "held_back", "Binary-only update requires a repository binary.")
+      package_list <- lapply(package_list, function(refs) {
+        refs[!vapply(refs, .extract_pkg_name, "") %in% held]
+      })
       .renv_restore_or_update_impl(
         package_list = package_list,
         non_github = non_github,
@@ -306,6 +311,22 @@ renvvv_update <- renv3_update
   name
 }
 
+# renv builds source remotes even with type = "binary". Keep independent
+# repository updates, but withhold clients that would pull a remote back in.
+.binary_update_held <- function(records) {
+  if (!identical(getOption("renvvv.provider.type"), "binary")) return(character())
+  supported <- vapply(records, function(rec) {
+    identical(rec$Source, "Repository") && is.null(rec$Path) && is.null(rec$RemoteUrl) &&
+      is.null(rec$RemoteUsername) && !.policy_git(rec)
+  }, FALSE)
+  blocked <- names(records)[!supported]
+  if (!length(blocked)) return(character())
+  deps <- lapply(records, .policy_deps)
+  Filter(function(pkg) {
+    any(.policy_pending(records, setdiff(names(records), pkg), deps) %in% blocked)
+  }, names(records))
+}
+
 .renv_update_recover <- function(lock_packages, selection, split_depth, github, non_github,
                                  skip, args_update, args_install, prefer_binaries, ncpus,
                                  details, bioc = NULL) {
@@ -337,6 +358,11 @@ renvvv_update <- renv3_update
   .provision_note(report, intersect("renv", names), "skipped",
                   "The project renv pin is not updated.")
   references <- references[!names %in% skip]
+  held <- .binary_update_held(lock_packages)
+  .provision_note(report, intersect(held, names(references)), "held_back",
+                  "Binary-only update requires a repository binary.")
+  references <- references[!names(references) %in% held]
+  skip <- union(skip, held)
   .provision_ensure_library(report, library)
   old <- options(renv.config.auto.snapshot = FALSE)
   if (!is.null(bioc)) {

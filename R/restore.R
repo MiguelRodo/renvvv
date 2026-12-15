@@ -231,10 +231,11 @@ renv3_restore <- function(github = TRUE,
   # Keep native support for local projects and other original renv sources
   # outside the binary planner. Explicit policies retain their own checks.
   configured_exact <- defaults && identical(policy, "exact") && identical(backend, "auto")
-  if (defaults && (first || configured_exact) && any(vapply(lock$Packages, function(rec) {
+  supported <- !any(vapply(lock$Packages, function(rec) {
     !is.null(rec$Path) || !(isTRUE(rec$Source %in% c("Repository", "Bioconductor")) ||
                             .policy_git(rec) || .policy_release_url(rec))
-  }, FALSE))) {
+  }, FALSE))
+  if (defaults && (first || configured_exact) && !supported) {
     binary_policy <- NULL
     first <- configured_exact <- FALSE
   }
@@ -255,7 +256,7 @@ renv3_restore <- function(github = TRUE,
       isTRUE(non_github) && !is.null(lock) &&
       !length(setdiff(names(args_restore), c("project", "library", "lockfile", "repos", "exclude"))) &&
       (!is.null(.repository_override(args_restore$repos)) || !is.null(.provider_type(args_install$type))) &&
-      is.null(.recovery_blocker(lock))) {
+      supported && is.null(.recovery_blocker(lock, "exact"))) {
     binary_policy <- "exact"
     args_restore$exclude <- NULL
   }

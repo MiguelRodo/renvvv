@@ -36,12 +36,8 @@
     if (!is.null(record$MD5sum) && !identical(unname(tools::md5sum(path)), tolower(record$MD5sum))) {
       stop("MD5 checksum mismatch for ", pkg)
     }
-    member <- paste0(pkg, "/DESCRIPTION")
-    files <- utils::untar(path, list = TRUE, tar = "internal")
-    if (sum(files == member) != 1L || paste0(pkg, "/Meta/package.rds") %in% files) return(NULL)
-    utils::untar(path, files = member, exdir = tmp, tar = "internal")
-    desc <- read.dcf(file.path(tmp, member))[1L, ]
-    if (!valid(desc, pkg, NULL) || !is.na(desc["Built"])) return(NULL)
+    desc <- .source_description(path, pkg, tmp)
+    if (is.null(desc) || !valid(desc, pkg, NULL)) return(NULL)
     list(Source = "Local", Path = path, Cacheable = cacheable, RemoteType = "standard",
          RemoteRepos = origin, RemoteReposName = label)
   }, error = function(e) {
@@ -51,8 +47,39 @@
   })
 }
 
-.policy_archive_download <- function(url, path) {
-  utils::download.file(url, path, mode = "wb", quiet = TRUE)
+.source_description <- function(path, pkg, tmp) {
+  member <- paste0(pkg, "/DESCRIPTION")
+  files <- utils::untar(path, list = TRUE, tar = "internal")
+  if (sum(files == member) != 1L || any(grepl("^[^/]+/Meta(/|$)", files))) return(NULL)
+  utils::untar(path, files = member, exdir = tmp, tar = "internal")
+  desc <- read.dcf(file.path(tmp, member))[1L, ]
+  if (identical(unname(desc["Package"]), pkg) && is.na(desc["Built"])) desc
+}
+
+.policy_archive_download <- function(url, path, override = getOption("renv.download.override")) {
+  # As in renv, a download override owns authentication. Otherwise resolve
+  # headers separately for each URL, including the archive fallback.
+  headers <- getOption("renv.download.headers")
+  tryCatch({
+    if (is.function(override)) {
+      override(url = url, destfile = path, quiet = TRUE, mode = "wb", headers = NULL)
+      return(if (file.exists(path)) 0L else 1L)
+    }
+    if (!is.null(headers)) {
+      headers <- headers(url)
+      if (is.list(headers)) headers <- unlist(headers, recursive = FALSE)
+      if (length(headers) && (!is.character(headers) || is.null(names(headers)) ||
+                              anyNA(names(headers)) || any(!nzchar(names(headers))))) {
+        stop("Invalid renv.download.headers response.")
+      }
+    }
+    utils::download.file(url, path, mode = "wb", quiet = TRUE, headers = headers)
+  }, error = function(e) {
+    # Hook errors can contain authorization headers or signed URLs.
+    if (.recovery_fatal(e)) stop("Package download failed an integrity check or access is denied.",
+                                 call. = FALSE)
+    1L
+  })
 }
 
 # renv 1.3.1 consults public crandb for archived pins even when disabled.
@@ -95,4 +122,53 @@
     }
   }
   plan
+}
+
+# A plain src/contrib can serve prebuilt Linux packages. Retrieve the graph
+# without installing it, then give renv only the files we actually checked.
+.install_request <- function(args) {
+  if (!identical(getOption("renvvv.provider.type"), "source")) {
+    return(do.call(renv::install, args))
+  }
+  dir <- tempfile("renvvv-source-")
+  if (!dir.create(dir, mode = "0700")) stop("Cannot stage source packages.")
+  on.exit(.recovery_cleanup(dir), add = TRUE)
+  repos <- sub("/__linux__/[^/]+/", "/", getOption("repos"))
+  repos[repos == "@CRAN@"] <- "https://cloud.r-project.org"
+  repos <- sub("/+$", "", repos)
+  override <- getOption("renv.download.override")
+  origins <- list()
+  download <- function(url, destfile, ...) {
+    candidates <- which(startsWith(url, paste0(repos, "/")))
+    if (!length(candidates)) stop("Download outside selected repositories.")
+    index <- candidates[which.max(nchar(repos[candidates]))]
+    status <- .policy_archive_download(url, destfile, override)
+    if (status != 0L) stop("Source download failed.")
+    origins[[basename(destfile)]] <<- index
+    status
+  }
+  old <- options(repos = repos, renv.config.repos.override = repos, pkgType = "source",
+                 renv.config.ppm.enabled = FALSE, renv.settings.ppm.enabled = FALSE,
+                 renv.config.crandb.enabled = FALSE, renv.download.override = download,
+                 renv.verbose = FALSE)
+  on.exit(options(old), add = TRUE)
+  paths <- .libPaths()
+  on.exit(.libPaths(paths), add = TRUE)
+  .libPaths(c(args$library, .Library), include.site = FALSE)
+  files <- suppressWarnings(renv::retrieve(args$packages, project = args$project, destdir = dir))
+  roots <- vapply(args$packages, .extract_pkg_name, "")
+  if (!all(roots %in% names(files))) stop("Missing source archive.")
+  if (isFALSE(args$dependencies)) files <- files[roots]
+  files <- files[!names(files) %in% args$exclude]
+  args$packages <- lapply(names(files), function(pkg) {
+    path <- files[[pkg]]
+    desc <- .source_description(path, pkg, dir)
+    index <- origins[[basename(path)]]
+    if (is.null(desc) || is.null(index)) stop("Cannot verify source archive for ", pkg)
+    list(Package = pkg, Version = unname(desc["Version"]), Source = "Local", Path = path,
+         RemoteType = "standard", RemoteRepos = repos[[index]],
+         RemoteReposName = names(repos)[index], Cacheable = FALSE)
+  })
+  args$dependencies <- FALSE
+  .with_backend("native", do.call(renv::install, args))
 }

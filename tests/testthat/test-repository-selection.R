@@ -98,25 +98,44 @@ test_that("ordinary and strict restores use the selected origin cold and warm", 
   expect_true(file.rename(file.path(src, file), file.path(dest, file)))
   unlink(list.files(src, pattern = "^PACKAGES", full.names = TRUE))
   file.create(file.path(src, "PACKAGES"))
+  # Only the native hook can provide this private archive.
+  hidden <- file.path(sb$root, "hidden.tar.gz")
+  expect_true(file.rename(file.path(dest, file), hidden))
+  archive_url <- paste(archive, "src/contrib/Archive", pkg, file, sep = "/")
   requests <- character()
   download <- function(url, destfile, ...) {
     requests <<- c(requests, url)
+    if (identical(url, archive_url)) return(file.copy(hidden, destfile))
     if (any(!startsWith(url, paste0(archive, "/")))) stop("unexpected repository")
     utils::download.file(url, destfile, ...)
   }
   options(renv.config.repos.override = archive)
   prior <- options(renv.download.override = download)
   on.exit(options(prior), add = TRUE)
-  testthat::local_mocked_bindings(
-    .policy_archive_download = function(url, path) download(url, path, mode = "wb", quiet = TRUE)
-  )
   for (mode in c("ordinary", "exact")) {
     requests <- character()
     restore(mode, "archive", archive, "source")
     expect_true(paste(archive, "src/contrib/Archive", pkg, file, sep = "/") %in% requests)
     expect_true(all(startsWith(requests, paste0(archive, "/"))))
   }
-  expect_true(file.rename(file.path(dest, file), file.path(dest, "offline")))
+  # A separate, excluded GitHub pin must not force the private package
+  # through standard resolution, which would query public crandb.
+  mixed <- lock
+  mixed$Packages$gitPin <- list(Package = "gitPin", Version = "1.0.0", Source = "GitHub",
+                                RemoteUsername = "team", RemoteRepo = "gitPin",
+                                RemoteSha = strrep("a", 40))
+  policy <- options(renvvv.restore_policy = "exact")
+  on.exit(options(policy), add = TRUE)
+  requests <- character()
+  target <- tempfile(tmpdir = sb$root)
+  mixed_result <- renv3_restore(skip = "gitPin", details = TRUE, args_restore = list(
+    project = sb$project, library = target, lockfile = mixed))
+  expect_identical(mixed_result$status, "complete")
+  expect_identical(.recovery_run_fixture(target, pkg), "archive")
+  expect_true(archive_url %in% requests)
+  expect_true(all(startsWith(requests, paste0(archive, "/"))))
+  expect_identical(mixed$Packages$gitPin$RemoteSha, strrep("a", 40))
+  expect_true(file.rename(hidden, file.path(dest, "offline")))
   requests <- character()
   miss <- renv3_restore_exact(sb$project, sb$library)
   expect_identical(miss$packages[[1L]]$acquisition, "missing")
