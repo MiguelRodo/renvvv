@@ -58,6 +58,11 @@ For example, if the lock has 1.0 and DESCRIPTION requires at least 2.0,
 population records the shortfall. If `--update` installs a working 2.0
 and all other checks pass, setup exits successfully.
 
+If a script cannot be parsed in a project without a lockfile, setup and
+populate keep packages found in readable files and exit 2. Fix the script
+and rerun the command. An incomplete scan prevents `init --snapshot` from
+writing a lockfile.
+
 Only an explicit upgrade can change the project's renv pin and activation
 files. This is separate from downloading a cache-aware provisioning worker.
 Bare `--upgrade` selects the latest stable repository release. Use

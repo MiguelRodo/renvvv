@@ -98,10 +98,16 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
 
   check_dependencies <- is.null(packages) || length(packages) > 0L
+  scan_issue <- NULL
   bounds <- NULL
   retained <- character()
   if (is.null(packages)) {
-    deps <- .project_dependencies(project)
+    deps <- withCallingHandlers(.project_dependencies(project, errors = "reported"),
+      renv.dependencies.problems = function(cnd) {
+        scan_issue <<- "Dependency discovery was incomplete."
+      }
+    )
+    if (!is.null(scan_issue)) .strategy(scan_issue, " Continuing with discovered packages.")
     base <- rownames(utils::installed.packages(priority = "base"))
     packages <- setdiff(unique(deps$Package), c("renv", base))
     bounds <- .init_bounds(deps, lockfile)
@@ -172,10 +178,15 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     }
   }
 
+  if (!is.null(scan_issue) && isTRUE(details)) {
+    result$scan <- list(discovery_issues = list(scan = scan_issue))
+    if (identical(result$status, "complete")) result$status <- "partial"
+  }
   written <- FALSE
   snapshot_error <- NULL
   if (isTRUE(snapshot)) {
     written <- tryCatch({
+      if (!is.null(scan_issue)) stop(scan_issue, call. = FALSE)
       if (length(invalid)) stop("Unmet version requirements for ", paste(invalid, collapse = ", "))
       renv::snapshot(project = project, library = library, prompt = FALSE)
       TRUE
@@ -302,8 +313,17 @@ renvvv_init <- renv3_init
   if (grepl("^([~/\\\\]|[[:alpha:]]:[/\\\\])", root)) path.expand(root) else file.path(project, root)
 }
 
+.scan_dependencies <- function(path, ...) {
+  # Cached file results omit parse problems on subsequent scans in this session.
+  old <- options(renv.config.filebacked.cache = FALSE)
+  on.exit(options(old))
+  # renv prints source excerpts before signalling discovery problems.
+  utils::capture.output(deps <- renv::dependencies(path, progress = FALSE, ...))
+  deps
+}
+
 .project_dependencies <- function(project, ...) {
-  deps <- renv::dependencies(project, progress = FALSE, ...)
+  deps <- .scan_dependencies(project, ...)
   path <- file.path(project, "DESCRIPTION")
   desc <- if (file.exists(path)) tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
   self <- .snapshot_self(project, desc)

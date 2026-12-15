@@ -178,6 +178,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
 
 .populate_finish <- function(result, details, requirements, library, extra = NULL) {
   issues <- extra$unresolved
+  if (is.null(extra) && isTRUE(details)) issues <- unlist(result$scan$discovery_issues)
   # Without a lockfile, initialisation leaves renv to the project bootstrap.
   if (is.null(extra) && requirements$renv && !.populate_renv_usable(library)) {
     issues["renv"] <- "Missing or unusable in the final library."

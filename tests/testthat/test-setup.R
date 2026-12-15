@@ -499,6 +499,39 @@ test_that("rechecking a version keeps discovery failures for the same package", 
   expect_identical(verify$unresolved$stats, "Discovery failed")
 })
 
+test_that("unlocked setup reports incomplete discovery and installs readable scripts' dependencies", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  old <- options(renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  writeLines(c("library(unknownpkg) # https://user:fake-secret@example.invalid", "x <-"),
+             file.path(sb$project, "broken.R"))
+  writeLines("library(dcUp)", file.path(sb$project, "analysis.R"))
+
+  output <- capture.output(messages <- capture.output(
+    run <- renv3_setup(sb$project, repos = c(CRAN = fx$new), prefer_binaries = FALSE),
+    type = "message"
+  ))
+  expect_identical(run$status, "partial")
+  issue <- run$phases$populate$scan$discovery_issues[["scan"]]
+  expect_match(issue, ".+")
+  expect_identical(run$phases$verify$unresolved[["scan"]], issue)
+  expect_false(any(grepl("unknownpkg|fake-secret|x <-", c(issue, messages, output))))
+  expect_identical(.recovery_run_fixture(run$library, "dcUp"), "2.0.0")
+  expect_false(file.exists(run$lockfile))
+
+  renv::lockfile_write(list(R = list(Version = as.character(getRversion()),
+                                     Repositories = list(CRAN = fx$new)),
+                            Packages = list()), run$lockfile)
+  before <- tools::md5sum(run$lockfile)
+  init <- renv3_init(sb$project, details = TRUE)
+  expect_identical(init$status, "partial")
+  expect_false(init$snapshot)
+  expect_match(init$snapshot_error, "discovery")
+  expect_identical(tools::md5sum(run$lockfile), before)
+})
+
 test_that("unlocked setup uses explicit repositories before any update and restores caller options", {
   skip_on_cran()
   sb <- .recovery_sandbox()

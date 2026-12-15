@@ -80,6 +80,11 @@ after population. If an update satisfies the project's minimum version,
 the earlier shortfall stays in the population report and final verification
 checks the updated version. Setup never takes a snapshot.
 
+If renv reports a script it cannot parse in a project without a lockfile,
+setup keeps packages found in readable files and reports an incomplete scan
+in `result$phases$verify$unresolved`. Fix the script and rerun setup.
+An incomplete scan also prevents `renv3_init()` from writing a snapshot.
+
 ```r
 result <- renvvv::renv3_setup(upgrade = "main", update = TRUE)
 result$phases$verify
