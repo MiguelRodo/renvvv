@@ -113,8 +113,13 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
     bioc <- lock$Bioconductor$Version
     repo <- .policy_record_repository(rec, unlist(lock$R$Repositories), bioc)
     if (.policy_origin(desc, rec, repo, bioc, path)) return("match")
-    if (.policy_git(rec) && !is.null(rec$RemoteSha) && !is.na(desc["RemoteSha"]) &&
-        !identical(rec$RemoteSha, unname(desc["RemoteSha"]))) return("different")
+    if (.policy_git(rec)) {
+      fields <- intersect(names(rec), c("RemoteSha", "RemoteUrl", "RemoteHost", "RemoteRepo",
+                                        "RemoteUsername", "RemoteSubdir"))
+      if (any(vapply(fields, function(key) {
+        !is.na(desc[key]) && !identical(unname(desc[key]), rec[[key]])
+      }, FALSE))) return("different")
+    }
     if (!is.na(repo) && !is.na(desc["RemoteRepos"]) &&
         !identical(.recovery_url(unname(desc["RemoteRepos"])), repo) &&
         !(.policy_cran_mirror(repo) && .policy_cran_mirror(desc["RemoteRepos"]))) return("different")

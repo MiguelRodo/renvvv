@@ -34,6 +34,10 @@ test_that("offline status distinguishes exact versions, stale pins and failed lo
   rows <- inspect(FALSE)
   expect_identical(rows$dcABefore$version_match, "match")
   expect_identical(rows$dcABefore$source_match, "different")
+  other <- lock$Packages$dcABefore
+  other$RemoteSha <- strrep("b", 40)
+  other$RemoteRepo <- "other"
+  expect_identical(.status_source(file.path(library, "dcABefore"), other, lock), "different")
   expect_identical(rows$dcABefore$stale$required, "2.0.0")
   expect_identical(rows$dcMissing$version_match, "missing")
   expect_identical(rows$dcZAfter$version_match, "newer")
