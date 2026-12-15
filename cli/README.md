@@ -158,8 +158,10 @@ JSON report includes `effective_backends` and, for an isolated renv build,
 
 Each invocation selects one lockfile. The CLI uses `--profile` first, then
 `RENV_PROFILE`, then the saved selection in `renv/profile`. With
-`RENV_PATHS_RENV=custom`, commands such as `status` and `install` read
-`custom/profile` relative to the selected project. If an older renvvv tool
+`RENV_PATHS_RENV=custom`, the development CLI reads `custom/profile`
+relative to the selected project for commands such as `status` and
+`install`. With the v0.14.0 CLI, pass `--profile` explicitly when the
+renv directory has moved. If an older renvvv tool
 library cannot read a relocated selection, install the matching tool library
 or pass `--profile` explicitly. Without a profile, the CLI uses the root
 `renv.lock`. Restore requests locked versions and sources, including
