@@ -1,0 +1,59 @@
+test_that("an incompatible client cannot replace a source version pin during retrieval or retry", {
+  skip_on_cran()
+  skip_if_not(.source_can_retrieve())
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  for (excluded in c(TRUE, FALSE)) {
+    library <- tempfile(tmpdir = sb$root)
+    args <- list(project = sb$project, library = library, type = "source",
+                 repos = c(CRAN = fx$repo), exclude = if (excluded) "dcDep")
+    refs <- c("dcRight", "dcDep@1.0.0", "dcZAfter", if (!excluded) "dcMissing")
+    result <- suppressMessages(renv3_install(refs, args_install = args, details = TRUE))
+    expect_identical(result$status, "partial")
+    expect_gt(result$attempts, 1L)
+    expect_false(dir.exists(file.path(library, "dcRight")))
+    expect_identical(.recovery_run_fixture(library, "dcZAfter"), "1.0.0")
+    if (excluded) {
+      expect_identical(result$packages[[2L]]$outcome, "skipped")
+      expect_false(dir.exists(file.path(library, "dcDep")))
+    } else {
+      expect_identical(.recovery_run_fixture(library, "dcDep"), "1.0.0")
+    }
+    expect_false("2.0.0" %in% renv3_cache_list("dcDep")$version)
+  }
+})
+
+test_that("a Git dependency archive must match the resolved version", {
+  skip_on_cran()
+  skip_if_not(.source_can_retrieve())
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  sha <- strrep("a", 40L)
+  pin <- list(Package = "dcProbe", Version = "1.1.0", Source = "GitHub", RemoteType = "github",
+              RemoteHost = "api.github.com", RemoteUsername = "team", RemoteRepo = "tools",
+              RemoteRef = "v1", RemoteSha = sha)
+  repo <- c(CRAN = fx$repo)
+  old <- options(repos = repo, renv.config.repos.override = repo, pkgType = "source",
+                 renv.download.override = function(url, destfile, ...) {
+    if (startsWith(url, paste0(fx$repo, "/"))) return(utils::download.file(url, destfile, ...))
+    if (url != paste0("https://api.github.com/repos/team/tools/tarball/", sha)) stop("Unavailable")
+    file.copy(file.path(fx$workspace, "repo", "src", "contrib", "dcProbe_1.0.0.tar.gz"), destfile)
+  })
+  on.exit(options(old), add = TRUE)
+  args <- list(project = sb$project, library = sb$library, packages = "dcProbeUser")
+  expect_error(.source_requests(args, sb$root, repo, list(dcProbe = pin)), "version mismatch for dcProbe")
+})
+
+test_that("a repository-qualified dependency rejects another repository's namesake", {
+  skip_on_cran()
+  skip_if_not(.source_can_retrieve())
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  args <- list(project = sb$project, library = sb$library, type = "source",
+               repos = c(CRAN = fx$repo), exclude = "dcProbe")
+  result <- suppressMessages(renv3_install(c("internal::dcProbe", "dcProbeUser", "dcZAfter"),
+                                           args_install = args, details = TRUE))
+  expect_identical(result$status, "partial")
+  expect_false(any(dir.exists(file.path(sb$library, c("dcProbe", "dcProbeUser")))))
+  expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "1.0.0")
+})

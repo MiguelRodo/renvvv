@@ -234,10 +234,11 @@
   if (length(pins)) {
     # An omitted root can still pin a dependency. retrieve() needs a path
     # to distinguish these records from the roots it should download.
-    # Named Git pins already include the resolved record for selected roots.
+    # Named pins apply to the entire batch, including individual retries.
     specs <- specs[!roots %in% names(pins)]
     lock <- renv::record(c(specs, unname(pins)), project = args$project,
                          lockfile = list(), enrich = FALSE)
+    pins <- lock$Packages[names(pins)]
     lockfile <- file.path(dir, "requests.lock")
     renv::lockfile_write(lock, lockfile)
     specs <- roots
@@ -248,31 +249,44 @@
   if (isFALSE(args$dependencies)) files <- files[roots]
   lapply(names(files), function(pkg) {
     path <- files[[pkg]]
-    remote <- remotes[[pkg]]
-    if (.policy_git(remote)) {
-      remote$Cacheable <- FALSE
-      if (dir.exists(path)) {
-        if (dir.exists(file.path(path, "Meta"))) stop("Expected source for ", pkg)
-        return(remote)
+    pin <- pins[[pkg]]
+    git <- .policy_git(pin)
+    if (git && dir.exists(path)) {
+      src <- if (is.null(pin$RemoteSubdir)) path else file.path(path, pin$RemoteSubdir)
+      desc <- read.dcf(file.path(src, "DESCRIPTION"))[1L, ]
+      if (dir.exists(file.path(src, "Meta")) || !is.na(desc["Built"]) ||
+          !identical(unname(desc["Package"]), pkg)) stop("Expected source for ", pkg)
+    } else {
+      desc <- .source_description(path, pkg, dir, remote = git, subdir = pin$RemoteSubdir)
+      if (is.null(desc) || normalizePath(dirname(path), winslash = "/") != dir) {
+        stop("Cannot verify source archive for ", pkg)
       }
-      if (is.null(.source_description(path, pkg, dir, remote = TRUE, subdir = remote$RemoteSubdir))) {
-        stop("Expected source for ", pkg)
-      }
-      remote$Source <- "Local"
-      remote$Path <- path
-      return(remote)
     }
-    desc <- .source_description(path, pkg, dir)
+    # renv can replace a pin that conflicts with a client's requirements.
+    version <- unname(desc["Version"])
+    if (!is.null(pin$Version) && !identical(version, pin$Version)) {
+      stop("Source pin version mismatch for ", pkg)
+    }
     index <- origins[[basename(path)]]
-    if (is.null(desc) || is.null(index) || normalizePath(dirname(path), winslash = "/") != dir) {
-      stop("Cannot verify source archive for ", pkg)
+    if (git) {
+      pin$Cacheable <- FALSE
+      if (dir.exists(path)) return(pin)
+      if (!is.null(index) || !identical(basename(path), paste0(pkg, "_", pin$RemoteSha, ".tar.gz"))) {
+        stop("Source commit mismatch for ", pkg)
+      }
+      pin$Source <- "Local"
+      pin$Path <- path
+      return(pin)
     }
-    if (!identical(basename(path), paste0(pkg, "_", desc["Version"], ".tar.gz"))) {
+    if (is.null(index) || identical(pin$Source, "Local") ||
+        (!is.null(pin$Repository) && !identical(tolower(pin$Repository), tolower(names(repos)[index])))) {
+      stop("Cannot verify source repository for ", pkg)
+    }
+    if (!identical(basename(path), paste0(pkg, "_", version, ".tar.gz"))) {
       stop("Source archive version mismatch for ", pkg)
     }
     # A forced rebuild can overwrite another writer's build even if the
     # version directory is empty when we plan this install.
-    version <- unname(desc["Version"])
     rebuild <- isTRUE(args$rebuild) || pkg %in% args$rebuild
     cacheable <- cache && !rebuild &&
       all(.recovery_absent(file.path(renv::paths$cache(), pkg, version)))
