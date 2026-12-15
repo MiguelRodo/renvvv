@@ -204,7 +204,7 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
   expect_identical(.recovery_run_fixture(warm, "dcProbeUser"), "1.0.0")
   expect_identical(.recovery_run_fixture(warm, "dcABefore"), "1.0.0")
   expect_true(run(refs, exclude = "dcProbe", library = warm, details = FALSE))
-  expect_true(any(grepl("1 retained with unresolved source requirements", messages, fixed = TRUE)))
+  expect_true(any(grepl("1 installed with unresolved source requirements", messages, fixed = TRUE)))
   expect_false(any(grepl("reported an error, but", messages, fixed = TRUE)))
 
   # Git lookup succeeds, but both installs fail during lazy loading.
