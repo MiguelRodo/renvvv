@@ -77,7 +77,9 @@ test_that("project update.filter holds an unavailable binary and its clients acr
   settings <- renv::paths$settings(project = sb$project)
   dir.create(dirname(settings), recursive = TRUE, showWarnings = FALSE)
   jsonlite::write_json(list(update.filter = types), settings)
-  old <- options(repos = c(CRAN = url), renv.config.repos.override = url)
+  # Binary indexes simulate the release policy on both platforms. Only
+  # the source repository contains actual packages for the installer.
+  old <- options(repos = c(CRAN = url), renv.config.repos.override = url, pkgType = "source")
   on.exit(options(old), add = TRUE)
   args <- list(project = sb$project, library = sb$library)
   expect_error(renv3_restore_and_update(args_update = args, prefer_cache = TRUE), "update.filter")
