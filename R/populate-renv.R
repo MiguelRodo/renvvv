@@ -1,10 +1,12 @@
 # The project pin is a runtime dependency, separate from the provisioning tool.
 # Only population may add it, and only to an empty destination.
-.populate_renv <- function(lock, library, project, recover = TRUE, skip = character()) {
+.populate_renv <- function(lock, library, project, recover = TRUE, skip = character(),
+                           project_requires = FALSE) {
   records <- lock$Packages[setdiff(names(lock$Packages), c("renv", skip))]
   dependents <- names(Filter(function(rec) {
     "renv" %in% unlist(rec$Requirements) || "renv" %in% .policy_deps(rec)$package
   }, records))
+  if (project_requires) dependents <- c(dependents, "project DESCRIPTION")
   if (!length(dependents)) return(NULL)
 
   pin <- lock$Packages[["renv"]]

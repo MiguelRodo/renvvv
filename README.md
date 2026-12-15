@@ -52,6 +52,7 @@ With the [renv3 CLI](https://github.com/MiguelRodo/renvvv/tree/main/cli)
 installed, run these commands from a trusted project directory.
 
 ```sh
+renv3 setup                    # Prepare and verify a development project
 renv3 restore                  # Exact first, then compatible newer versions for misses
 renv3 restore --exact          # Require the locked versions
 renv3 populate                 # Allow alternatives immediately and discover dependencies
@@ -67,6 +68,20 @@ The development CLI uses the R package's `exact_then_newer` policy for a
 plain restore. In v0.14.0 a plain restore is exact-only. Both restore modes
 require a lockfile. `renv3 restore --relaxed` is an alias for `renv3 populate`.
 It can initialise a new project without taking a snapshot.
+
+The development version also provides `renv3 setup` and
+`renvvv::renv3_setup()`. Setup initialises a project if necessary, restores
+locked packages exact-first, discovers missing dependencies and checks
+the final library. Add `--upgrade` to upgrade project renv to the latest
+stable release before restoration. Use `--upgrade main` for rstudio/renv
+on GitHub or name a release, for example `--upgrade 1.3.1`. Only an explicit
+upgrade may change the project pin. Add `--update` to update packages
+after population. Setup never takes a snapshot.
+
+```r
+result <- renvvv::renv3_setup(upgrade = "main", update = TRUE)
+result$phases$verify
+```
 
 R and the CLI explain the target, version policy, cache and backend choices
 as they run. A verified worker reports its renv revision. Check the final

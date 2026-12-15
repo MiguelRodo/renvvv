@@ -1,0 +1,161 @@
+#' Set up a development project without taking a snapshot
+#'
+#' Initialise a new project if needed, optionally upgrade its renv pin,
+#' restore locked packages with exact-first recovery, discover missing
+#' dependencies, optionally update packages and verify the resulting library.
+#' The exact and development phases share their work. Verified installs
+#' do not need a second restore. The project renv is separate from the
+#' provisioning worker used for cache-aware pak.
+#'
+#' @param project Project directory. Defaults to the working directory.
+#' @param library Optional target library for an existing lockfile. Initialising
+#'   and upgrading use the project's default library.
+#' @param upgrade Leave the project pin alone by default. Use `TRUE` or
+#'   `"stable"` for the latest released renv, `"main"` for rstudio/renv on
+#'   GitHub, or a release version. Only this step may change the lockfile.
+#' @param update If `TRUE`, run [renv3_update()] after population. No automatic
+#'   snapshot is taken, so installed versions can differ from the lockfile.
+#' @param repos Optional named repositories for initialisation, upgrade and
+#'   update. Restoration uses the project's recorded origins.
+#' @inheritParams renv3_restore
+#' @return Invisibly, the overall status, selected paths, named `phases` and
+#'   effective backends. Check `phases$verify` for outstanding requirements.
+#'   A substitution leaves the restore phase and overall result partial.
+#'   With `details = FALSE`, invisibly returns `TRUE` after the attempt.
+#' @examples
+#' \dontrun{
+#' renv3_setup()
+#' renv3_setup(upgrade = "main", update = TRUE)
+#' }
+#' @export
+#' @rdname renvvv_setup
+#' @aliases renvvv_setup
+renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, update = FALSE,
+                        repos = NULL, details = TRUE, prefer_binaries = TRUE, ncpus = NULL) {
+  .provision_project(project)
+  project <- normalizePath(project, winslash = "/", mustWork = TRUE)
+  if (!is.logical(update) || length(update) != 1L || is.na(update)) stop("update must be TRUE or FALSE.")
+  if (isTRUE(upgrade)) upgrade <- "stable"
+  if (identical(upgrade, FALSE)) upgrade <- NULL
+  if (!is.null(upgrade)) {
+    .upgrade_version(upgrade)
+    if (!is.null(library)) stop("Upgrade requires the default project library.")
+  }
+  .upgrade_repos(repos)
+  profile <- .provision_profile(project, NULL)
+  old <- Sys.getenv("RENV_PROFILE", unset = NA)
+  on.exit(if (is.na(old)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = old))
+  Sys.setenv(RENV_PROFILE = profile)
+  path <- renv::paths$lockfile(project = project)
+  if (!file.exists(path) && !is.null(library)) stop("Initialisation requires the default project library.")
+  if (!is.null(upgrade)) .upgrade_check(project)
+  target <- .provision_target_args(list(project = project, library = library))
+  library <- target$library <- .provision_library(target$library)
+  .strategy_start("Setting up the project", project, library, path,
+    if (!file.exists(path)) "Initialise as needed. ",
+    if (!is.null(upgrade)) paste0("Upgrade project renv to ", upgrade, ". Only this step can change the lockfile. ") else
+      "Preserve the lockfile. ",
+    "Try exact pins before compatible alternatives. Discover missing dependencies. ",
+    if (update) "Update packages without snapshotting. ", "Verify the final library.")
+  opts <- options(renv.config.auto.snapshot = FALSE, renvvv.restore_policy = "exact_then_newer",
+                  renvvv.strategy.started = TRUE)
+  on.exit(options(opts), add = TRUE)
+  if (!is.null(repos)) {
+    previous <- options(repos = repos)
+    on.exit(options(previous), add = TRUE)
+  }
+  phases <- list()
+  if (!file.exists(path) && !file.exists(file.path(project, "renv/activate.R"))) {
+    phases$init <- renv3_init(project, packages = character(), snapshot = FALSE, details = TRUE)
+  }
+  if (!is.null(upgrade)) {
+    .strategy("Upgrading project renv to ", upgrade, " before installing packages.")
+    phases$upgrade <- renv3_upgrade(project, upgrade, repos)
+  }
+  lock <- if (file.exists(path)) renv::lockfile_read(path)
+  requirements <- .populate_requirements(project, lock)
+  if (!is.null(lock)) {
+    # A locked runtime dependency on renv must be met by the project, never by the worker.
+    pin <- .populate_renv(lock, library, project, project_requires = requirements$renv)
+    .strategy("Restoring locked packages. Only unresolved requests may use compatible newer versions.")
+    phases$restore <- renv3_restore(args_restore = target, skip = "renv", details = TRUE,
+                                   prefer_binaries = prefer_binaries, ncpus = ncpus)
+    if (!is.null(pin)) phases$restore$renv_pin <- pin
+    if (isTRUE(pin$native_attempted)) {
+      phases$restore$effective_backends <- I(union("renv", phases$restore$effective_backends))
+    }
+    empty <- .provision_result(.provision_begin("populate", character(), library = library, use_pak = FALSE))
+    phases$populate <- .populate_discover(c(target, list(lockfile = lock)), requirements, pin,
+                                         empty, prefer_binaries, ncpus, TRUE)
+  } else {
+    phases$populate <- renv3_populate(project, prefer_binaries = prefer_binaries, ncpus = ncpus)
+    phases$populate$operation <- "populate"
+  }
+  if (update) {
+    .strategy("Updating project packages without changing the renv pin or taking a snapshot.")
+    args <- target
+    added <- phases$populate$scan$planned
+    if (length(added)) {
+      installed <- .update_installed_records(target)
+      lock$Packages <- c(lock$Packages, installed[intersect(added, names(installed))])
+      args$lockfile <- lock
+    }
+    if (!is.null(lock) && !length(setdiff(names(lock$Packages), "renv"))) {
+      .strategy("No project packages to update. Skipping the provisioning worker.")
+      phases$update <- .provision_result(.provision_begin("update", character(), library = library,
+                                                         use_pak = FALSE))
+    } else {
+      phases$update <- renv3_update(args_update = args, args_install = target, skip = "renv",
+                                   prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
+    }
+  }
+  phases$verify <- .setup_verify(phases, library, requirements)
+  status <- vapply(phases, `[[`, "", "status")
+  status <- if (all(status == "complete")) "complete" else if (phases$verify$status == "failed") "failed" else "partial"
+  used <- unique(as.character(unlist(lapply(phases, `[[`, "effective_backends"))))
+  .strategy("Setup ", status, ". Verified ", phases$verify$verified, " of ", phases$verify$checked,
+            " packages. No snapshot taken.")
+  invisible(if (isTRUE(details)) list(operation = "setup", status = status, project = project,
+    library = library, lockfile = path, profile = profile, phases = phases,
+    effective_backends = I(used), snapshot = FALSE) else TRUE)
+}
+
+#' @export
+renvvv_setup <- renv3_setup
+
+.setup_verify <- function(phases, library, requirements) {
+  rows <- list()
+  for (phase in phases) for (row in phase$packages) rows[[row$package]] <- row
+  packages <- names(rows)
+  if (!is.null(phases$upgrade) || !is.null(phases$restore$renv_pin)) packages <- union(packages, "renv")
+  .strategy("Verifying the target library and project requirements.")
+  issues <- as.list(phases$populate$scan$unresolved)
+  deps <- requirements$constraints
+  # Re-evaluate version requirements after any explicit package updates.
+  issues[setdiff(deps$package, "renv")] <- NULL
+  dir <- tempfile("renvvv-verify-")
+  if (!dir.create(dir, mode = "0700")) stop("Could not create a verification directory.")
+  on.exit(unlink(dir, recursive = TRUE))
+  probe <- .recovery_probe_script(dir)
+  base <- .recovery_base_packages()
+  for (pkg in packages) {
+    row <- rows[[pkg]]
+    if (pkg == "renv" && identical(phases$restore$renv_pin$action, "blocked")) {
+      issues[[pkg]] <- phases$restore$renv_pin$reason
+    } else if (!is.null(row) && row$outcome %in% c("failed", "unverified", "missing", "dependency_blocked")) {
+      issues[[pkg]] <- if (is.null(row$reason)) "Could not verify the package." else row$reason
+    } else if (!.recovery_usable(pkg, library, character(), probe, base)) {
+      issues[[pkg]] <- "Missing or unusable in the final library."
+    }
+  }
+  for (i in seq_len(nrow(deps))) {
+    pkg <- deps$package[i]
+    actual <- .pkg_installed_version(pkg, library)
+    if (!isTRUE(.recovery_version_ok(actual, deps$operator[i], deps$version[i]))) {
+      issues[[pkg]] <- paste("DESCRIPTION requires", pkg, deps$operator[i], deps$version[i])
+    }
+  }
+  verified <- length(setdiff(packages, names(issues)))
+  list(operation = "verify", status = if (!length(issues)) "complete" else if (verified) "partial" else "failed",
+       checked = length(packages), verified = verified, unresolved = issues)
+}

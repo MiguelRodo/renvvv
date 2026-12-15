@@ -236,9 +236,6 @@
     if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
       return(give_up("the worker uses the default renv directory"))
     }
-    if (is.function(renv::config$cache.enabled) && !renv::config$cache.enabled()) {
-      return(give_up("the renv cache is disabled"))
-    }
     target_path <- .provision_library(library)
     if (target_path %in% .libPaths()) {
       if (!.provision_active_library(normalizePath(project, winslash = "/"), target_path)) {

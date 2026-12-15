@@ -226,8 +226,18 @@
     (is.na(desc["RemoteSha"]) || identical(unname(desc["RemoteSha"]), unname(desc["Version"])))
 }
 
+.recovery_cache_enabled <- function(project) {
+  renv::config$cache.enabled() && renv::settings$use.cache(project = project)
+}
+
+# Leave renv's platform-specific automatic choice alone.
+.recovery_copy_cache <- function() {
+  identical(renv::config$cache.symlinks(default = NULL), FALSE)
+}
+
 # Same-origin cache entries named by their real versions: candidates, not verified builds.
 .recovery_cache_entries <- function(record, repository, matches = NULL) {
+  if (!renv::config$cache.enabled()) return(stats::setNames(character(), character()))
   pkg <- record$Package
   caches <- renv::paths$cache()
   caches <- normalizePath(caches[dir.exists(caches)], winslash = "/", mustWork = TRUE)
@@ -688,6 +698,7 @@
     rec <- plan$requested[[p]]
     plan$acquisition[[p]] == "source" && identical(rec$Source, "Repository") &&
       is.null(rec$Path) && !any(startsWith(names(rec), "Remote")) &&
+      !startsWith(plan$repo_of[[p]], "https://bioconductor.org/packages/") &&
       plan$repo_of[[p]] %in% plan$repositories
   }, setdiff(names(plan$records), "pak"))
   base <- setdiff(c(.recovery_base_packages(), "R"), names(plan$records))
@@ -758,7 +769,7 @@
   lock$Packages <- records
   lock$R$Repositories <- as.list(repositories)
 
-  if (prewarm && !(renv::config$cache.enabled() && renv::settings$use.cache(project = project))) {
+  if (prewarm && !.recovery_cache_enabled(project)) {
     stop("Cache prewarming requires the renv installed-package cache.", call. = FALSE)
   }
   if (!prewarm) {
@@ -809,6 +820,11 @@
   Sys.setenv(RENV_CONFIG_PPM_ENABLED = "FALSE", PKG_USE_BIOCONDUCTOR = "false",
              PKG_CRAN_MIRROR = mirror)
 
+  copy_cache <- .recovery_copy_cache()
+  stage_packages <- function(paths, dir) {
+    if (copy_cache) file.copy(paths, dir, recursive = TRUE) else
+      .recovery_link(paths, file.path(dir, basename(paths)))
+  }
   observed <- stats::setNames(rep("missing", length(packages)), packages)
   variants <- character()
   attempted <- list()
@@ -895,7 +911,7 @@
       }
     }
     if (length(reuse)) {
-      if (!all(.recovery_link(unname(reuse_paths[reuse]), file.path(stage, reuse)))) {
+      if (!all(stage_packages(unname(reuse_paths[reuse]), stage))) {
         stop("Cannot stage selected packages.", call. = FALSE)
       }
     }
@@ -1125,7 +1141,7 @@
       }
     }
   }
-  # Link absent packages from same-origin cache entries; never replace an
+  # Publish absent packages from same-origin cache entries; never replace an
   # existing entry. Returns the cached candidates it rejected.
   publish_cached <- function(include_incompatible) {
     pending <- missing(packages)
@@ -1145,7 +1161,7 @@
       count <- length(chosen)
       for (pkg in setdiff(pending, names(chosen))) for (path in candidates[[pkg]]) {
         dest <- file.path(preview, pkg)
-        stopifnot(.recovery_link(path, dest))
+        stopifnot(stage_packages(path, preview))
         outcome <- state(pkg, preview)[[1L]]
         if (outcome == "exact" || (pass != "exact" && startsWith(outcome, "different@")) ||
             (pass == "incompatible" && outcome == "dependency-mismatch")) {
@@ -1153,12 +1169,13 @@
           break
         }
         if (is.na(rejected[pkg])) rejected[pkg] <- path
-        stopifnot(unlink(dest) == 0L)
+        stopifnot(.recovery_remove(dest))
       }
       if (length(chosen) == count) break
     }
     if (length(chosen)) {
-      .recovery_publish(unname(chosen), file.path(library, names(chosen)), .recovery_link)
+      .recovery_publish(file.path(preview, names(chosen)), file.path(library, names(chosen)),
+                        file.rename)
       cli::cli_alert_success("Published from verified repository cache entries: {.pkg {names(chosen)}}")
     }
     rejected[setdiff(names(rejected), names(chosen))]
@@ -1591,6 +1608,11 @@
   library <- .provision_library(args_restore$library)
   project <- args_restore$project
   if (is.null(project)) project <- renv::project()
+  # Planning and diagnostics inspect the cache outside renv's project context.
+  if (!.recovery_cache_enabled(project)) {
+    old <- options(renv.config.cache.enabled = FALSE)
+    on.exit(options(old), add = TRUE)
+  }
   references <- setdiff(names(lock$Packages), "renv")
   pin <- population$pin
   if (is.null(population) && !is.null(binary_policy)) {

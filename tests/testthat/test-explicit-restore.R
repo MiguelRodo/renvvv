@@ -1,3 +1,26 @@
+test_that("development scans exclude only the project target library and respect user exclusions", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  lock <- .recovery_fixture()$cases$left
+  target <- file.path(sb$project, "target")
+  sibling <- file.path(sb$project, "analysis", "target")
+  dir.create(target)
+  dir.create(sibling, recursive = TRUE)
+  writeLines("library(", file.path(target, "template.R"))
+  writeLines("library(dcABefore)", file.path(sibling, "script.R"))
+  writeLines("library(dcMissing)", file.path(sibling, "ignored.R"))
+
+  old <- options("renv.renvignore.exclude")
+  on.exit(options(old), add = TRUE)
+  for (exclude in list(structure("/ignored.R", root = sibling),
+                       structure("/ignored[.]R$", asis = TRUE))) {
+    options(renv.renvignore.exclude = exclude)
+    extra <- .restore_scan(sb$project, lock, target)
+    expect_identical(extra$requested, "dcABefore")
+    expect_identical(getOption("renv.renvignore.exclude"), exclude)
+  }
+})
+
 test_that("population reports stale DESCRIPTION minimums without replacing exact pins", {
   skip_on_cran()
   skip_if_not("strict" %in% names(formals(renv::restore)))
@@ -19,7 +42,7 @@ test_that("population reports stale DESCRIPTION minimums without replacing exact
   expect_identical(tools::md5sum(path), before)
   writeLines("Imports: projr (>= 0.27.0)", desc)
   git <- list(Packages = list(projr = list(Source = "GitHub", Version = "0.5.2-10")))
-  expect_identical(.populate_stale(sb$project, git)$projr$locked, "0.5.2-10")
+  expect_identical(.populate_requirements(sb$project, git)$stale$projr$locked, "0.5.2-10")
 })
 
 test_that("development scan extends only the in-memory request and reuses cached additions", {
@@ -121,5 +144,13 @@ test_that("relaxed restoration repairs an older library and never downgrades a n
   expect_identical(restore("2.0.0")$status, "complete")
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
   expect_identical(restore("1.0.0")$packages[[1L]]$outcome, "substituted")
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
+
+  writeLines(c("Package: Example", "Version: 1.0", "Imports: dcDep (== 1.0.0)"),
+             file.path(sb$project, "DESCRIPTION"))
+  run <- renv3_populate(sb$project, sb$library, lock, prefer_binaries = FALSE)
+  expect_identical(run$status, "partial")
+  expect_length(run$scan$stale, 0L)
+  expect_match(run$scan$unresolved[["dcDep"]], "requires dcDep == 1.0.0.*installed.*2.0.0")
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
 })

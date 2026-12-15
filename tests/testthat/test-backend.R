@@ -391,6 +391,11 @@ test_that("mixed exact restores keep pins and their dependents out of pak", {
                     RemoteUsername = "owner", RemoteRepo = "pinned", RemoteSha = strrep("a", 40))
     )
   )
+  lock$R$Repositories <- c(lock$R$Repositories, as.list(.policy_bioc_repos("3.20")[c("BioCsoft", "BioCann")]))
+  lock$Packages$annotation <- utils::modifyList(record("annotation"), list(Repository = "BioCann"))
+  lock$Packages$software <- utils::modifyList(record("software"), list(Repository = "BioCsoft"))
+  lock$Packages$marker <- list(Package = "marker", Version = "1.0.0", Source = "Bioconductor")
+  lock$Packages$client <- c(record("client"), list(Imports = "annotation, software"))
   path <- file.path(sb$project, "renv.lock")
   renv::lockfile_write(lock, path)
   before <- tools::md5sum(path)
@@ -565,4 +570,38 @@ test_that("automatic restores keep custom profile locks and cache opt-outs", {
   expect_identical(result$status, "complete")
   target <- renv::paths$library(project = sb$project)
   expect_identical(.recovery_run_fixture(target, "dcABefore"), "1.0.0")
+})
+
+test_that("automatic exact restores respect project cache and symlink settings cold and warm", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  renv::lockfile_write(lock, file.path(sb$project, "renv.lock"))
+  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
+                 renv.settings.use.cache = FALSE, renv.config.cache.symlinks = NULL)
+  on.exit(options(old), add = TRUE)
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) "no cache integration",
+    .backend_engine = function(...) stop("unexpected bootstrap")
+  )
+  restore <- function(acquisition) {
+    library <- tempfile(tmpdir = sb$root)
+    result <- renv3_restore_exact(sb$project, library, prefer_binaries = FALSE)
+    expect_identical(result$status, "complete")
+    expect_identical(result$selected_backend, "native")
+    expect_identical(result$packages[[1L]]$acquisition, acquisition)
+    expect_false(.recovery_is_link(file.path(library, "dcABefore")))
+    expect_identical(.recovery_run_fixture(library, "dcABefore"), "1.0.0")
+  }
+  restore("source")
+  expect_length(list.files(sb$cache, recursive = TRUE), 0L)
+  options(renv.settings.use.cache = TRUE, renv.config.cache.symlinks = FALSE)
+  restore("source")
+  restore("cache")
+  options(renv.settings.use.cache = NULL, renv.config.cache.symlinks = NULL)
+  renv::settings$use.cache(FALSE, project = sb$project)
+  restore("source")
+  expect_true(renv::config$cache.enabled())
 })

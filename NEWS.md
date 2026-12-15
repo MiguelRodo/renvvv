@@ -1,5 +1,9 @@
 # renvvv (development version)
 
+* `renv3 setup` and `renv3_setup()` initialise, restore, populate and
+  verify a development project. Optionally upgrade project renv before
+  restoration and update packages afterwards without snapshotting.
+  Both setup and standalone upgrade accept stable, main or a release version.
 * `renv3 restore` now tries exact pins first, then compatible newer versions
   for unresolved requests. Use `--exact` to require pins. `--relaxed` remains
   an alias for development population and dependency discovery.

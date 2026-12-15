@@ -34,6 +34,36 @@ Use `--offline` to require local dependencies. Re-run with the new bundle
 to upgrade the CLI or use `--remove` with the same prefix to uninstall it.
 Conflicting command names and modified installations are refused.
 
+## Set up a development project
+
+The development CLI has a single command for preparing a working library.
+
+```sh
+renv3 setup
+renv3 setup --update
+renv3 setup --upgrade
+renv3 setup --upgrade main --update
+renv3 setup --upgrade 1.3.1
+```
+
+Setup initialises a new project when necessary. It can then upgrade the
+project's renv, tries exact pins before compatible alternatives, discovers
+missing development dependencies, optionally updates packages and verifies
+the final library. Discovery reuses the restore result. It never snapshots
+package updates. Inspect the named `phases` in `--json` output for the
+individual outcomes and `phases.verify.unresolved` for remaining problems.
+
+Only an explicit upgrade can change the project's renv pin and activation
+files. This is separate from downloading a cache-aware provisioning worker.
+Bare `--upgrade` selects the latest stable repository release. Use
+`--upgrade main` for rstudio/renv on GitHub or supply an exact release.
+The standalone commands are `renv3 upgrade`, `renv3 upgrade main` and
+`renv3 upgrade 1.3.1`. To move to an older release, supply its version
+explicitly. Review the infrastructure changes and restart active R sessions.
+
+Use the default project library for initialisation and upgrades. With an
+existing lock, `setup --library DIR` supports a separate development target.
+
 ## Restore a project
 
 ```sh
@@ -114,7 +144,7 @@ packages before running your analysis.
 | --- | --- |
 | `install dplyr ggplot2` | Install package references into the selected target. |
 | `update` or `restore --update` | Update packages, optionally restoring first. No automatic snapshot. |
-| `upgrade` | Explicitly run renv's own upgrade on an existing local project library and lock. This can rewrite the selected lockfile, shared activation script and startup files. Review the diff before committing. |
+| `upgrade [stable\|main\|VERSION]` | Change the selected project's renv pin, activation script and potentially its startup files. |
 | `init` | Initialise a project. Add `--snapshot` to request a lockfile. |
 | `snapshot [PACKAGE ...]` | Write a complete lockfile or report incomplete results separately. Ordinary projects use the Rscript library search path. |
 | `status` | Inspect installed versions, lock records and discovered dependencies. This does not test namespace loadability. |
@@ -132,9 +162,9 @@ With a lockfile, status inspects the restore target even before it exists.
 To compare a standalone snapshot with your ordinary R library instead,
 pass that library explicitly. Use `--library DIR` for an explicit target, repeatable in search order for
 status and snapshot. Use `--cache DIR` for a cache root. Install, update and
-prewarm accept `--backend native|auto|pak`. Install, update and upgrade
-accept repeated `--repo NAME=URL`. Without an explicit repository, upstream
-renv upgrade may consult GitHub for a development version. Use repository
+prewarm accept `--backend native|auto|pak`. Install, update, setup and upgrade
+accept repeated `--repo NAME=URL`. Stable and versioned renv upgrades use
+repositories. The main branch uses GitHub. Use repository
 URLs without embedded credentials. Restore uses the project's locked sources.
 Operations that can rewrite renv infrastructure require the standard
 project-local renv directory. Linked startup files are refused before

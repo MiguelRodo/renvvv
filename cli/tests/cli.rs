@@ -55,6 +55,9 @@ fn both_launchers_work_without_r_and_reject_invalid_options() {
             &["install", "--backend", "bogus", "x"],
             &["install"],
             &["upgrade", "--library", "x"],
+            &["upgrade", "latest"],
+            &["setup", "--upgrade", "1.2.x"],
+            &["setup", "--snapshot"],
             &["update", "--unknown"],
             &["restore", "--library", "x", "--library", "y"],
         ] {
@@ -151,7 +154,7 @@ fn status_and_doctor_leave_the_project_untouched() {
         );
     }
     let blocked = json(project(MAIN, root).arg("upgrade"), "error");
-    assert!(blocked["message"].as_str().unwrap().contains("lockfile"));
+    assert!(blocked["message"].as_str().unwrap().contains("project"));
     assert!(!path.join("renv.lock").exists());
 }
 
@@ -479,19 +482,63 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
 }
 
 #[test]
-fn initialising_a_profile_keeps_the_saved_selection() {
+fn setup_restores_discovers_and_updates_without_snapshotting() {
     let dir = tempdir().unwrap();
     let root = dir.path();
-    fs::create_dir_all(root.join("project/renv")).unwrap();
-    let selector = root.join("project/renv/profile");
-    fs::write(&selector, "work\n").unwrap();
-    json(
-        project(MAIN, root).args(["restore", "--relaxed"]),
+    restore_fixture(root, &[]);
+    let path = root.join("project");
+    let lock = path.join("renv.lock");
+    let bytes = fs::read(&lock).unwrap();
+    fs::write(path.join("analysis.R"), "library(cliExact)").unwrap();
+    fs::create_dir_all(path.join("renv")).unwrap();
+    let activate = path.join("renv/activate.R");
+    fs::write(&activate, "# keep this activation script").unwrap();
+    let log = root.join("progress");
+    let setup = json(
+        project(ALIAS, root)
+            .args(["setup", "--update", "--library", "target", "--quiet"])
+            .stderr(fs::File::create(&log).unwrap()),
         "complete",
     );
-    assert_eq!(fs::read_to_string(selector).unwrap(), "work\n");
-    assert!(!root.join("project/renv.lock").exists());
-    assert!(!root.join("project/renv/profiles/work/renv.lock").exists());
+    assert!(fs::read(log).unwrap().is_empty());
+    let phases = &setup["phases"];
+    assert_eq!(
+        phases["restore"]["packages"][0]["restore_outcome"], "exact",
+        "{setup}"
+    );
+    assert_eq!(phases["populate"]["status"], "complete");
+    assert_eq!(phases["update"]["status"], "complete");
+    assert_eq!(phases["verify"]["status"], "complete");
+    assert_eq!(phases["verify"]["verified"], 2);
+    assert!(phases.get("upgrade").is_none());
+    verify_fixture(root, &root.join("target"));
+    assert!(root.join("target/cliExact/DESCRIPTION").exists());
+    assert_eq!(fs::read(lock).unwrap(), bytes);
+    assert_eq!(
+        fs::read_to_string(activate).unwrap(),
+        "# keep this activation script"
+    );
+}
+
+#[test]
+fn initialising_a_profile_keeps_the_saved_selection() {
+    for args in [&["restore", "--relaxed"][..], &["setup"]] {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("project/renv")).unwrap();
+        let selector = root.join("project/renv/profile");
+        fs::write(&selector, "work\n").unwrap();
+        let result = json(project(MAIN, root).args(args), "complete");
+        if args == ["setup"] {
+            assert_eq!(result["phases"]["init"]["status"], "complete", "{result}");
+            for phase in ["restore", "upgrade", "update"] {
+                assert!(result["phases"].get(phase).is_none(), "{result}");
+            }
+        }
+        assert_eq!(fs::read_to_string(selector).unwrap(), "work\n");
+        assert!(!root.join("project/renv.lock").exists());
+        assert!(!root.join("project/renv/profiles/work/renv.lock").exists());
+    }
 }
 
 #[cfg(unix)]
@@ -503,7 +550,13 @@ fn initialisation_does_not_follow_a_shared_startup_file() {
     let shared = root.join("shared.R");
     fs::write(&shared, "options(width = 100)\n").unwrap();
     std::os::unix::fs::symlink(&shared, root.join("project/.Rprofile")).unwrap();
-    for args in [&["init"][..], &["populate"], &["restore", "--relaxed"]] {
+    for args in [
+        &["init"][..],
+        &["populate"],
+        &["restore", "--relaxed"],
+        &["setup"],
+        &["setup", "--upgrade"],
+    ] {
         json(project(MAIN, root).args(args), "error");
         assert_eq!(
             fs::read_to_string(&shared).unwrap(),

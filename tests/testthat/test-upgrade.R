@@ -1,0 +1,97 @@
+test_that("upgrade targets the selected project and keeps unrelated pins", {
+  ctx <- .setup_renv_project()
+  on.exit(.teardown_renv_project(ctx))
+  Sys.unsetenv("RENV_PATHS_LOCKFILE")
+  project <- getwd()
+  library <- renv::paths$library(project = project)
+  lock <- renv::paths$lockfile(project = project)
+  version <- .pkg_installed_version("renv", library)
+  repo <- tempfile()
+  dir.create(file.path(repo, "src/contrib"), recursive = TRUE)
+  writeLines(c("Package: renv", paste("Version:", version), "NeedsCompilation: no"),
+             file.path(repo, "src/contrib/PACKAGES"))
+  repos <- c(CRAN = .recovery_file_url(repo))
+  original <- getOption("repos")
+  paths <- .libPaths()
+  if (file.exists(lock)) unlink(lock)
+  result <- renv3_upgrade(project, repos = repos)
+  expect_identical(result$installed, version)
+  expect_true(result$changed)
+  expect_identical(names(renv::lockfile_read(lock)$Packages), "renv")
+  other <- list(Package = "example", Version = "1.2.3", Source = "Repository", Repository = "CRAN")
+  renv::record(list(example = other), lockfile = lock)
+  expect_false(renvvv_upgrade(project, version, repos)$changed)
+  expect_equal(renv::lockfile_read(lock)$Packages$example, other)
+  expect_identical(.libPaths(), paths)
+  expect_identical(getOption("repos"), original)
+  expect_true(file.exists("renv/activate.R"))
+})
+
+test_that("upgrade refuses unsafe targets and arbitrary Git refs", {
+  expect_error(renv3_upgrade(version = "fork/renv"), "exact renv version")
+  ctx <- .setup_renv_project()
+  on.exit(.teardown_renv_project(ctx))
+  expect_error(renv3_upgrade(), "safe project-local")
+})
+
+test_that("release and main select the installed version and source independently", {
+  ctx <- .setup_renv_project()
+  on.exit(.teardown_renv_project(ctx))
+  Sys.unsetenv("RENV_PATHS_LOCKFILE")
+  project <- getwd()
+  worker <- getNamespaceVersion("renv")
+  repo <- tempfile()
+  contrib <- file.path(repo, "src/contrib")
+  dir.create(contrib, recursive = TRUE)
+  setwd(repo)
+  dir.create("renv")
+  writeLines(c("Package: renv", "Version: 9.8.7", "Title: Test Fixture",
+               "Description: Upgrade fixture.", "Author: Fixture",
+               "Maintainer: Fixture <fixture@example.invalid>", "License: CC0"),
+             "renv/DESCRIPTION")
+  file.create("renv/NAMESPACE")
+  utils::tar(file.path(contrib, "renv_9.8.7.tar.gz"), "renv", compression = "gzip")
+  tools::write_PACKAGES(contrib)
+  setwd(project)
+  repos <- c(CRAN = .recovery_file_url(repo))
+  result <- renv3_upgrade(project, "9.8.7", repos)
+  expect_identical(.pkg_installed_version("renv", result$library), "9.8.7")
+  expect_identical(renv::lockfile_read(result$lockfile)$Packages$renv$Version, "9.8.7")
+  expect_true(any(grepl("9.8.7", readLines("renv/activate.R"), fixed = TRUE)))
+  expect_identical(getNamespaceVersion("renv"), worker)
+
+  # Reuse the same version for a different source. No real GitHub requests.
+  sha <- strrep("a", 40L)
+  pat <- Sys.getenv("GITHUB_PAT", unset = NA)
+  Sys.setenv(GITHUB_PAT = "offline-fixture")
+  on.exit(if (is.na(pat)) Sys.unsetenv("GITHUB_PAT") else Sys.setenv(GITHUB_PAT = pat), add = TRUE)
+  old <- options(renv.download.override = function(url, destfile, ...) {
+    if (!startsWith(url, "https://api.github.com/repos/rstudio/renv/")) stop("Unexpected origin")
+    if (endsWith(url, "/commits/main")) {
+      writeLines(sha, destfile)
+    } else if (endsWith(url, paste0("/contents/DESCRIPTION?ref=", sha))) {
+      file.copy(file.path(repo, "renv/DESCRIPTION"), destfile, overwrite = TRUE)
+    } else if (endsWith(url, paste0("/tarball/", sha))) {
+      file.copy(file.path(contrib, "renv_9.8.7.tar.gz"), destfile, overwrite = TRUE)
+    } else stop("Unavailable")
+    0L
+  })
+  on.exit(options(old), add = TRUE)
+  main <- renv3_upgrade(project, "main", repos)
+  expect_true(main$changed)
+  expect_identical(renv::lockfile_read(main$lockfile)$Packages$renv$RemoteSha, sha)
+  desc <- read.dcf(file.path(main$library, "renv/DESCRIPTION"))
+  expect_identical(unname(desc[1L, "RemoteSha"]), sha)
+  expect_identical(getNamespaceVersion("renv"), worker)
+})
+
+test_that("an R package can use renv's default project-specific library", {
+  sb <- .recovery_sandbox()
+  writeLines(c("Package: example", "Version: 1.0"), file.path(sb$project, "DESCRIPTION"))
+  expect_no_error(.upgrade_check(sb$project))
+  previous <- Sys.getenv("RENV_PATHS_LIBRARY", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENV_PATHS_LIBRARY") else
+    Sys.setenv(RENV_PATHS_LIBRARY = previous), add = TRUE)
+  Sys.setenv(RENV_PATHS_LIBRARY = sb$library)
+  expect_error(.upgrade_check(sb$project), "safe project-local")
+})

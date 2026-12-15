@@ -248,7 +248,16 @@ renv3_restore <- function(github = TRUE,
     any(vapply(lock$Packages[setdiff(active, c("R", "renv", "pak"))], function(rec) {
       identical(rec$Source, "Repository") && is.null(rec$Path) && !.policy_git(rec)
     }, FALSE))
-  if (!is.null(backend) && !release_urls) {
+  native_reason <- if (release_urls) {
+    "preserve locked binary release URLs"
+  } else if (identical(backend, "auto")) {
+    if (!.recovery_cache_enabled(args_restore$project)) {
+      "the renv cache is disabled"
+    } else if (.recovery_copy_cache()) {
+      "renv cache links are disabled"
+    }
+  }
+  if (!is.null(backend) && is.null(native_reason)) {
     delegated <- .backend_delegate("restore", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }
@@ -283,10 +292,10 @@ renv3_restore <- function(github = TRUE,
     args_restore <- .provision_target_args(args_restore)
     lock <- .recovery_lock(args_restore)
     lock_packages <- names(lock$Packages)
-    selection <- if (release_urls) {
-      list(requested = backend, selected = "native", reason = "preserve locked binary release URLs")
+    selection <- if (!is.null(native_reason)) {
+      list(requested = backend, selected = "native", reason = native_reason)
     } else .backend_select(backend, lock_packages)
-    if (release_urls) .strategy_backend(selection)
+    if (!is.null(native_reason)) .strategy_backend(selection)
     if (!is.null(binary_policy)) {
       if (!isTRUE(github)) {
         records <- .provision_lockfile(args_restore)

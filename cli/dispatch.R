@@ -102,46 +102,6 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   }
 }
 
-.upgrade <- function(project) {
-  lock <- renv::paths$lockfile(project = project)
-  library <- renv::paths$library(project = project)
-  if (!utils::file_test("-f", lock) || !dir.exists(library)) {
-    stop("Upgrade requires an existing project lockfile and project library.")
-  }
-  protected <- normalizePath(c(ambient, tool[nzchar(tool)]), winslash = "/")
-  if (any(nzchar(Sys.getenv(c("RENV_PATHS_LOCKFILE", "RENV_PATHS_LIBRARY",
-                              "RENV_PATHS_LIBRARY_ROOT")))) || library %in% protected ||
-      !startsWith(library, file.path(project, "renv/"))) {
-    stop("Upgrade requires safe project-local paths.")
-  }
-  before <- renv::lockfile_read(lock)$Packages$renv$Version
-  explain <- get0(".strategy_start", asNamespace("renvvv"), inherits = FALSE)
-  if (!is.null(explain)) {
-    explain("Upgrading project renv", project, library, lock,
-            "Run native renv upgrade. This can change the lockfile, activation script and startup files.")
-  }
-  .libPaths(c(library, ambient))
-  if (!identical(.libPaths()[[1L]], library)) stop("Cannot select project library.")
-  # On lookup failure renv 1.3.1 otherwise switches to GitHub development tags.
-  if (!is.null(request$repos)) {
-    allowed <- paste0(sub("/+$", "", getOption("repos")), "/")
-    options(renv.config.crandb.enabled = FALSE, renv.config.ppm.enabled = FALSE,
-            renv.download.override = function(url, ...) {
-              if (!any(startsWith(url, allowed))) stop("Upgrade requires renv in --repo.")
-              utils::download.file(url, ...)
-            })
-  }
-  changed <- renv::upgrade(project = project, prompt = FALSE, reload = FALSE)
-  locked <- renv::lockfile_read(lock)$Packages$renv$Version
-  desc <- file.path(library, "renv", "DESCRIPTION")
-  installed <- if (file.exists(desc)) read.dcf(desc)[1L, "Version"]
-  if (is.null(locked) || !identical(unname(installed), locked)) {
-    stop("Project renv version does not match the lockfile after upgrade.")
-  }
-  list(status = "complete", changed = changed, library = library, lockfile = lock,
-       before = before, installed = installed)
-}
-
 # Keep raw R outcomes. A successful installation may be a substitute or a
 # discovery from the development scan, neither of which matches a lock pin.
 .restore_outcome <- function(row) {
@@ -178,9 +138,10 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
           renvvv.quiet = isTRUE(req$quiet),
           renvvv.cli.progress = if (!isTRUE(req$quiet)) file.path(dirname(paths[[1L]]), "progress"))
   locked <- req$operation %in% c("restore", "restore_exact")
-  if (!locked) options(renvvv.provision_renv = FALSE)
-  if (!is.null(req$repos)) {
-    repos <- unlist(req$repos)
+  setup <- req$operation == "setup"
+  if (!locked && !setup) options(renvvv.provision_renv = FALSE)
+  repos <- unlist(req$repos)
+  if (!is.null(repos)) {
     options(repos = repos, renv.config.repos.override = repos, renvvv.provision.keep_repos = TRUE)
   }
   if (nzchar(tool) && !length(find.package("renvvv", lib.loc = tool, quiet = TRUE))) {
@@ -192,20 +153,27 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   if (package_version(getNamespaceVersion("renvvv")) < "0.13.0") {
     stop("renvvv 0.13.0 or newer is required.")
   }
-  if (locked || req$operation %in% c("restore_relaxed", "restore_and_update", "populate",
-                                     "install", "update", "init", "upgrade")) {
+  if ((setup || req$operation == "upgrade") &&
+      !paste0("renv3_", req$operation) %in% getNamespaceExports("renvvv")) {
+    stop("Install a matching renvvv tool library for ", req$operation, ".")
+  }
+  if (locked || setup || req$operation %in% c("restore_relaxed", "restore_and_update", "populate",
+                                              "install", "update", "init", "upgrade")) {
     .check_library(project, req$library)
   }
-  upgrade <- req$operation == "upgrade"
+  upgrade <- req$operation == "upgrade" || (setup && !is.null(req$upgrade))
+  if (upgrade && renv::paths$library(project = project) %in% normalizePath(ambient, winslash = "/")) {
+    stop("Upgrade requires a dedicated project-local library.")
+  }
   snapshot <- req$operation == "snapshot" || isTRUE(req$snapshot)
-  startup <- upgrade || (req$operation %in% c("restore_relaxed", "populate", "init") &&
+  startup <- upgrade || (req$operation %in% c("restore_relaxed", "populate", "init", "setup") &&
     !file.exists(renv::paths$lockfile(project = project)) &&
     !file.exists(file.path(project, "renv/activate.R")))
-  restore <- locked || req$operation %in% c("restore_relaxed", "restore_and_update",
-                                            "populate", "prewarm")
+  restore <- locked || setup || req$operation %in% c("restore_relaxed", "restore_and_update",
+                                                    "populate", "prewarm")
   if (startup || snapshot || restore) .check_infrastructure(project, startup, snapshot, upgrade)
   activate <- file.path(project, "renv/activate.R")
-  if (restore && file.exists(activate)) {
+  if (restore && !upgrade && file.exists(activate)) {
     original <- readBin(activate, "raw", file.size(activate))
     on.exit({
       if (!file.exists(activate) || !identical(original, readBin(activate, "raw", file.size(activate)))) {
@@ -223,7 +191,7 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   }
   # The isolated restore worker needs the installed copy of renvvv. Other
   # operations, including snapshots, inspect only the ambient libraries.
-  if (!locked) .libPaths(ambient)
+  if (!locked && !setup) .libPaths(ambient)
   library <- req$library
   target <- list(project = project, library = library)
   backend <- if (is.null(req$backend)) "auto" else req$backend
@@ -279,15 +247,30 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
                                   backend = backend, details = TRUE),
     prewarm = renvvv::renv3_prewarm(project = project, backend = backend),
     init = renvvv::renv3_init(project, snapshot = isTRUE(req$snapshot), details = TRUE),
-    upgrade = .upgrade(project),
+    setup = renvvv::renv3_setup(project, library, upgrade = req$upgrade, update = isTRUE(req$update),
+                               repos = repos, details = TRUE),
+    upgrade = renvvv::renv3_upgrade(project, version = req$upgrade, repos = repos, details = TRUE),
     stop("Unsupported operation.")
   )
-  if ((locked || req$operation %in% c("restore_relaxed", "populate")) && length(result$packages)) {
+  if (setup) {
+    for (phase in intersect(c("restore", "populate"), names(result$phases))) {
+      result$phases[[phase]] <- .restore_report(result$phases[[phase]], req$quiet)
+    }
+  } else if (locked || req$operation %in% c("restore_relaxed", "populate")) {
+    result <- .restore_report(result, req$quiet)
+  }
+  result
+}
+
+.restore_report <- function(result, quiet) {
+  # jsonlite drops names on atomic vectors, including scan failure reasons.
+  if (length(result$scan$unresolved)) result$scan$unresolved <- as.list(result$scan$unresolved)
+  if (length(result$packages)) {
     result$packages <- lapply(result$packages, function(row) {
       row$restore_outcome <- .restore_outcome(row)
       row
     })
-    if (!isTRUE(req$quiet) && length(result$packages) <= 20L) {
+    if (!isTRUE(quiet) && length(result$packages) <= 20L) {
       messages <- unlist(lapply(result$packages, .restore_progress))
       try(suppressWarnings(cat(messages, file = getOption("renvvv.cli.progress"),
                                sep = "\n", append = TRUE)), silent = TRUE)
@@ -311,8 +294,6 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
 result <- tryCatch(.dispatch(request), error = function(e) {
   list(status = "error", message = conditionMessage(e))
 })
-# jsonlite drops names on atomic vectors, including scan failure reasons.
-if (length(result$scan$unresolved)) result$scan$unresolved <- as.list(result$scan$unresolved)
 result$protocol <- 1L
 result$operation <- request$operation
 jsonlite::write_json(.redact(result), paths[[2L]], auto_unbox = TRUE, null = "null", na = "null")

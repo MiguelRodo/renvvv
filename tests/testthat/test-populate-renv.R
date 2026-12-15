@@ -120,3 +120,39 @@ test_that("pin recovery refuses a cache destination or existing library guard", 
   expect_error(.populate_renv(lock, sb$library, sb$project), "Cannot lock")
   expect_true(dir.exists(guard))
 })
+
+test_that("only a development scan acquires a pin required solely by the project", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  lock <- .recovery_fixture()$cases$left
+  pin <- .pin_lock()$Packages$renv
+  cache <- file.path(renv::paths$cache(), "renv", pin$Version, strrep("b", 32L))
+  dir.create(cache, recursive = TRUE)
+  desc <- .pin_copy(cache, pin)
+  writeLines(c("Package: Example", "Version: 1.0", "Imports: renv (>= 1.0.0)"),
+             file.path(sb$project, "DESCRIPTION"))
+  missing <- renv3_populate(sb$project, sb$library, lock, prefer_binaries = FALSE)
+  expect_identical(missing$status, "partial")
+  expect_match(missing$scan$unresolved[["renv"]], "explicit renv pin")
+  expect_identical(.recovery_run_fixture(sb$library, "dcLeft"), "1.0.0")
+
+  lock$Packages$renv <- pin
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(c(path, desc))
+  strict <- renv3_restore_exact(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_null(strict$renv_pin)
+  blind <- renv3_populate(sb$project, sb$library, prefer_binaries = FALSE, scan = FALSE)
+  expect_null(blind$renv_pin)
+  expect_false(dir.exists(file.path(sb$library, "renv")))
+  run <- renv3_populate(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_identical(run$status, "complete")
+  expect_identical(run$renv_pin$action, "copied")
+  expect_identical(.pkg_installed_version("renv", sb$library), pin$Version)
+  lock$Packages$renv$RemoteSha <- strrep("c", 40L)
+  blocked <- renv3_populate(sb$project, sb$library, lock, prefer_binaries = FALSE)
+  expect_identical(blocked$status, "partial")
+  expect_match(blocked$scan$unresolved[["renv"]], "Existing renv left unchanged")
+  expect_identical(tools::md5sum(c(path, desc)), before)
+})

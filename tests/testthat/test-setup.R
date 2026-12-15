@@ -1,0 +1,76 @@
+test_that("setup restores once, adds discoveries and verifies actual project requirements", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.pak.enabled = FALSE, renvvv.restore_policy = "prefer_cache")
+  on.exit(options(old), add = TRUE)
+  path <- file.path(sb$project, "renv.lock")
+  lock <- .recovery_fixture()$cases$left
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  writeLines("library(dcABefore)", file.path(sb$project, "analysis.R"))
+  writeLines(c("Package: demo", "Version: 0.1", "Imports: dcDep (>= 2.0)"),
+             file.path(sb$project, "DESCRIPTION"))
+  run <- renv3_setup(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_identical(names(run$phases), c("restore", "populate", "verify"))
+  expect_identical(run$phases$restore$recovery$mode, "exact_then_newer")
+  expect_identical(run$phases$restore$status, "complete")
+  expect_identical(run$phases$populate$scan$planned, "dcABefore")
+  expect_identical(run$phases$verify$checked, 3L)
+  expect_match(run$phases$verify$unresolved$dcDep, ">= 2.0")
+  expect_identical(run$status, "partial")
+  expect_false(run$snapshot)
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
+  expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+  expect_identical(tools::md5sum(path), before)
+  expect_identical(getOption("renvvv.restore_policy"), "prefer_cache")
+})
+
+test_that("setup initialises bare projects without snapshotting and rejects invalid upgrades early", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  old <- .libPaths()
+  expect_error(renv3_setup(sb$project, upgrade = "other/fork"), "exact renv version")
+  expect_error(renv3_setup(sb$project, sb$library, upgrade = TRUE), "default project library")
+  expect_error(renv3_setup(sb$project, update = NA), "update must be")
+  expect_false(dir.exists(file.path(sb$project, "renv")))
+  result <- withVisible(renvvv_setup(sb$project))
+  expect_false(result$visible)
+  expect_identical(result$value$status, "complete")
+  expect_identical(names(result$value$phases), c("init", "populate", "verify"))
+  expect_false(file.exists(file.path(sb$project, "renv.lock")))
+  expect_identical(.libPaths(), old)
+})
+
+test_that("setup runs the requested upgrade before restoration and keeps updates out of the lock", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  path <- file.path(sb$project, "renv.lock")
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  renv::lockfile_write(lock, path)
+  original <- tools::md5sum(path)
+  old <- options(renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  versions <- character()
+  local_mocked_bindings(
+    renv3_upgrade = function(project, version, repos) {
+      versions <<- c(versions, version)
+      library <- renv::paths$library(project = project)
+      dir.create(library, recursive = TRUE)
+      expect_true(file.copy(find.package("renv"), library, recursive = TRUE))
+      list(operation = "upgrade", status = "complete")
+    },
+    renv3_update = function(args_update, skip, ...) {
+      expect_true("renv" %in% skip)
+      expect_false(getOption("renv.config.auto.snapshot"))
+      expect_identical(.pkg_installed_version("dcABefore", args_update$library), "1.0.0")
+      list(operation = "update", status = "complete")
+    }
+  )
+  result <- renv3_setup(sb$project, upgrade = TRUE, update = TRUE, prefer_binaries = FALSE)
+  expect_identical(versions, "stable")
+  expect_identical(names(result$phases), c("upgrade", "restore", "populate", "update", "verify"))
+  expect_identical(result$status, "complete")
+  expect_identical(tools::md5sum(path), original)
+})

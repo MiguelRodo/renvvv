@@ -576,7 +576,8 @@
   on.exit(.recovery_cleanup(dir))
   unresolved <- names(previous$states)[previous$states != "exact"]
   if (is.null(previous)) {
-    .strategy("Check installed packages and cache entries first. ",
+    .strategy(if (renv::config$cache.enabled()) "Check installed packages and cache entries first. " else
+                "Check installed packages first. ",
               if (prefer_binaries) "Prefer verified binaries before building locked sources." else
                 "Binary discovery disabled. Use locked sources for misses.")
   }

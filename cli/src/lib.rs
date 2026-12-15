@@ -41,6 +41,9 @@ fn command() -> Command {
         .value_name("NAME=URL")
         .action(ArgAction::Append)
         .help("Use a named package repository (repeatable)");
+    let upgrade = Arg::new("upgrade")
+        .value_name("stable|main|VERSION")
+        .help("Update the renv pin and activation script using stable (default), main, or an exact release");
     Command::new("renv3")
         .bin_name("renv3")
         .version(env!("CARGO_PKG_VERSION"))
@@ -127,7 +130,16 @@ fn command() -> Command {
                 .about("Compare installed packages with project requirements"),
         )
         .subcommand(
+            Command::new("setup")
+                .about("Initialize, restore, populate and verify a development library without snapshotting")
+                .arg(library)
+                .arg(repo.clone())
+                .arg(upgrade.clone().long("upgrade").num_args(0..=1).default_missing_value("stable"))
+                .arg(clap::arg!(--update "Update packages after population")),
+        )
+        .subcommand(
             Command::new("upgrade")
+                .arg(upgrade.default_value("stable"))
                 .arg(repo)
                 .about("Upgrade the project renv pin, lockfile and activation script"),
         )
@@ -183,8 +195,8 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     if !libraries.is_empty() {
         match name {
             "snapshot" | "status" => (),
-            "install" | "restore" | "update" | "populate" if libraries.len() == 1 => (),
-            "install" | "restore" | "update" | "populate" => {
+            "install" | "restore" | "update" | "populate" | "setup" if libraries.len() == 1 => (),
+            "install" | "restore" | "update" | "populate" | "setup" => {
                 return Err("Specify only one --library for this command.");
             }
             _ => return Err("This command does not support --library."),
@@ -207,6 +219,23 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
             entries.insert(key.to_owned(), json!(url));
         }
         data["repos"] = Value::Object(entries);
+    }
+    if let Ok(Some(version)) = cmd.try_get_one::<String>("upgrade") {
+        if !libraries.is_empty() {
+            return Err("Cannot combine --upgrade with --library.");
+        }
+        if !matches!(version.as_str(), "stable" | "main")
+            && (version.split('.').count() != 3
+                || !version
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
+        {
+            return Err("Expected stable, main, or a release version such as 1.1.5.");
+        }
+        data["upgrade"] = json!(version);
+    }
+    if name == "setup" {
+        data["update"] = json!(cmd.get_flag("update"));
     }
     if name == "init" && cmd.get_flag("snapshot") {
         data["snapshot"] = json!(true);
@@ -330,6 +359,7 @@ fn wait_for_r(
                 | "update"
                 | "prewarm"
                 | "init"
+                | "setup"
                 | "upgrade"
         );
     let start = Instant::now();
@@ -536,6 +566,13 @@ fn summary(result: &Value) -> String {
     let operation = result["operation"].as_str().unwrap_or("?");
     let status = result["status"].as_str().unwrap_or("?");
     let mut lines = vec![format!("{operation} {status}")];
+    if operation == "upgrade"
+        && let Some(commit) = result["commit"].as_str()
+        && commit.len() == 40
+        && commit.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        lines.push(format!("project renv  rstudio/renv@{commit}"));
+    }
     if let Some(backend @ ("native" | "pak" | "renv")) = result["selected_backend"].as_str() {
         lines.push(format!("selected backend  {backend}"));
     }
@@ -613,6 +650,11 @@ fn summary(result: &Value) -> String {
     let missing = &result["scan"]["unresolved"];
     if missing.as_object().is_some_and(|m| !m.is_empty()) {
         lines.push(format!("unresolved  {}", human(missing)));
+    }
+    if let (Some(verified), Some(checked)) =
+        (result["verified"].as_u64(), result["checked"].as_u64())
+    {
+        lines.push(format!("verified  {verified} of {checked} packages"));
     }
     if operation == "doctor" {
         for key in ["versions", "cache"] {
@@ -860,6 +902,54 @@ mod tests {
         assert!(parse(&["upgrade", "--library", "a"]).is_err());
         assert_eq!(parse(&["upgrade"]).unwrap()["operation"], "upgrade");
         assert!(parse(&["prewarm", "--library", "a"]).is_err());
+    }
+
+    #[test]
+    fn setup_summary_shows_final_verification_failures() {
+        let result = json!({"operation":"setup", "status":"partial", "phases":{
+            "init":{"operation":"init","status":"complete"},
+            "upgrade":{"operation":"upgrade","status":"complete"},
+            "restore":{"operation":"restore","status":"complete"},
+            "populate":{"operation":"populate","status":"complete"},
+            "update":{"operation":"update","status":"complete"},
+            "verify":{"operation":"verify","status":"partial","checked":2,"verified":1,
+                      "unresolved":{"example":"Missing from library."}}
+        }});
+        let text = summary(&result);
+        assert!(text.contains(concat!(
+            "init complete\nupgrade complete\nrestore complete\n",
+            "populate complete\nupdate complete\nverify partial"
+        )));
+        assert!(text.contains("verified  1 of 2 packages"));
+        assert!(text.contains("example=Missing from library."));
+        let upgrade = json!({"operation":"upgrade","status":"complete","commit":"a".repeat(40)});
+        assert!(summary(&upgrade).contains(&format!("rstudio/renv@{}", "a".repeat(40))));
+    }
+
+    #[test]
+    fn setup_only_upgrades_or_updates_on_request() {
+        let setup = parse(&["setup"]).unwrap();
+        assert!(setup.get("upgrade").is_none());
+        assert_eq!(setup["update"], false);
+        let both = parse(&["setup", "--upgrade", "--update"]).unwrap();
+        assert_eq!(both["upgrade"], "stable");
+        assert_eq!(both["update"], true);
+        assert_eq!(parse(&["upgrade"]).unwrap()["upgrade"], "stable");
+        for target in ["stable", "main", "1.1.5"] {
+            assert_eq!(
+                parse(&["setup", "--upgrade", target]).unwrap()["upgrade"],
+                target
+            );
+            assert_eq!(parse(&["upgrade", target]).unwrap()["upgrade"], target);
+        }
+        for target in ["", "latest", "1.1", "1..5", "1.1.5/"] {
+            assert!(parse(&["setup", "--upgrade", target]).is_err());
+            assert!(parse(&["upgrade", target]).is_err());
+        }
+        assert!(parse(&["--library", "a", "setup", "--upgrade"]).is_err());
+        assert!(parse(&["setup", "--snapshot"]).is_err());
+        assert!(parse(&["setup", "--library", "a", "--library", "b"]).is_err());
+        assert!(parse(&["upgrade", "--update"]).is_err());
     }
 
     #[test]

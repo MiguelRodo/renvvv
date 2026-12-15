@@ -60,7 +60,7 @@
   pin <- tryCatch(lock$Packages[["renv"]]$Version, error = function(e) NULL)
   source <- tryCatch(suppressWarnings(.strategy_source()), error = function(e) NULL)
   cache <- tryCatch(suppressWarnings({
-    if (renv::config$cache.enabled() && renv::settings$use.cache(project = project))
+    if (.recovery_cache_enabled(project))
       " Installed-package cache enabled." else " Installed-package cache disabled."
   }), error = function(e) NULL)
   .strategy(if (is.null(getOption("renvvv.provision.original_root"))) "Current session uses renv " else

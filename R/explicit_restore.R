@@ -77,12 +77,13 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
                   if (scan) " Then scan for missing dependencies.", lock = args$lockfile)
   old <- options(renvvv.strategy.started = TRUE)
   on.exit(options(old), add = TRUE)
-  stale <- if (scan) .populate_stale(project, args$lockfile)
+  requirements <- if (scan) .populate_requirements(project, args$lockfile)
   release <- .populate_bioc(args$lockfile, bioc)
   unavailable <- release$report$unavailable
   original <- args$lockfile$Packages[c(names(release$report$substitutions), names(unavailable))]
   args$lockfile <- release$lock
-  pin <- .populate_renv(args$lockfile, .provision_library(args$library), project)
+  pin <- .populate_renv(args$lockfile, .provision_library(args$library), project,
+                        project_requires = isTRUE(requirements$renv))
   # Carry the original requests into the shared reporter, never into renv.
   attr(args$lockfile, "renvvv.population") <- list(original = original, pin = pin,
                                                    unavailable = unavailable)
@@ -92,10 +93,19 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   )
   if (isTRUE(details) && !is.null(release$report)) result$bioconductor <- release$report
   if (!scan) return(invisible(result))
+  args$lockfile <- release$lock
+  .populate_discover(args, requirements, pin, result, prefer_binaries, ncpus, details)
+}
 
+.populate_discover <- function(args, requirements, pin, result, prefer_binaries, ncpus, details) {
   # Isolate the locked restore from solver repairs triggered by new packages.
   # Never publish replacements in the second pass, even for transitive deps.
-  lock <- args$lockfile <- release$lock
+  project <- args$project
+  lock <- args$lockfile
+  if (!.recovery_cache_enabled(project)) {
+    old <- options(renv.config.cache.enabled = FALSE)
+    on.exit(options(old), add = TRUE)
+  }
   .strategy("Scanning for missing dependencies without replacing installed packages.")
   extra <- tryCatch(.restore_scan(project, lock, .provision_library(args$library)),
                     error = function(e) list(unresolved = c(scan = conditionMessage(e))))
@@ -123,14 +133,21 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       result <- .init_merge(result, additions)
     }
   }
-  for (pkg in names(stale)) {
-    item <- stale[[pkg]]
+  stale <- requirements$stale
+  deps <- requirements$constraints
+  for (i in seq_len(nrow(deps))) {
+    pkg <- deps$package[i]
     have <- .pkg_installed_version(pkg, args$library)
-    stale[[pkg]]$installed <- have
-    if (is.na(have) || !isTRUE(.recovery_version_ok(have, item$operator, item$required))) {
-      extra$unresolved[pkg] <- paste("DESCRIPTION requires", pkg, item$operator, item$required,
-                                     "but the lockfile specifies", item$locked)
+    if (!is.null(stale[[pkg]])) stale[[pkg]]$installed <- have
+    if (is.na(have) || !isTRUE(.recovery_version_ok(have, deps$operator[i], deps$version[i]))) {
+      actual <- if (is.na(have)) "it is missing" else paste("the installed version is", have)
+      extra$unresolved[pkg] <- paste("DESCRIPTION requires", pkg, deps$operator[i], deps$version[i],
+                                     "but", actual)
     }
+  }
+  if (requirements$renv && identical(pin$action, "blocked")) {
+    reason <- if ("renv" %in% names(extra$unresolved)) extra$unresolved[["renv"]]
+    extra$unresolved["renv"] <- paste(c(reason, pin$reason), collapse = ". ")
   }
   for (pkg in names(extra$unresolved)) {
     cli::cli_alert_warning("Cannot safely add {pkg}: {extra$unresolved[[pkg]]}")
@@ -175,13 +192,15 @@ renvvv_restore_relaxed <- renv3_restore_relaxed
 renvvv_restore_exact <- renv3_restore_exact
 
 # A locked Git commit can be exact and still be too old for the project.
-.populate_stale <- function(project, lock) {
+.populate_requirements <- function(project, lock) {
   path <- file.path(project, "DESCRIPTION")
-  if (!file.exists(path)) return(list())
-  desc <- tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
+  desc <- if (file.exists(path)) tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
   deps <- .policy_deps(desc)
+  renv <- "renv" %in% deps$package
+  constrained <- !is.na(deps$operator) & nzchar(deps$operator)
+  deps <- deps[deps$package %in% names(lock$Packages) & constrained, ]
   stale <- list()
-  for (i in which(deps$package %in% names(lock$Packages) & !is.na(deps$operator) & nzchar(deps$operator))) {
+  for (i in seq_len(nrow(deps))) {
     pkg <- deps$package[i]
     version <- lock$Packages[[pkg]]$Version
     if (length(version) != 1L) next
@@ -190,11 +209,25 @@ renvvv_restore_exact <- renv3_restore_exact
     .strategy("Stale lockfile. ", pkg, " ", version, " does not meet the DESCRIPTION requirement ",
               if (deps$operator[i] == ">=") "of at least " else "for version ", deps$version[i], ".")
   }
-  stale
+  list(renv = renv, constraints = deps, stale = stale)
 }
 
 .restore_scan <- function(project, lock, library) {
-  deps <- renv::dependencies(project, progress = FALSE, errors = "fatal")
+  root <- NULL
+  path <- if (!is.null(project)) normalizePath(project, winslash = "/")
+  if (!is.null(path) && startsWith(library, paste0(path, "/"))) {
+    # Keep renv's project root and user patterns, including custom roots and raw regexes.
+    find_root <- get0("renv_dependencies_root", asNamespace("renv"), inherits = FALSE)
+    patterns <- get0("renv_renvignore_pattern_extra", asNamespace("renv"), inherits = FALSE)
+    if (is.function(find_root)) root <- find_root(project)
+    if (is.null(root)) root <- path
+    if (is.function(patterns)) {
+      exclude <- c(patterns("exclude", root), paste0("^\\Q", library, "/\\E$"))
+      old <- options(renv.renvignore.exclude = structure(exclude, asis = TRUE))
+      on.exit(options(old), add = TRUE)
+    }
+  }
+  deps <- renv::dependencies(project, root = root, progress = FALSE, errors = "fatal")
   protected <- c(names(lock$Packages), .recovery_base_packages(), "renv", "R")
   requested <- setdiff(deps$Package, protected)
   if (!length(requested)) return(list(requested = character()))
