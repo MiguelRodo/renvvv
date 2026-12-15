@@ -150,9 +150,23 @@ renvvv_provision <- renv3_provision
   paste0(sub("/+$", "", path), "/")
 }
 
-.provision_check_project_library <- function(project, library) {
-  if (startsWith(.provision_prefix(project), .provision_prefix(library))) {
+.provision_check_project_library <- function(project, library, lockfile = NULL) {
+  target <- .provision_prefix(library)
+  if (startsWith(.provision_prefix(project), target)) {
     stop("The target library must not be the project directory or its ancestor.", call. = FALSE)
+  }
+
+  # Publishing a package can replace a whole profile, even an inactive one.
+  root <- .provision_library(.project_renv_root(project))
+  profiles <- .provision_library(file.path(root, "profiles"))
+  files <- c(renv::paths$lockfile(project = project), renv::paths$settings(project = project),
+             if (is.character(lockfile)) lockfile)
+  files <- files[file.exists(files)]
+  dirs <- dirname(c(files, normalizePath(files, winslash = "/", mustWork = TRUE)))
+  protected <- c(root, profiles, vapply(unique(dirs), .provision_library, ""))
+  if (any(startsWith(.provision_prefix(protected), target)) ||
+      .provision_prefix(dirname(library)) == .provision_prefix(profiles)) {
+    stop("The target library must not contain project metadata or a lockfile.", call. = FALSE)
   }
 }
 
@@ -198,6 +212,7 @@ renvvv_provision <- renv3_provision
   if (!startsWith(lockfile, paste0(project, "/"))) {
     stop("The selected lockfile must be inside the target project: ", lockfile)
   }
+  .provision_check_project_library(project, library)
   settings <- renv::paths$settings(project = project)
   external <- renv::settings$external.libraries(project = project)
   if (length(external)) {

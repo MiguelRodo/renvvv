@@ -249,13 +249,9 @@ renvvv_upgrade <- renv3_upgrade
 
 .upgrade_destination_check <- function(library) {
   path <- file.path(library, "renv")
-  if (.recovery_absent(path)) return(invisible(NULL))
-  files <- file.path(path, c("DESCRIPTION", "Meta/package.rds"))
-  if (all(utils::file_test("-f", files))) {
-    package <- tryCatch(read.dcf(files[1L], fields = "Package")[, 1L], error = function(e) NULL)
-    if (identical(unname(package), "renv")) return(invisible(NULL))
+  if (!.recovery_absent(path) && !.recovery_package_destination(path, "renv")) {
+    stop("Cannot verify the existing project renv. Upgrade stopped: ", path)
   }
-  stop("Cannot verify the existing project renv. Upgrade stopped: ", path)
 }
 
 .upgrade_release <- function(work, library, version, repos, use_cache) {

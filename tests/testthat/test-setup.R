@@ -96,6 +96,54 @@ test_that("native setup and population reject libraries that contain the project
   expect_identical(tools::md5sum(c(marker, path)), before)
 })
 
+test_that("native setup protects profile directories and lockfile overrides", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.pak.enabled = FALSE)
+  vars <- Sys.getenv(c("RENV_PROFILE", "RENV_PATHS_LOCKFILE"), unset = NA)
+  on.exit({
+    options(old)
+    Sys.unsetenv(names(vars)[is.na(vars)])
+    if (any(!is.na(vars))) do.call(Sys.setenv, as.list(vars[!is.na(vars)]))
+  }, add = TRUE)
+  Sys.unsetenv("RENV_PATHS_LOCKFILE")
+  Sys.setenv(RENV_PROFILE = "dcABefore")
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  path <- renv::paths$lockfile(project = sb$project)
+  profiles <- file.path(sb$project, "renv", "profiles")
+  profile <- file.path(profiles, "dcABefore")
+  dir.create(profile, recursive = TRUE)
+  marker <- file.path(profile, "keep")
+  writeLines("profile data", marker)
+  renv::lockfile_write(lock, path)
+  root <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, root)
+  override <- file.path(sb$library, "dcABefore", "custom.lock")
+  dir.create(dirname(override))
+  renv::lockfile_write(lock, override)
+  before <- tools::md5sum(c(path, marker, root, override))
+
+  targets <- c(dirname(profiles), profiles, profile)
+  alias <- file.path(sb$root, "alias")
+  if (suppressWarnings(file.symlink(profiles, alias))) targets <- c(targets, alias)
+  for (target in targets) {
+    expect_error(renv3_setup(sb$project, target), "project metadata")
+    expect_error(renv3_populate(sb$project, target), "project metadata")
+  }
+  Sys.unsetenv("RENV_PROFILE")
+  expect_error(renv3_setup(sb$project, profiles), "project metadata")
+  expect_error(renv3_populate(sb$project, sb$library, lockfile = override), "project metadata")
+  Sys.setenv(RENV_PATHS_LOCKFILE = override)
+  expect_error(renv3_setup(sb$project, sb$library), "project metadata")
+
+  Sys.unsetenv("RENV_PATHS_LOCKFILE")
+  Sys.setenv(RENV_PROFILE = "dcABefore")
+  result <- renv3_setup(sb$project, prefer_binaries = FALSE)
+  expect_identical(.recovery_run_fixture(result$library, "dcABefore"), "1.0.0")
+  expect_identical(tools::md5sum(names(before)), before)
+})
+
 test_that("native provisioning rejects cache targets even when cache reuse is disabled", {
   skip_on_cran()
   sb <- .recovery_sandbox()

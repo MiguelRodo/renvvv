@@ -89,6 +89,37 @@ test_that("population privately copies the exact cached renv pin for a runtime d
                    pin$RemoteSha)
 })
 
+test_that("population can copy an exact loaded tool pin outside .libPaths()", {
+  skip_if_not_installed("callr")
+  skip_if_not_installed("pkgload")
+  sb <- .recovery_sandbox()
+  lock <- .pin_lock()
+  lock$Packages$renv$RemoteUsername <- "fixture" # No native download for this origin.
+  tool <- file.path(sb$root, "tools")
+  dir.create(tool)
+  desc <- .pin_copy(tool, lock$Packages$renv)
+  before <- tools::md5sum(desc)
+  result <- callr::r(function(root, tool, sb, lock) {
+    loadNamespace("renv", lib.loc = tool)
+    if (file.exists(file.path(root, "DESCRIPTION"))) {
+      pkgload::load_all(root, quiet = TRUE, helpers = FALSE)
+    }
+    populate <- get(".populate_renv", asNamespace("renvvv"))
+    loaded <- dirname(getNamespaceInfo("renv", "path"))
+    stopifnot(!tool %in% .libPaths(), normalizePath(loaded, winslash = "/") == tool)
+    unsafe <- file.path(tool, "renv", "nested")
+    error <- tryCatch(populate(lock, unsafe, sb$project), error = conditionMessage)
+    stopifnot(grepl("Unsafe project renv destination", error), !dir.exists(unsafe))
+    populate(lock, sb$library, sb$project)
+  }, list(normalizePath(test_path("..", "..")), tool, sb, lock), user_profile = FALSE)
+  expect_identical(result$action, "copied")
+  expect_false(result$native_attempted)
+  expect_true(.populate_renv_usable(sb$library))
+  expect_identical(tools::md5sum(desc), before)
+  expect_identical(unname(tools::md5sum(file.path(sb$library, "renv", "DESCRIPTION"))),
+                   unname(before))
+})
+
 test_that("restore and unrelated requests never acquire a project pin", {
   sb <- .recovery_sandbox()
   lock <- .pin_lock()

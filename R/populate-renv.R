@@ -48,8 +48,11 @@
   if (!.recovery_absent(target)) return(blocked("Existing renv left unchanged."))
   if (!recover) return(blocked("Restore leaves a missing project pin unchanged."))
 
+  # The CLI removes the tool library from .libPaths() after loading renv.
+  tool <- getNamespaceInfo("renv", "path")
+  libraries <- setdiff(c(.libPaths(), dirname(tool)), library)
   protected <- c(.Library, vapply(renv::paths$cache(), .provision_library, ""),
-                 file.path(setdiff(.libPaths(), library), "renv"))
+                 file.path(libraries, "renv"), .provision_library(tool))
   if (.provision_overlaps(library, protected) || identical(library, .provision_library(project))) {
     stop("Unsafe project renv destination.", call. = FALSE)
   }
@@ -83,7 +86,7 @@
       character()
     })
   }
-  installed <- unlist(lapply(setdiff(.libPaths(), library), match_pin), use.names = FALSE)
+  installed <- unlist(lapply(libraries, match_pin), use.names = FALSE)
   for (path in union(candidates, installed)) {
     if (basename(path) != "renv" || is.null(.policy_installed_files(path))) next
     if (!file.copy(path, stage, recursive = TRUE)) stop("Cannot copy the project renv pin.")

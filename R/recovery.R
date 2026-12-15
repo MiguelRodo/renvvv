@@ -344,6 +344,16 @@
   !file.exists(path) & (is.na(link) | link == "")
 }
 
+# A matching source checkout also has DESCRIPTION. Require installation evidence.
+.recovery_package_destination <- function(path, pkg, repair = FALSE) {
+  file <- file.path(path, "DESCRIPTION")
+  if (!utils::file_test("-f", file)) return(FALSE)
+  desc <- tryCatch(read.dcf(file, fields = c("Package", "Built")), error = function(e) NULL)
+  if (is.null(desc) || nrow(desc) != 1L || !identical(unname(desc[1L, "Package"]), pkg)) return(FALSE)
+  utils::file_test("-f", file.path(path, "Meta/package.rds")) ||
+    (repair && grepl("^R [0-9]", desc[1L, "Built"]))
+}
+
 .recovery_loadable <- function(pkg, lib, script, imports = NULL) {
   # Point the child's ambient libraries at an empty path. Set them in this
   # process: system2(env = ) prefixes a Unix shell command and fails on Windows.
@@ -1210,6 +1220,13 @@
             cli::cli_alert_info("Exact policy requests a downgrade of {pkg} from {before} to {after}.")
           }
         }
+      }
+    }
+    for (pkg in replaceable) {
+      path <- file.path(library, pkg)
+      if (!file.exists(path) && .recovery_is_link(path)) next
+      if (!.recovery_package_destination(path, pkg, repair = TRUE)) {
+        stop("Refusing to replace an unrecognized library entry: ", path, call. = FALSE)
       }
     }
     if (length(replaceable)) {
