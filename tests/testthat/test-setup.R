@@ -1,3 +1,37 @@
+test_that("bare setup rejects a linked startup file before initialising", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  outside <- file.path(sb$root, "outside.R")
+  writeLines("# Existing startup code", outside)
+  before <- tools::md5sum(outside)
+  startup <- file.path(sb$project, ".Rprofile")
+  if (!suppressWarnings(file.symlink(outside, startup))) skip("Symlinks unavailable")
+
+  expect_error(renv3_setup(sb$project), "Unsafe linked project infrastructure")
+  expect_identical(tools::md5sum(outside), before)
+  expect_true(.recovery_is_link(startup))
+  expect_false(file.exists(file.path(sb$project, "renv/activate.R")))
+})
+
+test_that("bare initialisation preserves a custom renv directory's profile", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  previous <- Sys.getenv("RENV_PATHS_RENV", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENV_PATHS_RENV") else
+    Sys.setenv(RENV_PATHS_RENV = previous), add = TRUE)
+  Sys.setenv(RENV_PATHS_RENV = "custom")
+  selector <- file.path(sb$project, "custom/profile")
+  dir.create(dirname(selector))
+  writeLines("dev", selector)
+  before <- tools::md5sum(selector)
+  run <- renv3_setup(sb$project)
+  expect_identical(tools::md5sum(selector), before)
+  expect_true(file.exists(file.path(sb$project, "custom/activate.R")))
+  expect_identical(run$phases$verify$checked, 0L)
+  writeLines("library(jsonlite)", file.path(sb$project, "analysis.R"))
+  expect_true("jsonlite" %in% .project_dependencies(sb$project)$Package)
+})
+
 test_that("bare setup keeps a saved profile on subsequent runs", {
   skip_on_cran()
   sb <- .recovery_sandbox()

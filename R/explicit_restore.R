@@ -266,7 +266,7 @@ renvvv_restore_exact <- renv3_restore_exact
       on.exit(options(old), add = TRUE)
     }
   }
-  deps <- renv::dependencies(project, root = root, progress = FALSE, errors = "fatal")
+  deps <- .project_dependencies(project, root = root, errors = "fatal")
   protected <- c(names(lock$Packages), .recovery_base_packages(), "renv", "R")
   requested <- setdiff(deps$Package, protected)
   if (!length(requested)) return(list(requested = character()))

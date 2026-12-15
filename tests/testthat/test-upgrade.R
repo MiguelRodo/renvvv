@@ -172,6 +172,17 @@ test_that("release and main select the installed version and source independentl
     0L
   })
   on.exit(options(old), add = TRUE)
+  newer <- renv::lockfile_read(lock)
+  newer$Packages$renv$Version <- "9.8.8"
+  renv::lockfile_write(newer, lock)
+  saved <- tools::md5sum(files)
+  for (target in c("main", "stable")) {
+    expect_error(renv3_upgrade(project, target, repos), "older than the installed or locked")
+    expect_identical(tools::md5sum(files), saved)
+  }
+  expect_true(renv3_upgrade(project, "9.8.7", repos)$changed)
+  expect_identical(renv::lockfile_read(lock)$Packages$renv$Version, "9.8.7")
+
   main <- renv3_upgrade(project, "main", repos)
   expect_true(main$changed)
   activate <- "renv/activate.R"

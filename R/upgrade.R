@@ -89,11 +89,6 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
     if (version == "stable") {
       record <- renv::record("renv", lockfile = list(), project = project,
                              enrich = FALSE)$Packages$renv
-      installed <- .pkg_installed_version("renv", library)
-      current <- stats::na.omit(c(installed, before$Version))
-      if (length(current) && any(package_version(record$Version) < package_version(current))) {
-        stop("The repository release is older than the installed or locked project renv.")
-      }
     } else {
       release <- .upgrade_release(work, library, version, repos, use_cache)
       record <- release$record
@@ -113,6 +108,13 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
     }
     if (is.null(existing)) lock$R$Repositories[[name]] <- unname(selected)
     write_lock <- is.null(existing) || !identical(before, record)
+  }
+  if (version %in% c("stable", "main")) {
+    installed <- .pkg_installed_version("renv", library)
+    current <- stats::na.omit(c(installed, before$Version))
+    if (length(current) && any(package_version(record$Version) < package_version(current))) {
+      stop("The selected renv is older than the installed or locked project renv.")
+    }
   }
   activate <- file.path(project, "renv/activate.R")
   sha <- if (version == "main") record$RemoteSha
@@ -225,31 +227,18 @@ renvvv_upgrade <- renv3_upgrade
 
 .upgrade_check <- function(project) {
   library <- renv::paths$library(project = project)
-  settings <- renv::paths$settings(project = project)
-  files <- c(file.path(project, c("renv/profile", "renv/activate.R", ".Rprofile",
-                                  ".Rbuildignore", "renv/.gitignore")),
-             renv::paths$lockfile(project = project), settings, file.path(dirname(settings), ".gitignore"))
   # For R packages renv defaults to a per-project directory in its user library.
   segments <- strsplit(library, "/", fixed = TRUE)[[1L]]
   prefix <- paste0(basename(project), "-")
   hashed <- any(startsWith(segments, prefix) &
                   grepl("^[[:xdigit:]]{8}$", substring(segments, nchar(prefix) + 1L)))
   if (any(nzchar(Sys.getenv(c("RENV_PATHS_LOCKFILE", "RENV_PATHS_LIBRARY", "RENV_PATHS_LIBRARY_ROOT")))) ||
-      Sys.getenv("RENV_PATHS_RENV", "renv") != "renv" || any(dir.exists(files)) ||
+      Sys.getenv("RENV_PATHS_RENV", "renv") != "renv" ||
       !(startsWith(library, file.path(project, "renv/")) ||
         (hashed && file.exists(file.path(project, "DESCRIPTION"))))) {
     stop("Upgrade requires safe project-local paths.")
   }
-  paths <- c(files, library)
-  while (length(paths)) {
-    existing <- paths[file.exists(paths)]
-    if (any(nzchar(Sys.readlink(paths), keepNA = TRUE), na.rm = TRUE) ||
-        any(normalizePath(existing, winslash = "/", mustWork = TRUE) != existing)) {
-      stop("Unsafe linked project infrastructure path.")
-    }
-    paths <- unique(dirname(paths[dirname(paths) != paths]))
-    paths <- paths[paths != project]
-  }
+  .project_infrastructure_check(project, upgrade = TRUE)
 }
 
 .upgrade_release <- function(work, library, version, repos, use_cache) {

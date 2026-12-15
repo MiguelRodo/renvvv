@@ -78,16 +78,15 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
       "Use the supplied package list.",
     if (isTRUE(prefer_cache)) " Prefer cached versions.",
     if (isTRUE(snapshot)) " Snapshot the project afterwards." else " Skip the snapshot.")
-  if (!file.exists(lockfile) && !file.exists(file.path(project, "renv", "activate.R"))) {
+  root <- .project_renv_root(project)
+  if (!file.exists(lockfile) && !file.exists(file.path(root, "activate.R"))) {
+    .project_infrastructure_check(project)
     .strategy("No lockfile or activation script found. Creating a bare renv project.")
     old_libpaths <- .libPaths()
     on.exit(.libPaths(old_libpaths), add = TRUE)
     # renv 1.3.1 can remove the saved profile while writing bare infrastructure.
-    selector <- file.path(project, "renv/profile")
+    selector <- file.path(root, "profile")
     if (file.exists(selector)) {
-      if (.recovery_is_link(dirname(selector)) || .recovery_is_link(selector) || dir.exists(selector)) {
-        stop("Unsafe linked profile selector.")
-      }
       saved <- readBin(selector, "raw", file.size(selector))
       on.exit(if (.recovery_absent(selector)) writeBin(saved, selector), add = TRUE)
     }
@@ -101,7 +100,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   bounds <- NULL
   retained <- character()
   if (is.null(packages)) {
-    deps <- renv::dependencies(project, progress = FALSE)
+    deps <- .project_dependencies(project)
     base <- rownames(utils::installed.packages(priority = "base"))
     packages <- setdiff(unique(deps$Package), c("renv", base))
     bounds <- .init_bounds(deps, lockfile)
@@ -247,4 +246,38 @@ renvvv_init <- renv3_init
   result$status <- .provision_status(result$packages)
   result$elapsed <- result$elapsed + extra$elapsed
   result
+}
+
+.project_renv_root <- function(project) {
+  root <- Sys.getenv("RENV_PATHS_RENV", "renv")
+  if (grepl("^([~/\\\\]|[[:alpha:]]:[/\\\\])", root)) path.expand(root) else file.path(project, root)
+}
+
+.project_dependencies <- function(project, ...) {
+  deps <- renv::dependencies(project, progress = FALSE, ...)
+  # A custom renv directory may expose the bootstrap's own imports to discovery.
+  activate <- file.path(.project_renv_root(project), "activate.R")
+  if (!file.exists(activate)) return(deps)
+  deps[!deps$Source %in% normalizePath(activate, winslash = "/"), , drop = FALSE]
+}
+
+.project_infrastructure_check <- function(project, upgrade = FALSE) {
+  root <- .project_renv_root(project)
+  settings <- path.expand(renv::paths$settings(project = project))
+  files <- c(file.path(project, c(".Rprofile", ".Rbuildignore")),
+             file.path(root, c("profile", "activate.R", ".gitignore")),
+             settings, file.path(dirname(settings), ".gitignore"))
+  if (upgrade) files <- c(files, renv::paths$lockfile(project = project))
+  if (any(dir.exists(files))) stop("Expected project infrastructure files.")
+  library <- renv::paths$library(project = project)
+  paths <- c(files, if (upgrade || startsWith(library, paste0(project, "/"))) library)
+  while (length(paths)) {
+    existing <- paths[file.exists(paths)]
+    if (any(nzchar(Sys.readlink(paths), keepNA = TRUE), na.rm = TRUE) ||
+        any(normalizePath(existing, winslash = "/", mustWork = TRUE) != existing)) {
+      stop("Unsafe linked project infrastructure path.")
+    }
+    paths <- unique(dirname(paths[dirname(paths) != paths]))
+    paths <- paths[paths != project]
+  }
 }

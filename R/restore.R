@@ -291,8 +291,7 @@ renv3_restore <- function(github = TRUE,
   # Keep the script selected by init or an explicit upgrade, even on an error.
   project <- args_restore$project
   if (is.null(project)) project <- renv::project(default = getwd())
-  root <- Sys.getenv("RENV_PATHS_RENV", "renv")
-  if (!grepl("^(/|[[:alpha:]]:[/\\\\]|\\\\\\\\)", root)) root <- file.path(project, root)
+  root <- .project_renv_root(project)
   activate <- file.path(root, "activate.R")
   if (file.exists(activate)) {
     read_script <- function() {

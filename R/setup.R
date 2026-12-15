@@ -67,7 +67,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     on.exit(options(previous), add = TRUE)
   }
   phases <- list()
-  if (!file.exists(path) && !file.exists(file.path(project, "renv/activate.R"))) {
+  if (!file.exists(path) && !file.exists(file.path(.project_renv_root(project), "activate.R"))) {
     phases$init <- renv3_init(project, packages = character(), snapshot = FALSE, details = TRUE)
   }
   if (!is.null(upgrade)) {

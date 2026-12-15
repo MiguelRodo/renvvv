@@ -470,7 +470,7 @@ renvvv_provision <- renv3_provision
 .provision_profile <- function(project, profile) {
   if (is.null(profile)) {
     profile <- Sys.getenv("RENV_PROFILE")
-    path <- file.path(project, "renv", "profile")
+    path <- file.path(.project_renv_root(project), "profile")
     if (!nzchar(profile) && file.exists(path)) profile <- readLines(path, n = 1L, warn = FALSE)
   }
   if (length(profile) == 0L) profile <- ""
