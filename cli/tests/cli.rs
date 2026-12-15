@@ -344,7 +344,16 @@ fn status_reports_a_missing_configured_library_without_creating_it() {
             path.join("renv")
         };
         let actual = Path::new(result["libraries"][0].as_str().unwrap());
-        assert!(actual.starts_with(&expected), "{result}");
+        // R expands short Windows user names and resolves /var on macOS.
+        // The expected library root itself must not exist yet.
+        let parent = expected.parent().unwrap().canonicalize().unwrap();
+        assert!(
+            actual.ancestors().any(|dir| {
+                dir.file_name() == expected.file_name()
+                    && dir.parent().and_then(|p| p.canonicalize().ok()).as_ref() == Some(&parent)
+            }),
+            "{result}"
+        );
         let cli = result["packages"]
             .as_array()
             .unwrap()
