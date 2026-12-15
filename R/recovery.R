@@ -2000,8 +2000,8 @@ renvvv_prewarm <- renv3_prewarm
   if (is.null(repos)) repos <- renv::config$repos.override()
   if (is.null(repos)) repos <- review$repos
   if (length(repos)) {
-    old <- options(repos = repos, renv.config.repos.override = repos)
-    on.exit(options(old), add = TRUE)
+    repo_options <- options(repos = repos, renv.config.repos.override = repos)
+    on.exit(options(repo_options), add = TRUE)
   }
   library <- .provision_library(library)
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
