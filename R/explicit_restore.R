@@ -246,9 +246,15 @@ renvvv_restore_exact <- renv3_restore_exact
     desc <- NULL
   }
   deps <- .project_description_deps(desc, Sys.getenv("RENV_PROFILE"))
+  malformed <- anyNA(deps$package)
   direct <- deps[!is.na(deps$package), ]
   renv <- "renv" %in% direct$package
   deps <- direct[!is.na(direct$operator) & nzchar(direct$operator), ]
+  invalid <- is.na(numeric_version(deps$version, strict = FALSE))
+  if (malformed || any(invalid)) {
+    description_issue <- "Invalid dependency declaration in project DESCRIPTION."
+    deps <- deps[!invalid, ]
+  }
   stale <- list()
   for (i in seq_len(nrow(deps))) {
     pkg <- deps$package[i]

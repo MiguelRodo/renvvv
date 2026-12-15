@@ -776,6 +776,8 @@ test_that("setup preserves malformed DESCRIPTION issues through final verificati
   repos <- c(CRAN = .empty_repo())
   path <- file.path(sb$project, "renv.lock")
   writeLines("DESCRIPTION", file.path(sb$project, ".renvignore"))
+  writeLines(c("Package: demo", "Imports: dcMissing (>= 2..0)"), file.path(sb$project, "DESCRIPTION"))
+  expect_match(.populate_requirements(sb$project, NULL)$description_issue, "DESCRIPTION")
   for (locked in c(FALSE, TRUE)) {
     if (locked) {
       renv::lockfile_write(list(R = list(Version = as.character(getRversion()),
@@ -783,17 +785,20 @@ test_that("setup preserves malformed DESCRIPTION issues through final verificati
       before <- tools::md5sum(path)
     }
     bad <- if (locked) "fake-secret invalid line" else c("", "Depends: R (>= 999.0)")
-    writeLines(c("Package: demo", "Version: 0.1", bad), file.path(sb$project, "DESCRIPTION"))
-    output <- capture.output(messages <- capture.output(
-      run <- renv3_setup(sb$project, repos = repos, prefer_binaries = FALSE),
-      type = "message"
-    ))
-    expect_false(identical(run$status, "complete"))
-    expect_identical(run$phases$populate$status, "partial")
-    issue <- run$phases$populate$scan$discovery_issues$DESCRIPTION
-    expect_match(issue, "DESCRIPTION")
-    expect_identical(run$phases$verify$unresolved$DESCRIPTION, issue)
-    expect_false(any(grepl("fake-secret", c(issue, messages, output))))
+    for (fields in list(bad, c("Imports: dcMissing (=> 2.0)", "Depends: R (>= 999.0)"))) {
+      writeLines(c("Package: demo", "Version: 0.1", fields), file.path(sb$project, "DESCRIPTION"))
+      output <- capture.output(messages <- capture.output(
+        run <- renv3_setup(sb$project, repos = repos, prefer_binaries = FALSE),
+        type = "message"
+      ))
+      expect_false(identical(run$status, "complete"))
+      expect_identical(run$phases$populate$status, "partial")
+      issue <- run$phases$populate$scan$discovery_issues$DESCRIPTION
+      expect_match(issue, "DESCRIPTION")
+      expect_identical(run$phases$verify$unresolved$DESCRIPTION, issue)
+      expect_false(any(grepl("fake-secret", c(issue, messages, output))))
+      if (!identical(fields, bad)) expect_match(run$phases$verify$unresolved$R, "999.0")
+    }
     if (locked) expect_identical(tools::md5sum(path), before) else expect_false(file.exists(path))
   }
 })
