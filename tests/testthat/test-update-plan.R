@@ -293,11 +293,21 @@ test_that("automatic previews leave conflicting worker candidates unverified", {
     R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$new)),
     Packages = stats::setNames(records, pkgs)
   ), path)
-  testthat::local_mocked_bindings(.backend_delegate = function(...) stop("unexpected worker"))
+  queried <- character()
+  index <- .update_index
+  testthat::local_mocked_bindings(
+    .backend_delegate = function(...) stop("unexpected worker"),
+    .update_index = function(repos, type) {
+      queried <<- c(queried, unname(repos))
+      index(repos, type)
+    }
+  )
   native <- renv3_update(check = TRUE, args_update = args, backend = "native")
   expect_identical(native$status, "complete")
   expect_true(all(vapply(native$packages, function(row) row$outcome == "already_current", FALSE)))
+  queried <- character()
   plan <- renv3_update(check = TRUE, args_update = args)
+  expect_identical(queried, c(fx$old, fx$new))
   rows <- stats::setNames(plan$packages, vapply(plan$packages, `[[`, "", "package"))
   expect_identical(plan$status, "partial")
   expect_identical(rows$dcUp$outcome, "unverified")
@@ -313,6 +323,17 @@ test_that("automatic previews leave conflicting worker candidates unverified", {
     expect_error(renv3_update(check = TRUE, backend = backend), "different libraries")
     explicit <- renv3_update(check = TRUE, backend = backend, args_update = list(library = sb$library))
     expect_identical(explicit$library, sb$library)
+  }
+
+  # A configured mirror prevents delegation even when a worker is enabled.
+  options(renv.config.repos.override = c(CRAN = fx$old))
+  expect_identical(.backend_select("auto")$selected, "native")
+  for (backend in c("auto", "pak")) {
+    queried <- character()
+    preview <- renv3_update(check = TRUE, backend = backend, args_update = args)
+    expect_identical(queried, fx$old)
+    expect_identical(preview$packages, native$packages)
+    expect_identical(renv3_update(check = TRUE, backend = backend)$library, sb$library)
   }
 })
 

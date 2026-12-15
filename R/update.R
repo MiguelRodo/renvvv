@@ -215,7 +215,8 @@ renv3_update <- function(github = TRUE,
           !is.null(project) &&
           !isTRUE(getOption("renvvv.provision.keep_repos")) &&
           (identical(backend, "pak") || (identical(backend, "auto") && !prefer_cache &&
-           !.backend_opted_out() && !identical(.backend_opt_in(), FALSE)))) {
+           !.backend_opted_out() && !identical(.backend_opt_in(), FALSE))) &&
+          is.null(.repository_override())) {
         if (is.null(args$project) && is.null(args$library)) {
           target <- .provision_library(renv::paths$library(project = project))
           if (!identical(.provision_library(NULL), target)) {
