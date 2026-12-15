@@ -91,7 +91,7 @@ test_that("population privately copies the exact cached renv pin for a runtime d
 
 test_that("population can copy an exact loaded tool pin outside .libPaths()", {
   skip_if_not_installed("callr")
-  skip_if_not_installed("pkgload")
+  root <- getNamespaceInfo(asNamespace("renvvv"), "path")
   sb <- .recovery_sandbox()
   lock <- .pin_lock()
   lock$Packages$renv$RemoteUsername <- "fixture" # No native download for this origin.
@@ -101,8 +101,10 @@ test_that("population can copy an exact loaded tool pin outside .libPaths()", {
   before <- tools::md5sum(desc)
   result <- callr::r(function(root, tool, sb, lock) {
     loadNamespace("renv", lib.loc = tool)
-    if (file.exists(file.path(root, "DESCRIPTION"))) {
+    if (length(list.files(file.path(root, "R"), pattern = "[.]R$"))) {
       pkgload::load_all(root, quiet = TRUE, helpers = FALSE)
+    } else {
+      loadNamespace("renvvv", lib.loc = dirname(root))
     }
     populate <- get(".populate_renv", asNamespace("renvvv"))
     loaded <- dirname(getNamespaceInfo("renv", "path"))
@@ -111,7 +113,7 @@ test_that("population can copy an exact loaded tool pin outside .libPaths()", {
     error <- tryCatch(populate(lock, unsafe, sb$project), error = conditionMessage)
     stopifnot(grepl("Unsafe project renv destination", error), !dir.exists(unsafe))
     populate(lock, sb$library, sb$project)
-  }, list(normalizePath(test_path("..", "..")), tool, sb, lock), user_profile = FALSE)
+  }, list(root, tool, sb, lock), user_profile = FALSE)
   expect_identical(result$action, "copied")
   expect_false(result$native_attempted)
   expect_true(.populate_renv_usable(sb$library))
