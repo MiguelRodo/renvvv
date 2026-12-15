@@ -1,0 +1,38 @@
+# Real CLI, with an isolated cache and an index advertising the installed renv.
+tools <- Sys.getenv("RENV3_TEST_TOOL_LIBRARY")
+.libPaths(c(tools, .libPaths()))
+bin <- file.path(Sys.getenv("RENV3_TEST_BIN_DIR"), "renv3")
+root <- normalizePath(tempdir(), winslash = "/")
+Sys.setenv(RENV_PATHS_ROOT = file.path(root, "root"), RENV_PROFILE = "test")
+project <- file.path(root, "project")
+library <- renv::paths$library(project = project)
+dir.create(library, recursive = TRUE)
+stopifnot(file.copy(find.package("renv"), library, recursive = TRUE))
+version <- as.character(utils::packageVersion("renv"))
+lock <- renv::paths$lockfile(project = project)
+renv::lockfile_write(list(
+  R = list(Version = as.character(getRversion())),
+  Packages = list(renv = list(Package = "renv", Version = "0.0.1", Source = "Repository",
+                              Repository = "CRAN"))
+), lock)
+selector <- file.path(project, "renv/profile")
+writeLines("other", selector)
+repo <- file.path(root, "repo")
+upgrade <- function(candidate) {
+  repo <- file.path(repo, candidate)
+  dir.create(file.path(repo, "src/contrib"), recursive = TRUE)
+  url <- paste0(if (.Platform$OS.type == "windows") "file:///" else "file://", repo)
+  writeLines(c("Package: renv", paste("Version:", candidate), "NeedsCompilation: no"),
+             file.path(repo, "src/contrib/PACKAGES"))
+  output <- suppressWarnings(system2(bin, shQuote(c(
+    "--json", "--tool-library", tools, "--project", project, "upgrade", "--repo",
+    paste0("CRAN=", url)
+  )), stdout = TRUE))
+  jsonlite::fromJSON(output)
+}
+stopifnot(upgrade("0.0.1")$status == "error",
+          renv::lockfile_read(lock)$Packages$renv$Version == "0.0.1")
+result <- upgrade(version)
+stopifnot(result$status == "complete", result$installed == version,
+          renv::lockfile_read(lock)$Packages$renv$Version == version,
+          file.exists(file.path(project, "renv/activate.R")), readLines(selector) == "other")
