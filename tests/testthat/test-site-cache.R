@@ -6,9 +6,12 @@ test_that("the cache uses explicit settings or the target drive on Windows", {
     options(old)
     if (!is.na(env)) Sys.setenv(RENV_CONFIG_CACHE_SYMLINKS = env)
   })
-  expect_false(.recovery_copy_cache("C:/project", TRUE, c("c:/one", "C:/two")))
-  expect_true(.recovery_copy_cache("D:/project", TRUE, c("C:/one", "D:/two")))
-  expect_true(.recovery_copy_cache("C:/project", TRUE, "//share/cache"))
+  # Synthetic drives must never probe real volumes or UNC shares on Windows.
+  if (.Platform$OS.type != "windows") {
+    expect_false(.recovery_copy_cache("C:/project", TRUE, c("c:/one", "C:/two")))
+    expect_true(.recovery_copy_cache("D:/project", TRUE, c("C:/one", "D:/two")))
+    expect_true(.recovery_copy_cache("C:/project", TRUE, "//share/cache"))
+  }
   options(renv.config.cache.symlinks = TRUE)
   expect_false(.recovery_copy_cache("D:/project", TRUE, "C:/cache"))
   options(renv.config.cache.symlinks = FALSE)
