@@ -217,8 +217,12 @@ renvvv_upgrade <- renv3_upgrade
 
 .upgrade_activation_matches <- function(path, version, sha) {
   if (!file.exists(path)) return(FALSE)
-  # Inspect the generated header without executing project code.
-  header <- trimws(readLines(path, n = 20L, warn = FALSE))
+  # A truncated script can still have a matching header.
+  lines <- readLines(path, warn = FALSE)
+  if (is.null(tryCatch(parse(text = lines, keep.source = FALSE), error = function(e) NULL))) {
+    return(FALSE)
+  }
+  header <- trimws(utils::head(lines, 20L))
   pin <- header[startsWith(header, "version <- ")]
   commit <- header[startsWith(header, 'attr(version, "sha") <- ')]
   identical(pin, sprintf('version <- "%s"', version)) &&
