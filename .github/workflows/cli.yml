@@ -79,6 +79,11 @@ jobs:
           export RENV3_TEST_TOOL_LIBRARY="$RUNNER_TEMP/installed/lib/renv3"
           cargo test --manifest-path cli/Cargo.toml --locked --release -- --test-threads=1
           Rscript --vanilla cli/tests/upgrade.R
+      - name: Check Windows package copies across drives
+        if: runner.os == 'Windows'
+        run: |
+          export RENV3_TEST_TOOL_LIBRARY="$RUNNER_TEMP/installed/lib/renv3"
+          Rscript --vanilla cli/tests/windows-cache.R "$LOCALAPPDATA/Temp"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: renv3-${{ matrix.target }}

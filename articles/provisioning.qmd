@@ -147,6 +147,9 @@ are unsupported.
 
 ## Prewarm and inspect a shared cache
 
+For a cluster or a container with a temporary build cache, see
+[site libraries and self-contained runtimes](site-runtime.qmd).
+
 ```r
 warm <- renvvv::renv3_prewarm("analysis-a/renv.lock", backend = "native")
 warm$status

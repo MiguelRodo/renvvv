@@ -268,7 +268,7 @@ renv3_restore <- function(github = TRUE,
   } else if (identical(backend, "auto")) {
     if (!.recovery_cache_enabled(args_restore$project)) {
       "the renv cache is disabled"
-    } else if (.recovery_copy_cache()) {
+    } else if (.recovery_copy_cache(args_restore$library)) {
       "renv cache links are disabled"
     }
   }

@@ -230,9 +230,47 @@
   renv::config$cache.enabled() && renv::settings$use.cache(project = project)
 }
 
-# Leave renv's platform-specific automatic choice alone.
-.recovery_copy_cache <- function() {
-  identical(renv::config$cache.symlinks(default = NULL), FALSE)
+# Follow renv's Windows drive rule for the actual destination, which can
+# differ from the default project library when staging an explicit target.
+.recovery_copy_cache <- function(library = NULL, windows = .Platform$OS.type == "windows",
+                                 cache = renv::paths$cache()) {
+  links <- renv::config$cache.symlinks(default = NULL)
+  if (!is.null(links)) return(isFALSE(links))
+  if (!windows || !length(library)) return(FALSE)
+  # Either path may be new when choosing the backend. Resolve mapped
+  # drives through their existing parents before comparing drive letters.
+  paths <- c(library[1L], cache)
+  if (.Platform$OS.type == "windows") {
+    paths <- vapply(paths, function(path) {
+      while (!dir.exists(path) && dirname(path) != path) path <- dirname(path)
+      normalizePath(path, winslash = "/", mustWork = FALSE)
+    }, "")
+  }
+  drives <- toupper(substr(paths, 1L, 2L))
+  !all(grepl("^[A-Z]:$", drives)) || length(unique(drives)) != 1L
+}
+
+# Both file.copy and renv can preserve read-only directories. Moving between
+# parents on Unix requires write access to update its '..' entry. Restore
+# owner access on the new directories only, preserving executable files.
+.recovery_writable_copies <- function(paths) {
+  if (.Platform$OS.type == "windows") return(TRUE)
+  writable <- function(path, root = path) {
+    if (.recovery_is_link(path)) {
+      # Only relative links within the copy survive moving the package.
+      return(!identical(path, root) && file.exists(path) && !startsWith(Sys.readlink(path), "/") &&
+               startsWith(normalizePath(path, mustWork = TRUE), paste0(root, "/")))
+    }
+    if (file.access(path, 2L) != 0L &&
+        !Sys.chmod(path, bitwOr(file.mode(path), as.octmode("700")))) return(FALSE)
+    children <- list.files(path, all.files = TRUE, no.. = TRUE, full.names = TRUE)
+    # Native copies may retain symlinks to individual files, including
+    # shared objects. Validate those too, without following linked directories.
+    links <- Sys.readlink(children)
+    check <- dir.exists(children) | (!is.na(links) & nzchar(links))
+    all(vapply(children[check], writable, FALSE, root = root))
+  }
+  all(vapply(paths, writable, FALSE))
 }
 
 # Same-origin cache entries named by their real versions: candidates, not verified builds.
@@ -838,7 +876,7 @@
   Sys.setenv(RENV_CONFIG_PPM_ENABLED = "FALSE", PKG_USE_BIOCONDUCTOR = "false",
              PKG_CRAN_MIRROR = mirror)
 
-  copy_cache <- .recovery_copy_cache()
+  copy_cache <- .recovery_copy_cache(library)
   stage_packages <- function(paths, dir) {
     # Disposable prewarm probes need direct links to verify cache targets.
     if (copy_cache && !prewarm) {
@@ -849,7 +887,10 @@
       copy <- vapply(normalizePath(paths, winslash = "/"), function(path) {
         any(startsWith(path, roots))
       }, FALSE)
-      if (any(copy) && !all(file.copy(paths[copy], dir, recursive = TRUE))) return(FALSE)
+      if (any(copy)) {
+        if (!all(file.copy(paths[copy], dir, recursive = TRUE)) ||
+            !.recovery_writable_copies(file.path(dir, basename(paths[copy])))) return(FALSE)
+      }
       paths <- paths[!copy]
     }
     if (!length(paths)) TRUE else .recovery_link(paths, file.path(dir, basename(paths)))
@@ -952,6 +993,9 @@
         stop("Cannot copy existing packages into the staging library.", call. = FALSE)
       }
     }
+    # Disposable probes verify cache links. Publication follows the target drive.
+    old_links <- options(renv.config.cache.symlinks = warming || !copy_cache)
+    on.exit(options(old_links), add = TRUE)
     options(renv.config.pak.enabled = pak)
     Sys.setenv(RENV_CONFIG_PAK_ENABLED = if (pak) "TRUE" else "FALSE")
     label <- if (pak) "pak" else "native renv"
@@ -1018,6 +1062,12 @@
       }
       intersect(roots, incompatible)
     })
+    # Native renv can copy cache hits directly, bypassing stage_packages().
+    if (copy_cache && !warming && .Platform$OS.type == "unix") {
+      copies <- file.path(stage, needed)
+      copies <- Filter(Negate(.recovery_is_link), copies[dir.exists(copies)])
+      if (!.recovery_writable_copies(copies)) stop("Cannot prepare staged package copies.")
+    }
     attempted[key] <<- list(conflicts)
     # Only expose the verified pin after the installer has finished. Never
     # give it a writable path through the staging library to the project pin.

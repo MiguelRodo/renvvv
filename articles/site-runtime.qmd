@@ -1,0 +1,122 @@
+---
+title: "Reuse a site library or ship an independent R library"
+---
+
+Use the site library directly if it stays mounted and the administrator
+maintains compatible versions. For a container, job or classroom image that
+must run without that mount, copy the required packages during the build.
+Both recipes use native renv in a separate build session. The application
+can start with `Rscript --vanilla` and an explicit library path.
+
+The examples use `include.site = FALSE` on R 4.1 and later. On R 4.0,
+set `R_LIBS_SITE` to a nonexistent directory before starting R, then
+omit the `include.site` argument.
+
+| Resource | What the runtime needs |
+| --- | --- |
+| A source archive such as `pkg_1.2.3.tar.gz` | Install it on a compatible builder first. Compiled packages can require a toolchain. |
+| An installed renv cache entry | A project link needs its cache target and the same mount layout. A cache hit alone does not establish loadability. |
+| An external site package | Its directory stays on the library search path. Site upgrades and removals affect the project. |
+| An installed copy inside the runtime | The copy can survive removal of the build mount. It still needs compatible R, OS, architecture and system libraries. |
+
+The isolated provisioning worker refuses projects with external libraries.
+It builds in a scratch project with a controlled library path. Use native
+renv for the site workflow below. Having a worker with renv and pak
+available says nothing about whether the requested packages, their
+dependencies or suitable compiled builds are available.
+
+## Reuse a vetted installation
+
+Start with a trusted lockfile. In a fresh build session, set the project,
+site path, a new private build library, one application package and a
+site dependency it imports. This example assumes a repository dependency.
+Replace the paths and names with values from your deployment.
+
+```r
+project <- normalizePath("/work/report", mustWork = TRUE)
+site <- normalizePath("/opt/lab/site-library", mustWork = TRUE)
+build <- "/work/report-build-library"
+app <- "rmarkdown"
+dep <- "knitr"
+minimum <- "1.40"
+stopifnot(dir.create(build), app != dep)
+lock <- renv::lockfile_read(renv::paths$lockfile(project = project))
+record <- lock$Packages[[dep]]
+version <- utils::packageVersion(dep, lib.loc = site)
+stopifnot(!is.null(lock$Packages[[app]]), record$Source == "Repository",
+          version >= minimum, identical(as.character(version), record$Version))
+description <- file.path(site, dep, "DESCRIPTION")
+print(read.dcf(description, fields = c("Package", "Version", "Repository",
+                                        "RemoteRepos", "RemoteSha")))
+```
+
+Check the recorded site origin against the approved repository and build
+receipt. For a remote, verify the exact repository and commit before
+reuse. Recheck the minimum for each project. A site package at 2.0 can
+satisfy a project requiring at least 2.0 while a second project requiring
+3.0 needs its own installation. Keep the shared library read-only.
+
+```r
+options(renv.config.pak.enabled = FALSE, renv.config.auto.snapshot = FALSE)
+renv::settings$external.libraries(site, project = project)
+external <- renv::settings$external.libraries(project = project)
+renv::restore(project = project, library = c(build, external),
+              packages = app, exclude = dep, strict = TRUE, prompt = FALSE)
+stopifnot(!dir.exists(file.path(build, dep)))
+.libPaths(c(build, external), include.site = FALSE)
+stopifnot(requireNamespace(app, quietly = TRUE),
+          identical(normalizePath(find.package(dep)), normalizePath(file.path(site, dep))))
+```
+
+The settings call persists the external path for this project. Use
+`persist = FALSE` for a session-only choice, or pass `site` directly
+as the second library. Keep the writable target first. Native restore
+can follow dependencies recursively, so check the actual resolution
+before relying on the site installation. A startup-free job using the
+shared site needs the same explicit `.libPaths()` call.
+
+## Copy the dependency tree for deployment
+
+Continue on the builder with an empty destination. Hydration can resolve
+and install missing dependencies, including project remotes. Inspect
+the project first and disable network access on the builder if the build
+must work offline. Use compatible, trusted installations as sources.
+Hydration reuses installed packages without enforcing every lock pin.
+
+```r
+runtime <- "/work/runtime-library"
+stopifnot(!file.exists(runtime))
+options(renv.config.cache.enabled = FALSE, renv.config.cache.symlinks = FALSE)
+result <- renv::hydrate(project = project, packages = app, sources = c(build, site),
+                        library = runtime, prompt = FALSE)
+stopifnot(!length(result$missing),
+          identical(unname(tools::md5sum(description)),
+                    unname(tools::md5sum(file.path(runtime, dep, "DESCRIPTION")))))
+```
+
+Check the complete deployed dependency tree, including version and source
+requirements. Ship only the runtime library with the application. Unmount
+the site, build library and build cache, mount the runtime library read-only
+and use a clean R process. For example, save the following as `probe.R`
+and run `Rscript --vanilla probe.R /work/runtime-library rmarkdown knitr`.
+
+```r
+args <- commandArgs(TRUE)
+runtime <- normalizePath(args[1], mustWork = TRUE)
+.libPaths(runtime, include.site = FALSE)
+for (pkg in args[-1]) {
+  stopifnot(requireNamespace(pkg, quietly = TRUE),
+            identical(normalizePath(find.package(pkg)), normalizePath(file.path(runtime, pkg))))
+}
+```
+
+The base R library remains available. Use a clean R distribution and run
+a representative workload to check optional dependencies, shared libraries
+and external programs. Provide writable temporary storage outside the
+runtime library. No project activation, provisioning worker or renv cache
+is needed to run the probe.
+
+The local regression in `tests/testthat/test-site-runtime.R` uses renv
+1.3.1 with an isolated file repository, a compiled dependency and two
+projects. It checks which package is loaded before and after the mounts
+are removed, along with the site metadata and lockfile bytes.
