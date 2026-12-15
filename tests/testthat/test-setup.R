@@ -74,3 +74,38 @@ test_that("setup runs the requested upgrade before restoration and keeps updates
   expect_identical(result$status, "complete")
   expect_identical(tools::md5sum(path), original)
 })
+
+test_that("setup verifies DESCRIPTION requirements without a lock", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  previous <- Sys.getenv("RENV_PATHS_LIBRARY", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENV_PATHS_LIBRARY") else
+    Sys.setenv(RENV_PATHS_LIBRARY = previous), add = TRUE)
+  Sys.setenv(RENV_PATHS_LIBRARY = sb$library)
+  writeLines(c("Package: demo", "Version: 0.1", "Depends: R (>= 99.0)",
+               "Imports: renv (>= 99.1.1), stats (>= 3.0), utils (>= 99.0)"),
+             file.path(sb$project, "DESCRIPTION"))
+  run <- renv3_setup(sb$project)
+  expect_false(file.exists(run$lockfile))
+  expect_false(run$status == "complete")
+  expect_setequal(names(run$phases$verify$unresolved), c("renv", "R", "utils"))
+  expect_match(run$phases$verify$unresolved$renv, ">= 99.1.1")
+})
+
+test_that("verification checks direct dependencies absent from a stale lock and ignores skipped updates", {
+  sb <- .recovery_sandbox()
+  skipped <- list(package = "renv", outcome = "skipped")
+  phases <- list(update = list(packages = list(skipped)))
+  requirements <- .populate_requirements(sb$project, NULL)
+  expect_identical(.setup_verify(phases, sb$library, requirements)$status, "complete")
+
+  phases$populate <- list(renv_pin = list(action = "blocked", reason = "Missing pin"))
+  writeLines(c("Package: demo", "Version: 0.1", "Imports: cli, dcDep (>= 2.0)"),
+             file.path(sb$project, "DESCRIPTION"))
+  requirements <- .populate_requirements(sb$project, list(Packages = list()))
+  result <- .setup_verify(phases, sb$library, requirements)
+  expect_identical(result$checked, 3L)
+  expect_identical(result$unresolved$renv, "Missing pin")
+  expect_match(result$unresolved$cli, "Missing or unusable")
+  expect_match(result$unresolved$dcDep, ">= 2.0")
+})

@@ -57,6 +57,27 @@ test_that("population privately copies the exact cached renv pin for a runtime d
   expect_identical(.recovery_run_fixture(sb$library, "pinClient"), pin$Version)
   expect_identical(tools::md5sum(c(path, desc)), before)
   expect_identical(.populate_renv(lock, sb$library, sb$project)$action, "present")
+  # A dependency found only by the development scan can be the first client of renv.
+  scanned <- lock
+  scanned$Packages$pinClient <- NULL
+  scanned$R$Repositories$CRAN <- NULL
+  renv::lockfile_write(scanned, path)
+  writeLines("library(pinClient)", file.path(sb$project, "analysis.R"))
+  before <- tools::md5sum(c(path, desc))
+  for (setup in c(FALSE, TRUE)) {
+    target <- file.path(sb$root, if (setup) "setup" else "populate")
+    if (setup) {
+      run <- renv3_setup(sb$project, target, prefer_binaries = FALSE)
+      expect_identical(run$phases$verify$status, "complete")
+      added <- run$phases$populate
+    } else {
+      added <- renv3_populate(sb$project, target, prefer_binaries = FALSE)
+    }
+    expect_identical(added$renv_pin$action, "copied")
+    expect_identical(added$renv_pin$dependents, "pinClient")
+    expect_identical(.recovery_run_fixture(target, "pinClient"), pin$Version)
+    expect_identical(tools::md5sum(c(path, desc)), before)
+  }
   lock$Packages$renv$RemoteSha <- strrep("c", 40L)
   expect_identical(.populate_renv(lock, sb$library, sb$project)$action, "blocked")
   expect_identical(unname(read.dcf(file.path(sb$library, "renv", "DESCRIPTION"), "RemoteSha")[1L, 1L]),

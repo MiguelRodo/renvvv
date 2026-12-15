@@ -20,7 +20,18 @@ test_that("upgrade targets the selected project and keeps unrelated pins", {
   expect_identical(names(renv::lockfile_read(lock)$Packages), "renv")
   other <- list(Package = "example", Version = "1.2.3", Source = "Repository", Repository = "CRAN")
   renv::record(list(example = other), lockfile = lock)
+  activate <- "renv/activate.R"
+  saved <- readBin(lock, "raw", file.size(lock))
+  for (target in c("stable", version)) {
+    writeLines(sub(version, "0.0.1", readLines(activate), fixed = TRUE), activate)
+    expect_true(renv3_upgrade(project, target, repos)$changed)
+    expect_true(sprintf('version <- "%s"', version) %in% trimws(readLines(activate)))
+    expect_identical(readBin(lock, "raw", file.size(lock)), saved)
+  }
+  Sys.setFileTime(activate, Sys.time() - 3600)
+  previous <- file.mtime(activate)
   expect_false(renvvv_upgrade(project, version, repos)$changed)
+  expect_identical(file.mtime(activate), previous)
   expect_equal(renv::lockfile_read(lock)$Packages$example, other)
   expect_identical(.libPaths(), paths)
   expect_identical(getOption("repos"), original)
@@ -79,6 +90,10 @@ test_that("release and main select the installed version and source independentl
   on.exit(options(old), add = TRUE)
   main <- renv3_upgrade(project, "main", repos)
   expect_true(main$changed)
+  activate <- "renv/activate.R"
+  writeLines(sub(sha, strrep("b", 40L), readLines(activate), fixed = TRUE), activate)
+  expect_true(renv3_upgrade(project, "main", repos)$changed)
+  expect_true(any(grepl(sha, readLines(activate), fixed = TRUE)))
   expect_identical(renv::lockfile_read(main$lockfile)$Packages$renv$RemoteSha, sha)
   desc <- read.dcf(file.path(main$library, "renv/DESCRIPTION"))
   expect_identical(unname(desc[1L, "RemoteSha"]), sha)

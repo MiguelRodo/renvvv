@@ -108,6 +108,10 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   if (length(row$recovery$blocked_by) || identical(row$outcome, "dependency_blocked")) return("blocked")
   if (isTRUE(row$outcome %in% c("skipped", "skipped_incompatible"))) return("skipped")
   if (isTRUE(row$outcome %in% c("substituted", "cache_hit_alternative"))) return("substituted")
+  if (identical(row$outcome, "cache_hit_unverified") && is.null(row$lockfile) &&
+      all(is.na(unlist(row$requested))) && identical(row$usability$loadability, "loadable")) {
+    return("added")
+  }
   if (identical(row$recovery$state, "exact") ||
       isTRUE(row$outcome %in% c("installed", "already_satisfied", "updated", "cache_hit_exact"))) {
     if (is.null(row$lockfile)) return("added")
@@ -254,7 +258,8 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   )
   if (setup) {
     for (phase in intersect(c("restore", "populate"), names(result$phases))) {
-      result$phases[[phase]] <- .restore_report(result$phases[[phase]], req$quiet)
+      # Setup has already reported final verification. Earlier versions may have changed.
+      result$phases[[phase]] <- .restore_report(result$phases[[phase]], quiet = TRUE)
     }
   } else if (locked || req$operation %in% c("restore_relaxed", "populate")) {
     result <- .restore_report(result, req$quiet)

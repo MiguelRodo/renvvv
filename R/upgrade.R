@@ -103,13 +103,27 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
       !.recovery_loadable("renv", library, .recovery_probe_script(probe))) {
     stop("Cannot verify the requested renv in the project library.")
   }
-  if (version != "main" && (changed || !file.exists(file.path(project, "renv/activate.R")))) {
+  activate <- file.path(project, "renv/activate.R")
+  sha <- if (version == "main") record$RemoteSha
+  if (version != "main" && !identical(before, record)) {
     if (is.null(lock)) {
       lock <- list(R = list(Version = as.character(getRversion()), Repositories = repos),
                    Packages = list(renv = record))
       renv::lockfile_write(lock, lockfile)
     }
     renv::record(list(renv = record), lockfile = lockfile, project = project)
+  } else if (!.upgrade_activation_matches(activate, record$Version, sha)) {
+    # record() refreshes activate.R even when targeting a private copy of the lock.
+    scratch <- file.path(probe, "renv.lock")
+    if (!file.copy(lockfile, scratch)) stop("Cannot stage the lockfile for activation.")
+    # renv 1.3.1 passes the version's sha attribute to its activation template.
+    attr(record$Version, "sha") <- sha
+    renv::record(list(renv = record), lockfile = scratch, project = project)
+    attr(record$Version, "sha") <- NULL
+    changed <- TRUE
+  }
+  if (!.upgrade_activation_matches(activate, record$Version, sha)) {
+    stop("Project activation script does not request the selected renv.")
   }
   locked <- renv::lockfile_read(lockfile)$Packages[["renv"]]
   if (!identical(locked$Version, record$Version)) stop("Project renv does not match the lockfile.")
@@ -139,6 +153,17 @@ renvvv_upgrade <- renv3_upgrade
     stop("Expected stable, main or an exact renv version.")
   }
   version
+}
+
+.upgrade_activation_matches <- function(path, version, sha) {
+  if (!file.exists(path)) return(FALSE)
+  # Inspect the generated header without executing project code.
+  header <- trimws(readLines(path, n = 20L, warn = FALSE))
+  pin <- header[startsWith(header, "version <- ")]
+  commit <- header[startsWith(header, 'attr(version, "sha") <- ')]
+  identical(pin, sprintf('version <- "%s"', version)) &&
+    if (is.null(sha)) !length(commit) || identical(commit, 'attr(version, "sha") <- NULL') else
+      identical(commit, sprintf('attr(version, "sha") <- "%s"', sha))
 }
 
 .upgrade_matches <- function(library, record) {

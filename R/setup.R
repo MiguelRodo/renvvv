@@ -125,32 +125,37 @@ renvvv_setup <- renv3_setup
 
 .setup_verify <- function(phases, library, requirements) {
   rows <- list()
-  for (phase in phases) for (row in phase$packages) rows[[row$package]] <- row
-  packages <- names(rows)
-  if (!is.null(phases$upgrade) || !is.null(phases$restore$renv_pin)) packages <- union(packages, "renv")
+  for (phase in phases) for (row in phase$packages) {
+    if (!identical(row$outcome, "skipped")) rows[[row$package]] <- row
+  }
+  pin <- phases$populate$renv_pin
+  if (is.null(pin)) pin <- phases$restore$renv_pin
+  deps <- requirements$direct
+  base <- .recovery_base_packages()
+  packages <- union(names(rows), setdiff(deps$package, c("R", base)))
+  if (!is.null(phases$upgrade) || !is.null(pin)) packages <- union(packages, "renv")
   .strategy("Verifying the target library and project requirements.")
   issues <- as.list(phases$populate$scan$unresolved)
-  deps <- requirements$constraints
   # Re-evaluate version requirements after any explicit package updates.
-  issues[setdiff(deps$package, "renv")] <- NULL
+  issues[setdiff(requirements$constraints$package, "renv")] <- NULL
   dir <- tempfile("renvvv-verify-")
   if (!dir.create(dir, mode = "0700")) stop("Could not create a verification directory.")
   on.exit(unlink(dir, recursive = TRUE))
   probe <- .recovery_probe_script(dir)
-  base <- .recovery_base_packages()
   for (pkg in packages) {
     row <- rows[[pkg]]
-    if (pkg == "renv" && identical(phases$restore$renv_pin$action, "blocked")) {
-      issues[[pkg]] <- phases$restore$renv_pin$reason
+    if (pkg == "renv" && identical(pin$action, "blocked")) {
+      issues[[pkg]] <- pin$reason
     } else if (!is.null(row) && row$outcome %in% c("failed", "unverified", "missing", "dependency_blocked")) {
       issues[[pkg]] <- if (is.null(row$reason)) "Could not verify the package." else row$reason
     } else if (!.recovery_usable(pkg, library, character(), probe, base)) {
       issues[[pkg]] <- "Missing or unusable in the final library."
     }
   }
-  for (i in seq_len(nrow(deps))) {
+  for (i in which(!is.na(deps$operator) & nzchar(deps$operator))) {
     pkg <- deps$package[i]
-    actual <- .pkg_installed_version(pkg, library)
+    actual <- if (pkg == "R") as.character(getRversion()) else
+      .pkg_installed_version(pkg, c(library, if (pkg %in% base) .Library))
     if (!isTRUE(.recovery_version_ok(actual, deps$operator[i], deps$version[i]))) {
       issues[[pkg]] <- paste("DESCRIPTION requires", pkg, deps$operator[i], deps$version[i])
     }

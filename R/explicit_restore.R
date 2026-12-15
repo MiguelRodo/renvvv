@@ -112,6 +112,18 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   if (length(extra$records)) {
     .strategy("Adding ", length(extra$records), " development requests without snapshotting.")
     args$lockfile$Packages <- c(lock$Packages, extra$records)
+    # A newly discovered client can be the first package to require project renv.
+    clients <- names(Filter(function(record) "renv" %in% record$Requirements, extra$records))
+    if (length(clients)) {
+      if (is.null(pin)) {
+        pin <- .populate_renv(args$lockfile, .provision_library(args$library), project,
+                              skip = names(lock$Packages))
+      } else {
+        pin$dependents <- union(pin$dependents, clients)
+      }
+      attr(args$lockfile, "renvvv.population") <- list(pin = pin)
+      if (isTRUE(details)) result$renv_pin <- pin
+    }
     additions <- renvvv_restore(
       args_restore = args, binary_policy = "exact_or_newer", skip = names(lock$Packages),
       retain_installed = TRUE, prefer_binaries = prefer_binaries, ncpus = ncpus, details = details
@@ -196,7 +208,8 @@ renvvv_restore_exact <- renv3_restore_exact
   path <- file.path(project, "DESCRIPTION")
   desc <- if (file.exists(path)) tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
   deps <- .policy_deps(desc)
-  renv <- "renv" %in% deps$package
+  direct <- deps[!is.na(deps$package), ]
+  renv <- "renv" %in% direct$package
   constrained <- !is.na(deps$operator) & nzchar(deps$operator)
   deps <- deps[deps$package %in% names(lock$Packages) & constrained, ]
   stale <- list()
@@ -209,7 +222,7 @@ renvvv_restore_exact <- renv3_restore_exact
     .strategy("Stale lockfile. ", pkg, " ", version, " does not meet the DESCRIPTION requirement ",
               if (deps$operator[i] == ">=") "of at least " else "for version ", deps$version[i], ".")
   }
-  list(renv = renv, constraints = deps, stale = stale)
+  list(renv = renv, direct = direct, constraints = deps, stale = stale)
 }
 
 .restore_scan <- function(project, lock, library) {

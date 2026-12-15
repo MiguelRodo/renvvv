@@ -1,18 +1,23 @@
 .libPaths(c(Sys.getenv("RENV3_TEST_TOOL_LIBRARY"), .libPaths()))
 # A tiny source repository for cold restore, then offline cache reuse.
-dir.create("repo/src/contrib", recursive = TRUE)
-package <- function(name, imports = NULL) {
-  dir.create(file.path(name, "R"), recursive = TRUE)
+dir.create("repo/src/contrib", recursive = TRUE, showWarnings = FALSE)
+package <- function(name, imports = NULL, version = "1.2.3") {
+  dir.create(file.path(name, "R"), recursive = TRUE, showWarnings = FALSE)
   writeLines(c(
-    paste("Package:", name), "Version: 1.2.3", "Title: CLI Fixture",
+    paste("Package:", name), paste("Version:", version), "Title: CLI Fixture",
     "Description: A test package.", "Author: Test Author",
     "Maintainer: Test Author <test@example.invalid>", "License: CC0",
     if (!is.null(imports)) paste("Imports:", imports)
   ), file.path(name, "DESCRIPTION"))
   writeLines("export(probe)", file.path(name, "NAMESPACE"))
   writeLines("probe <- function() 42L", file.path(name, "R/probe.R"))
-  utils::tar(paste0("repo/src/contrib/", name, "_1.2.3.tar.gz"), name,
+  utils::tar(paste0("repo/src/contrib/", name, "_", version, ".tar.gz"), name,
              compression = "gzip", tar = "internal")
+}
+if ("update" %in% commandArgs(TRUE)) {
+  package("cliFixture", version = "2.3.4")
+  tools::write_PACKAGES("repo/src/contrib", type = "source")
+  quit(status = 0L)
 }
 package("cliFixture")
 package("cliExact")
