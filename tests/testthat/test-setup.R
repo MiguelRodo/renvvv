@@ -684,6 +684,36 @@ test_that("unlocked setup uses the target project's cache when the active projec
   expect_identical(active_files(), before)
 })
 
+test_that("unlocked setup updates installed packages when the branch lockfile is missing", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  old <- options(renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  previous <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENV_PATHS_LOCKFILE") else
+    Sys.setenv(RENV_PATHS_LOCKFILE = previous), add = TRUE)
+  branch <- file.path(sb$project, "branch.lock")
+  Sys.setenv(RENV_PATHS_LOCKFILE = branch)
+  root <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(list(R = list(Version = as.character(getRversion()),
+                                    Repositories = list(CRAN = fx$old)), Packages = list()), root)
+  before <- tools::md5sum(root)
+  library <- renv::paths$library(project = sb$project)
+  dir.create(library, recursive = TRUE)
+  writeLines("# existing project", file.path(sb$project, "renv/activate.R"))
+  writeLines("library(dcUp)", file.path(sb$project, "analysis.R"))
+  utils::install.packages("dcUp", lib = library, repos = c(CRAN = fx$old), type = "source", quiet = TRUE)
+  expect_identical(.recovery_run_fixture(library, "dcUp"), "1.0.0")
+
+  run <- renv3_setup(sb$project, repos = c(CRAN = fx$new), update = TRUE, prefer_binaries = FALSE)
+  expect_identical(run$status, "complete")
+  expect_identical(run$phases$update$packages[[1L]]$outcome, "updated")
+  expect_identical(.recovery_run_fixture(library, "dcUp"), "2.0.0")
+  expect_identical(tools::md5sum(root), before)
+  expect_false(file.exists(branch))
+})
+
 test_that("unlocked setup uses explicit repositories before any update and restores caller options", {
   skip_on_cran()
   sb <- .recovery_sandbox()

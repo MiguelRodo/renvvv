@@ -103,7 +103,11 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     .strategy("Updating project packages without changing the renv pin or taking a snapshot.")
     args <- target
     added <- phases$populate$scan$planned
-    if (length(added)) {
+    missing_override <- is.null(lock) && nzchar(Sys.getenv("RENV_PATHS_LOCKFILE"))
+    if (missing_override) {
+      # Setup permits an absent override. Standalone update requires explicit locks to exist.
+      lock <- args$lockfile <- list(Packages = .update_installed_records(target))
+    } else if (length(added)) {
       installed <- .update_installed_records(target)
       lock$Packages <- c(lock$Packages, installed[intersect(added, names(installed))])
       args$lockfile <- lock
@@ -117,6 +121,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
         .strategy("Use the supplied update repositories in the current session.")
       }
       phases$update <- renv3_update(args_update = args, args_install = target, skip = "renv",
+                                   backend = if (missing_override) "native" else "auto",
                                    prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
     }
   }
