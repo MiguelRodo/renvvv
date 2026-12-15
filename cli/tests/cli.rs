@@ -367,7 +367,9 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
             assert_eq!(row("cliFixture")["requested_version"], "1.0.0");
             assert_eq!(row("cliFixture")["actual_version"], "1.2.3");
             assert_eq!(row("cliFixture")["acquisition"], "cache");
-            assert!(row("cliFixture")["attempts"].as_u64().unwrap() > 0);
+            // The mirror has no exact archive. Checking it and linking the
+            // verified cache substitute require no installer invocation.
+            assert_eq!(row("cliFixture")["attempts"], 0, "{result}");
             verify_fixture(root, &target);
         }
     }
