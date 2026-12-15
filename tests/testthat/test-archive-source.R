@@ -121,7 +121,8 @@ test_that("verified direct source builds populate an empty cache for offline res
   }
   build("original")
   repo <- c(CRAN = .recovery_file_url("repo"))
-  opts <- options(renv.config.repos.override = repo, renv.config.cache.enabled = FALSE)
+  opts <- options(renv.config.repos.override = repo, renv.config.cache.enabled = FALSE,
+                  renv.cache.linkable = TRUE, renv.config.cache.symlinks = TRUE)
   on.exit(options(opts), add = TRUE)
   install <- function(rebuild = FALSE, library = tempfile(tmpdir = sb$root)) {
     args <- list(project = sb$project, library = library, repos = repo, type = "source", rebuild = rebuild)
@@ -166,7 +167,24 @@ test_that("verified direct source builds populate an empty cache for offline res
     expect_identical(install(rebuild), "changed")
     expect_identical(.recovery_run_fixture(dirname(cached$path), pkg), "original")
   }
-  expect_true(file.rename("repo", "offline"))
+  # Different repositories can publish identical DESCRIPTIONs with different
+  # code. A concurrent cache publication must leave both builds usable.
+  original <- repo
+  expect_true(file.rename("repo", "other"))
+  repo <- c(CRAN = .recovery_file_url("other"))
+  options(renv.config.repos.override = repo)
+  library <- renv::paths$library(project = sb$project)
+  expect_true(file.rename(version, waiting))
+  expect_identical(install(FALSE, library), "changed")
+  expect_true(getOption("renv.cache.linkable"))
+  origin <- function(path) unname(read.dcf(file.path(path, "DESCRIPTION"))[1L, "RemoteRepos"])
+  expect_identical(origin(file.path(library, pkg)), unname(repo))
+  expect_identical(origin(cached$path), unname(original))
+  expect_identical(.recovery_run_fixture(dirname(cached$path), pkg), "original")
+
+  expect_true(file.rename("other", "offline"))
+  repo <- original
+  options(renv.config.repos.override = repo)
   lock <- list(R = list(Version = as.character(getRversion()), Repositories = as.list(repo)),
                Packages = list(directSource = list(Package = pkg, Version = "1.0", Hash = cached$hash,
                                                     Source = "Repository", Repository = "CRAN")))

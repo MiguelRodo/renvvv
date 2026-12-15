@@ -433,6 +433,9 @@ by package name. A Git request may need a metadata lookup to identify the
 package in a repository or subdirectory. A selected client still needs
 its dependencies, including any pinned version or Git commit you excluded
 as a root. The temporary dependency lock leaves the project lock untouched.
+When publishing a verified direct source build to the cache, renvvv keeps
+a copy in the target library. A concurrent writer can publish different
+code with the same DESCRIPTION hash.
 
 After a failed source install, a public repository package can have the
 same name and version as a pinned Git dependency. Check each requested

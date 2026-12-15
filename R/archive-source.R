@@ -192,6 +192,10 @@
     # The verified records already contain the requested dependencies.
     args$dependencies <- FALSE
     args[c("include", "exclude")] <- NULL
+    # A concurrent writer can publish a different build with the same
+    # DESCRIPTION hash. Keep our verified build when renv syncs the cache.
+    links <- options(renv.cache.linkable = FALSE)
+    on.exit(options(links), add = TRUE)
   } else {
     override <- getOption("renv.download.override")
     prior <- options(renv.config.cache.enabled = FALSE, renv.download.override = function(url, destfile, ...) {
