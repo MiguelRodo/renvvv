@@ -436,6 +436,7 @@ NULL
     primary <- Filter(function(event) event$library == library &&
                         event$backend != "renv-cache", events)
     last <- if (length(primary)) primary[[length(primary)]]
+    if (isTRUE(note$pins_repaired)) last$error <- NULL
     error <- last$error$message
     fallback <- if (report$fallback != library &&
                     any(vapply(events, function(x) x$library == report$fallback,
@@ -498,6 +499,9 @@ NULL
     } else if (!is.null(note$held_back)) {
       reason <- paste("Update held back:", note$held_back)
       "held_back"
+    } else if (!is.null(note$pin_error)) {
+      reason <- note$pin_error
+      if (retained) "failed_retained" else "failed"
     } else if (dependency_status == "incompatible") {
       reason <- "Missing or incompatible dependencies in the target library."
       "dependency_blocked"

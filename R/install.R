@@ -314,6 +314,33 @@ renvvv_install <- renv3_install
     call_args$library <- .backend_pak_libraries(call_args$library, TRUE, tools)
   }
 
+  # A later retry can repair a pin for a sibling that was never retried.
+  check_pins <- function() {
+    if (!length(failed_pins)) return(character())
+    library <- .provision_library(args_install$library)
+    failures <- .source_pin_failures(library, failed_pins, pin_repos)
+    repaired <- names(Filter(function(pins) !any(pins %in% names(failures)), individual_pins))
+    .provision_note(report, repaired, "pins_repaired", TRUE)
+    blocked <- character()
+    if (!length(failures)) return(blocked)
+    for (pkg in unique(pkg_names)) {
+      if (!file.exists(file.path(library, pkg, "DESCRIPTION"))) next
+      deps <- if (!isFALSE(args_install$dependencies)) {
+        tryCatch(.recovery_dependents_of(library, pkg, include_missing = TRUE),
+                 error = function(e) character())
+      }
+      affected <- intersect(c(pkg, deps, individual_pins[[pkg]]), names(failures))
+      if (!length(affected)) next
+      reason <- paste(failures[affected], collapse = "\n")
+      blocked <- c(blocked, pkg)
+      .provision_note(report, pkg, "pin_error", reason)
+      if (is.null(report)) {
+        cli::cli_alert_danger("Unresolved source requirements for {.pkg {pkg}} ({.pkg {affected}}).")
+      }
+    }
+    blocked
+  }
+
   batch_error <- tryCatch({
     .provision_attempt(report, packages, args_install$library, "renv", "install",
                        .install_request(call_args, pins))
@@ -325,6 +352,9 @@ renvvv_install <- renv3_install
     return(invisible(TRUE))
   }
 
+  failed_pins <- attr(batch_error, "renvvv.failed_pins")
+  pin_repos <- attr(batch_error, "renvvv.pin_repos")
+  individual_pins <- list()
   .strategy("Batch install failed. Checking for missing or unchanged packages before retrying.")
   message("Error: ", .condition_message(batch_error))
   new_versions <- vapply(
@@ -358,7 +388,11 @@ renvvv_install <- renv3_install
   }
 
   if (length(pkgs_to_retry) == 0L) {
-    if (is.null(report)) .strategy("The batch check found no missing or unchanged packages.")
+    unresolved <- length(check_pins())
+    if (is.null(report)) {
+      if (unresolved) .strategy(unresolved, " installed with unresolved source requirements.")
+      else .strategy("The batch check found no missing or unchanged packages.")
+    }
     return(invisible(TRUE))
   }
 
@@ -398,7 +432,7 @@ renvvv_install <- renv3_install
             if (!is.null(selection)) " with native renv", ".")
 
   failed_final <- character(0)
-  unresolved <- 0L
+  unresolved <- character()
 
   # When source resolution failed, the individual call is the first install.
   retry_worker <- windows && isTRUE(attr(batch_error, "renvvv.resolution_failed")) &&
@@ -443,13 +477,21 @@ renvvv_install <- renv3_install
         }
       },
       error = function(e) {
+        failed <- attr(e, "renvvv.failed_pins")
+        if (length(failed)) {
+          failed_pins[names(failed)] <<- failed
+          pin_repos <<- attr(e, "renvvv.pin_repos")
+          individual_pins[[nm]] <<- names(failed)
+        }
         # Trust but verify on JSON errors
         if (is.na(.pkg_installed_version(nm, args_install$library))) {
           cli::cli_alert_danger("Error installing {.pkg {nm}}.")
           message("Error: ", .condition_message(e))
           failed_final <<- c(failed_final, nm)
+        } else if (length(failed)) {
+          if (!is.null(e$parent)) message("Error: ", .condition_message(e$parent))
         } else if (isTRUE(attr(e, "renvvv.resolution_failed"))) {
-          unresolved <<- unresolved + 1L
+          unresolved <<- c(unresolved, nm)
           cli::cli_alert_danger("Could not resolve source requirements for {.pkg {nm}}.")
           message("Error: ", .condition_message(e))
         } else {
@@ -459,12 +501,13 @@ renvvv_install <- renv3_install
     )
   }
 
+  unresolved <- length(union(unresolved, check_pins()))
   if (length(failed_final) > 0L) {
     cli::cli_alert_danger("The following package(s) ultimately failed to install: {.pkg {failed_final}}")
   }
   if (is.null(report)) .strategy("Install finished after individual retries. ",
                                  length(failed_final), " still missing.",
-                                 if (unresolved) paste0(" ", unresolved, " retained with unresolved source requirements."))
+                                 if (unresolved) paste0(" ", unresolved, " installed with unresolved source requirements."))
 
   invisible(TRUE)
 }

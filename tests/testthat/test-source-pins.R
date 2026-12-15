@@ -133,3 +133,50 @@ test_that("retrieved dependency pins are checked in the target after installatio
   failure <- NULL
   expect_true(.install_request(args))
 })
+
+test_that("later source retries repair only the clients of the repaired pin", {
+  sb <- .recovery_sandbox()
+  repo <- c(CRAN = "https://example.invalid")
+  old <- options(renvvv.provider.type = "source", repos = repo)
+  on.exit(options(old), add = TRUE)
+  put <- function(pkg, imports = NULL, verified = FALSE) {
+    dir <- file.path(sb$library, pkg)
+    dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+    writeLines(c(paste("Package:", pkg), "Version: 1.0",
+                 if (length(imports)) paste("Imports:", imports),
+                 if (verified) paste("RemoteRepos:", repo)), file.path(dir, "DESCRIPTION"))
+  }
+  put("first")
+  put("second")
+  put("warm", "second")
+  put("retained", "first")
+  pin <- list(Version = "1.0", Source = "Repository")
+  local_mocked_bindings(.source_can_retrieve = function() TRUE, .source_requests = function(args, ...) {
+    deps <- list(first = pin)
+    if (length(args$packages) > 1L) deps$second <- pin
+    list(records = args$packages, dependencies = deps)
+  })
+  local_mocked_bindings(install = function(packages, ...) {
+    if (length(packages) > 1L) {
+      put("client", "first")
+      put("other", "warm")
+      stop("build failed")
+    }
+    if (identical(packages, "repair")) {
+      put("first", verified = TRUE)
+      put("repair", "first")
+    }
+  }, .package = "renv")
+  refs <- c("client", "other", "retained", "repair")
+  report <- .provision_begin("install", refs, library = sb$library, fallback = sb$library,
+                             use_pak = FALSE)
+  suppressMessages(.renv_install_robust_impl(refs, FALSE, list(library = sb$library), report))
+  result <- .provision_result(report)
+  expect_identical(result$attempts, 3L)
+  expect_match(result$attempt_log[[1L]]$error$message, "build failed")
+  expect_identical(result$packages[[1L]]$outcome, "installed")
+  expect_identical(result$packages[[2L]]$outcome, "failed")
+  expect_match(result$packages[[2L]]$reason, "second")
+  expect_identical(result$packages[[3L]]$outcome, "already_satisfied")
+  expect_identical(result$packages[[4L]]$outcome, "installed")
+})

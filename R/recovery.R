@@ -2387,12 +2387,13 @@ renvvv_prewarm <- renv3_prewarm
 }
 
 # The hard-dependency closure of `pkg` among packages installed in `lib`.
-.recovery_dependents_of <- function(lib, pkg) {
+.recovery_dependents_of <- function(lib, pkg, include_missing = FALSE) {
   closure <- character()
   queue <- pkg
   while (length(queue)) {
     deps <- unique(unlist(lapply(queue, function(p) .recovery_dep_names(file.path(lib, p)))))
-    deps <- setdiff(deps[file.exists(file.path(lib, deps, "DESCRIPTION"))], c(closure, pkg))
+    if (!include_missing) deps <- deps[file.exists(file.path(lib, deps, "DESCRIPTION"))]
+    deps <- setdiff(deps, c(closure, pkg))
     closure <- c(closure, deps)
     queue <- deps
   }

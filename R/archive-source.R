@@ -211,18 +211,29 @@
   # or a same-version namesake left behind by the failed install.
   library <- .provision_library(args$library)
   result <- tryCatch(install(), error = identity)
-  for (pkg in names(dependencies)) {
-    path <- file.path(library, pkg, "DESCRIPTION")
-    desc <- tryCatch(suppressWarnings(read.dcf(path)[1L, ]), error = function(e) NULL)
-    tryCatch(.source_check_pin(desc, pkg, dependencies[[pkg]], repos), error = function(e) {
-      if (inherits(result, "error")) e$parent <- result
-      attr(e, "renvvv.install_attempted") <- TRUE
-      attr(e, "renvvv.resolution_failed") <- TRUE
-      stop(e)
-    })
+  failures <- .source_pin_failures(library, dependencies, repos)
+  if (length(failures)) {
+    e <- simpleError(paste(failures, collapse = "\n"))
+    if (inherits(result, "error")) e$parent <- result
+    attr(e, "renvvv.failed_pins") <- dependencies[names(failures)]
+    attr(e, "renvvv.pin_repos") <- repos
+    attr(e, "renvvv.install_attempted") <- TRUE
+    attr(e, "renvvv.resolution_failed") <- TRUE
+    stop(e)
   }
   if (inherits(result, "error")) stop(result)
   invisible(result)
+}
+
+.source_pin_failures <- function(library, pins, repos) {
+  failures <- character()
+  for (pkg in names(pins)) {
+    path <- file.path(library, pkg, "DESCRIPTION")
+    desc <- tryCatch(suppressWarnings(read.dcf(path)[1L, ]), error = function(e) NULL)
+    problem <- tryCatch(.source_check_pin(desc, pkg, pins[[pkg]], repos), error = conditionMessage)
+    if (!is.null(problem)) failures[pkg] <- problem
+  }
+  failures
 }
 
 .source_requests <- function(args, dir, repos, pins = list()) {
@@ -371,7 +382,8 @@
     .source_check_pin(desc, pkg, pin, repos)
     warm <- setdiff(warm, pkg)
   }
-  retrieved <- intersect(names(pins), setdiff(names(files), roots))
+  # A pinned root may also be required by another root in the batch.
+  retrieved <- intersect(names(pins), names(files))
   list(records = records, dependencies = pins[retrieved])
 }
 
