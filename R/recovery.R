@@ -216,13 +216,34 @@
   verified(seen[[pkg]])
 }
 
+# Windows temp paths can mix short and long components. Only look up the
+# expected repository, never a path supplied by an installed DESCRIPTION.
+.recovery_windows_alias <- function(origin, repository) {
+  if (.Platform$OS.type != "windows") return(FALSE)
+  urls <- c(origin, repository)
+  if (!all(grepl("^file:///[A-Za-z]:/", urls)) || !any(grepl("~[0-9]", urls))) return(FALSE)
+  paths <- substring(urls, 9L)
+  if (!dir.exists(paths[2L])) return(FALSE)
+  long <- tryCatch(normalizePath(paths[2L], winslash = "/", mustWork = TRUE),
+                   error = function(e) NULL)
+  if (is.null(long) || !grepl("^[A-Za-z]:/", long)) return(FALSE)
+  short <- tryCatch(getExportedValue("utils", "shortPathName")(long),
+                    error = function(e) NA_character_)
+  if (is.na(short)) return(FALSE)
+  parts <- strsplit(c(paths, long, chartr("\\", "/", short)), "/", fixed = TRUE)
+  if (length(unique(lengths(parts))) != 1L) return(FALSE)
+  is_alias <- function(x) all(x == parts[[3L]] | x == parts[[4L]])
+  isTRUE(is_alias(parts[[1L]]) && is_alias(parts[[2L]]))
+}
+
 # A repository package installed from `repository` (a URL), at its own version.
 .recovery_same_origin <- function(desc, pkg, repository) {
   if (is.null(desc) || is.null(repository) || is.na(repository)) return(FALSE)
   origin <- unname(desc["RemoteRepos"])
   if (is.na(origin)) origin <- unname(desc["Repository"])
+  origin <- .recovery_url(origin)
   identical(unname(desc["Package"]), pkg) && !is.na(origin) &&
-    identical(.recovery_url(origin), repository) &&
+    (identical(origin, repository) || .recovery_windows_alias(origin, repository)) &&
     (is.na(desc["RemoteType"]) || desc["RemoteType"] %in% c("standard", "cran")) &&
     (is.na(desc["RemoteSha"]) || identical(unname(desc["RemoteSha"]), unname(desc["Version"])))
 }
