@@ -146,7 +146,7 @@
   old <- options(repos = repos, renv.config.repos.override = repos, pkgType = "source",
                  renv.config.ppm.enabled = FALSE, renv.settings.ppm.enabled = FALSE,
                  renv.config.crandb.enabled = FALSE, renv.config.install.shortcuts = FALSE,
-                 renv.config.cache.enabled = FALSE, renv.verbose = FALSE)
+                 renv.verbose = FALSE)
   on.exit(options(old), add = TRUE)
   args$repos <- repos
   retrieve <- "retrieve" %in% getNamespaceExports("renv") &&
@@ -159,7 +159,7 @@
     args$include <- NULL
   } else {
     override <- getOption("renv.download.override")
-    prior <- options(renv.download.override = function(url, destfile, ...) {
+    prior <- options(renv.config.cache.enabled = FALSE, renv.download.override = function(url, destfile, ...) {
       if (.policy_archive_download(url, destfile, override) != 0L) stop("Source download failed.")
       if (grepl("[.]tar[.]gz$", destfile)) {
         pkg <- sub("_.*", "", basename(destfile))
@@ -175,6 +175,7 @@
 .source_requests <- function(args, dir, repos) {
   override <- getOption("renv.download.override")
   origins <- list()
+  cache <- .recovery_cache_enabled(args$project)
   # Resolve Git remotes with native credentials, keeping the commit and
   # remote fields. Never treat a Git checkout as a repository package.
   git <- grepl("/", args$packages, fixed = TRUE)
@@ -219,6 +220,7 @@
     path <- files[[pkg]]
     remote <- remotes[[pkg]]
     if (.policy_git(remote)) {
+      remote$Cacheable <- FALSE
       if (dir.exists(path)) {
         if (dir.exists(file.path(path, "Meta"))) stop("Expected source for ", pkg)
         return(remote)
@@ -236,8 +238,12 @@
     if (!identical(basename(path), paste0(pkg, "_", desc["Version"], ".tar.gz"))) {
       stop("Source archive version mismatch for ", pkg)
     }
-    list(Package = pkg, Version = unname(desc["Version"]), Source = "Local", Path = path,
+    # retrieve(destdir=) bypasses the installed cache. Permit renv to cache
+    # the verified build only when no entry can be reused or overwritten.
+    version <- unname(desc["Version"])
+    cacheable <- cache && all(.recovery_absent(file.path(renv::paths$cache(), pkg, version)))
+    list(Package = pkg, Version = version, Source = "Local", Path = path,
          RemoteType = "standard", RemoteRepos = repos[[index]],
-         RemoteReposName = names(repos)[index], Cacheable = FALSE)
+         RemoteReposName = names(repos)[index], Cacheable = cacheable)
   })
 }

@@ -98,3 +98,55 @@ test_that("archive requests use URL-specific renv headers and redact hook errors
   error <- tryCatch(.policy_archive_download(url, tempfile()), error = identity)
   expect_false(grepl("secret", as.character(error)))
 })
+
+test_that("verified direct source builds populate an empty cache for offline restore", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  wd <- setwd(sb$root)
+  on.exit(setwd(wd), add = TRUE, after = FALSE)
+  pkg <- "directSource"
+  dir.create(file.path(pkg, "R"), recursive = TRUE)
+  writeLines(c("Package: directSource", "Version: 1.0", "Title: Test", "Description: Test.",
+               "Author: Test", "Maintainer: Test <test@example.invalid>", "License: CC0",
+               "Repository: CRAN"), file.path(pkg, "DESCRIPTION"))
+  writeLines("export(fixture)", file.path(pkg, "NAMESPACE"))
+  index <- file.path("repo", "src", "contrib")
+  dir.create(index, recursive = TRUE)
+  build <- function(marker) {
+    writeLines(sprintf('fixture <- function() "%s"', marker), file.path(pkg, "R", "f.R"))
+    utils::tar(file.path(index, "directSource_1.0.tar.gz"), pkg, compression = "gzip", tar = "internal")
+    tools::write_PACKAGES(index, type = "source")
+  }
+  build("original")
+  repo <- c(CRAN = .recovery_file_url("repo"))
+  opts <- options(renv.config.repos.override = repo, renv.config.cache.enabled = FALSE)
+  on.exit(options(opts), add = TRUE)
+  install <- function(rebuild = FALSE) {
+    library <- tempfile(tmpdir = sb$root)
+    args <- list(project = sb$project, library = library, repos = repo, type = "source", rebuild = rebuild)
+    result <- renv3_install(pkg, args_install = args, backend = "native", details = TRUE)
+    expect_identical(result$status, "complete")
+    .recovery_run_fixture(library, pkg)
+  }
+  expect_identical(install(), "original")
+  expect_equal(nrow(renv3_cache_list(pkg)), 0L)
+  options(renv.config.cache.enabled = TRUE)
+  expect_identical(install(), "original")
+  cached <- renv3_cache_list(pkg)
+  expect_identical(cached$version, "1.0")
+
+  # Rebuilding changed source with the same version cannot use or replace
+  # the first build. Its marker must survive both requests.
+  build("changed")
+  expect_identical(install(TRUE), "changed")
+  expect_identical(renv3_cache_list(pkg), cached)
+  expect_true(file.rename("repo", "offline"))
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = as.list(repo)),
+               Packages = list(directSource = list(Package = pkg, Version = "1.0", Hash = cached$hash,
+                                                    Source = "Repository", Repository = "CRAN")))
+  warm <- renv3_restore_exact(sb$project, sb$library, lockfile = lock, prefer_binaries = FALSE)
+  expect_identical(warm$status, "complete")
+  expect_identical(warm$packages[[1L]]$acquisition, "cache")
+  expect_identical(.recovery_run_fixture(sb$library, pkg), "original")
+})
