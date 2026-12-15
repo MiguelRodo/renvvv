@@ -402,6 +402,7 @@ renvvv_install <- renv3_install
 
   # When source resolution failed, the individual call is the first install.
   retry_worker <- windows && isTRUE(attr(batch_error, "renvvv.resolution_failed")) &&
+    !isTRUE(attr(batch_error, "renvvv.install_attempted")) &&
     !.recovery_fatal(batch_error) && identical(selection$selected, "native") &&
     length(args_install$library) == 1L && isFALSE(prompt) &&
     is.null(args_install$transactional) && !isTRUE(args_install$lock) &&

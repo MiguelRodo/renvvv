@@ -211,11 +211,12 @@
   # or a same-version namesake left behind by the failed install.
   library <- .provision_library(args$library)
   result <- tryCatch(install(), error = identity)
-  if (inherits(result, "error") && .recovery_fatal(result)) stop(result)
   for (pkg in names(dependencies)) {
     path <- file.path(library, pkg, "DESCRIPTION")
     desc <- tryCatch(suppressWarnings(read.dcf(path)[1L, ]), error = function(e) NULL)
     tryCatch(.source_check_pin(desc, pkg, dependencies[[pkg]], repos), error = function(e) {
+      if (inherits(result, "error")) e$parent <- result
+      attr(e, "renvvv.install_attempted") <- TRUE
       attr(e, "renvvv.resolution_failed") <- TRUE
       stop(e)
     })

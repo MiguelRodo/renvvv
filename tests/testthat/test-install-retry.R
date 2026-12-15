@@ -6,7 +6,11 @@ test_that("Windows retries one missing native source install after failed batch 
   fx <- .recovery_fixture()
   old <- options(renvvv.provider.type = "source", repos = c(CRAN = fx$repo))
   on.exit(options(old))
+  resolved <- FALSE
   local_mocked_bindings(.source_requests = function(args, ...) {
+    if (resolved && length(args$packages) > 1L) {
+      return(list(records = args$packages, dependencies = list(dcDep = list(Version = "1.0"))))
+    }
     if ("dcMissing" %in% args$packages) stop("Missing source archive.")
     list(records = args$packages)
   })
@@ -45,6 +49,10 @@ test_that("Windows retries one missing native source install after failed batch 
   expect_identical(run()$attempts, 3L)
 
   failure <- "package installation failed\n- dcZAfter"
+  # A batch that reached installation already tried the worker once.
+  resolved <- TRUE
+  expect_identical(run()$attempts, 3L)
+  resolved <- FALSE
   failures <- 1L
   result <- run()
   expect_identical(result$status, "partial")

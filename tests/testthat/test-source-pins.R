@@ -112,9 +112,9 @@ test_that("retrieved dependency pins are checked in the target after installatio
   local_mocked_bindings(.source_can_retrieve = function() TRUE, .source_requests = function(...) {
     list(records = "client", dependencies = list(dcProbe = pin))
   })
-  fail <- FALSE
+  failure <- NULL
   local_mocked_bindings(install = function(...) {
-    if (fail) stop("installer output error")
+    if (!is.null(failure)) stop(failure)
     TRUE
   }, .package = "renv")
   args <- list(packages = "client", library = sb$library)
@@ -122,11 +122,14 @@ test_that("retrieved dependency pins are checked in the target after installatio
   path <- file.path(sb$library, "dcProbe", "DESCRIPTION")
   writeLines(c("Package: dcProbe", "Version: 1.0"), path)
   expect_error(.install_request(args), "Cannot verify installed source origin for dcProbe")
-  fail <- TRUE
-  error <- tryCatch(.install_request(args), error = identity)
-  expect_true(attr(error, "renvvv.resolution_failed"))
+  for (failure in c("permission denied", "installer output error")) {
+    error <- tryCatch(.install_request(args), error = identity)
+    expect_true(attr(error, "renvvv.resolution_failed"))
+    expect_true(attr(error, "renvvv.install_attempted"))
+    expect_match(.condition_message(error), failure)
+  }
   cat("RemoteRepos:", repo, "\n", file = path, append = TRUE)
   expect_error(.install_request(args), "installer output error")
-  fail <- FALSE
+  failure <- NULL
   expect_true(.install_request(args))
 })
