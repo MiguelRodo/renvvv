@@ -10,6 +10,24 @@ test_that("bare setup keeps working project renv through initialisation and fail
   writeLines("export(fixture)", file.path(src, "NAMESPACE"))
   writeLines('fixture <- function() "9.8.7"', file.path(src, "R/fixture.R"))
   utils::install.packages(src, lib = sb$library, repos = NULL, type = "source", quiet = TRUE)
+  old <- options(renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  cache <- renv::paths$cache()
+  other <- file.path(cache, "renv", as.character(utils::packageVersion("renv")), "testhash")
+  dir.create(other, recursive = TRUE)
+  stopifnot(file.copy(normalizePath(find.package("renv")), other, recursive = TRUE))
+  client <- file.path(sb$root, "setupClient")
+  dir.create(file.path(client, "R"), recursive = TRUE)
+  writeLines(c("Package: setupClient", "Version: 1.0.0", "Title: Cached Client",
+               "Description: Import the project renv.", "Imports: renv", "Author: Fixture",
+               "Maintainer: Fixture <fixture@example.invalid>", "License: CC0"),
+             file.path(client, "DESCRIPTION"))
+  writeLines(c("import(renv)", "export(fixture)"), file.path(client, "NAMESPACE"))
+  writeLines('fixture <- function() as.character(utils::packageVersion("renv"))',
+             file.path(client, "R/fixture.R"))
+  cached <- file.path(cache, "setupClient", "1.0.0", "testhash")
+  dir.create(cached, recursive = TRUE)
+  utils::install.packages(client, lib = cached, repos = NULL, type = "source", quiet = TRUE)
   repos <- c(local = .empty_repo())
   for (upgrade in c(FALSE, TRUE)) {
     project <- file.path(sb$project, if (upgrade) "upgrade" else "plain")
@@ -29,7 +47,9 @@ test_that("bare setup keeps working project renv through initialisation and fail
       expect_error(renv3_setup(project, upgrade = "9.9.9", repos = repos),
                    "9[.]9[.]9|requested renv release")
     } else {
+      writeLines("library(setupClient)", file.path(project, "analysis.R"))
       expect_identical(renv3_setup(project, repos = repos)$status, "complete")
+      expect_identical(.recovery_run_fixture(library, "setupClient"), "9.8.7")
       expect_true('version <- "9.8.7"' %in% trimws(readLines(file.path(project, "renv/activate.R"))))
     }
     expect_false(file.exists(renv::paths$lockfile(project = project)))

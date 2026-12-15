@@ -117,6 +117,8 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   install <- function(packages) {
     # Carry discovery metadata with the request, including in isolated workers.
     if (isTRUE(prefer_cache) && !is.null(bounds)) {
+      # A cached dependency must not replace the renv used for activation.
+      if (!is.na(.pkg_installed_version("renv", library))) retained <- c(retained, "renv")
       attr(packages, "init_constraints") <- list(bounds = bounds, retained = retained)
     }
     # A cache-first install supplies only a library, so retain the project context above.
