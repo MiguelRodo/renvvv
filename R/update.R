@@ -29,6 +29,11 @@
 #' @param args_update List. Arguments for the update operation. Use `project`
 #'   to target another project and `lockfile` to select packages from an
 #'   explicit lockfile path or a lockfile read with [renv::lockfile_read()].
+#'   Package names in `exclude` are added to `skip` for the update, including
+#'   retries. Use `skip` directly with `prefer_cache` or automatic worker
+#'   delegation. Only staged updates protect skipped packages from changes
+#'   as dependencies. These wrappers reject `check = TRUE` in either argument
+#'   list before starting work. For a preview, use `renv::update(check = TRUE)`.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
 #' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
 #'   binary package repositories (Posit Package Manager on supported Linux
@@ -114,6 +119,9 @@ renv3_update <- function(github = TRUE,
                           details = FALSE,
                           backend = NULL,
                           split_depth = 3L) {
+  args_update <- .update_args(args_update)
+  args_install <- .update_args(args_install)
+  skip <- union(skip, args_update[["exclude"]])
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   if (isTRUE(prefer_cache)) {
@@ -245,6 +253,24 @@ renv3_update <- function(github = TRUE,
 #' @export
 renvvv_update <- renv3_update
 
+
+# Both argument lists feed renv::update(). Check every spelling before
+# deduplication, and keep update-only check arguments out of install retries.
+.update_args <- function(args) {
+  check <- which(names(args) %in% c("c", "ch", "che", "chec", "check"))
+  if (length(check)) {
+    if (length(check) > 1L || !(is.null(args[[check]]) || isFALSE(args[[check]]))) {
+      stop("Only check = FALSE is supported for updates. For a preview use renv::update(check = TRUE).",
+           call. = FALSE)
+    }
+    args[check] <- NULL
+  }
+  if (sum(names(args) %in% "exclude") > 1L) {
+    stop("Supply exclude only once per argument list.", call. = FALSE)
+  }
+  if (!is.null(args[["exclude"]])) .unify_validate_strings(args[["exclude"]], "exclude")
+  args
+}
 
 # The renv reference for a lockfile record: a bare name for repository
 # records, bioc::name, user/repo[/subdir][@ref] for GitHub, git::url[@ref]

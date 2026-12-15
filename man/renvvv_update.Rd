@@ -51,7 +51,12 @@ restoration. Default is \code{FALSE}.}
 
 \item{args_update}{List. Arguments for the update operation. Use \code{project}
 to target another project and \code{lockfile} to select packages from an
-explicit lockfile path or a lockfile read with \code{\link[renv:lockfile_read]{renv::lockfile_read()}}.}
+explicit lockfile path or a lockfile read with \code{\link[renv:lockfile_read]{renv::lockfile_read()}}.
+Package names in \code{exclude} are added to \code{skip} for the update, including
+retries. Use \code{skip} directly with \code{prefer_cache} or automatic worker
+delegation. Only staged updates protect skipped packages from changes
+as dependencies. These wrappers reject \code{check = TRUE} in either argument
+list before starting work. For a preview, use \code{renv::update(check = TRUE)}.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}.}
 
