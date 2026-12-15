@@ -1,0 +1,127 @@
+#' Inspect project requirements and installed packages without restoring
+#'
+#' Compare the selected lockfile, installed metadata and project dependencies.
+#' Ordinary inspection is offline. A successful inspection does not prove
+#' that archives are available or that a project can be reproduced.
+#'
+#' @inheritParams renv3_snapshot
+#' @param check_load If TRUE, probe installed locked or discovered packages
+#'   in separate R processes. Use this only with trusted packages. Their load
+#'   hooks can execute arbitrary code. Defaults to FALSE.
+#' @return Invisibly a list with inspection status, R versions, comparison
+#'   evidence per package and unresolved issues. Source availability is
+#'   untested. The overall comparison can be unverified, incomplete or no_lock.
+#' @examples
+#' \dontrun{
+#' report <- renv3_status()
+#' report$comparison
+#' report$packages
+#' }
+#' @export
+renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
+                         check_load = FALSE) {
+  .provision_project(project)
+  project <- normalizePath(project, winslash = "/", mustWork = TRUE)
+  profile <- .provision_profile(project, profile)
+  old <- Sys.getenv("RENV_PROFILE", unset = NA)
+  on.exit(if (is.na(old)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = old))
+  Sys.setenv(RENV_PROFILE = profile)
+  if (!isTRUE(check_load) && !isFALSE(check_load)) stop("check_load must be TRUE or FALSE.")
+  file <- renv::paths$lockfile(project = project)
+  lock <- if (file.exists(file)) renv::lockfile_read(file)
+  target <- renv::paths$library(project = project)
+  if (is.null(library)) {
+    configured <- any(nzchar(Sys.getenv(c("RENV_PATHS_LIBRARY", "RENV_PATHS_LIBRARY_ROOT",
+                                          "RENV_PATHS_RENV"))))
+    library <- if (!configured && !nzchar(profile) && is.null(lock) && !dir.exists(target) &&
+                   !dir.exists(file.path(project, "renv"))) .libPaths() else target
+  } else {
+    .unify_validate_strings(library, "library")
+    if (!length(library) || any(!dir.exists(library))) stop("Expected existing status libraries.")
+    library <- unique(normalizePath(library, winslash = "/", mustWork = TRUE))
+  }
+  installed <- utils::installed.packages(lib.loc = library, noCache = TRUE)
+  deps <- .project_dependencies(project, errors = "fatal")
+  for (lib in unique(c(library, target))) {
+    deps <- deps[!startsWith(deps$Source, paste0(lib, "/")), , drop = FALSE]
+  }
+  discovered <- unique(deps$Package)
+  requirements <- .populate_requirements(project, lock)
+  issues <- requirements$description_issue
+  records <- lock$Packages
+  base <- .recovery_base_packages()
+  packages <- sort(unique(c(rownames(installed), names(records), discovered)))
+  if (check_load) {
+    tmp <- tempfile("renvvv-status-")
+    stopifnot(dir.create(tmp, mode = "0700"))
+    on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+    probe <- .recovery_probe_script(tmp)
+  }
+  rows <- lapply(packages, function(pkg) {
+    rec <- records[[pkg]]
+    index <- match(pkg, rownames(installed))
+    version <- unname(installed[index, "Version"])
+    path <- if (!is.na(index)) file.path(installed[index, "LibPath"], pkg)
+    if (is.null(path) && pkg %in% base) {
+      path <- file.path(.Library, pkg)
+      version <- .pkg_installed_version(pkg, .Library)
+    }
+    comparison <- if (is.na(version)) "missing" else if (is.null(rec$Version)) {
+      "unlocked"
+    } else if (identical(version, rec$Version)) "match" else if (
+      utils::compareVersion(version, rec$Version) > 0L) "newer" else "older"
+    source <- "not_checked"
+    blockers <- character()
+    load <- "not_checked"
+    dependencies <- "not_checked"
+    relevant <- !is.null(rec) || pkg %in% discovered
+    if (relevant && !is.null(path)) {
+      if (!is.null(rec)) source <- .status_source(path, rec, lock)
+      ok <- tryCatch(.recovery_deps_ok(pkg, dirname(path), NULL, base, extra = library,
+        problem = function(name, version, dep, ...) blockers <<- union(blockers, dep)),
+        error = function(e) NA)
+      dependencies <- if (is.na(ok)) "unknown" else if (ok) "satisfied" else "blocked"
+      if (check_load && isTRUE(ok) && grepl("^[A-Za-z][A-Za-z0-9.]*$", pkg)) {
+        location <- paste(unique(c(library, dirname(path))), collapse = .Platform$path.sep)
+        load <- if (.recovery_loadable(pkg, location, probe)) "loadable" else "failed"
+      }
+    }
+    list(package = pkg, installed = version, locked = rec$Version,
+         discovered = pkg %in% discovered, version_match = comparison,
+         source_match = source, requirements = dependencies, blocked_by = I(blockers),
+         loadability = load, source_availability = "not_checked",
+         stale = requirements$stale[[pkg]])
+  })
+  current <- as.character(getRversion())
+  r <- lock$R$Version
+  failed <- vapply(rows, function(row) {
+    row$version_match %in% c("older", "newer", "missing") ||
+      (row$discovered && row$version_match == "unlocked" && !row$package %in% base) ||
+      row$source_match == "different" || row$requirements == "blocked" ||
+      row$loadability == "failed" || !is.null(row$stale)
+  }, FALSE)
+  comparison <- if (is.null(lock)) "no_lock" else if (length(issues) || any(failed) ||
+    (!is.null(r) && !identical(r, current))) "incomplete" else "unverified"
+  invisible(list(status = "complete", comparison = comparison, libraries = I(library),
+                 lockfile = if (!is.null(lock)) file, profile = profile, packages = rows,
+                 r = list(current = current, locked = r), issues = issues))
+}
+
+.status_source <- function(path, rec, lock) {
+  tryCatch({
+    desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+    bioc <- lock$Bioconductor$Version
+    repo <- .policy_record_repository(rec, unlist(lock$R$Repositories), bioc)
+    if (.policy_origin(desc, rec, repo, bioc, path)) return("match")
+    if (.policy_git(rec) && !is.null(rec$RemoteSha) && !is.na(desc["RemoteSha"]) &&
+        !identical(rec$RemoteSha, unname(desc["RemoteSha"]))) return("different")
+    if (!is.na(repo) && !is.na(desc["RemoteRepos"]) &&
+        !identical(.recovery_url(unname(desc["RemoteRepos"])), repo) &&
+        !(.policy_cran_mirror(repo) && .policy_cran_mirror(desc["RemoteRepos"]))) return("different")
+    "unverified"
+  }, error = function(e) "unverified")
+}
+
+#' @rdname renv3_status
+#' @export
+renvvv_status <- renv3_status

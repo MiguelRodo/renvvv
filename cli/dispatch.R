@@ -8,7 +8,12 @@ if (!requireNamespace("jsonlite", quietly = TRUE)) {
 }
 request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
 
-.inventory <- function(project, library, profile) {
+.inventory <- function(project, library, profile, check_load) {
+  if ("renv3_status" %in% getNamespaceExports("renvvv")) {
+    return(renvvv::renv3_status(project, library, profile, check_load))
+  }
+  if (check_load) stop("Install the matching renvvv tool library for status --load.")
+  # Retain basic inventory with tool libraries predating the R status API.
   lock <- renv::paths$lockfile(project = project)
   locked <- if (file.exists(lock)) renv::lockfile_read(lock)$Packages
   if (is.null(library)) {
@@ -205,7 +210,7 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
       list(status = "complete", versions = versions, project = project, profile = profile,
            libraries = I(ambient), cache = I(renv::paths$cache()))
     },
-    status = .inventory(project, library, profile),
+    status = .inventory(project, library, profile, isTRUE(req$check_load)),
     cache_list = list(status = "complete", entries = renvvv::renv3_cache_list(req$packages)),
     snapshot = {
       result <- renvvv::renv3_snapshot(project, library, req$packages, profile)

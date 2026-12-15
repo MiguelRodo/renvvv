@@ -124,6 +124,10 @@ fn status_and_doctor_leave_the_project_untouched() {
     );
     assert_eq!(status["packages"][0]["package"], "missingFixture");
     assert_eq!(status["packages"][0]["discovered"], true);
+    assert_eq!(status["comparison"], "no_lock");
+    assert_eq!(status["packages"][0]["version_match"], "missing");
+    assert_eq!(status["packages"][0]["loadability"], "not_checked");
+    assert_eq!(status["packages"][0]["source_availability"], "not_checked");
     assert!(status["packages"][0]["installed"].is_null());
     let doctor = json(
         project(ALIAS, root).args(["doctor", "--rscript", "Rscript"]),
@@ -831,4 +835,62 @@ fn status_reports_a_missing_configured_library_without_creating_it() {
         assert!(cli["installed"].is_null());
         assert!(!expected.exists());
     }
+}
+
+#[test]
+fn status_reads_a_relative_branch_lock_with_an_empty_saved_profile() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let path = root.join("project");
+    fs::create_dir_all(path.join("custom")).unwrap();
+    fs::write(path.join("custom/profile"), "").unwrap();
+    fs::write(path.join(".Rprofile"), "stop('no startup')").unwrap();
+    let branch = path.join("branch.lock");
+    fs::copy(path.join("renv.lock"), &branch).unwrap();
+    fs::write(path.join("renv.lock"), "unrelated lock").unwrap();
+    let before = fs::read(&branch).unwrap();
+    let sibling = root.join("sibling");
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("branch.lock"), "sibling lock").unwrap();
+    let run = || {
+        let mut cmd = project(MAIN, root);
+        cmd.env("RENV_PATHS_RENV", "custom")
+            .env("RENV_PATHS_LOCKFILE", "branch.lock");
+        cmd
+    };
+    let status = json(run().arg("status"), "complete");
+    assert!(
+        status["lockfile"]
+            .as_str()
+            .unwrap()
+            .ends_with("/project/branch.lock")
+    );
+    assert_eq!(status["profile"], "");
+    json(
+        run()
+            .args(["install", "cliFixture", "--backend", "native", "--repo"])
+            .arg(format!("CRAN={}", fixture_repo(root))),
+        "complete",
+    );
+    let loaded = json(run().args(["status", "--load"]), "complete");
+    assert_eq!(status["libraries"], loaded["libraries"]);
+    let row = loaded["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["package"] == "cliFixture")
+        .unwrap();
+    assert_eq!(row["loadability"], "loadable");
+    assert_eq!(row["version_match"], "match");
+    assert_eq!(fs::read(&branch).unwrap(), before);
+    assert_eq!(fs::read_to_string(path.join("custom/profile")).unwrap(), "");
+    assert_eq!(
+        fs::read_to_string(path.join("renv.lock")).unwrap(),
+        "unrelated lock"
+    );
+    assert_eq!(
+        fs::read_to_string(sibling.join("branch.lock")).unwrap(),
+        "sibling lock"
+    );
 }
