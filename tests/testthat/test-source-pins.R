@@ -81,6 +81,10 @@ test_that("warm dependencies cannot bypass source pins or block independent root
 
   expect_identical(run(c("cran::dcProbe", "dcProbeUser"), "dcProbe")$status, "complete")
   expect_identical(.recovery_run_fixture(sb$library, "dcProbeUser"), "1.0.0")
+  rejected <- run(c("internal::dcProbe@1.0.0", "dcProbeUser@1.0.0"), "dcProbe")
+  expect_identical(rejected$status, "failed")
+  expect_identical(rejected$packages[[2L]]$outcome, "failed_retained")
+  expect_identical(rejected$packages[[2L]]$reason, rejected$attempt_log[[2L]]$error$message)
 })
 
 test_that("warm transitive dependencies respect the requested repository", {

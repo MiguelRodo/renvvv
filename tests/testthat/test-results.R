@@ -70,6 +70,19 @@ test_that("install records each attempt but verifies only the target library", {
   )
 })
 
+test_that("a matching version can still verify an ordinary installer error", {
+  skip_if_not_installed("testthat", "3.1.7")
+  sb <- .recovery_sandbox()
+  .result_fixture(sb$library, "resultgood", "1.0")
+  testthat::local_mocked_bindings(.install_request = function(...) stop("installer output error"))
+  result <- suppressMessages(renv3_install("resultgood@1.0", backend = "native", details = TRUE,
+    args_install = list(project = sb$project, library = sb$library)))
+  expect_identical(result$attempts, 2L)
+  expect_identical(result$attempt_log[[2L]]$error$category, "unclassified")
+  expect_identical(result$packages[[1L]]$outcome, "already_satisfied")
+  expect_identical(result$status, "complete")
+})
+
 test_that("restore reports skips and blocked dependencies without changing the lockfile", {
   skip_if_not_installed("testthat", "3.1.7")
   project <- .result_tempdir()

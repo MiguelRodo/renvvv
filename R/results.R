@@ -357,7 +357,8 @@ NULL
     code,
     error = function(e) {
       event$state <<- "error"
-      event$error <<- list(category = "unclassified", classes = I(class(e)),
+      category <- if (isTRUE(attr(e, "renvvv.resolution_failed"))) "source_resolution" else "unclassified"
+      event$error <<- list(category = category, classes = I(class(e)),
                            message = .condition_message(e))
     },
     warning = function(w) event$warnings <<- c(event$warnings, conditionMessage(w))
@@ -434,9 +435,8 @@ NULL
     events <- Filter(function(event) package %in% event$packages, report$events)
     primary <- Filter(function(event) event$library == library &&
                         event$backend != "renv-cache", events)
-    error <- if (length(primary)) {
-      primary[[length(primary)]]$error$message
-    }
+    last <- if (length(primary)) primary[[length(primary)]]
+    error <- last$error$message
     fallback <- if (report$fallback != library &&
                     any(vapply(events, function(x) x$library == report$fallback,
                                logical(1)))) list(
@@ -530,6 +530,10 @@ NULL
     } else if (report$operation == "restore" && match == "different") {
       reason <- if (!is.null(error)) error else "Installed metadata differs from the lockfile."
       if (retained && !is.null(error)) "failed_retained" else "failed"
+    } else if (length(last$packages) == 1L && identical(last$error$category, "source_resolution")) {
+      # A matching installed version cannot verify unresolved dependency pins.
+      reason <- error
+      if (retained) "failed_retained" else "failed"
     } else if (report$operation == "install" && match == "different") {
       reason <- if (!is.null(error)) error else "Installed metadata differs from the request."
       if (retained && !is.null(error)) "failed_retained" else "failed"

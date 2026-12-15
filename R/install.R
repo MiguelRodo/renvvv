@@ -398,6 +398,7 @@ renvvv_install <- renv3_install
             if (!is.null(selection)) " with native renv", ".")
 
   failed_final <- character(0)
+  unresolved <- 0L
 
   # When source resolution failed, the individual call is the first install.
   retry_worker <- windows && isTRUE(attr(batch_error, "renvvv.resolution_failed")) &&
@@ -446,6 +447,10 @@ renvvv_install <- renv3_install
           cli::cli_alert_danger("Error installing {.pkg {nm}}.")
           message("Error: ", .condition_message(e))
           failed_final <<- c(failed_final, nm)
+        } else if (isTRUE(attr(e, "renvvv.resolution_failed"))) {
+          unresolved <<- unresolved + 1L
+          cli::cli_alert_danger("Could not resolve source requirements for {.pkg {nm}}.")
+          message("Error: ", .condition_message(e))
         } else {
           cli::cli_alert_warning("renv reported an error, but {.pkg {nm}} is installed.")
         }
@@ -457,7 +462,8 @@ renvvv_install <- renv3_install
     cli::cli_alert_danger("The following package(s) ultimately failed to install: {.pkg {failed_final}}")
   }
   if (is.null(report)) .strategy("Install finished after individual retries. ",
-                                 length(failed_final), " still missing.")
+                                 length(failed_final), " still missing.",
+                                 if (unresolved) paste0(" ", unresolved, " retained with unresolved source requirements."))
 
   invisible(TRUE)
 }

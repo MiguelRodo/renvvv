@@ -81,11 +81,11 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
   })
   on.exit(options(old), add = TRUE)
   messages <- character()
-  run <- function(packages, ..., library = tempfile(tmpdir = sb$root)) {
+  run <- function(packages, ..., library = tempfile(tmpdir = sb$root), details = TRUE) {
     calls <<- messages <<- character()
     args <- list(project = sb$project, library = library,
                  type = "source", repos = c(CRAN = fx$repo), ...)
-    withCallingHandlers(renv3_install(packages, args_install = args, details = TRUE),
+    withCallingHandlers(renv3_install(packages, args_install = args, details = details),
       message = function(m) {
         messages <<- c(messages, conditionMessage(m))
         invokeRestart("muffleMessage")
@@ -189,6 +189,22 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
   expect_identical(tools::md5sum(desc), before)
   expect_identical(.recovery_run_fixture(warm, "dcProbe"), "1.0.0")
   expect_identical(.recovery_run_fixture(warm, "dcZAfter"), "1.0.0")
+
+  # A matching installed client does not prove its Git dependency was resolved.
+  expect_identical(run("dcProbeUser", library = warm)$status, "complete")
+  refs <- c("dcProbe=team/privateTools@v1", "dcProbeUser@1.0.0")
+  retained <- run(c(refs, "dcABefore"), exclude = "dcProbe", library = warm)
+  expect_identical(retained$status, "partial")
+  client <- retained$packages[[2L]]
+  expect_identical(client$outcome, "failed_retained")
+  expect_identical(client$reason, "Git metadata is unavailable for dcProbe.")
+  expect_identical(client$before, client$after)
+  expect_identical(client$attempts, 2L)
+  expect_identical(.recovery_run_fixture(warm, "dcProbeUser"), "1.0.0")
+  expect_identical(.recovery_run_fixture(warm, "dcABefore"), "1.0.0")
+  expect_true(run(refs, exclude = "dcProbe", library = warm, details = FALSE))
+  expect_true(any(grepl("1 retained with unresolved source requirements", messages, fixed = TRUE)))
+  expect_false(any(grepl("reported an error, but", messages, fixed = TRUE)))
 
   unrelated <- run(c("dcProbe=team/privateTools@v1", "dcMissing"), include = "dcMissing")
   expect_match(unrelated$attempt_log[[1L]]$error$message, "dcMissing")
