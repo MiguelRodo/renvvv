@@ -257,13 +257,18 @@ installation. A candidate can still fail to build or resolve. Git,
 Bioconductor and missing index entries appear as `unverified` and make
 the review partial. When an isolated worker might use different repositories,
 the preview checks the lockfile repositories too. It marks conflicting
-candidates as `unverified`. A complete preview can include pending updates.
+candidates as `unverified`. When a mirror or package type setting rules
+out that worker, the preview checks only the selected repositories.
+A complete preview can include pending updates.
 Nested `check = TRUE` requests and previews of a combined restore and
 update are refused before installation.
 
 Use `args_update = list(exclude = c("pkgA", "pkgB"))` to omit roots during
 update retries. Use `skip` for both phases of a combined restore and update.
 Only staged updates protect held packages from transitive changes.
+On Windows, renv can report a lost worker connection as an installation
+failure. If the only outstanding repository update fails this way and
+the staged version is unchanged, renvvv retries it once.
 
 To wait for compiled binaries, set the project's `update.filter` with
 `renv::settings$update.filter(c("win.binary", "mac.binary.big-sur-arm64"))`

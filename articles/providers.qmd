@@ -46,6 +46,9 @@ source build use `renv3_install("pkg", args_install = list(type = "source"))`
 with a source repository. Direct source-only requests reject `/bin/linux/`
 paths, including R-universe binary repositories. With PPM disabled, supply
 the source URL directly because renv skips conversion of PPM binary paths.
+With renv 1.3.1, a direct source install can add a verified repository
+build to an enabled cache if the package and version are absent. A new
+source build leaves existing cache entries for that version untouched.
 For a staged restore use `prefer_binaries = FALSE`
 to skip additional binary discovery. Verified cache entries and explicit
 release pins still apply.
