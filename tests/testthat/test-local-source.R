@@ -112,7 +112,7 @@ test_that("checkout mappings cannot fall back to remote Git during a transaction
     Source = "git", RemoteType = "git", RemoteUrl = "https://example.invalid/team/mono",
     RemoteSha = strrep("a", 40))))
   args <- list(project = sb$project, library = sb$library, lockfile = lock)
-  testthat::local_mocked_bindings(restore = function(...) stop("unexpected restore"), .package = "renv")
+  testthat::local_mocked_bindings(restore = function(transactional = FALSE, ...) stop("unexpected restore"), .package = "renv")
   expect_error(renv3_restore(args_restore = args, binary_policy = "exact_then_newer",
                              transactional = TRUE, git_sources = c(dcProbe = "vendor")),
                "Local sources require staged recovery: transactional")
