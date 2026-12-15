@@ -44,16 +44,24 @@ test_that("bare setup keeps working project renv through initialisation and fail
     before <- checksums()
     expect_identical(.recovery_run_fixture(library, "renv"), "9.8.7")
     if (upgrade) {
+      dir.create(file.path(library, "existingClient"))
+      writeLines(c("Package: existingClient", "Version: 1.0.0", "Imports: setupClient"),
+                 file.path(library, "existingClient", "DESCRIPTION"))
       expect_error(renv3_setup(project, upgrade = "9.9.9", repos = repos),
                    "9[.]9[.]9|requested renv release")
+      expect_false(dir.exists(file.path(library, "setupClient")))
     } else {
       writeLines("library(setupClient)", file.path(project, "analysis.R"))
       expect_identical(renv3_setup(project, repos = repos)$status, "complete")
-      expect_identical(.recovery_run_fixture(library, "setupClient"), "9.8.7")
-      expect_true('version <- "9.8.7"' %in% trimws(readLines(file.path(project, "renv/activate.R"))))
     }
+    expect_true('version <- "9.8.7"' %in% trimws(readLines(file.path(project, "renv/activate.R"))))
     expect_false(file.exists(renv::paths$lockfile(project = project)))
     expect_identical(checksums(), before)
+    if (upgrade) {
+      renv3_init(project, packages = "setupClient", snapshot = FALSE)
+      expect_identical(checksums(), before)
+    }
+    expect_identical(.recovery_run_fixture(library, "setupClient"), "9.8.7")
     expect_identical(.recovery_run_fixture(library, "renv"), "9.8.7")
   }
 })
@@ -391,4 +399,23 @@ test_that("rechecking a version keeps discovery failures for the same package", 
   expect_false(isTRUE(populate$scan$version_only))
   verify <- .setup_verify(list(populate = populate), sb$library, requirements)
   expect_identical(verify$unresolved$stats, "Discovery failed")
+})
+
+test_that("unlocked setup uses explicit repositories before any update and restores caller options", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  ambient <- c(CRAN = fx$old)
+  old <- options(renv.config.pak.enabled = FALSE, repos = ambient,
+                 renv.config.repos.override = ambient, renvvv.provision.keep_repos = FALSE)
+  on.exit(options(old), add = TRUE)
+  writeLines("library(dcUp)", file.path(sb$project, "analysis.R"))
+
+  run <- renv3_setup(sb$project, repos = c(CRAN = fx$new), update = TRUE, prefer_binaries = FALSE)
+  expect_identical(run$phases$populate$packages[[1L]]$after$version, "2.0.0")
+  expect_identical(.recovery_run_fixture(run$library, "dcUp"), "2.0.0")
+  expect_false(file.exists(run$lockfile))
+  expect_identical(getOption("repos"), ambient)
+  expect_identical(getOption("renv.config.repos.override"), ambient)
+  expect_false(getOption("renvvv.provision.keep_repos"))
 })

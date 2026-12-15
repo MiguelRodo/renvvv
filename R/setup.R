@@ -89,7 +89,13 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     empty <- .provision_result(.provision_begin("populate", character(), library = library, use_pak = FALSE))
     phases$populate <- .populate_discover(c(target, list(lockfile = lock)), requirements, pin,
                                          empty, prefer_binaries, ncpus, TRUE)
-  } else {
+  }
+  if (!is.null(repos) && (is.null(lock) || update)) {
+    # Apply explicit repositories only after locked restoration and discovery.
+    repo_opts <- options(renv.config.repos.override = repos, renvvv.provision.keep_repos = TRUE)
+    on.exit(options(repo_opts), add = TRUE)
+  }
+  if (is.null(lock)) {
     phases$populate <- renv3_populate(project, prefer_binaries = prefer_binaries, ncpus = ncpus)
     phases$populate$operation <- "populate"
   }
@@ -108,9 +114,6 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
                                                          use_pak = FALSE))
     } else {
       if (!is.null(repos)) {
-        # The automatic worker takes its repositories from the lockfile.
-        update_opts <- options(renv.config.repos.override = repos, renvvv.provision.keep_repos = TRUE)
-        on.exit(options(update_opts), add = TRUE)
         .strategy("Use the supplied update repositories in the current session.")
       }
       phases$update <- renv3_update(args_update = args, args_install = target, skip = "renv",

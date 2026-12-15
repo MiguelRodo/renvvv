@@ -97,6 +97,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   library <- renv::paths$library(project = project)
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
 
+  check_dependencies <- is.null(packages) || length(packages) > 0L
   bounds <- NULL
   retained <- character()
   if (is.null(packages)) {
@@ -115,10 +116,12 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   args_install <- list(library = library)
   if (!isTRUE(prefer_cache)) args_install$project <- project
   install <- function(packages) {
-    # Carry discovery metadata with the request, including in isolated workers.
-    if (isTRUE(prefer_cache) && !is.null(bounds)) {
+    if (isTRUE(prefer_cache)) {
       # A cached dependency must not replace the renv used for activation.
-      if (!is.na(.pkg_installed_version("renv", library))) retained <- c(retained, "renv")
+      if (!is.na(.pkg_installed_version("renv", library)) &&
+          !"renv" %in% vapply(packages, .extract_pkg_name, character(1))) {
+        retained <- c(retained, "renv")
+      }
       attr(packages, "init_constraints") <- list(bounds = bounds, retained = retained)
     }
     # A cache-first install supplies only a library, so retain the project context above.
@@ -137,7 +140,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   # Dependencies satisfied only by the caller's libraries must also be in the
   # project library, or the project cannot load them and the snapshot fails.
   attempted <- character()
-  repeat {
+  while (check_dependencies) {
     missing <- setdiff(.init_missing_deps(library), attempted)
     if (!length(missing)) break
     attempted <- c(attempted, missing)
