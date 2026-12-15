@@ -203,17 +203,44 @@ renvvv_install <- renv3_install
                                       selection = NULL, split_depth = 3L) {
   # Extract pure package names from references (e.g. "user/repo@v1" -> "repo")
   pkg_names <- vapply(packages, .extract_pkg_name, character(1))
-  pins <- character()
+  pins <- list()
   # Native renv filters roots before building the dependency graph. Filter
   # before logging attempts so individual retries honour the same selection.
   if (identical(getOption("renvvv.provider.type"), "source") &&
       (length(args_install$include) || length(args_install$exclude))) {
+    # Git repositories can declare a different package name. Resolve once,
+    # before filtering, so retries use both the same name and the same commit.
+    git <- which(grepl("/", packages, fixed = TRUE))
+    if (length(git) && (!"retrieve" %in% getNamespaceExports("renv") ||
+                        !"destdir" %in% names(formals(renv::retrieve)))) {
+      stop("Filtered Git installs require renv::retrieve(destdir = ...).", call. = FALSE)
+    }
+    for (i in git) {
+      record <- tryCatch(suppressWarnings(renv::record(
+        unname(packages[i]), project = args_install$project, lockfile = list(), enrich = FALSE
+      )$Packages[[1L]]), error = function(e) NULL)
+      if (!.policy_git(record)) {
+        # A missing local path fails only when renv traverses this dependency,
+        # without looking for a repository namesake or retrying the failed ref.
+        record <- list(Package = sub("[.]git$", "", pkg_names[[i]]), Source = "Local",
+                       Path = tempfile("unresolved-remote-"))
+      }
+      pkg <- record$Package
+      pins[[pkg]] <- record
+      packages[i] <- pkg_names[i] <- pkg
+      if (!is.null(report)) {
+        report$packages[[i]]$package <- pkg
+        report$packages[[i]]["before"] <- list(.provision_installed(pkg, report$library))
+        if (.policy_git(record)) report$packages[[i]]$requested <- .provision_identity(record)
+      }
+    }
     keep <- !pkg_names %in% args_install$exclude
     if (length(args_install$include)) keep <- keep & pkg_names %in% args_install$include
     .provision_note(report, pkg_names[!keep], "skipped", "Filtered by include or exclude.")
     if (!any(keep)) return(invisible(TRUE))
     if (!isFALSE(args_install$dependencies)) {
-      pins <- packages[!keep & !grepl("^[A-Za-z][A-Za-z0-9.]*$", packages)]
+      omitted <- packages[!keep & !grepl("^[A-Za-z][A-Za-z0-9.]*$", packages)]
+      pins <- c(pins, as.list(unname(omitted)))
     }
     packages <- packages[keep]
     pkg_names <- pkg_names[keep]

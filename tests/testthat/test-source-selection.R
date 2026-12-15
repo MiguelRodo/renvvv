@@ -53,3 +53,67 @@ test_that("excluded roots remain available as pinned dependencies of selected cl
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
   expect_identical(.recovery_run_fixture(sb$library, "dcLeft"), "1.0.0")
 })
+
+test_that("source filters use the declared GitHub package and isolate inaccessible pins", {
+  skip_on_cran()
+  skip_if_not("enrich" %in% names(formals(renv::record)))
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  sha <- strrep("a", 40L)
+  ref <- "team/toolsRepo@v1"
+  calls <- character()
+  pat <- Sys.getenv("GITHUB_PAT", unset = NA)
+  Sys.setenv(GITHUB_PAT = "offline-fixture")
+  on.exit(if (is.na(pat)) Sys.unsetenv("GITHUB_PAT") else Sys.setenv(GITHUB_PAT = pat), add = TRUE)
+  old <- options(renv.download.override = function(url, destfile, ...) {
+    calls <<- c(calls, url)
+    if (startsWith(url, paste0(fx$repo, "/"))) return(utils::download.file(url, destfile, ...))
+    if (!startsWith(url, "https://api.github.com/repos/team/toolsRepo/")) stop("Unavailable")
+    if (endsWith(url, "/commits/v1")) {
+      writeLines(sha, destfile)
+    } else if (endsWith(url, paste0("/contents/DESCRIPTION?ref=", sha))) {
+      file.copy(file.path(fx$workspace, "dcProbe", "DESCRIPTION"), destfile)
+    } else if (endsWith(url, paste0("/tarball/", sha))) {
+      file.copy(file.path(fx$workspace, "repo", "src", "contrib", "dcProbe_1.0.0.tar.gz"), destfile)
+    } else stop("Unavailable")
+    0L
+  })
+  on.exit(options(old), add = TRUE)
+  run <- function(packages, ...) {
+    calls <<- character()
+    args <- list(project = sb$project, library = tempfile(tmpdir = sb$root),
+                 type = "source", repos = c(CRAN = fx$repo), ...)
+    suppressMessages(renv3_install(packages, args_install = args, details = TRUE))
+  }
+  excluded <- run(c(ref, "dcZAfter"), exclude = "dcProbe")
+  expect_identical(excluded$status, "complete")
+  expect_identical(excluded$packages[[1L]]$package, "dcProbe")
+  expect_identical(excluded$packages[[1L]]$outcome, "skipped")
+  expect_false(any(grepl("/tarball/", calls, fixed = TRUE)))
+  expect_false(dir.exists(file.path(excluded$packages[[1L]]$library, "dcProbe")))
+  expect_identical(.recovery_run_fixture(excluded$packages[[1L]]$library, "dcZAfter"), "1.0.0")
+
+  included <- run(c(ref, "dcMissing"), include = c("dcProbe", "dcMissing"))
+  expect_identical(included$status, "partial")
+  expect_identical(included$packages[[1L]]$package, "dcProbe")
+  expect_identical(included$packages[[1L]]$outcome, "installed")
+  expect_true("dcProbe" %in% unlist(lapply(included$attempt_log, `[[`, "packages")))
+  expect_equal(sum(endsWith(calls, "/commits/v1")), 1L)
+  expect_identical(.recovery_run_fixture(included$packages[[1L]]$library, "dcProbe"), "1.0.0")
+
+  client <- run(c(ref, "dcProbeUser"), exclude = "dcProbe")
+  expect_identical(client$status, "complete")
+  expect_identical(.recovery_run_fixture(client$packages[[1L]]$library, "dcProbeUser"), "1.0.0")
+  desc <- read.dcf(file.path(client$packages[[1L]]$library, "dcProbe", "DESCRIPTION"))
+  expect_identical(unname(desc[1L, "RemoteSha"]), sha)
+
+  independent <- run(c("dcZAfter", "team/privatePkg@v1"), include = "dcZAfter")
+  expect_identical(independent$status, "complete")
+  expect_identical(.recovery_run_fixture(independent$packages[[1L]]$library, "dcZAfter"), "1.0.0")
+
+  blocked <- run(c("team/dcProbe@v1", "dcProbeUser", "dcZAfter"), exclude = "dcProbe")
+  expect_identical(blocked$status, "partial")
+  expect_false(any(dir.exists(file.path(blocked$packages[[1L]]$library, c("dcProbeUser", "dcProbe")))))
+  expect_false(any(grepl("/dcProbe_", calls, fixed = TRUE)))
+  expect_identical(.recovery_run_fixture(blocked$packages[[1L]]$library, "dcZAfter"), "1.0.0")
+})

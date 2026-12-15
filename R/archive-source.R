@@ -215,7 +215,9 @@
   if (length(pins)) {
     # An omitted root can still pin a dependency. retrieve() needs a path
     # to distinguish these records from the roots it should download.
-    lock <- renv::record(c(specs, as.list(pins)), project = args$project,
+    # Named Git pins already include the resolved record for selected roots.
+    specs <- specs[!roots %in% names(pins)]
+    lock <- renv::record(c(specs, unname(pins)), project = args$project,
                          lockfile = list(), enrich = FALSE)
     remotes <- Filter(.policy_git, lock$Packages)
     lockfile <- file.path(dir, "requests.lock")
