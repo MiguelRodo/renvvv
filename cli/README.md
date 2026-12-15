@@ -127,7 +127,9 @@ The `bioconductor` report records the locked and target releases. Migrated
 packages are substitutions and the original lockfile stays unchanged.
 
 For both locked restore modes, `RENV_CONFIG_REPOS_OVERRIDE=CRAN=https://mirror.example/cran`
-selects a mirror before any provider checks. Match the lockfile's repository
+selects a mirror before any provider checks. The `--repo NAME=URL` option
+on `restore` or `restore --exact` takes precedence over this
+environment variable. Match the lockfile's repository
 names. The operation stays in the calling R process and a conflicting pinned
 private URL stops the restore. Set `RENV_CONFIG_PPM_ENABLED=FALSE` to disable
 automatic public PPM discovery while retaining explicitly configured URLs.
@@ -195,10 +197,11 @@ With a lockfile, status inspects the restore target even before it exists.
 To compare a standalone snapshot with your ordinary R library instead,
 pass that library explicitly. Use `--library DIR` for an explicit target, repeatable in search order for
 status and snapshot. Use `--cache DIR` for a cache root. Install, update and
-prewarm accept `--backend native|auto|pak`. Install, update, setup and upgrade
-accept repeated `--repo NAME=URL`. An explicit renv version checks the
+prewarm accept `--backend native|auto|pak`. Install, update, setup, upgrade,
+`restore` and `restore --exact` accept repeated `--repo NAME=URL`.
+An explicit renv version checks the
 repositories in order, including their archives. The main branch uses GitHub. Use repository
-URLs without embedded credentials. Restore uses the project's locked sources.
+URLs without embedded credentials. Restore defaults to the project's locked sources.
 Operations that can rewrite renv infrastructure require the standard
 project-local renv directory. Linked startup files are refused before
 initialisation. Use a dedicated package library outside the tool library.

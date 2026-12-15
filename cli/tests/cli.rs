@@ -201,21 +201,18 @@ fn locked_restores_honor_repository_overrides_before_delegation() {
     let mirror = root.join("mirror");
     fs::create_dir(&mirror).unwrap();
     fs::rename(root.join("repo"), mirror.join("repo")).unwrap();
-    for (name, flags) in [("ordinary", &[][..]), ("strict", &["--exact"])] {
+    let selected = format!("CRAN={}", fixture_repo(&mirror));
+    for name in ["ordinary", "strict"] {
         let target = root.join(name);
-        let result = json(
-            project(MAIN, root)
-                .env_remove("RENV_CONFIG_PAK_ENABLED")
-                .env(
-                    "RENV_CONFIG_REPOS_OVERRIDE",
-                    format!("CRAN={}", fixture_repo(&mirror)),
-                )
-                .arg("restore")
-                .args(flags)
-                .arg("--library")
-                .arg(&target),
-            "complete",
-        );
+        let mut cmd = project(MAIN, root);
+        cmd.env_remove("RENV_CONFIG_PAK_ENABLED").arg("restore");
+        if name == "ordinary" {
+            cmd.env("RENV_CONFIG_REPOS_OVERRIDE", &selected);
+        } else {
+            // The explicit mirror must beat the now unavailable ambient URL.
+            cmd.args(["--exact", "--repo"]).arg(&selected);
+        }
+        let result = json(cmd.arg("--library").arg(&target), "complete");
         assert_eq!(result["selected_backend"], "native", "{result}");
         verify_fixture(root, &target);
         assert_eq!(fs::read(&lock).unwrap(), bytes);
