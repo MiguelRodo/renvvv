@@ -202,6 +202,9 @@ renvvv_provision <- renv3_provision
       stop("Invalid or worker-controlled entries in ", arg, ".")
     }
   }
+  if (isTRUE(args$transactional)) stop("The worker cannot promise a transactional restore.")
+  .check_operation_controls(operation, args_restore = args$args_restore,
+                            args_update = args$args_update, args_install = args$args_install)
 }
 
 .provision_execute <- function(engine, operation, project, library, cache, profile,

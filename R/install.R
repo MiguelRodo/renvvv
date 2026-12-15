@@ -110,6 +110,8 @@ renv3_install <- function(packages,
                            split_depth = 3L) {
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  backend <- .check_operation_controls("install", args_install = args_install,
+                                       backend = backend, use_pak = use_pak)
   if (isTRUE(prefer_cache)) {
     .check_cache_options(args_install = args_install)
     args_install$project <- attr(packages, "init_constraints")$project

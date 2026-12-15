@@ -24,8 +24,8 @@
 #'   to install and is not currently available. Default is `TRUE`.
 #' @param prompt Logical. Whether to prompt for user confirmation during renv
 #'   operations. Default is `FALSE`.
-#' @param transactional Logical. Whether to use transactional package
-#'   restoration. Default is `FALSE`.
+#' @param transactional Must be `FALSE`. Independent update retries cannot
+#'   provide one transaction for the entire library.
 #' @param args_update List. Arguments for the update operation. Use `project`
 #'   to target another project and `lockfile` to select packages from an
 #'   explicit lockfile path or a lockfile read with [renv::lockfile_read()].
@@ -129,6 +129,8 @@ renv3_update <- function(github = TRUE,
   skip <- union(skip, args_update[["exclude"]])
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  .check_operation_controls("update", transactional, args_update = args_update,
+                            args_install = args_install)
   if (isTRUE(prefer_cache)) {
     .check_cache_options(
       transactional = transactional,
