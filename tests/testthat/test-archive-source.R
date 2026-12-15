@@ -152,7 +152,7 @@ test_that("verified direct source builds populate an empty cache for offline res
     stopifnot(file.rename(waiting, version))
     records
   })
-  for (rebuild in list(TRUE, c("other", pkg))) {
+  for (rebuild in list(TRUE, c("other", pkg), "*", c("other", NA_character_))) {
     expect_true(file.rename(version, waiting))
     expect_identical(install(rebuild), "changed")
     expect_identical(.recovery_run_fixture(dirname(cached$path), pkg), "original")
