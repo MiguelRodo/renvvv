@@ -166,19 +166,12 @@ activating an unrelated working directory. Use `args_restore` or
 ### Preview updates and hold packages
 
 **In renvvv v0.14.0, passing `check = TRUE` to an update wrapper can
-install updates.** Use the native preview below. It temporarily disables
-pak because renv 1.3.1 can send packages to pak for installation before
-it checks `check = TRUE`.
-
-```r
-local({
-  old <- options(renv.config.pak.enabled = FALSE)
-  tryCatch({
-    stopifnot(isFALSE(renv::config$pak.enabled()))
-    renv::update(check = TRUE)
-  }, finally = options(old))
-})
-```
+install updates.** In renv 1.3.1, even `renv::update(check = TRUE)` can
+install packages through pak before processing the preview request.
+With pak disabled, renv can still install a missing BiocManager while
+looking up Bioconductor repositories. To avoid changes to your working
+project, inspect updates in a disposable project copy with a separate
+library.
 
 In the development version, `renv3_update()` and
 `renv3_restore_and_update()` reject preview requests before changing the

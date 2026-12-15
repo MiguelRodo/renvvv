@@ -56,10 +56,12 @@ Package names in \code{exclude} are added to \code{skip} for the update, includi
 retries. Use \code{skip} directly with \code{prefer_cache} or automatic worker
 delegation. Only staged updates protect skipped packages from changes
 as dependencies. These wrappers reject \code{check = TRUE} in either argument
-list before starting work. For a native preview, disable renv's pak integration
-and confirm \code{renv::config$pak.enabled()} is \code{FALSE} before calling
-\code{renv::update(check = TRUE)}. Otherwise pak can install packages
-before renv processes the preview request.}
+list before starting work.
+In renv 1.3.1, \code{renv::update(check = TRUE)} can install packages through
+pak before processing the preview request. Even with pak disabled, renv
+can install a missing BiocManager to find Bioconductor repositories.
+To avoid changes to your working project, inspect updates in a disposable
+project copy with a separate library.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}.}
 

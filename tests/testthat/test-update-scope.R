@@ -12,7 +12,7 @@ test_that("update previews are refused before activation, delegation or restore"
   for (update in list(renv3_update, renvvv_update, renv3_restore_and_update,
                       renvvv_restore_and_update)) {
     expect_error(update(args_update = list(check = TRUE)),
-                 "preview, disable renv's pak integration before calling renv::update")
+                 "renv::update.*pak.*BiocManager even with pak disabled.*disposable.*separate library")
     expect_error(update(args_install = list(check = TRUE)), "renv::update")
     expect_error(update(args_update = list(che = TRUE)), "renv::update")
     expect_error(update(args_update = list(check = FALSE, check = TRUE)), "renv::update")

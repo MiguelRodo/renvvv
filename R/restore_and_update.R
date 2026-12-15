@@ -32,10 +32,12 @@
 #' @param args_update List. Update arguments as in [renv3_update()].
 #'   `exclude` applies only to the update phase. A preview request
 #'   (`check = TRUE`) in `args_update` or `args_install` is rejected before
-#'   restoration. For a native preview, disable renv's pak integration
-#'   and confirm `renv::config$pak.enabled()` is `FALSE` before calling
-#'   `renv::update(check = TRUE)`. Otherwise pak can install packages
-#'   before renv processes the preview request.
+#'   restoration.
+#'   In renv 1.3.1, `renv::update(check = TRUE)` can install packages through
+#'   pak before processing the preview request. Even with pak disabled, renv
+#'   can install a missing BiocManager to find Bioconductor repositories.
+#'   To avoid changes to your working project, inspect updates in a disposable
+#'   project copy with a separate library.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
 #' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
 #'   binary package repositories (Posit Package Manager on supported Linux
