@@ -96,6 +96,39 @@ test_that("native setup and population reject libraries that contain the project
   expect_identical(tools::md5sum(c(marker, path)), before)
 })
 
+test_that("native provisioning rejects cache targets even when cache reuse is disabled", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.pak.enabled = FALSE, renv.config.cache.symlinks = FALSE)
+  on.exit(options(old), add = TRUE)
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  cache <- renv::paths$cache()[1L]
+  for (version in c("1.0.0", "2.0.0")) {
+    entry <- file.path(cache, "dcABefore", version, "testhash", "dcABefore")
+    dir.create(entry, recursive = TRUE)
+    writeLines(c("Package: dcABefore", paste("Version:", version)), file.path(entry, "DESCRIPTION"))
+  }
+  checksums <- function() {
+    tools::md5sum(c(path, list.files(cache, recursive = TRUE, full.names = TRUE, all.files = TRUE)))
+  }
+  before <- checksums()
+  targets <- c(cache, dirname(cache), file.path(cache, "new-library"))
+  alias <- file.path(sb$root, "alias")
+  if (suppressWarnings(file.symlink(cache, alias))) targets <- c(targets, alias)
+  for (target in targets) {
+    expect_error(renv3_setup(sb$project, target), "overlap the renv cache")
+    expect_error(renv3_populate(sb$project, target), "overlap the renv cache")
+  }
+  Sys.setenv(RENV_CONFIG_CACHE_ENABLED = "FALSE")
+  expect_error(renv3_restore(args_restore = list(library = cache, lockfile = lock),
+                             backend = "native"), "overlap the renv cache")
+  expect_false(dir.exists(file.path(cache, "new-library")))
+  expect_identical(checksums(), before)
+})
+
 test_that("bare setup refuses an unidentified renv directory before writing", {
   skip_on_cran()
   sb <- .recovery_sandbox()

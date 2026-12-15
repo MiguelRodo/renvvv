@@ -175,9 +175,16 @@ NULL
 
 .provision_target_args <- function(args) {
   .provision_project(args$project)
+  if (!is.null(args$project) && is.null(args$library)) {
+    args$library <- renv::paths$library(project = args$project)
+  }
+  library <- .provision_library(args$library)
   if (!is.null(args$project)) {
-    if (is.null(args$library)) args$library <- renv::paths$library(project = args$project)
-    .provision_check_project_library(.provision_library(args$project), .provision_library(args$library))
+    .provision_check_project_library(.provision_library(args$project), library)
+  }
+  # Publishing a package at the cache root would replace all its cached versions.
+  if (.provision_overlaps(library, vapply(renv::paths$cache(), .provision_library, ""))) {
+    stop("The target library must not overlap the renv cache.", call. = FALSE)
   }
   args
 }
