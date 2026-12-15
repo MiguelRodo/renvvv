@@ -605,6 +605,50 @@ test_that("unlocked setup reports incomplete discovery and installs readable scr
   expect_identical(tools::md5sum(run$lockfile), before)
 })
 
+test_that("unlocked setup upgrades a cached dependency to meet the active profile minimum", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.pak.enabled = FALSE, renv.config.cache.enabled = TRUE)
+  profile <- Sys.getenv("RENV_PROFILE", unset = NA)
+  root <- Sys.getenv("RENV_PATHS_LIBRARY", unset = NA)
+  on.exit({
+    options(old)
+    if (is.na(profile)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = profile)
+    if (is.na(root)) Sys.unsetenv("RENV_PATHS_LIBRARY") else Sys.setenv(RENV_PATHS_LIBRARY = root)
+  }, add = TRUE)
+  Sys.setenv(RENV_PATHS_LIBRARY = sb$library)
+  Sys.unsetenv("RENV_PROFILE")
+  default <- renv::paths$library(project = sb$project)
+  Sys.setenv(RENV_PROFILE = "dev")
+  dev <- renv::paths$library(project = sb$project)
+  writeLines(c("Package: demo", "Version: 0.1",
+               "Config/renv/profiles/dev/dependencies: dcNew (>= 3.0.0)"),
+             file.path(sb$project, "DESCRIPTION"))
+  if (utils::packageVersion("renv") < "1.3.1") {
+    skip_if_not("dcNew" %in% renv::dependencies(sb$project, progress = FALSE)$Package,
+                "This renv version does not discover profile dependencies")
+  }
+
+  fx <- .recovery_update_fixture()
+  for (lib in c(default, dev)) {
+    dir.create(lib, recursive = TRUE, showWarnings = FALSE)
+    utils::install.packages("dcNew", lib = lib, repos = c(CRAN = fx$old),
+                            type = "source", quiet = TRUE)
+  }
+  expect_identical(.recovery_run_fixture(dev, "dcNew"), "1.0.0")
+  cached <- renv::paths$cache("dcNew", "3.0.0", "testhash")
+  dir.create(cached, recursive = TRUE)
+  utils::install.packages(fx$newer, lib = cached, repos = NULL, type = "source", quiet = TRUE)
+
+  run <- renv3_setup(sb$project, repos = c(CRAN = .empty_repo()), prefer_binaries = FALSE)
+  expect_identical(run$status, "complete")
+  expect_identical(run$library, dev)
+  expect_identical(.recovery_run_fixture(dev, "dcNew"), "3.0.0")
+  expect_identical(.recovery_run_fixture(default, "dcNew"), "1.0.0")
+  expect_false(file.exists(run$lockfile))
+  expect_false(file.exists(file.path(sb$project, "renv.lock")))
+})
+
 test_that("unlocked setup uses the target project's cache when the active project disables it", {
   skip_on_cran()
   sb <- .recovery_sandbox()

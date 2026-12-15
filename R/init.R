@@ -221,7 +221,8 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
 }
 
 .init_bounds <- function(deps, lockfile) {
-  bounds <- deps[deps$Type %in% c("Depends", "Imports", "LinkingTo") &
+  fields <- .project_description_fields(Sys.getenv("RENV_PROFILE"))
+  bounds <- deps[deps$Type %in% fields &
                    nzchar(deps$Require), c("Package", "Require", "Version")]
   if (file.exists(lockfile)) {
     records <- renv::lockfile_read(lockfile)$Packages

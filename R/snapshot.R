@@ -307,10 +307,13 @@ renvvv_snapshot <- renv3_snapshot
   )
 }
 
+.project_description_fields <- function(profile, dev = FALSE) {
+  c("Depends", "Imports", "LinkingTo", if (dev) "Suggests",
+    if (nzchar(profile)) paste0("Config/renv/profiles/", profile, "/dependencies"))
+}
+
 .project_description_deps <- function(desc, profile, dev = FALSE) {
-  fields <- c("Depends", "Imports", "LinkingTo", if (dev) "Suggests",
-              if (nzchar(profile)) paste0("Config/renv/profiles/", profile, "/dependencies"))
-  .recovery_hard_deps(desc[fields])
+  .recovery_hard_deps(desc[.project_description_fields(profile, dev)])
 }
 
 .snapshot_dependencies <- function(pkg, record, library) {
