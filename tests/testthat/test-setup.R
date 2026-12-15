@@ -680,6 +680,7 @@ test_that("unlocked setup upgrades a cached dependency to meet the active profil
 
 test_that("unlocked setup uses the target project's cache when the active project disables it", {
   skip_on_cran()
+  skip_if_not_installed("callr")
   sb <- .recovery_sandbox()
   cached <- renv::paths$cache("dcNew", "3.0.0", "testhash")
   dir.create(cached, recursive = TRUE)
@@ -687,29 +688,34 @@ test_that("unlocked setup uses the target project's cache when the active projec
                           repos = NULL, type = "source", quiet = TRUE)
   active <- file.path(sb$root, "active")
   dir.create(active)
-  old <- options(renv.config.pak.enabled = FALSE, renv.config.cache.enabled = TRUE,
-                 renv.settings.use.cache = NULL)
-  on.exit(options(old), add = TRUE)
-  previous <- Sys.getenv("RENV_PROJECT", unset = NA)
-  on.exit(if (is.na(previous)) Sys.unsetenv("RENV_PROJECT") else
-    Sys.setenv(RENV_PROJECT = previous), add = TRUE)
-  Sys.setenv(RENV_PROJECT = active)
   renv::settings$use.cache(FALSE, project = active)
   renv::settings$use.cache(TRUE, project = sb$project)
-  previous_dir <- setwd(active)
-  on.exit(setwd(previous_dir), add = TRUE, after = FALSE)
-  expect_false(.recovery_cache_enabled(NULL))
   active_files <- function() tools::md5sum(list.files(
     active, recursive = TRUE, all.files = TRUE, full.names = TRUE
   ))
   before <- active_files()
   writeLines("library(dcNew)", file.path(sb$project, "analysis.R"))
 
-  run <- renv3_setup(sb$project, repos = c(CRAN = .empty_repo()), prefer_binaries = FALSE)
-  expect_identical(run$status, "complete")
+  # renv remembers a previously loaded project even after setwd() and RENV_PROJECT change.
+  root <- getNamespaceInfo(asNamespace("renvvv"), "path")
+  result <- callr::r(function(root, project, repo) {
+    if (length(list.files(file.path(root, "R"), pattern = "[.]R$"))) {
+      pkgload::load_all(root, quiet = TRUE, helpers = FALSE)
+    } else {
+      loadNamespace("renvvv", lib.loc = dirname(root))
+    }
+    options(renv.config.pak.enabled = FALSE, renv.config.cache.enabled = TRUE)
+    cache_enabled <- get(".recovery_cache_enabled", asNamespace("renvvv"))
+    caller_cache <- cache_enabled(NULL)
+    run <- renvvv::renv3_setup(project, repos = c(CRAN = repo), prefer_binaries = FALSE)
+    list(caller_cache = caller_cache, run = run, active = Sys.getenv("RENV_PROJECT"))
+  }, list(root, sb$project, .empty_repo()), wd = active, user_profile = FALSE,
+  env = c(callr::rcmd_safe_env(), RENV_PROJECT = active))
+  expect_false(result$caller_cache)
+  expect_identical(result$run$status, "complete")
   expect_identical(.recovery_run_fixture(renv::paths$library(project = sb$project), "dcNew"), "3.0.0")
-  expect_false(file.exists(run$lockfile))
-  expect_identical(Sys.getenv("RENV_PROJECT"), active)
+  expect_false(file.exists(result$run$lockfile))
+  expect_identical(result$active, active)
   expect_identical(active_files(), before)
 })
 

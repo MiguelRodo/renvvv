@@ -59,7 +59,10 @@ test_that("only safe package-specific evidence is visible even with verbose renv
 
 test_that("automatic and legacy restore skip excluded roots on every attempt", {
   skip_if_not("exclude" %in% names(formals(renv::restore)))
-  lock <- .recovery_fixture()$cases$consistent
+  fx <- .recovery_fixture()
+  old <- options(repos = c(CRAN = fx$repo), renv.config.repos.override = fx$repo)
+  on.exit(options(old), add = TRUE)
+  lock <- fx$cases$consistent
   lock$Packages <- lock$Packages[c("dcABefore", "dcZAfter")]
   for (args in list(list(), list(backend = NULL))) {
     sb <- .recovery_sandbox()
