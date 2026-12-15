@@ -205,8 +205,9 @@
     "prewarming in the worker uses the project's lockfile, not a supplied one"
   } else if (identical(project, NA_character_) || identical(library, NA_character_)) {
     "the operation targets more than one project or library"
-  } else if (any(vapply(args[routes], function(x) {
-    length(setdiff(names(x), c("library", "project")))
+  } else if (any(vapply(routes, function(route) {
+    subset <- operation == "restore" && route == "args_restore" && !is.null(env$scope)
+    length(setdiff(names(args[[route]]), c("library", "project", if (subset) c("packages", "exclude"))))
   }, 0L) > 0L)) {
     "args_* contains entries the worker controls"
   } else if (isTRUE(args$prompt) || isTRUE(args$biocmanager_install)) {

@@ -218,8 +218,15 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
       lock <- renv::paths$lockfile(project = project)
       if (!utils::file_test("-f", lock)) stop("Restore requires a lockfile: ", lock)
       pin <- renv::lockfile_read(lock)$Packages[["renv"]]
+      if (!is.null(req$packages)) {
+        if (!"packages" %in% names(formals(renvvv::renv3_restore_exact))) {
+          stop("Install a matching renvvv tool library for subset restore.")
+        }
+        target$packages <- req$packages
+        target$exclude <- req$exclude
+      }
       result <- if (req$operation == "restore_exact") {
-        renvvv::renv3_restore_exact(project, library, details = TRUE)
+        do.call(renvvv::renv3_restore_exact, target)
       } else {
         renvvv::renv3_restore(args_restore = target, skip = "renv", details = TRUE)
       }

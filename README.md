@@ -318,11 +318,30 @@ renvvv::renv3_restore(prefer_cache = FALSE, details = TRUE) # exact for this cal
 Explicit restore choices win. These settings leave plain `renv::restore()`,
 image prewarming and the lockfile alone.
 
-When you pass `args_restore = list(exclude = ...)`, independent excluded
-packages stay out of retries. As in renv, a requested package can still
-require one of them as a dependency. For a specific subset, call
-`renv::restore(packages = ...)` directly. The development wrapper rejects
-`args_restore$packages` to avoid accidentally restoring the entire lock.
+### Restore selected packages
+
+In the development version, specify root names to restore just those packages
+and their locked dependencies. Both the exact pass and any retries use this
+selection. For example, to prepare a report, run one of these calls.
+
+```r
+roots <- c("knitr", "rmarkdown")
+result <- renvvv::renv3_restore(args_restore = list(packages = roots), details = TRUE)
+result$scope
+renvvv::renv3_restore_exact(packages = roots)
+```
+
+The selection follows lockfile `Requirements`, `Imports`, `Depends` and
+`LinkingTo` recursively. Supply a lockfile with dependency metadata.
+Omitting `packages` restores the usual full set, `character()` selects
+nothing and an unknown root stops the operation before installation.
+Use `skip` or `args_restore$exclude` to drop independent roots from retries.
+A package needed by a remaining root is still restored. In a subset report,
+`scope$required_exclusions` identifies these dependencies, while
+`scope$excluded` lists exclusions that stayed out. A `complete` result
+applies only to the selected roots and their dependencies. Restore and
+update together still require the full set.
+
 The default R summary names failed
 packages and their blocked dependents. Use `details = TRUE` for the full list.
 

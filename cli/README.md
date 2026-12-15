@@ -94,6 +94,15 @@ renv3 --project "../another analysis" restore --profile work --json
 | `restore --exact` | Require exact pins. Failed pins stay unresolved. | The selected lockfile is required. |
 | `populate` or `restore --relaxed` | Accept compatible newer versions immediately. | Also discover missing dependencies. Without a lock, this can create renv startup files. |
 
+In the development CLI, `renv3 restore knitr rmarkdown` restores the named
+roots and their transitive locked dependencies. Add `--exact` to require
+the pins. Repeat `--exclude NAME` to omit roots. Dependencies of remaining
+roots still take precedence, and `scope.required_exclusions` in JSON lists
+those cases. Check `scope.roots` and `scope.dependencies` for coverage.
+Exit 0 covers that selection only. An unknown root is an error. Omit all
+names for the full lockfile. Subsets cannot be combined with `--relaxed`
+or `--update`.
+
 These are the development commands. In v0.14.0 plain `restore` is exact-only.
 Plain `restore` honors the R package's `RENVVV_RESTORE_POLICY` setting.
 Choose `exact_then_newer` (default), `exact`, `exact_or_newer` or `prefer_cache`.

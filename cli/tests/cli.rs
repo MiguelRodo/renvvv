@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{env, fs, path::Path, process::Command};
 use tempfile::tempdir;
 
@@ -206,7 +206,7 @@ fn locked_restores_use_verified_pak_engine() {
 fn check_pak_restore(engine: &Path, flags: &[&str]) {
     let dir = tempdir().unwrap();
     let root = dir.path();
-    restore_fixture(root, &[]);
+    restore_fixture(root, &["subset"]);
     let profile = root.join("project/renv/profiles/fast");
     fs::create_dir_all(&profile).unwrap();
     let lock = profile.join("renv.lock");
@@ -219,13 +219,15 @@ fn check_pak_restore(engine: &Path, flags: &[&str]) {
             .env_remove("RENV_CONFIG_PAK_ENABLED")
             .env_remove("RENVVV_PROVISION_RENV")
             .env("RENVVV_TOOL_DIR", engine)
-            .args(["--profile", "fast", "restore"])
+            .args(["--profile", "fast", "restore", "cliFixture"])
             .args(flags)
             .arg("--library")
             .arg(&target)
             .stderr(fs::File::create(&progress).unwrap()),
         "complete",
     );
+    assert_eq!(result["scope"]["roots"], json!(["cliFixture"]));
+    assert_eq!(result["packages"].as_array().unwrap().len(), 1);
     assert_eq!(result["selected_backend"], "pak", "{result}");
     assert_eq!(
         result["provisioner"]["commit"],
@@ -244,7 +246,7 @@ fn check_pak_restore(engine: &Path, flags: &[&str]) {
             .env_remove("RENV_CONFIG_PAK_ENABLED")
             .env_remove("RENVVV_PROVISION_RENV")
             .env("RENVVV_TOOL_DIR", engine)
-            .args(["--profile", "fast", "restore"])
+            .args(["--profile", "fast", "restore", "cliFixture"])
             .args(flags)
             .arg("--library")
             .arg(&warm),
@@ -332,6 +334,30 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
             verify_fixture(root, &target);
         }
     }
+
+    let subset = json(
+        project(MAIN, root).args([
+            "restore",
+            "cliFixture",
+            "cliMissing",
+            "--exclude",
+            "cliMissing",
+            "--library",
+            "subset",
+        ]),
+        "partial",
+    );
+    assert_eq!(subset["scope"]["roots"], json!(["cliFixture"]));
+    assert_eq!(subset["scope"]["excluded"], json!(["cliMissing"]));
+    assert_eq!(subset["packages"].as_array().unwrap().len(), 1);
+    assert_eq!(subset["packages"][0]["restore_outcome"], "substituted");
+    verify_fixture(root, &root.join("subset"));
+    assert!(!root.join("subset/cliExact").exists());
+    json(
+        project(MAIN, root).args(["restore", "--exact", "absent", "--library", "invalid"]),
+        "error",
+    );
+    assert!(!root.join("invalid/cliExact").exists());
 
     let target = root.join("configured-exact");
     let result = json(

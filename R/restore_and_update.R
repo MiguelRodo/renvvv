@@ -28,6 +28,7 @@
 #' @param transactional Logical. Whether to use transactional package
 #'   restoration. Default is `FALSE`.
 #' @param args_restore List of restore arguments as in [renv3_restore()].
+#'   Subset selection via `packages` is unavailable with update.
 #'   Use `skip` for exclusions that should apply to both phases.
 #' @param args_update List. Update arguments as in [renv3_update()].
 #'   `exclude` applies only to the update phase. A preview request
@@ -84,6 +85,9 @@ renv3_restore_and_update <- function(github = TRUE,
                                       retain_installed = FALSE) {
   args_update <- .update_args(args_update)
   args_install <- .update_args(args_install)
+  if (!is.null(args_restore[["packages"]])) {
+    stop("Use renv3_restore() for a subset. The update phase covers the project.", call. = FALSE)
+  }
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   .strategy_start("Restore and update", args_restore$project, args_restore$library, args_restore$lockfile,

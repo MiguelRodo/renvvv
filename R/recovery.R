@@ -764,14 +764,7 @@
   requirements <- lapply(records, function(record) as.character(unlist(record$Requirements)))
   sources <- policy$sources
   for (p in names(sources$extra)) requirements[[p]] <- union(requirements[[p]], sources$extra[[p]])
-  closure <- function(roots, edges = requirements) {
-    repeat {
-      deps <- intersect(unique(unlist(edges[roots])), names(edges))
-      next_roots <- union(roots, deps)
-      if (identical(next_roots, roots)) return(roots)
-      roots <- next_roots
-    }
-  }
+  closure <- function(roots, edges = requirements) .restore_closure(roots, edges)
   # Skipped packages are not requested, but remain available to locked closures.
   packages <- closure(setdiff(names(records), skip))
   base <- .recovery_base_packages()
@@ -1613,14 +1606,14 @@
 .recovery_restore <- function(selection, relaxed, skip_incompatible, split_depth, skip,
                               non_github, prefer_cache, transactional, args_restore,
                               ncpus, details, retain_installed = FALSE,
-                              binary_policy = NULL, prefer_binaries = TRUE) {
+                              binary_policy = NULL, prefer_binaries = TRUE,
+                              lock = .recovery_lock(args_restore)) {
   mode <- if (isTRUE(relaxed)) "relaxed" else "exact"
   if (!is.logical(retain_installed) || length(retain_installed) != 1L || is.na(retain_installed)) {
     stop("retain_installed must be TRUE or FALSE.", call. = FALSE)
   }
   replace <- mode == "exact" && !retain_installed
   .recovery_check_args(split_depth, mode, skip_incompatible, replace)
-  lock <- .recovery_lock(args_restore)
   population <- attr(lock, "renvvv.population", exact = TRUE)
   attr(lock, "renvvv.population") <- NULL
   first <- identical(binary_policy, "exact_then_newer")

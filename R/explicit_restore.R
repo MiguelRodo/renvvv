@@ -22,6 +22,10 @@
 #'   requires the default project library.
 #' @param lockfile Optional lockfile path or parsed lockfile. Defaults to
 #'   the project's active profile.
+#' @param packages Optional locked root names for exact restore. See
+#'   [renv3_restore()] for subset scope and dependency handling.
+#' @param exclude Root names to omit from exact restore. Required dependencies
+#'   can still be restored.
 #' @param scan Check DESCRIPTION version requirements, including the active
 #'   profile's `Config/renv/profiles/<profile>/dependencies` field, and
 #'   discover dependencies absent from the lockfile using
@@ -214,12 +218,14 @@ renv3_restore_relaxed <- renv3_populate
 #' @rdname renv3_populate
 #' @export
 renv3_restore_exact <- function(project = getwd(), library = NULL, lockfile = NULL,
-                                 prefer_binaries = TRUE, ncpus = NULL, details = TRUE) {
+                                 prefer_binaries = TRUE, ncpus = NULL, details = TRUE,
+                                 packages = NULL, exclude = character()) {
   args <- list(project = project, library = library)
+  args$packages <- packages
   args$lockfile <- lockfile
   renvvv_restore(
     args_restore = args,
-    binary_policy = "exact", prefer_binaries = prefer_binaries,
+    skip = exclude, binary_policy = "exact", prefer_binaries = prefer_binaries,
     ncpus = ncpus, details = details
   )
 }

@@ -34,6 +34,7 @@ lock <- list(
   R = list(Version = as.character(getRversion()), Repositories = list(CRAN = url)),
   Packages = list(cliFixture = record("cliFixture"))
 )
+if ("subset" %in% commandArgs(TRUE)) lock$Packages$cliMissing <- record("cliMissing")
 renv::lockfile_write(lock, "project/renv.lock")
 if (mixed) {
   lock$Packages <- list(

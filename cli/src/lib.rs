@@ -78,6 +78,9 @@ fn command() -> Command {
                 .arg(library.clone())
                 .about("Restore from a required lockfile, trying compatible newer versions only for unresolved pins by default")
                 .after_help("Plain restore honors RENVVV_RESTORE_POLICY (default exact_then_newer).")
+                .arg(packages.clone().conflicts_with_all(["relaxed", "update"]).help("Restore only these roots and their locked dependencies"))
+                .arg(option("exclude", "Omit a root unless required as a dependency (repeatable)")
+                    .global(false).action(ArgAction::Append).requires("packages"))
                 .arg(clap::arg!(--exact "Restore only exact lockfile pins"))
                 .arg(clap::arg!(--relaxed "Allow compatible alternatives and discover dependencies even without a lockfile"))
                 .arg(clap::arg!(--update "Run restore and update"))
@@ -244,6 +247,9 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     let leaf = cmd.subcommand().map_or(cmd, |(_, sub)| sub);
     if let Ok(Some(packages)) = leaf.try_get_many::<String>("packages") {
         data["packages"] = json!(packages.collect::<Vec<_>>());
+    }
+    if let Ok(Some(exclude)) = leaf.try_get_many::<String>("exclude") {
+        data["exclude"] = json!(exclude.collect::<Vec<_>>());
     }
     Ok(data)
 }
@@ -614,6 +620,7 @@ fn summary(result: &Value) -> String {
         "libraries",
         "library",
         "lockfile",
+        "scope",
         "renv_pin",
         "candidate",
         "snapshot",
@@ -894,6 +901,13 @@ mod tests {
             parse(&["restore", "--update"]).unwrap()["operation"],
             "restore_and_update"
         );
+        let subset = parse(&["restore", "--exact", "a", "b", "--exclude", "b"]).unwrap();
+        assert_eq!(subset["packages"], json!(["a", "b"]));
+        assert_eq!(subset["exclude"], json!(["b"]));
+        assert!(parse(&["restore", "--relaxed", "a"]).is_err());
+        assert!(parse(&["restore", "--update", "a"]).is_err());
+        assert!(parse(&["restore", "--exclude", "a"]).is_err());
+        assert!(parse(&["restore", ""]).is_err());
         assert!(parse(&["restore", "--exact", "--relaxed"]).is_err());
         assert!(parse(&["restore", "--exact", "--update"]).is_err());
         assert!(parse(&["restore", "--relaxed", "--update"]).is_err());

@@ -116,6 +116,10 @@ renv3_provision <- function(engine, operation, project, library, ...,
     if (!identical(as.character(getNamespaceVersion(ns)), version)) {
       stop("The worker requires the same installed version of renvvv as the caller.")
     }
+    if (operation == "restore" && !is.null(args$args_restore[["packages"]]) &&
+        !"packages" %in% names(formals(get("renv3_restore_exact", ns)))) {
+      stop("The worker requires an installed renvvv with subset restore support.")
+    }
     get(".provision_execute", ns)(engine, operation, project, library, cache, profile,
                                   repos, args, protected, getwd(),
                                   getOption("renvvv.provision.original_root"))
