@@ -14,7 +14,7 @@ if (!identical(Sys.getenv("RENVVV_TEST_REMOTE"), "true")) {
   options(repos = c(CRAN = .empty_repo()), renv.config.ppm.enabled = FALSE)
   # Under R CMD check, renv can set its own override when its namespace loads.
   loadNamespace("renv")
-  options(renv.config.repos.override = NULL)
+  options(repos = c(CRAN = .empty_repo()), renv.config.repos.override = NULL)
   stopifnot(!length(renv::config$repos.override()))
 }
 
