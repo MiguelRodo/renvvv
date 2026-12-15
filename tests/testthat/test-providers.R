@@ -138,6 +138,8 @@ test_that("PPM and Bioconductor settings are resolved before any index probes", 
   Sys.setenv(RENV_CONFIG_PPM_ENABLED = "FALSE")
   expect_length(probes(), 0L)
   expect_identical(probes(c(PPM = ppm)), ppm)
+  private <- "https://ppm.example.invalid/team/__linux__/noble/latest"
+  expect_identical(probes(c(Team = private)), private)
   options(renv.config.ppm.enabled = TRUE)
   expect_identical(probes(), ppm)
   options(renv.config.ppm.enabled = FALSE)
@@ -166,7 +168,7 @@ test_that("type constraints survive operation planning and suppress automatic de
       expect_identical(selection$selected, "native")
       expect_identical(args_install$type, "source")
       expect_identical(getOption("renvvv.provider.type"), "source")
-      expect_false(renv::config$ppm.enabled())
+      expect_true(renv::config$ppm.enabled())
       TRUE
     }
   )
@@ -175,6 +177,18 @@ test_that("type constraints survive operation planning and suppress automatic de
   expect_length(seen, 0L)
   expect_true(renv::config$ppm.enabled())
   expect_null(getOption("renvvv.provider.type"))
+  options(renv.config.ppm.enabled = FALSE)
+  private <- c(Team = "https://ppm.example.invalid/team/__linux__/noble/latest")
+  expect_error(renv3_install("fixture", args_install = list(type = "source", repos = private)),
+               "supply a source repository")
+  lock <- list(R = list(Repositories = as.list(private)), Packages = list(
+    fixture = list(Package = "fixture", Version = "1.0", Source = "Repository", Repository = "Team")
+  ))
+  prior <- options(renvvv.provider.type = "source")
+  on.exit(options(prior), add = TRUE)
+  plan <- .policy_plan(lock, sb$library, "exact", TRUE, character(), sb$root)
+  expect_identical(plan$blocked, "fixture")
+  expect_length(seen, 0L)
   for (os in c("Windows", "Darwin")) {
     expect_identical(.binary_options(os), list())
     expect_identical(.provider_type("binary", os), "binary")

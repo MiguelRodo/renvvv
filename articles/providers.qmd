@@ -38,7 +38,8 @@ not trigger public Bioconductor discovery.
 On Windows and macOS the session's `pkgType` is preserved. On Linux the
 default `"source"` transport can also carry prebuilt packages. For a
 source build use `renv3_install("pkg", args_install = list(type = "source"))`
-with a source repository. For a staged restore use `prefer_binaries = FALSE`
+with a source repository. With PPM disabled, supply the source URL directly
+because renv skips the conversion of Linux binary paths. For a staged restore use `prefer_binaries = FALSE`
 to skip additional binary discovery. Verified cache entries and explicit
 release pins still apply.
 

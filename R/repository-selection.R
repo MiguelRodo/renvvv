@@ -85,7 +85,14 @@
   opts <- list(renvvv.provider.settings = settings, renvvv.provider.type = type)
   if (!is.null(args$type)) opts$pkgType <- args$type
   if (!is.null(repos)) opts$repos <- opts$renv.config.repos.override <- repos
-  if (!settings$ppm || !is.null(repos) || identical(type, "source")) {
+  # Native install(type = "source") removes PPM's Linux binary suffix.
+  # With PPM disabled the same URL would silently deliver binaries.
+  source <- identical(type, "source")
+  if (!staged && source && !settings$ppm &&
+      any(grepl("/__linux__/", if (is.null(repos)) getOption("repos") else repos))) {
+    stop("For source-only installs with PPM disabled, supply a source repository URL.", call. = FALSE)
+  }
+  if (!settings$ppm || (!is.null(repos) && !source)) {
     opts$renv.settings.ppm.enabled <- opts$renv.config.ppm.enabled <- FALSE
   }
   if (identical(type, "binary")) opts$install.packages.check.source <- "no"

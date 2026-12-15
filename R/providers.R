@@ -112,7 +112,8 @@
     }
   }
   for (url in unique(repos)) {
-    if (grepl("^https://(packagemanager[.](posit[.]co|rstudio[.]com)|p3m[.]dev)/cran/__linux__/", url)) {
+    # Explicit enterprise PPM paths retain their own host and origin.
+    if (grepl("^https?://[^/?#@]+/[^?#]+/__linux__/", url)) {
       if (linux) {
         compatible <- !is.null(distro) && grepl(paste0("/__linux__/", distro, "/"), url)
         add("PPM", url, reason = if (!compatible) "different Linux distribution" else "")

@@ -413,6 +413,9 @@
   if (is.null(library)) followup <- getOption("renvvv.warm_missing")
   binary_only <- union(binary_only, names(releases$assets))
   if (identical(type, "binary")) binary_only <- names(records)
+  if (identical(type, "source")) {
+    binary_only <- union(binary_only, names(repo_of)[grepl("/__linux__/|/bin/linux/", repo_of)])
+  }
   pending <- setdiff(names(records), skip)
   repeat {
     needed <- unique(unlist(lapply(records[pending], "[[", "Requirements")))

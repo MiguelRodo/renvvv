@@ -826,7 +826,7 @@
     renv.config.crandb.enabled = FALSE, renv.config.ppm.enabled = FALSE,
     renv.config.pak.enabled = use_pak, useFancyQuotes = FALSE, renv.cache.linkable = TRUE
   )
-  variables <- c("RENV_CONFIG_PAK_ENABLED", "RENV_CONFIG_PPM_ENABLED",
+  variables <- c("RENV_CONFIG_PAK_ENABLED", "RENV_CONFIG_PPM_ENABLED", "RENV_PPM_ENABLED",
                  "PKG_USE_BIOCONDUCTOR", "PKG_CRAN_MIRROR")
   if (restrict) variables <- c(variables, "RENV_PATHS_SOURCE", "RENV_PATHS_BINARY")
   environment_old <- Sys.getenv(variables, unset = NA)
@@ -841,8 +841,8 @@
     Sys.setenv(RENV_PATHS_SOURCE = file.path(guard, "source"),
                RENV_PATHS_BINARY = file.path(guard, "binary"))
   }
-  Sys.setenv(RENV_CONFIG_PPM_ENABLED = "FALSE", PKG_USE_BIOCONDUCTOR = "false",
-             PKG_CRAN_MIRROR = mirror)
+  Sys.setenv(RENV_CONFIG_PPM_ENABLED = "FALSE", RENV_PPM_ENABLED = "FALSE",
+             PKG_USE_BIOCONDUCTOR = "false", PKG_CRAN_MIRROR = mirror)
 
   copy_cache <- .recovery_copy_cache()
   stage_packages <- function(paths, dir) {
