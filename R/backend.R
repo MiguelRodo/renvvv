@@ -178,6 +178,12 @@
     any(nzchar(Sys.getenv(c("RENV_CACHE_ACLS", "RENV_CACHE_MODE", "RENV_CACHE_USER"))))
 }
 
+# The worker cannot inherit the caller's repository and package type policy.
+.backend_requires_session <- function(providers) {
+  !is.null(.repository_override()) || !is.null(.provider_type()) ||
+    !providers$bioc || length(providers$ignored) > 0L
+}
+
 # A failed bootstrap can fall back before the operation starts. Never replay
 # an operation after the worker has started modifying the target.
 .backend_delegate <- function(operation, backend, env) {
@@ -227,8 +233,7 @@
   if (is.null(blocker) && is.null(project)) blocker <- "no renv project is active or supplied"
   if (!is.null(blocker)) return(give_up(blocker))
   providers <- getOption("renvvv.provider.settings", .provider_settings(project))
-  if (!is.null(.repository_override()) || !is.null(.provider_type()) ||
-      !providers$bioc || length(providers$ignored)) {
+  if (.backend_requires_session(providers)) {
     return(give_up("the operation must preserve the caller's repository or package type settings"))
   }
   if (identical(getOption("renv.consent"), FALSE)) stop("renv consent has been withdrawn")

@@ -279,7 +279,8 @@ test_that("automatic previews leave conflicting worker candidates unverified", {
   sb <- .recovery_sandbox()
   fx <- .recovery_update_fixture()
   old <- options(repos = c(CRAN = fx$old), renv.config.repos.override = NULL,
-                 renvvv.provision_renv = TRUE, renv.config.pak.enabled = TRUE)
+                 renvvv.provision_renv = TRUE, renv.config.pak.enabled = TRUE,
+                 pkgType = "both", renv.ppm.ignoredUrls = NULL)
   on.exit(options(old), add = TRUE)
   args <- list(project = sb$project, library = sb$library)
   utils::install.packages(c("dcUp", "dcStay"), lib = sb$library,
@@ -335,6 +336,12 @@ test_that("automatic previews leave conflicting worker candidates unverified", {
     expect_identical(preview$packages, native$packages)
     expect_identical(renv3_update(check = TRUE, backend = backend)$library, sb$library)
   }
+
+  options(renv.config.repos.override = NULL, renv.ppm.ignoredUrls = fx$new)
+  queried <- character()
+  excluded <- renv3_update(check = TRUE, args_update = args)
+  expect_identical(queried, fx$old)
+  expect_identical(excluded$packages, native$packages)
 })
 
 test_that("partial indexes cannot establish that a filtered update is unavailable", {
