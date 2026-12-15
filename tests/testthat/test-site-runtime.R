@@ -43,13 +43,17 @@ test_that("site reuse and hydration produce distinct, project-scoped runtimes", 
   script <- file.path(sb$root, "probe.R")
   writeLines(c(
     "args <- commandArgs(TRUE)",
-    ".libPaths(args, include.site = FALSE)",
+    ".libPaths(args)",
     "stopifnot(identical(find.package('dcDep'), file.path(tail(args, 1), 'dcDep')),",
     "          identical(find.package('dcRight'), file.path(args[1], 'dcRight')),",
     "          identical(dcRight::fixture(), '1.0.0'), identical(dcDep::fixture(), '2.0.0'),",
     "          !'renv' %in% loadedNamespaces())"
   ), script)
   probe <- function(paths) {
+    # Exclude site packages at process startup, including on R 4.0.
+    site <- Sys.getenv("R_LIBS_SITE", unset = NA)
+    on.exit(if (is.na(site)) Sys.unsetenv("R_LIBS_SITE") else Sys.setenv(R_LIBS_SITE = site))
+    Sys.setenv(R_LIBS_SITE = file.path(sb$root, "absent-site"))
     result <- system2(file.path(R.home("bin"), "Rscript"),
                       c("--vanilla", shQuote(script), shQuote(paths)), stdout = TRUE, stderr = TRUE)
     expect_null(attr(result, "status"), info = paste(result, collapse = "\n"))

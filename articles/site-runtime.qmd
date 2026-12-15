@@ -8,6 +8,10 @@ must run without that mount, copy the required packages during the build.
 Both recipes use native renv in a separate build session. The application
 can start with `Rscript --vanilla` and an explicit library path.
 
+The examples use `include.site = FALSE` on R 4.1 and later. On R 4.0,
+set `R_LIBS_SITE` to a nonexistent directory before starting R, then
+omit the `include.site` argument.
+
 | Resource | What the runtime needs |
 | --- | --- |
 | A source archive such as `pkg_1.2.3.tar.gz` | Install it on a compatible builder first. Compiled packages can require a toolchain. |

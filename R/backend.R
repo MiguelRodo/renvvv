@@ -170,7 +170,8 @@
 }
 
 .cache_site_policy <- function() {
-  any(nzchar(Sys.getenv(c("RENV_CACHE_ACLS", "RENV_CACHE_MODE", "RENV_CACHE_USER"))))
+  !is.null(getOption("renv.cache.callback")) ||
+    any(nzchar(Sys.getenv(c("RENV_CACHE_ACLS", "RENV_CACHE_MODE", "RENV_CACHE_USER"))))
 }
 
 # A failed bootstrap can fall back before the operation starts. Never replay
