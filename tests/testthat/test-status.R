@@ -186,6 +186,33 @@ test_that("a warm library cannot hide a missing lockfile dependency", {
   renv::lockfile_write(full, file.path(sb$project, "renv.lock"))
   result <- renv3_status(sb$project, sb$library)
   expect_match(result$issues[["dcProbeUser"]], "invalid lockfile dependency.*for dcProbe$")
+  check_bounds <- function(version, imports, depends = "R (>= 3.0)") {
+    bounded <- fx$cases$policy
+    bounded$Packages <- bounded$Packages[c("dcProbe", "dcProbeUser")]
+    bounded$Packages$dcProbe$Version <- version
+    bounded$Packages$dcProbeUser$Imports <- imports
+    bounded$Packages$dcProbeUser$Depends <- depends
+    renv::lockfile_write(bounded, file.path(sb$project, "renv.lock"))
+    renv3_status(sb$project, sb$library)
+  }
+  valid <- check_bounds("1.0.0", "dcProbe (== 1.0)")
+  expect_identical(valid$comparison, "unverified")
+  expect_length(valid$issues, 0L)
+  both <- check_bounds("1.0.0", "dcProbe (>= 2.0.0)")
+  expect_identical(both$comparison, "incomplete")
+  expect_match(both$issues[["dcProbeUser"]], "requires dcProbe >= 2.0.0 (locked 1.0.0)", fixed = TRUE)
+  expect_match(both$issues[["dcProbeUser"]], "installed 1.0.0", fixed = TRUE)
+  installed <- check_bounds("2.0.0", "dcProbe (>= 2.0.0)")$issues[["dcProbeUser"]]
+  expect_match(installed, "installed 1.0.0", fixed = TRUE)
+  expect_false(grepl("locked", installed))
+  locked <- check_bounds("2.0.0", "dcProbe (< 2.0.0)")$issues[["dcProbeUser"]]
+  expect_match(locked, "locked 2.0.0", fixed = TRUE)
+  expect_false(grepl("installed", locked))
+  runtime <- check_bounds("1.0.0", "stats (>= 99.0)", "R (>= 99.0)")$issues[["dcProbeUser"]]
+  expect_match(runtime, "requires R >= 99.0 (installed", fixed = TRUE)
+  expect_match(runtime, "requires R >= 99.0 (locked", fixed = TRUE)
+  expect_match(runtime, "requires stats >= 99.0 (installed", fixed = TRUE)
+  renv::lockfile_write(full, file.path(sb$project, "renv.lock"))
   expect_true(file.rename(file.path(sb$library, "dcProbe"), file.path(sb$root, "dcProbe")))
   expect_identical(inspect()$requirements, "blocked")
 })
@@ -267,4 +294,29 @@ test_that("status distinguishes conflicting binary provenance from missing evide
     expect_identical(inspect(other), "unverified", info = key)
     expect_identical(inspect(desc, rec[names(rec) != key]), "unverified", info = key)
   }
+})
+
+test_that("status checks Bioconductor revisions on ordinary release branches", {
+  sb <- .recovery_sandbox()
+  lock <- list(Bioconductor = list(Version = "3.20"))
+  rec <- list(Package = "abc", Version = "1.0", Source = "Bioconductor",
+              git_branch = "RELEASE_3_20", git_last_commit = "43c716a")
+  built <- paste(paste("R", getRversion()), R.version$platform, "today", .Platform$OS.type, sep = "; ")
+  inspect <- function(commit, repository = "Bioconductor 3.20") {
+    writeLines(c("Package: abc", "Version: 1.0", paste("Built:", built),
+                 paste("Repository:", repository), "git_branch: RELEASE_3_20",
+                 if (!is.null(commit)) paste("git_last_commit:", commit)),
+               file.path(sb$library, "DESCRIPTION"))
+    .status_source(sb$library, rec, lock)
+  }
+  full <- paste0("43c716a", strrep("b", 33))
+  expect_identical(inspect("abcdef0"), "different")
+  expect_identical(inspect(full), "match")
+  expect_identical(inspect(NULL), "unverified")
+  expect_identical(inspect(NULL, "Bioconductor 3.19"), "different")
+  expect_identical(inspect("43c"), "unverified")
+  rec$git_last_commit <- full
+  expect_identical(inspect("43c716a"), "match")
+  rec$git_branch <- "RELEASE_3_19"
+  expect_identical(inspect(full), "different")
 })

@@ -70,11 +70,14 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   pinned <- c(names(records), base, "R")
   for (pkg in names(records)) {
     record <- records[[pkg]]
-    required <- union(unlist(record$Requirements, use.names = FALSE), .policy_deps(record)$package)
+    hard <- .policy_deps(record)
+    required <- union(unlist(record$Requirements, use.names = FALSE), hard$package)
     missing <- setdiff(required[!is.na(required)], pinned)
-    if (!length(missing) && !anyNA(required)) next
+    conflicts <- .status_bounds(pkg, hard, lock, installed, base)
+    if (!length(conflicts) && !length(missing) && !anyNA(required)) next
     issues[pkg] <- paste(c(
       if (pkg %in% names(issues)) issues[[pkg]],
+      conflicts,
       if (anyNA(required)) paste(pkg, "has an invalid lockfile dependency declaration"),
       if (length(missing)) paste(pkg, "requires missing lockfile records for",
                                  paste(missing, collapse = ", "))
@@ -137,6 +140,28 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
                  r = list(current = current, locked = r), issues = issues))
 }
 
+.status_bounds <- function(pkg, hard, lock, installed, base) {
+  conflicts <- character()
+  for (i in which(!is.na(hard$package) & nzchar(hard$operator))) {
+    dep <- hard$package[i]
+    locked <- if (dep == "R") lock$R$Version else lock$Packages[[dep]]$Version
+    actual <- if (dep == "R") as.character(getRversion()) else
+      installed[match(dep, rownames(installed)), "Version"]
+    if (is.na(actual) && dep %in% base) actual <- .pkg_installed_version(dep, .Library)
+    versions <- list(locked = locked, installed = unname(actual))
+    for (source in names(versions)) {
+      version <- versions[[source]]
+      if (is.null(version)) next
+      if (is.character(version) && length(version) == 1L &&
+          .recovery_version_ok(version, hard$operator[i], hard$version[i])) next
+      found <- if (length(version) != 1L || is.na(version)) "missing or invalid" else version
+      conflicts <- c(conflicts, sprintf("%s requires %s %s %s (%s %s)", pkg, dep,
+                                       hard$operator[i], hard$version[i], source, found))
+    }
+  }
+  unique(conflicts)
+}
+
 .status_version <- function(installed, locked, pinned = !is.null(locked)) {
   if (is.na(installed)) return("missing")
   if (!pinned) return("unlocked")
@@ -175,7 +200,25 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
       }, FALSE))) return("different")
       if (release && any(vapply(rec[binary], is.null, FALSE))) return("unverified")
     }
-    if (.policy_origin(desc, rec, repo, bioc, path)) return("match")
+    revision_known <- TRUE
+    if (identical(rec$Source, "Bioconductor") ||
+        (!is.null(bioc) && repo %in% .policy_bioc_repos(bioc))) {
+      if (!is.null(bioc) && isTRUE(startsWith(desc["Repository"], "Bioconductor ")) &&
+          desc["Repository"] != paste("Bioconductor", bioc)) return("different")
+      for (field in c("git_url", "git_branch")) {
+        if (!is.null(rec[[field]]) && !is.na(desc[field]) &&
+            !identical(rec[[field]], unname(desc[field]))) return("different")
+      }
+      if (!is.null(rec$git_last_commit)) {
+        expected <- tolower(rec$git_last_commit)
+        actual <- tolower(unname(desc["git_last_commit"]))
+        revision_known <- length(expected) == 1L &&
+          all(grepl("^[[:xdigit:]]{7,40}$", c(expected, actual)))
+        if (revision_known && !startsWith(expected, actual) &&
+            !startsWith(actual, expected)) return("different")
+      }
+    }
+    if (revision_known && .policy_origin(desc, rec, repo, bioc, path)) return("match")
     repository <- isTRUE(rec$Source %in% c("Repository", "Bioconductor"))
     if (repository && !is.na(type) && !type %in% c("standard", "cran", "bioc")) return("different")
     origin <- unname(desc["RemoteRepos"])
