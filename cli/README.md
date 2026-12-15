@@ -156,9 +156,13 @@ the installers that actually ran. A cache hit can need no installer. The
 JSON report includes `effective_backends` and, for an isolated renv build,
 `provisioner`. Add `--quiet` to suppress progress and keep the final report.
 
-Each invocation selects one lockfile. An explicit profile takes precedence
-over RENV_PROFILE and the saved renv/profile selection. Otherwise the root
-renv.lock is used. Restore requests locked versions and sources, including
+Each invocation selects one lockfile. The CLI uses `--profile` first, then
+`RENV_PROFILE`, then the saved selection in `renv/profile`. With
+`RENV_PATHS_RENV=custom`, commands such as `status` and `install` read
+`custom/profile` relative to the selected project. If an older renvvv tool
+library cannot read a relocated selection, install the matching tool library
+or pass `--profile` explicitly. Without a profile, the CLI uses the root
+`renv.lock`. Restore requests locked versions and sources, including
 Git pins, and leaves the lockfile alone. The project's own renv package
 is excluded from both locked restore modes. A reported `renv_pin` with action
 `skipped` means the CLI left that pin alone, even in a fresh library.

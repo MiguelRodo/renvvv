@@ -87,6 +87,7 @@ fn isolated<'a>(cmd: &'a mut Command, root: &Path) -> &'a mut Command {
         .env_remove("RENV_PATHS_LIBRARY")
         .env_remove("RENV_PATHS_LIBRARY_ROOT")
         .env_remove("RENV_PATHS_LOCKFILE")
+        .env_remove("RENV_PATHS_RENV")
         .env_remove("RENV_PROJECT")
         .env_remove("RENV_PROFILE")
 }
@@ -648,6 +649,84 @@ fn setup_adds_an_unpinned_dependency_from_the_cache() {
     assert_eq!(setup["phases"]["verify"]["status"], "complete");
     verify_fixture(root, Path::new(setup["library"].as_str().unwrap()));
     assert!(!path.join("renv.lock").exists());
+}
+
+#[test]
+fn relocated_saved_profile_selects_the_status_and_install_target() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let path = root.join("project");
+    let lock = fs::read(path.join("renv.lock")).unwrap();
+    let profiles = path.join("custom/profiles");
+    for name in ["dev", "prod"] {
+        let profile = profiles.join(name);
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(profile.join("renv.lock"), &lock).unwrap();
+    }
+    fs::write(path.join("custom/profile"), "dev\n").unwrap();
+    fs::create_dir_all(path.join("renv")).unwrap();
+    fs::write(path.join("renv/profile"), "other\n").unwrap();
+    fs::write(path.join(".Rprofile"), "stop('unexpected startup')").unwrap();
+
+    let command = || {
+        let mut cmd = project(MAIN, root);
+        cmd.env("RENV_PATHS_RENV", "custom");
+        cmd
+    };
+    let status = json(command().arg("status"), "complete");
+    let Some(lockfile) = status["lockfile"].as_str() else {
+        panic!("Missing saved profile lockfile in {status}");
+    };
+    let selected_lock = Path::new(lockfile);
+    assert!(
+        selected_lock.ends_with("custom/profiles/dev/renv.lock"),
+        "{status}"
+    );
+    let target = Path::new(status["libraries"][0].as_str().unwrap());
+    assert!(target.starts_with(selected_lock.parent().unwrap()));
+    let sibling = json(
+        command().env("RENV_PROFILE", "prod").arg("status"),
+        "complete",
+    );
+    assert!(
+        sibling["lockfile"]
+            .as_str()
+            .unwrap()
+            .ends_with("/prod/renv.lock")
+    );
+    let explicit = json(
+        command()
+            .env("RENV_PROFILE", "prod")
+            .args(["--profile", "dev", "status"]),
+        "complete",
+    );
+    assert_eq!(explicit["libraries"], status["libraries"]);
+    assert_eq!(explicit["lockfile"], status["lockfile"]);
+
+    json(
+        command()
+            .args(["install", "cliFixture", "--backend", "native", "--repo"])
+            .arg(format!("CRAN={}", fixture_repo(root))),
+        "complete",
+    );
+    verify_fixture(root, target);
+    assert!(!Path::new(sibling["libraries"][0].as_str().unwrap()).exists());
+    assert_eq!(
+        fs::read_to_string(path.join("custom/profile")).unwrap(),
+        "dev\n"
+    );
+    assert_eq!(
+        fs::read_to_string(path.join("renv/profile")).unwrap(),
+        "other\n"
+    );
+    assert_eq!(fs::read(path.join("renv.lock")).unwrap(), lock);
+    for name in ["dev", "prod"] {
+        assert_eq!(
+            fs::read(profiles.join(name).join("renv.lock")).unwrap(),
+            lock
+        );
+    }
 }
 
 #[test]
