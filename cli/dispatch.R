@@ -259,11 +259,17 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
         renvvv::renv3_restore(args_restore = target, skip = "renv", details = TRUE)
       }
       result$lockfile <- lock
-      if (!is.null(pin)) result$renv_pin <- list(locked = pin$Version, action = "skipped")
+      if (!is.null(pin) && is.null(result$renv_pin)) {
+        result$renv_pin <- list(locked = pin$Version, action = "skipped")
+      }
       result
     },
-    restore_relaxed = renvvv::renv3_restore_relaxed(project, library, details = TRUE),
-    populate = renvvv::renv3_populate(project, library, details = TRUE),
+    restore_relaxed = ,
+    populate = {
+      target$details <- TRUE
+      target$bioc <- req$bioc
+      do.call(renvvv::renv3_populate, target)
+    },
     restore_and_update = renvvv::renv3_restore_and_update(
       args_restore = target, args_update = target, args_install = target, details = TRUE
     ),

@@ -60,16 +60,51 @@
 # caller has disabled verbose output. Read them only on failure.
 .recovery_install_log <- function(code, path) {
   if (is.null(path)) return(force(code))
-  verbose <- getOption("renv.verbose", !identical(Sys.getenv("RENV_VERBOSE"), "FALSE"))
   old <- options(renv.verbose = TRUE, renv.caution.verbose = TRUE,
                  renv.pretty.print.emitter = NULL)
   on.exit(options(old))
-  sink(path, split = isTRUE(verbose))
+  sink(path)
   on.exit(sink(), add = TRUE, after = FALSE)
   force(code)
 }
 
-.recovery_source_errors <- function(error, output, packages, edges) {
+# renv prints download failures in a per-package bulletin, and compiler
+# output under separate package headings. Never forward arbitrary log lines.
+.recovery_diagnostic <- function(pkg, summary, lines) {
+  if (length(summary)) {
+    status <- regmatches(summary, regexpr("HTTP [45][0-9]{2}\\b", summary))
+    if (length(status)) return(paste("Download failed:", status[1L]))
+    source <- summary[startsWith(summary, paste0("failed to find source for '", pkg, " "))]
+    if (length(source) && grepl(
+      "^failed to find source for '[A-Za-z][A-Za-z0-9.]{0,63} [0-9.-]{1,32}' in package repositories$",
+      source[1L], useBytes = TRUE
+    )) return(paste("Download failed:", source[1L]))
+    if (any(startsWith(summary, "failed to find source for ")))
+      return("Download failed: source unavailable in package repositories.")
+    if (any(grepl("timed out|timeout", summary, ignore.case = TRUE)))
+      return("Download timed out.")
+    if (any(grepl("failed to download|failed to retrieve|cannot open URL|download failed",
+                  summary, ignore.case = TRUE))) return("Failed to download package.")
+  }
+
+  # Accept short, printable compiler diagnostics with a relative filename.
+  # Drop commands, paths, URLs, environment assignments and credential markers.
+  candidates <- lines[grepl(
+    "^[A-Za-z0-9_.-]{1,64}:[0-9]+(:[0-9]+)?: (fatal )?error: [A-Za-z0-9_. #'\":,()<>+-]{1,160}$",
+    lines, useBytes = TRUE
+  )]
+  safe <- candidates[!grepl(
+    "password|passwd|secret|token|authorization|bearer|api.key|credential|gh[pousr]_|github_pat_|[A-Za-z0-9_]{32}",
+    candidates, ignore.case = TRUE, useBytes = TRUE
+  )]
+  if (length(safe)) return(safe[1L])
+  if (any(startsWith(lines, "ERROR: compilation failed"))) return("Compilation failed.")
+  if (any(startsWith(lines, "ERROR: configuration failed"))) return("Configuration failed.")
+  if (any(startsWith(lines, "ERROR: lazy loading failed"))) return("Lazy loading failed.")
+  NULL
+}
+
+.recovery_source_errors <- function(error, output, packages, edges, report = NULL) {
   if (.recovery_fatal(simpleError(paste(output, collapse = "\n"))))
     stop("Fatal infrastructure or integrity error during source installation.", call. = FALSE)
   message <- conditionMessage(error)
@@ -79,6 +114,8 @@
   }
   direct <- Filter(function(p) !any(edges[[p]] %in% failed), intersect(failed, packages))
   headers <- grep("^# [[:alnum:].]+ -+", output)
+  sections <- headers[sub("^# ([[:alnum:].]+) -+.*", "\\1", output[headers]) %in% failed]
+  bulletin <- if (length(sections)) output[seq_len(sections[1L] - 1L)] else output
   result <- list()
   for (pkg in direct) {
     start <- headers[startsWith(output[headers], paste0("# ", pkg, " "))]
@@ -86,6 +123,13 @@
       end <- min(c(headers[headers > start[1L]], length(output) + 1L))
       output[start[1L]:(end - 1L)]
     } else message
+    prefix <- paste0("- [", pkg, "]: ")
+    summary <- substring(bulletin[startsWith(bulletin, prefix)], nchar(prefix) + 1L)
+    diagnostic <- .recovery_diagnostic(pkg, summary, lines)
+    if (!is.null(diagnostic)) {
+      if (!is.null(report)) report$diagnostics[[pkg]] <- diagnostic
+      .strategy(pkg, ": ", diagnostic)
+    }
     pattern <- "there is no package called .([[:alpha:]][[:alnum:].]*)."
     matched <- regmatches(lines, regexec(pattern, lines))
     result[[pkg]] <- unique(vapply(Filter(length, matched), `[[`, "", 2L))
@@ -882,6 +926,8 @@
         if (length(filtered)) repositories <- filtered
         plan$R$Repositories <- as.list(repositories)
       }
+      # A new attempt supersedes evidence from a previous version or build.
+      if (!is.null(report)) report$diagnostics[needed] <- NULL
       if (length(needed)) .recovery_install_log(.provision_attempt(
         report, needed, if (prewarm) stage else library, if (pak) "pak" else "renv",
         "restore", strategy = if (alternative) "relaxed" else strategy,
@@ -909,7 +955,7 @@
         "Dependency conflict in pak. Checking which requests can proceed independently." else
         "Restore attempt failed. Keeping verified packages and checking outstanding requests.")
       if (native) {
-        failed <- .recovery_source_errors(e, readLines(log, warn = FALSE), needed, requirements)
+        failed <- .recovery_source_errors(e, readLines(log, warn = FALSE), needed, requirements, report)
         if (!is.null(sources)) for (p in names(failed)) {
           if (policy$acquisition[[p]] != "source") next
           sources$failed[[p]] <- setdiff(failed[[p]], closure(p))
@@ -1032,8 +1078,9 @@
           substituted <- ordered[vapply(ordered, function(pkg) {
             !identical(records[[pkg]]$Version, policy$requested[[pkg]]$Version)
           }, FALSE)]
-          .strategy("Published ", length(ordered) - length(substituted), " matching versions and ",
-                    length(substituted), " substitutions.")
+          .strategy("Published ", length(ordered), " verified ",
+                    if (length(ordered) == 1L) "package" else "packages",
+                    if (length(substituted)) paste0(" including ", length(substituted), " substitutions"), ".")
         }
       }
     }
@@ -1148,7 +1195,8 @@
   if (use_pak && !is.null(policy)) {
     batch <- intersect(pending, .recovery_pak_sources(policy, requirements))
     if (length(batch)) {
-      .strategy("Trying ", length(batch), " eligible repository packages with pak.")
+      .strategy("Trying ", length(batch), " eligible repository ",
+                if (length(batch) == 1L) "package" else "packages", " with pak.")
       hints <- attempt(batch, TRUE)
       split_batch(batch, split_depth, hints)
       pending <- missing(packages)
@@ -1279,6 +1327,7 @@
     ))
   }
   list(states = states, rows = rows, variants = variants, repositories = repositories,
+       diagnostics = report$diagnostics,
        source_failures = union(names(sources$failed), intersect(native_failed, names(states)[states == "missing"])),
        closures = lapply(stats::setNames(packages, packages), closure))
 }
@@ -1440,10 +1489,31 @@
     } else if (row$package %in% run$source_failures) {
       row$reason <- "Source installation failed."
     }
+    if (identical(run$outcomes[[row$package]], "failed") && !length(row$recovery$blocked_by)) {
+      row$recovery$error <- run$diagnostics[[row$package]]
+    }
+    if (identical(run$pin$action, "blocked") && row$package %in% run$pin$dependents &&
+        identical(run$outcomes[[row$package]], "blocked")) {
+      row$recovery$blocked_by <- union(row$recovery$blocked_by, "renv")
+      row$reason <- run$pin$reason
+    }
+    original <- run$original[[row$package]]
+    if (!is.null(original)) {
+      row$lockfile <- .provision_identity(original)
+      row$lockfile_match <- if (is.null(row$after)) "missing" else "different"
+      if (!is.null(run$unavailable[[row$package]])) {
+        row$reason <- run$unavailable[[row$package]]
+        row$request_match <- "unverified"
+      } else if (identical(run$outcomes[[row$package]], "substituted")) {
+        row$outcome <- "substituted"
+        row$reason <- "Verified against the requested Bioconductor release."
+      }
+    }
     row
   })
   outcomes <- vapply(result$packages, `[[`, "", "outcome")
-  exact <- vapply(result$packages, function(row) identical(row$recovery$state, "exact"), FALSE)
+  exact <- outcomes != "substituted" &
+    vapply(result$packages, function(row) identical(row$recovery$state, "exact"), FALSE)
   counted <- outcomes != "skipped"
   usable <- exact | outcomes == "substituted"
   result$status <- if (all(exact[counted])) "complete" else if (any(usable[counted])) "partial" else "failed"
@@ -1498,6 +1568,8 @@
   replace <- mode == "exact" && !retain_installed
   .recovery_check_args(split_depth, mode, skip_incompatible, replace)
   lock <- .recovery_lock(args_restore)
+  population <- attr(lock, "renvvv.population", exact = TRUE)
+  attr(lock, "renvvv.population") <- NULL
   first <- identical(binary_policy, "exact_then_newer")
   blocker <- if (isTRUE(prefer_cache)) {
     "prefer_cache uses its own cache installer"
@@ -1520,10 +1592,13 @@
   project <- args_restore$project
   if (is.null(project)) project <- renv::project()
   references <- setdiff(names(lock$Packages), "renv")
-  report <- if (isTRUE(details)) {
-    .provision_begin("restore", references, lock$Packages, library = library,
-                     use_pak = selection$selected == "pak")
+  pin <- population$pin
+  if (is.null(population) && !is.null(binary_policy)) {
+    pin <- .populate_renv(lock, library, project, recover = FALSE, skip = skip)
   }
+  # Without details track backend calls only, with no extra library inspection.
+  report <- .provision_begin("restore", if (isTRUE(details)) references else character(),
+                             lock$Packages, library = library, use_pak = selection$selected == "pak")
   .provision_note(report, intersect(skip, references), "skipped", "Listed in skip.")
   # Full lockfiles can carry DESCRIPTION fields instead of Requirements.
   # Include these edges when choosing and verifying a pak batch.
@@ -1564,19 +1639,37 @@
   }
   if (!is.null(binary_policy)) mode <- if (first) "exact_or_newer" else binary_policy
   run$outcomes <- .recovery_outcomes(run, mode)
+  run$pin <- pin
+  if (identical(pin$action, "blocked")) {
+    blocked <- intersect(pin$dependents, names(run$outcomes)[run$outcomes == "failed"])
+    run$outcomes[blocked] <- "blocked"
+  }
+  run$original <- population$original
+  run$unavailable <- population$unavailable
+  migrated <- intersect(names(run$original), names(run$outcomes)[run$outcomes == "exact"])
+  run$outcomes[migrated] <- "substituted"
   changed <- names(run$outcomes)[run$outcomes == "substituted"]
   if (length(changed) && !.strategy_quiet()) {
     changes <- vapply(changed, function(pkg) {
       row <- run$rows[[pkg]]
-      paste0(pkg, " ", row$requested, " -> ", row$version)
+      version <- if (pkg %in% names(run$original)) run$original[[pkg]]$Version else row$requested
+      paste0(pkg, " ", version, " -> ", row$version)
     }, "")
-    cli::cli_alert_info("Substituted: {changes}.")
+    .strategy("Substituted ", paste(utils::head(changes, 4L), collapse = ", "),
+              if (length(changes) > 4L) paste0(" and ", length(changes) - 4L, " more"), ".")
   }
   counts <- table(factor(run$outcomes[!names(run$outcomes) %in% skip],
                          c("exact", "substituted", "failed", "blocked")))
   .strategy("Restore results include ", paste(as.integer(counts), names(counts), collapse = ", "), ".")
-  if (is.null(report)) return(TRUE)
+  if (!isTRUE(details)) {
+    used <- unique(vapply(report$events, `[[`, "", "backend"))
+    if (isTRUE(pin$native_attempted)) used <- union("renv", used)
+    .strategy_result(list(operation = "restore", status = "finished", effective_backends = used), selection)
+    return(TRUE)
+  }
   result <- .recovery_result(.provision_result(report), run, mode)
+  if (!is.null(pin)) result$renv_pin <- pin
+  if (isTRUE(pin$native_attempted)) result$effective_backends <- I(union("renv", result$effective_backends))
   if (first) result$recovery$mode <- "exact_then_newer"
   if (!is.null(run$acquisition)) result <- .policy_result(result, run)
   .backend_record(result, selection)

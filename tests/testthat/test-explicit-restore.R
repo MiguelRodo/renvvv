@@ -1,3 +1,27 @@
+test_that("population reports stale DESCRIPTION minimums without replacing exact pins", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  path <- file.path(sb$project, "renv.lock")
+  lock <- .recovery_fixture()$cases$left
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  desc <- file.path(sb$project, "DESCRIPTION")
+  writeLines(c("Package: Example", "Version: 1.0", "Imports: dcDep (>= 2.0), dcLeft"), desc)
+  exact <- renv3_restore_exact(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_identical(exact$status, "complete")
+  run <- renv3_populate(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_identical(run$status, "partial")
+  expect_identical(names(run$scan$stale), "dcDep")
+  expect_identical(run$scan$stale$dcDep$installed, "1.0.0")
+  expect_match(run$scan$unresolved[["dcDep"]], "requires dcDep >= 2.0", fixed = TRUE)
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
+  expect_identical(tools::md5sum(path), before)
+  writeLines("Imports: projr (>= 0.27.0)", desc)
+  git <- list(Packages = list(projr = list(Source = "GitHub", Version = "0.5.2-10")))
+  expect_identical(.populate_stale(sb$project, git)$projr$locked, "0.5.2-10")
+})
+
 test_that("development scan extends only the in-memory request and reuses cached additions", {
   skip_on_cran()
   skip_if_not("strict" %in% names(formals(renv::restore)))

@@ -229,9 +229,10 @@ renv3_restore <- function(github = TRUE,
     if (is.null(binary_policy)) binary_policy <- "exact"
     if (is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
   }
+  count <- length(setdiff(names(lock$Packages), c("renv", skip)))
   .strategy_start(
     if (is.null(lock)) "Restoring packages" else
-      paste("Restoring", length(setdiff(names(lock$Packages), c("renv", skip))), "packages"),
+      paste("Restoring", count, if (count == 1L) "package" else "packages"),
     args_restore$project, args_restore$library, args_restore$lockfile,
     if (first) "Exact first. Only unresolved packages may use compatible newer versions." else
       if (identical(binary_policy, "exact_or_newer")) "Compatible newer versions allowed immediately." else

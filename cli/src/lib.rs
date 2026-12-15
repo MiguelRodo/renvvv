@@ -30,6 +30,12 @@ fn command() -> Command {
         .long("backend")
         .value_parser(["native", "auto", "pak"])
         .help("Select the provisioning backend");
+    let bioc = option(
+        "bioc",
+        "Target a compatible Bioconductor release during population",
+    )
+    .global(false)
+    .value_name("RELEASE");
     let repo = Arg::new("repo")
         .long("repo")
         .value_name("NAME=URL")
@@ -71,6 +77,7 @@ fn command() -> Command {
                 .arg(clap::arg!(--exact "Restore only exact lockfile pins"))
                 .arg(clap::arg!(--relaxed "Allow compatible alternatives and discover dependencies even without a lockfile"))
                 .arg(clap::arg!(--update "Run restore and update"))
+                .arg(bioc.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
                 .group(clap::ArgGroup::new("mode").args(["exact", "relaxed", "update"])),
         )
         .subcommand(
@@ -83,6 +90,7 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("populate")
+                .arg(bioc)
                 .arg(library.clone())
                 .about("Populate a development library without snapshotting"),
         )
@@ -182,6 +190,9 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
             _ => return Err("This command does not support --library."),
         }
         data["library"] = json!(libraries);
+    }
+    if let Ok(Some(bioc)) = cmd.try_get_one::<String>("bioc") {
+        data["bioc"] = json!(bioc);
     }
     if let Ok(Some(backend)) = cmd.try_get_one::<String>("backend") {
         data["backend"] = json!(backend);
@@ -507,6 +518,9 @@ fn package_lines(rows: &[Value]) -> Vec<String> {
         } else if !row["blocked_by"].is_null() {
             line.push_str(&format!("  blocked by {}", human(&row["blocked_by"])));
         }
+        if let Some(error) = row["recovery"]["error"].as_str() {
+            line.push_str(&format!("  {error}"));
+        }
         lines.push(line);
     }
     let summary = counts
@@ -580,6 +594,20 @@ fn summary(result: &Value) -> String {
         let text = human(value);
         if !text.is_empty() {
             lines.push(format!("{key}  {text}"));
+        }
+    }
+    let bioc = &result["bioconductor"];
+    if let (Some(locked), Some(target)) = (bioc["locked"].as_str(), bioc["target"].as_str()) {
+        lines.push(format!("Bioconductor  locked {locked}  target {target}"));
+    }
+    if let Some(stale) = result["scan"]["stale"].as_object() {
+        for (package, item) in stale {
+            lines.push(format!(
+                "stale lock  {package}  locked {}  DESCRIPTION requires {} {}",
+                human(&item["locked"]),
+                human(&item["operator"]),
+                human(&item["required"])
+            ));
         }
     }
     let missing = &result["scan"]["unresolved"];
@@ -706,6 +734,44 @@ mod tests {
         assert_eq!(text.matches("/lib").count(), 1);
         assert!(text.contains("2 total  1 missing, 1 substituted"));
         assert!(!text.contains("noise"));
+    }
+
+    #[test]
+    fn population_summary_includes_diagnostics_and_constraints() {
+        let result = json!({
+            "operation":"populate", "status":"partial",
+            "bioconductor":{"locked":"3.19","target":"3.20"},
+            "renv_pin":{"action":"blocked","reason":"Existing renv left unchanged."},
+            "scan":{"stale":{"a":{"locked":"1.0","operator":">=","required":"2.0"}}},
+            "packages":[
+                {"package":"a","reason":"Installation failed.","recovery":{"error":"a.c:3: error: missing header"}},
+                {"package":"b","recovery":{"error":"Download failed: HTTP 404"}}
+            ]
+        });
+        let text = summary(&result);
+        assert!(text.contains("Bioconductor  locked 3.19  target 3.20"));
+        assert!(text.contains("Existing renv left unchanged."));
+        assert!(text.contains("a  locked 1.0  DESCRIPTION requires >= 2.0"));
+        assert!(text.contains("Installation failed.  a.c:3: error: missing header"));
+        assert!(text.contains("Download failed: HTTP 404"));
+    }
+
+    #[test]
+    fn bioc_is_available_only_during_population() {
+        for args in [&["populate"][..], &["restore", "--relaxed"]] {
+            assert!(parse(args).unwrap().get("bioc").is_none());
+            assert_eq!(
+                parse(&[args, &["--bioc", "3.20"]].concat()).unwrap()["bioc"],
+                "3.20"
+            );
+        }
+        for args in [
+            &["restore"][..],
+            &["restore", "--exact"],
+            &["restore", "--update"],
+        ] {
+            assert!(parse(&[args, &["--bioc", "3.20"]].concat()).is_err());
+        }
     }
 
     #[test]

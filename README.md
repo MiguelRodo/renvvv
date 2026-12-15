@@ -90,6 +90,21 @@ All three return a report by default and leave lockfiles untouched. They
 are available from 0.11.0. See [Getting started](articles/getting-started.qmd)
 for version checks and the distinction between population and snapshotting.
 
+In the development version, population reports locked versions that miss
+the project's DESCRIPTION constraints in `result$scan$stale`. A verified
+Git commit can still be too old. An unmet constraint leaves the result
+incomplete. If a package imports renv and the target has no project renv,
+population can copy or install the verified exact pin. It leaves any
+existing project renv alone. Check `result$renv_pin` for the outcome.
+
+Population keeps the locked Bioconductor release by default. To try a
+newer release compatible with your R, pass its version explicitly, for
+example `renv3_populate(bioc = "3.22")`. This needs BiocManager, a lock
+with a Bioconductor release and access to the official source indexes.
+The migration plan lives in memory. Each migrated package counts as a
+substitution, even if its version stayed the same. Check
+`result$bioconductor` and each package's `lockfile_match` before use.
+
 ``` r
 library(renvvv)
 

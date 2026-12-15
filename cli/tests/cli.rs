@@ -138,6 +138,18 @@ fn status_and_doctor_leave_the_project_untouched() {
     );
     json(project(MAIN, root).arg("restore"), "error");
     json(project(MAIN, root).args(["restore", "--exact"]), "error");
+    for args in [&["populate"][..], &["restore", "--relaxed"]] {
+        let err = json(
+            project(MAIN, root).args(args).args(["--bioc", "3.20"]),
+            "error",
+        );
+        assert!(
+            err["message"]
+                .as_str()
+                .unwrap()
+                .contains("Bioconductor migration requires a lockfile")
+        );
+    }
     let blocked = json(project(MAIN, root).arg("upgrade"), "error");
     assert!(blocked["message"].as_str().unwrap().contains("lockfile"));
     assert!(!path.join("renv.lock").exists());

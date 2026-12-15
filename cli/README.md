@@ -55,7 +55,24 @@ These are the development commands. In v0.14.0 plain `restore` is exact-only.
 The default uses the R package's `exact_then_newer` policy. It keeps exact
 successes and checks newer candidates against the dependencies selected in
 the same pass. Both newer-version modes preserve Git pins and the selected
-Bioconductor release. None of these commands takes a snapshot.
+Bioconductor release by default. None of these commands takes a snapshot.
+
+Population checks DESCRIPTION version requirements. A locked dependency
+can be an exact match and still be too old for the project. See
+`scan.stale` for these conflicts and `scan.unresolved` for unmet requests.
+If a dependency needs renv and the project copy is absent, population
+tries the exact pin from a verified local copy or a supported source.
+It never replaces an existing project renv. Use `upgrade` to change it.
+
+Only `populate` and `restore --relaxed` accept `--bioc RELEASE`. For
+example, `renv3 populate --bioc 3.22` requests a new release in memory
+for a project locked to an earlier release. Install BiocManager for the
+selected R first. It checks compatibility with that R version. The planner
+checks official indexes and rejects unknown origins and downgrades.
+Packages missing from the target index stay unresolved. See
+`bioconductor.unavailable` for the list.
+The `bioconductor` report records the locked and target releases. Migrated
+packages are substitutions and the original lockfile stays unchanged.
 
 The default and strict restore can use cache-aware pak for the exact pass.
 With pak 0.11.2, callr, fs and jsonlite
@@ -87,7 +104,9 @@ over RENV_PROFILE and the saved renv/profile selection. Otherwise the root
 renv.lock is used. Restore requests locked versions and sources, including
 Git pins, and leaves the lockfile alone. The project's own renv package
 is excluded from both locked restore modes. A reported `renv_pin` with action
-`skipped` means the CLI left that pin alone, even in a fresh library. It creates the target library
+`skipped` means the CLI left that pin alone, even in a fresh library.
+An unavailable pin required by a package is reported as `blocked`.
+Restore creates the target library
 when needed. A missing lockfile is an error. Check the result for unresolved
 packages before running your analysis.
 
@@ -137,7 +156,9 @@ Restore rows include `restore_outcome` alongside the original R `outcome`.
 An `exact` match satisfies the lock. A `substituted` row includes the requested
 and actual versions. A `failed` request could not be verified or installed.
 A `blocked` request has an unavailable or incompatible dependency. Check
-`reason` and `recovery.blocked_by` for details. Population can also report
+`reason` and `recovery.blocked_by` for details. When the installer provides
+a recognizable download or compiler error, `recovery.error` includes a
+short diagnostic. Raw logs and URLs are excluded. Population can also report
 `added` packages. Explicitly excluded packages can be `skipped`.
 
 Exit 0 means the requested

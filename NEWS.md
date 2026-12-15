@@ -8,6 +8,12 @@
 * R and CLI operations explain their strategy and report fallbacks.
   Use `options(renvvv.quiet = TRUE)` or the CLI flag `--quiet` to hide
   explanations. CLI progress goes to standard error.
+* Population checks DESCRIPTION requirements and can recover a missing
+  project renv dependency at its exact pin. `bioc` in R and `--bioc` in the
+  CLI opt into a compatible Bioconductor release in memory. Verified
+  official source and container builds can satisfy the same release pin.
+* Restore reports include package-specific download and compiler diagnostics
+  when available, and identify dependents blocked by a failure.
 
 # renvvv 0.14.0
 

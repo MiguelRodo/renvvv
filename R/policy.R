@@ -52,19 +52,50 @@
   ), url))
 }
 
-# Official release tarballs can retain the development branch from the day
-# the release was cut. Only the exact locked upstream revision is equivalent.
+.policy_bioc_repos <- function(bioc) {
+  urls <- paste0("https://bioconductor.org/packages/", bioc, "/",
+                 c("bioc", "data/annotation", "data/experiment", "workflows", "books",
+                   "container-binaries/bioconductor_docker"))
+  names(urls) <- c("BioCsoft", "BioCann", "BioCexp", "BioCworkflows", "BioCbooks", "BioCcontainers")
+  urls
+}
+
+.policy_bioc_source <- function(record, bioc) {
+  urls <- .policy_bioc_repos(bioc)
+  remote <- record$RemoteRepos
+  if (isTRUE(remote %in% urls) && remote != urls[["BioCcontainers"]]) return(remote)
+  if (isTRUE(grepl("/data/annotation/", record$git_url))) return(urls[["BioCann"]])
+  if (isTRUE(grepl("/data/experiment/", record$git_url))) return(urls[["BioCexp"]])
+  urls[["BioCsoft"]]
+}
+
+# Crossing transports or accepting a development marker left on a release
+# tarball requires the exact upstream revision, even on a release branch.
 .policy_bioc_branch <- function(desc, record, repository, bioc) {
   branch <- unname(desc["git_branch"])
-  if (is.na(branch) || identical(branch, paste0("RELEASE_", sub(".", "_", bioc, fixed = TRUE)))) {
+  release <- paste0("RELEASE_", chartr(".", "_", bioc))
+  urls <- .policy_bioc_repos(bioc)
+  software <- urls[c("BioCsoft", "BioCcontainers")]
+  origins <- c(record$RemoteRepos, unname(desc["RemoteRepos"]))
+  origins <- origins[!is.na(origins)]
+  allowed <- if (repository %in% software) software else repository
+  if (!repository %in% urls || any(!origins %in% allowed) ||
+      (identical(record$Source, "Bioconductor") && !is.null(record$Repository) &&
+       !identical(record$Repository, paste("Bioconductor", bioc))) ||
+      (!is.na(desc["Repository"]) && startsWith(desc["Repository"], "Bioconductor ") &&
+       desc["Repository"] != paste("Bioconductor", bioc)) ||
+      (!is.null(record$RemoteSha) && !identical(record$RemoteSha, record$Version)) ||
+      (identical(record$Package, "BiocVersion") &&
+       !isTRUE(startsWith(unname(desc["Version"]), paste0(bioc, "."))))) return(FALSE)
+  container <- urls[["BioCcontainers"]] %in% c(origins, repository)
+  if (!container && (is.na(branch) || branch == release)) {
     return(TRUE)
   }
-  branch %in% c("master", "devel") &&
-    identical(repository, paste0("https://bioconductor.org/packages/", bioc, "/bioc")) &&
+  branch %in% c(release, "master", "devel") && repository %in% software &&
     identical(record$Source, "Bioconductor") &&
-    (is.null(record$Repository) || identical(record$Repository, paste("Bioconductor", bioc))) &&
-    (is.null(record$RemoteRepos) || identical(record$RemoteRepos, repository)) &&
-    (!identical(record$Package, "BiocVersion") || startsWith(record$Version, paste0(bioc, "."))) &&
+    (is.na(desc["Repository"]) || identical(unname(desc["Repository"]), paste("Bioconductor", bioc))) &&
+    is.null(record$RemoteUrl) && is.na(desc["RemoteUrl"]) &&
+    (is.null(record$RemoteType) || record$RemoteType %in% c("bioc", "standard")) &&
     identical(unname(desc["Version"]), record$Version) &&
     identical(record$git_url, paste0("https://git.bioconductor.org/packages/", record$Package)) &&
     identical(unname(desc["git_url"]), record$git_url) &&
@@ -136,8 +167,10 @@
   if (!is.null(bioc) && !is.na(repository) &&
       startsWith(repository, paste0("https://bioconductor.org/packages/", bioc, "/"))) {
     if (!.policy_bioc_branch(desc, record, repository, bioc)) return(FALSE)
-    if (is.na(desc["RemoteRepos"]) && identical(unname(desc["Repository"]),
-                                               paste("Bioconductor", bioc))) return(TRUE)
+    if (is.na(desc["RemoteRepos"])) {
+      return(identical(unname(desc["Repository"]), paste("Bioconductor", bioc)))
+    }
+    return(TRUE)
   }
   if (.policy_cran_mirror(repository) && .policy_cran_mirror(desc["RemoteRepos"])) {
     repository <- .recovery_url(unname(desc["RemoteRepos"]))
@@ -325,11 +358,7 @@
     }
     if (.policy_git(rec) || !is.null(rec$Path)) return(NA_character_)
     if (identical(rec$Source, "Bioconductor") && !is.null(bioc)) {
-      base <- paste0("https://bioconductor.org/packages/", bioc, "/")
-      if (!is.null(rec$git_url) && grepl("/data/(annotation|experiment)/", rec$git_url)) {
-        return(paste0(base, sub("^.*/(data/(annotation|experiment))/.*$", "\\1", rec$git_url)))
-      }
-      return(paste0(base, "bioc"))
+      return(.policy_bioc_source(rec, bioc))
     }
     if (!identical(rec$Source, "Repository")) return(NA_character_)
     url <- .recovery_record_repository(rec, repositories)
@@ -556,9 +585,9 @@
     plan <- .restore_alternatives(plan, previous, unresolved)
     if (is.null(plan)) return(previous)
   }
-  .strategy("Plan: ", length(plan$reuse), " local candidates, ",
-            sum(plan$acquisition == "binary"), " binary archives, ",
-            sum(plan$acquisition == "source"), " source requests. Verify before publication.")
+  .strategy("Planned candidates by source. Local ", length(plan$reuse), ", binary ",
+            sum(plan$acquisition == "binary"), ", source ", sum(plan$acquisition == "source"),
+            ". Verify before publication.")
   warming <- is.null(library)
   if (!warming) plan$sources <- new.env(parent = emptyenv())
   # renv can infer Bioconductor from biocViews even for a local archive.
@@ -566,9 +595,7 @@
   # BiocManager installation before offline verification.
   bioc <- character()
   if (!is.null(lock$Bioconductor$Version)) {
-    base <- paste0("https://bioconductor.org/packages/", lock$Bioconductor$Version, "/")
-    urls <- paste0(base, c("bioc", "data/annotation", "data/experiment", "workflows", "books"))
-    names(urls) <- c("BioCsoft", "BioCann", "BioCexp", "BioCworkflows", "BioCbooks")
+    urls <- .policy_bioc_repos(lock$Bioconductor$Version)
     selected <- plan$repo_of[plan$acquisition != "unknown"]
     bioc <- urls[urls %in% selected]
   }

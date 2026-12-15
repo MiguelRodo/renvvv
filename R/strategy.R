@@ -74,8 +74,7 @@
   if (is.null(selection) || .strategy_quiet()) return(invisible(NULL))
   if (identical(selection$selected, "pak")) {
     version <- if (isNamespaceLoaded("pak")) paste0(" ", getNamespaceVersion("pak"))
-    .strategy("Selected pak", version, if (identical(selection$requested, "pak"))
-      " as requested, with renv cache support." else " because renv supports caching pak installs.")
+    .strategy("Selected pak", version, " because renv supports caching pak installs.")
   } else {
     .strategy("Selected native renv", if (is.null(selection$reason)) " as requested" else
       paste0(" because ", selection$reason), ".")
