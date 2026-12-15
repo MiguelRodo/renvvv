@@ -192,7 +192,6 @@ renv3_install <- function(packages,
       .backend_record(.provision_result(report), selection)))
   }
 
-  .provision_ensure_library(report, args_install$library)
   result <- .with_backend(selection$selected, .with_fast_options(
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
@@ -235,37 +234,63 @@ renvvv_install <- renv3_install
       }
       git <- integer()
     }
-    for (i in git) {
-      record <- tryCatch(suppressWarnings(renv::record(
-        unname(packages[i]), project = args_install$project, lockfile = list(), enrich = FALSE
-      )$Packages[[1L]]), error = function(e) NULL)
-      if (!.policy_git(record)) {
-        # A missing local path fails only when renv traverses this dependency,
-        # without looking for a repository namesake or retrying the failed ref.
-        record <- list(Package = sub("[.]git$", "", pkg_names[[i]]), Source = "Local",
-                       Path = tempfile("unresolved-remote-"))
+    requests <- list()
+    for (i in union(git, which(grepl("::|@", packages)))) {
+      spec <- packages[[i]]
+      if (i %in% git) {
+        # renv strips a package= prefix before resolving the remote.
+        declared <- NULL
+        if (grepl("^[A-Za-z][A-Za-z0-9.]*[[:space:]]*=", spec)) {
+          declared <- trimws(sub("=.*", "", spec))
+          spec <- trimws(sub("^[^=]+=", "", spec))
+        }
+        record <- tryCatch(suppressWarnings(renv::record(
+          spec, project = args_install$project, lockfile = list(), enrich = FALSE
+        )$Packages[[1L]]), error = function(e) NULL)
+        if (!.policy_git(record) || (!is.null(declared) && !identical(record$Package, declared))) {
+          # Block only clients of this name, without fetching a public namesake.
+          if (is.null(declared)) declared <- sub("[.]git$", "", pkg_names[[i]])
+          record <- list(Package = declared, Source = "Local", Path = tempfile("unresolved-remote-"))
+        }
+        pkg <- record$Package
+      } else {
+        if (!grepl("^([^:/@=]+::)?[A-Za-z][A-Za-z0-9.]*(@[0-9_.-]+)?$", spec)) next
+        pkg <- sub("@.*", "", sub("^[^:]+::", "", spec))
+        # record() resolves unversioned strings eagerly, even for omitted
+        # roots. Keep the label and defer lookup until a client needs it.
+        record <- if (grepl("@", spec, fixed = TRUE)) {
+          spec
+        } else if (startsWith(spec, "bioc::")) {
+          list(Package = pkg, Source = "Bioconductor")
+        } else {
+          list(Package = pkg, Source = "Repository", Repository = sub("::.*", "", spec))
+        }
       }
-      pkg <- record$Package
+      if (!is.null(requests[[pkg]]) && !identical(requests[[pkg]], spec)) {
+        stop("Conflicting source pins for ", pkg, ". Supply one source per package.", call. = FALSE)
+      }
+      requests[[pkg]] <- spec
       pins[[pkg]] <- record
-      packages[i] <- pkg_names[i] <- pkg
-      if (!is.null(report)) {
-        report$packages[[i]]$package <- pkg
-        report$packages[[i]]["before"] <- list(.provision_installed(pkg, report$library))
-        if (.policy_git(record)) report$packages[[i]]$requested <- .provision_identity(record)
+      if (i %in% git || !identical(pkg, pkg_names[[i]])) {
+        packages[i] <- pkg_names[i] <- pkg
+        if (!is.null(report)) {
+          report$packages[[i]]$package <- pkg
+          report$packages[[i]]["before"] <- list(.provision_installed(pkg, report$library))
+          if (is.list(record) && .policy_git(record)) {
+            report$packages[[i]]$requested <- .provision_identity(record)
+          }
+        }
       }
     }
     keep <- !pkg_names %in% args_install$exclude
     if (length(args_install$include)) keep <- keep & pkg_names %in% args_install$include
     .provision_note(report, pkg_names[!keep], "skipped", "Filtered by include or exclude.")
     if (!any(keep)) return(invisible(TRUE))
-    if (!isFALSE(args_install$dependencies)) {
-      omitted <- packages[!keep & !grepl("^[A-Za-z][A-Za-z0-9.]*$", packages)]
-      pins <- c(pins, as.list(unname(omitted)))
-    }
     packages <- packages[keep]
     pkg_names <- pkg_names[keep]
   }
 
+  .provision_ensure_library(report, args_install$library)
   # Record installed versions for requested packages before installation
   old_versions <- vapply(
     pkg_names, .pkg_installed_version, character(1), library = args_install$library

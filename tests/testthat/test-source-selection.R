@@ -61,6 +61,7 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
   sb <- .recovery_sandbox()
   sha <- strrep("a", 40L)
   ref <- "team/toolsRepo@v1"
+  description <- file.path(fx$workspace, "dcProbe", "DESCRIPTION")
   calls <- character()
   pat <- Sys.getenv("GITHUB_PAT", unset = NA)
   Sys.setenv(GITHUB_PAT = "offline-fixture")
@@ -72,7 +73,7 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
     if (endsWith(url, "/commits/v1")) {
       writeLines(sha, destfile)
     } else if (endsWith(url, paste0("/contents/DESCRIPTION?ref=", sha))) {
-      file.copy(file.path(fx$workspace, "dcProbe", "DESCRIPTION"), destfile)
+      file.copy(description, destfile)
     } else if (endsWith(url, paste0("/tarball/", sha))) {
       file.copy(file.path(fx$workspace, "repo", "src", "contrib", "dcProbe_1.0.0.tar.gz"), destfile)
     } else stop("Unavailable")
@@ -116,9 +117,47 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
   expect_identical(independent$status, "complete")
   expect_identical(.recovery_run_fixture(independent$packages[[1L]]$library, "dcZAfter"), "1.0.0")
 
+  qualified <- run(c("dcZAfter", "cran::dcMissing"), include = "dcZAfter")
+  expect_identical(qualified$status, "complete")
+  expect_identical(qualified$attempts, 1L)
+  expect_identical(qualified$packages[[2L]]$outcome, "skipped")
+  expect_false(any(grepl("dcMissing", calls, fixed = TRUE)))
+  expect_identical(.recovery_run_fixture(qualified$packages[[1L]]$library, "dcZAfter"), "1.0.0")
+
+  required <- run(c("dcProbeUser", "cran::dcProbe"), include = "dcProbeUser")
+  expect_identical(required$status, "complete")
+  desc <- read.dcf(file.path(required$packages[[1L]]$library, "dcProbe", "DESCRIPTION"))
+  expect_identical(unname(desc[1L, "RemoteRepos"]), fx$repo)
+
   blocked <- run(c("team/dcProbe@v1", "dcProbeUser", "dcZAfter"), exclude = "dcProbe")
   expect_identical(blocked$status, "partial")
   expect_false(any(dir.exists(file.path(blocked$packages[[1L]]$library, c("dcProbeUser", "dcProbe")))))
   expect_false(any(grepl("/dcProbe_", calls, fixed = TRUE)))
   expect_identical(.recovery_run_fixture(blocked$packages[[1L]]$library, "dcZAfter"), "1.0.0")
+
+  target <- tempfile(tmpdir = sb$root)
+  args <- list(project = sb$project, library = target, type = "source", repos = c(CRAN = fx$repo))
+  for (conflict in list(c("dcDep@1.0.0", "dcDep@2.0.0"),
+                        c("dcProbe=team/privateTools@v1", "dcProbe=team/toolsRepo@v1"),
+                        c("dcProbe=team/toolsRepo@v1", "dcProbe@1.0.0"))) {
+    expect_error(renv3_install(conflict, args_install = args, details = TRUE), "Conflicting source pins")
+    expect_false(dir.exists(target))
+  }
+
+  # The declared name must remain blocked when the remote has no metadata
+  # or when a different package is returned by a successful lookup.
+  for (spec in c("dcProbe=team/privateTools@v1", "dcProbe = team/privateTools@v1",
+                 "dcProbe=team/toolsRepo@v1")) {
+    if (endsWith(spec, "toolsRepo@v1")) {
+      description <- file.path(sb$root, "DESCRIPTION")
+      writeLines(c("Package: otherTools", "Version: 1.0.0"), description)
+    }
+    blocked <- run(c(spec, "dcProbeUser", "dcZAfter"), include = c("dcProbeUser", "dcZAfter"))
+    expect_identical(blocked$status, "partial")
+    expect_identical(blocked$packages[[1L]]$package, "dcProbe")
+    library <- blocked$packages[[1L]]$library
+    expect_false(any(dir.exists(file.path(library, c("dcProbe", "dcProbeUser", "otherTools")))))
+    expect_false(any(grepl("/dcProbe_|/tarball/", calls)))
+    expect_identical(.recovery_run_fixture(library, "dcZAfter"), "1.0.0")
+  }
 })
