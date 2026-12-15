@@ -156,7 +156,12 @@ NULL
     stop("Target library is not a directory: ", path)
   }
   if (!dir.exists(path) && dirname(path) != path) {
-    return(file.path(.provision_library(dirname(path)), basename(path)))
+    # Keep absent descendants comparable to protected cache and library paths.
+    # Only the filesystem can safely resolve '..' across a link or junction.
+    leaf <- basename(path)
+    if (leaf == "..") stop("Cannot resolve '..' in a missing library path.")
+    parent <- .provision_library(dirname(path))
+    return(if (leaf == ".") parent else file.path(parent, leaf))
   }
   normalizePath(path, winslash = "/", mustWork = FALSE)
 }

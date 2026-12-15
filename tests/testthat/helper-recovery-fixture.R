@@ -136,8 +136,11 @@
 
 # A private renv cache, library and project, restored on exit of `env`.
 .recovery_sandbox <- function(env = parent.frame(), cache = NULL) {
-  root <- normalizePath(tempfile("renvvv-recovery-"), winslash = "/", mustWork = FALSE)
-  dir.create(file.path(root, "library"), recursive = TRUE)
+  root <- tempfile("renvvv-recovery-")
+  stopifnot(dir.create(root, mode = "0700"))
+  # Resolve macOS /var aliases and Windows short names once the path exists.
+  root <- normalizePath(root, winslash = "/", mustWork = TRUE)
+  dir.create(file.path(root, "library"))
   dir.create(file.path(root, "project"))
   if (is.null(cache)) {
     cache <- file.path(root, "cache")

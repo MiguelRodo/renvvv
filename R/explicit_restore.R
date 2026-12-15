@@ -44,7 +44,11 @@
 #'   `bioconductor` report records explicit release changes. See `packages` for
 #'   actual outcomes. A required missing project renv pin is recovered only
 #'   at its exact identity, into an empty destination. `renv_pin` describes
-#'   that attempt. Additions make the result a development environment,
+#'   that attempt. If DESCRIPTION requires renv directly, the scan also
+#'   checks that it loads from the target library, even without a lockfile.
+#'   `scan$discovery_issues` keeps failures found before version checks.
+#'   `scan$version_only` is true when only version checks prevented completion.
+#'   Additions make the result a development environment,
 #'   never an exact restore. With `details = FALSE`, invisibly returns
 #'   `TRUE` after the attempt, even on partial success.
 #' @examples
@@ -85,7 +89,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   unavailable <- release$report$unavailable
   original <- args$lockfile$Packages[c(names(release$report$substitutions), names(unavailable))]
   args$lockfile <- release$lock
-  pin <- .populate_renv(args$lockfile, .provision_library(args$library), project,
+  pin <- .populate_renv(args$lockfile, args$library, project,
                         project_requires = isTRUE(requirements$renv))
   # Carry the original requests into the shared reporter, never into renv.
   attr(args$lockfile, "renvvv.population") <- list(original = original, pin = pin,
@@ -110,7 +114,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     on.exit(options(old), add = TRUE)
   }
   .strategy("Scanning for missing dependencies without replacing installed packages.")
-  extra <- tryCatch(.restore_scan(project, lock, .provision_library(args$library)),
+  extra <- tryCatch(.restore_scan(project, lock, args$library),
                     error = function(e) list(unresolved = c(scan = conditionMessage(e))))
   if (length(extra$records)) {
     .strategy("Adding ", length(extra$records), " development requests without snapshotting.")
@@ -119,7 +123,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     clients <- names(Filter(function(record) "renv" %in% record$Requirements, extra$records))
     if (length(clients)) {
       if (is.null(pin)) {
-        pin <- .populate_renv(args$lockfile, .provision_library(args$library), project,
+        pin <- .populate_renv(args$lockfile, args$library, project,
                               skip = names(lock$Packages))
       } else {
         pin$dependents <- union(pin$dependents, clients)
@@ -172,14 +176,23 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
 }
 
 .populate_finish <- function(result, details, requirements, library, extra = NULL) {
-  scan <- .populate_versions(requirements, library, unresolved = extra$unresolved)
+  issues <- extra$unresolved
+  # Without a lockfile, initialisation leaves renv to the project bootstrap.
+  if (is.null(extra) && requirements$renv && !.populate_renv_usable(library)) {
+    issues["renv"] <- "Missing or unusable in the final library."
+  }
+  scan <- .populate_versions(requirements, library, unresolved = issues)
   for (pkg in names(scan$unresolved)) {
     cli::cli_alert_warning("Unresolved {pkg}: {scan$unresolved[[pkg]]}")
   }
   if (isTRUE(details)) {
     if (!is.null(extra)) scan <- c(list(requested = extra$requested, planned = names(extra$records)), scan)
+    if (length(issues)) scan$discovery_issues <- as.list(issues)
+    if (length(scan$unresolved) && identical(result$status, "complete")) {
+      if (!length(issues)) scan$version_only <- TRUE
+      result$status <- "partial"
+    }
     result$scan <- scan
-    if (length(scan$unresolved) && identical(result$status, "complete")) result$status <- "partial"
     .strategy("Population ", result$status, ". ",
               if (!is.null(extra)) paste0(length(scan$planned), " planned, "),
               length(scan$unresolved), " unresolved.")
@@ -238,6 +251,7 @@ renvvv_restore_exact <- renv3_restore_exact
 }
 
 .restore_scan <- function(project, lock, library) {
+  library <- .provision_library(library)
   root <- NULL
   path <- if (!is.null(project)) normalizePath(project, winslash = "/")
   if (!is.null(path) && startsWith(library, paste0(path, "/"))) {

@@ -1,7 +1,15 @@
+.populate_renv_usable <- function(library) {
+  dir <- tempfile("renvvv-verify-")
+  if (!dir.create(dir, mode = "0700")) stop("Could not create a verification directory.")
+  on.exit(unlink(dir, recursive = TRUE))
+  .recovery_usable("renv", library, character(), .recovery_probe_script(dir))
+}
+
 # The project pin is a runtime dependency, separate from the provisioning tool.
 # Only population may add it, and only to an empty destination.
 .populate_renv <- function(lock, library, project, recover = TRUE, skip = character(),
                            project_requires = FALSE) {
+  library <- .provision_library(library)
   records <- lock$Packages[setdiff(names(lock$Packages), c("renv", skip))]
   dependents <- names(Filter(function(rec) {
     "renv" %in% unlist(rec$Requirements) || "renv" %in% .policy_deps(rec)$package
@@ -28,12 +36,15 @@
   if (is.null(repos)) repos <- getOption("repos")
   repos <- vapply(repos, .recovery_url, "")
   match_pin <- function(lib) .policy_project_renv(pin, lib, repos)
-  if (!is.null(match_pin(library))) return(result("present", "Project pin already present."))
 
   sha <- isTRUE(grepl("^[[:xdigit:]]{40}$", pin$RemoteSha))
   id <- paste0("renv ", version, if (.policy_git(pin) && sha) paste0(" (", pin$RemoteSha, ")"))
   blocked <- function(reason) {
     result("blocked", paste(reason, "Provide the exact", id, "in the target library and retry."))
+  }
+  if (!is.null(match_pin(library))) {
+    if (!.populate_renv_usable(library)) return(blocked("Existing renv is unusable and was left unchanged."))
+    return(result("present", "Project pin already present."))
   }
   target <- file.path(library, "renv")
   if (!.recovery_absent(target)) return(blocked("Existing renv left unchanged."))

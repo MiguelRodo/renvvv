@@ -76,7 +76,9 @@ the final library. Add `--upgrade` to upgrade project renv to the latest
 stable release before restoration. Use `--upgrade main` for rstudio/renv
 on GitHub or name a release, for example `--upgrade 1.3.1`. Only an explicit
 upgrade may change the project pin. Add `--update` to update packages
-after population. Setup never takes a snapshot.
+after population. If an update satisfies the project's minimum version,
+the earlier shortfall stays in the population report and final verification
+checks the updated version. Setup never takes a snapshot.
 
 ```r
 result <- renvvv::renv3_setup(upgrade = "main", update = TRUE)
@@ -111,6 +113,8 @@ Git commit can still be too old. An unmet constraint leaves the result
 incomplete. If a package imports renv and the target has no project renv,
 population can copy or install the verified exact pin. It leaves any
 existing project renv alone. Check `result$renv_pin` for the outcome.
+When DESCRIPTION directly requires renv, a missing or unusable project
+copy appears in `result$scan$unresolved`, even without a lockfile.
 
 Population keeps the locked Bioconductor release by default. To try a
 newer release compatible with your R, pass its version explicitly, for

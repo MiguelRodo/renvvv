@@ -22,6 +22,8 @@ test_that("setup restores from the lock and updates from explicit repositories",
   skip_if_not("strict" %in% names(formals(renv::restore)))
   sb <- .recovery_sandbox()
   fx <- .recovery_update_fixture()
+  writeLines(c("Package: demo", "Version: 0.1", "Imports: dcUp (>= 2.0)"),
+             file.path(sb$project, "DESCRIPTION"))
   lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$old)),
                Packages = list(dcUp = list(Package = "dcUp", Version = "1.0.0",
                                             Source = "Repository", Repository = "CRAN")))
@@ -34,7 +36,11 @@ test_that("setup restores from the lock and updates from explicit repositories",
   run <- renv3_setup(sb$project, sb$library, update = TRUE, repos = c(CRAN = fx$new),
                      prefer_binaries = FALSE)
   expect_identical(run$phases$restore$packages[[1L]]$after$version, "1.0.0")
+  expect_identical(run$phases$populate$status, "partial")
+  expect_match(run$phases$populate$scan$unresolved[["dcUp"]], "1.0.0", fixed = TRUE)
   expect_identical(run$phases$update$packages[[1L]]$outcome, "updated")
+  expect_identical(run$phases$verify$status, "complete")
+  expect_identical(run$status, "complete")
   expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "2.0.0")
   expect_identical(getOption("renv.config.repos.override"), c(CRAN = fx$old))
   expect_false(getOption("renvvv.provision.keep_repos"))
@@ -180,4 +186,16 @@ test_that("verification checks direct dependencies absent from a stale lock and 
   expect_identical(result$unresolved$renv, "Missing pin")
   expect_match(result$unresolved$cli, "Missing or unusable")
   expect_match(result$unresolved$dcDep, ">= 2.0")
+})
+
+test_that("rechecking a version keeps discovery failures for the same package", {
+  sb <- .recovery_sandbox()
+  writeLines(c("Package: demo", "Version: 0.1", "Imports: stats (>= 3.0)"),
+             file.path(sb$project, "DESCRIPTION"))
+  requirements <- .populate_requirements(sb$project, NULL)
+  extra <- list(unresolved = c(stats = "Discovery failed"))
+  populate <- .populate_finish(list(status = "complete"), TRUE, requirements, sb$library, extra)
+  expect_false(isTRUE(populate$scan$version_only))
+  verify <- .setup_verify(list(populate = populate), sb$library, requirements)
+  expect_identical(verify$unresolved$stats, "Discovery failed")
 })

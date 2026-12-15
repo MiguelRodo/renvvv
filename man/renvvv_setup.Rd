@@ -48,6 +48,8 @@ otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 \value{
 Invisibly, the overall status, selected paths, named \code{phases} and
 effective backends. Check \code{phases$verify} for outstanding requirements.
+If an update resolves the only version shortfall, the population phase
+retains that history and setup can finish with status \code{"complete"}.
 A substitution leaves the restore phase and overall result partial.
 With \code{details = FALSE}, invisibly returns \code{TRUE} after the attempt.
 }

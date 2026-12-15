@@ -20,6 +20,8 @@
 #' @inheritParams renv3_restore
 #' @return Invisibly, the overall status, selected paths, named `phases` and
 #'   effective backends. Check `phases$verify` for outstanding requirements.
+#'   If an update resolves the only version shortfall, the population phase
+#'   retains that history and setup can finish with status `"complete"`.
 #'   A substitution leaves the restore phase and overall result partial.
 #'   With `details = FALSE`, invisibly returns `TRUE` after the attempt.
 #' @examples
@@ -117,6 +119,9 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   }
   phases$verify <- .setup_verify(phases, library, requirements)
   status <- vapply(phases, `[[`, "", "status")
+  if (update && isTRUE(phases$populate$scan$version_only) && phases$verify$status == "complete") {
+    status["populate"] <- "complete"
+  }
   status <- if (all(status == "complete")) "complete" else if (phases$verify$status == "failed") "failed" else "partial"
   used <- unique(as.character(unlist(lapply(phases, `[[`, "effective_backends"))))
   .strategy("Setup ", status, ". Verified ", phases$verify$verified, " of ", phases$verify$checked,
@@ -141,9 +146,8 @@ renvvv_setup <- renv3_setup
   packages <- union(names(rows), setdiff(deps$package, c("R", base)))
   if (!is.null(phases$upgrade) || !is.null(pin)) packages <- union(packages, "renv")
   .strategy("Verifying the target library and project requirements.")
-  issues <- as.list(phases$populate$scan$unresolved)
-  # Re-evaluate version requirements after any explicit package updates.
-  issues[requirements$constraints$package] <- NULL
+  # Keep discovery failures and recheck versions against the final library.
+  issues <- as.list(phases$populate$scan$discovery_issues)
   dir <- tempfile("renvvv-verify-")
   if (!dir.create(dir, mode = "0700")) stop("Could not create a verification directory.")
   on.exit(unlink(dir, recursive = TRUE))

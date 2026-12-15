@@ -117,7 +117,11 @@ locked versions outside the project's DESCRIPTION requirements. The
 \code{bioconductor} report records explicit release changes. See \code{packages} for
 actual outcomes. A required missing project renv pin is recovered only
 at its exact identity, into an empty destination. \code{renv_pin} describes
-that attempt. Additions make the result a development environment,
+that attempt. If DESCRIPTION requires renv directly, the scan also
+checks that it loads from the target library, even without a lockfile.
+\code{scan$discovery_issues} keeps failures found before version checks.
+\code{scan$version_only} is true when only version checks prevented completion.
+Additions make the result a development environment,
 never an exact restore. With \code{details = FALSE}, invisibly returns
 \code{TRUE} after the attempt, even on partial success.
 }

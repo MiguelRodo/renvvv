@@ -72,7 +72,8 @@ test_that("upgrade refuses unsafe targets and arbitrary Git refs", {
              "renv/DESCRIPTION")
   file.create("renv/NAMESPACE")
   utils::tar(file.path(contrib, "renv_9.8.7.tar.gz"), "renv", compression = "gzip")
-  tools::write_PACKAGES(contrib)
+  # Windows defaults to indexing .zip binaries, leaving this source repository empty.
+  expect_equal(tools::write_PACKAGES(contrib, type = "source"), 1L)
   repo
 }
 

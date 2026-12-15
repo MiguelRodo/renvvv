@@ -2,7 +2,7 @@ test_that("development scans exclude only the project target library and respect
   skip_on_cran()
   sb <- .recovery_sandbox()
   lock <- .recovery_fixture()$cases$left
-  target <- file.path(sb$project, "target")
+  target <- file.path(sb$project, ".", "target")
   sibling <- file.path(sb$project, "analysis", "target")
   dir.create(target)
   dir.create(sibling, recursive = TRUE)

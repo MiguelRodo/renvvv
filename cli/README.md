@@ -52,6 +52,9 @@ missing development dependencies, optionally updates packages and verifies
 the final library. Discovery reuses the restore result. It never snapshots
 package updates. Inspect the named `phases` in `--json` output for the
 individual outcomes and `phases.verify.unresolved` for remaining problems.
+For example, if the lock has 1.0 and DESCRIPTION requires at least 2.0,
+population records the shortfall. If `--update` installs a working 2.0
+and all other checks pass, setup exits successfully.
 
 Only an explicit upgrade can change the project's renv pin and activation
 files. This is separate from downloading a cache-aware provisioning worker.
@@ -93,6 +96,8 @@ can be an exact match and still be too old for the project. See
 If a dependency needs renv and the project copy is absent, population
 tries the exact pin from a verified local copy or a supported source.
 It never replaces an existing project renv. Use `upgrade` to change it.
+If DESCRIPTION requires renv directly, population verifies that the project
+copy loads, even without a lockfile. Check `scan.unresolved` for failures.
 
 Only `populate` and `restore --relaxed` accept `--bioc RELEASE`. For
 example, `renv3 populate --bioc 3.22` requests a new release in memory
