@@ -202,7 +202,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
     }
     revision_known <- TRUE
     if (identical(rec$Source, "Bioconductor") ||
-        (!is.null(bioc) && repo %in% .policy_bioc_repos(bioc))) {
+        (!is.null(bioc) && repo %in% .policy_bioc_repos(bioc, repositories))) {
       if (!is.null(bioc) && isTRUE(startsWith(desc["Repository"], "Bioconductor ")) &&
           desc["Repository"] != paste("Bioconductor", bioc)) return("different")
       for (field in c("git_url", "git_branch")) {
@@ -218,7 +218,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
             !startsWith(actual, expected)) return("different")
       }
     }
-    if (revision_known && .policy_origin(desc, rec, repo, bioc, path)) return("match")
+    if (revision_known && .policy_origin(desc, rec, repo, bioc, path, repositories)) return("match")
     repository <- isTRUE(rec$Source %in% c("Repository", "Bioconductor"))
     if (repository && !is.na(type) && !type %in% c("standard", "cran", "bioc")) return("different")
     origin <- unname(desc["RemoteRepos"])

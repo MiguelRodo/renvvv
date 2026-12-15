@@ -55,3 +55,26 @@ test_that("a package importing renv can use the installed project pin without re
   expect_true(file.rename(repo, paste0(repo, "-offline")))
   expect_identical(restore("exact_or_newer"), "installed")
 })
+
+test_that("a warm Git subdirectory installation cannot satisfy a root pin", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  utils::install.packages("dcProbe", lib = sb$library, repos = c(CRAN = fx$repo),
+                          type = "source", quiet = TRUE)
+  path <- file.path(sb$library, "dcProbe")
+  pin <- list(Package = "dcProbe", Version = "1.0.0", Source = "GitHub",
+              RemoteType = "github", RemoteUsername = "org", RemoteRepo = "mono",
+              RemoteSha = strrep("a", 40))
+  cat("RemoteType: github\nRemoteUsername: org\nRemoteRepo: mono\nRemoteSubdir: nested\nRemoteSha: ",
+      pin$RemoteSha, "\n", sep = "", file = file.path(path, "DESCRIPTION"), append = TRUE)
+  lock <- fx$cases$policy
+  lock$Packages <- list(dcProbe = pin)
+  plan <- function() .policy_plan(lock, sb$library, "exact", FALSE, character(), sb$root)
+  expect_identical(.recovery_run_fixture(sb$library, "dcProbe"), "1.0.0")
+  expect_identical(.status_source(path, pin, lock), "different")
+  expect_length(plan()$reuse, 0L)
+  lock$Packages$dcProbe$RemoteSubdir <- "nested"
+  expect_identical(plan()$reuse[["dcProbe"]], path)
+  expect_identical(.status_source(path, lock$Packages$dcProbe, lock), "match")
+})

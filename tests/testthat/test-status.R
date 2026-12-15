@@ -320,3 +320,20 @@ test_that("status checks Bioconductor revisions on ordinary release branches", {
   rec$git_branch <- "RELEASE_3_19"
   expect_identical(inspect(full), "different")
 })
+
+test_that("status uses the locked Bioconductor mirror for origin and revision checks", {
+  sb <- .recovery_sandbox()
+  mirror <- "https://mirror.invalid/packages/3.20/bioc"
+  lock <- list(R = list(Repositories = list(BioCsoft = mirror)), Bioconductor = list(Version = "3.20"))
+  rec <- list(Package = "abc", Version = "1.0", Source = "Bioconductor", Repository = "BioCsoft",
+              git_last_commit = "43c716a")
+  built <- paste(paste("R", getRversion()), R.version$platform, "today", .Platform$OS.type, sep = "; ")
+  writeLines(c("Package: abc", "Version: 1.0", paste("Built:", built),
+               "Repository: Bioconductor 3.20", "git_branch: RELEASE_3_20",
+               "git_last_commit: 43c716a", paste("RemoteRepos:", mirror)),
+             file.path(sb$library, "DESCRIPTION"))
+  expect_identical(.status_source(sb$library, rec, lock), "match")
+  rec$Source <- "Repository"
+  rec$git_last_commit <- "abcdef0"
+  expect_identical(.status_source(sb$library, rec, lock), "different")
+})

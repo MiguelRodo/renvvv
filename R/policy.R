@@ -160,6 +160,8 @@
     return(TRUE)
   }
   if (.policy_git(record)) {
+    if (is.null(record$RemoteSubdir) && !is.na(desc["RemoteSubdir"]) &&
+        nzchar(desc["RemoteSubdir"])) return(FALSE)
     sha <- record$RemoteSha
     fields <- intersect(names(record), c("RemoteUrl", "RemoteHost", "RemoteRepo",
                                          "RemoteUsername", "RemoteSubdir"))
