@@ -191,7 +191,7 @@
       where <- where[file.exists(file.path(where, "DESCRIPTION"))][1L]
       dep_desc <- if (!is.na(where)) read.dcf(file.path(where, "DESCRIPTION"))[1L, ]
       actual <- if (is.na(where)) NA_character_ else unname(dep_desc["Version"])
-      in_lib <- !is.na(where) && where == file.path(lib, dep)
+      in_lib <- !is.na(where) && where %in% file.path(lib, dep)
     }
     # Provenance is checked whether or not the version matches: a load would execute it.
     trusted <- !in_lib || is.null(origin) || isTRUE(origin(dep_desc, dep, where))
@@ -206,7 +206,8 @@
              if (is.na(actual)) "missing" else "version")
     }
     nested <- if (in_lib && trusted) {
-      .recovery_deps_ok(dep, lib, allowed, base, seen, problem, origin = origin, extra = extra)
+      .recovery_deps_ok(dep, lib, allowed, base, seen, problem, path = where,
+                        origin = origin, extra = extra)
     } else {
       TRUE
     }

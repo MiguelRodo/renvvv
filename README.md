@@ -199,6 +199,18 @@ it a project dependency. Only a complete snapshot replaces `renv.lock`.
 Inspect `result$candidate`, `result$omitted` and `result$unresolved` for a
 partial snapshot. A configured renv project still uses its own library.
 
+### Inspect a lock without installing
+
+The development version provides `renv3_status(project)` and
+`renv3 status`. Both compare R and package versions, available origin
+metadata, hard dependencies and DESCRIPTION constraints offline.
+`result$status` describes the inspection. `result$comparison` is
+`no_lock`, `incomplete` or `unverified`. A clean inventory cannot prove
+source availability. For trusted packages use
+`renv3_status(project, check_load = TRUE)` to test namespace loading in
+separate processes. See the [disposable restore recipe](cli/README.md#check-a-collaborators-environment)
+for cold and warm verification without changing the working library.
+
 ### Install a binary and record it for later
 
 Use a trusted publisher with a schema 1 `releases.json` on its default
@@ -441,15 +453,3 @@ and any backend fallback.
 ## License
 
 MIT
-
-### Inspect a lock without installing
-
-The development version provides `renv3_status(project)` and
-`renv3 status`. Both compare R and package versions, available origin
-metadata, hard dependencies and DESCRIPTION constraints offline.
-`result$status` describes the inspection. `result$comparison` is
-`no_lock`, `incomplete` or `unverified`. A clean inventory cannot prove
-source availability. For trusted packages use
-`renv3_status(project, check_load = TRUE)` to test namespace loading in
-separate processes. See the [disposable restore recipe](cli/README.md#check-a-collaborators-environment)
-for cold and warm verification without changing the working library.

@@ -22,12 +22,10 @@ renvvv_status(
 \arguments{
 \item{project}{Existing project directory.}
 
-\item{library}{Existing libraries in search order. Defaults to the selected
-renv library. Ordinary projects without renv setup use \code{.libPaths()}.
-A lockfile alone does not initialise renv. A configured project with a
-missing library requires an explicit library. The startup check recognises
-standard activation calls and literal renv activation paths without running
-\code{.Rprofile}. For custom startup code, supply the intended library explicitly.}
+\item{library}{Existing library directories in search order. By default,
+inspect the renv restore target even if absent, including for a standalone
+lockfile. Use \code{.libPaths()} by default only when there is no lockfile,
+profile, library path configuration, target directory or renv directory.}
 
 \item{profile}{Profile name. \code{NULL} uses \code{RENV_PROFILE} or the project's
 \code{renv/profile} file, if present.}

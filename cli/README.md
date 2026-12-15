@@ -287,6 +287,8 @@ still needs a disposable restore before claiming reproducibility.
 processes. Only do this for trusted installations, since package startup
 code runs. A version match alone can hide a different Git commit. A
 newer or older installation is a difference even when the package loads.
+Equivalent version spellings such as `1.0-1` and `1.0.1` are reported as
+`equivalent` and still count as an incomplete exact comparison.
 The JSON report distinguishes an unchecked source archive from a
 failed load. Neither command checks remote availability.
 

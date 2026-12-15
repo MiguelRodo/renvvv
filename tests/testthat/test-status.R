@@ -62,3 +62,73 @@ test_that("status reports an empty project and preserves caller settings", {
   expect_length(result$packages, 0L)
   expect_identical(Sys.getenv("RENV_PROFILE", unset = NA), old)
 })
+
+test_that("status checks DESCRIPTION requirements independently of discovery", {
+  sb <- .recovery_sandbox()
+  lock <- list(R = list(Version = as.character(getRversion())), Packages = list())
+  renv::lockfile_write(lock, file.path(sb$project, "renv.lock"))
+  desc <- file.path(sb$project, "DESCRIPTION")
+  writeLines(c("Package: project", "Version: 1.0.0", "Depends: R (>= 99.0)"), desc)
+  target <- renv::paths$library(project = sb$project)
+  expect_identical(as.character(renv3_status(sb$project)$libraries), target)
+  # renv discovers itself from the lockfile even with no package records.
+  renv::settings$ignored.packages(c("renv", "dcIgnored"), project = sb$project)
+  result <- renv3_status(sb$project)
+  expect_identical(result$comparison, "incomplete")
+  expect_match(result$issues[["R"]], "requires R >= 99.0", fixed = TRUE)
+  expect_length(result$packages, 0L)
+  cat("Imports: dcIgnored\n", file = desc, append = TRUE)
+  row <- renv3_status(sb$project, sb$library)$packages[[1L]]
+  expect_identical(row$package, "dcIgnored")
+  expect_identical(row$version_match, "missing")
+})
+
+test_that("status follows library order through transitive dependencies", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  old_lib <- file.path(sb$root, "old_lib")
+  dir.create(old_lib)
+  new_lib <- sb$library
+  utils::install.packages(c("dcDep", "dcRight"), lib = new_lib, repos = c(CRAN = fx$repo),
+                          type = "source", quiet = TRUE)
+  old <- file.path(fx$workspace, "repo/src/contrib/Archive/dcDep/dcDep_1.0.0.tar.gz")
+  utils::install.packages(old, lib = old_lib, repos = NULL, type = "source", quiet = TRUE)
+  renv::lockfile_write(fx$cases$right, file.path(sb$project, "renv.lock"))
+  inspect <- function(libraries) {
+    rows <- renv3_status(sb$project, libraries, check_load = TRUE)$packages
+    stats::setNames(rows, vapply(rows, `[[`, "", "package"))
+  }
+  rows <- inspect(c(old_lib, new_lib))
+  expect_identical(rows$dcDep$installed, "1.0.0")
+  expect_identical(rows$dcRight$requirements, "blocked")
+  expect_identical(rows$dcRight$loadability, "not_checked")
+  expect_true(file.rename(file.path(new_lib, "dcRight"), file.path(old_lib, "dcRight")))
+  rows <- inspect(c(new_lib, old_lib))
+  expect_identical(rows$dcDep$installed, "2.0.0")
+  expect_identical(rows$dcRight$requirements, "satisfied")
+  expect_identical(rows$dcRight$loadability, "loadable")
+  cat("Imports: dcMissing\n", file = file.path(new_lib, "dcDep", "DESCRIPTION"), append = TRUE)
+  expect_identical(as.character(inspect(c(new_lib, old_lib))$dcRight$blocked_by), "dcMissing")
+})
+
+test_that("status distinguishes conflicting sources from missing evidence", {
+  sb <- .recovery_sandbox()
+  desc <- file.path(sb$library, "DESCRIPTION")
+  rec <- list(Package = "fixture", Version = "1.0.0", Source = "Repository", Repository = "CRAN")
+  fields <- c("Package: fixture", "Version: 1.0.0")
+  writeLines(fields, desc)
+  expect_identical(.status_source(sb$library, rec, NULL), "unverified")
+  writeLines(c(fields, "RemoteType: github", paste("RemoteSha:", strrep("b", 40))), desc)
+  expect_identical(.status_source(sb$library, rec, NULL), "different")
+  rec$Source <- "URL"
+  rec$RemoteType <- "url"
+  rec$RemoteUrl <- "https://example.invalid/one.tar.gz"
+  writeLines(c(fields, "RemoteType: url", "RemoteUrl: https://example.invalid/two.tar.gz"), desc)
+  expect_identical(.status_source(sb$library, rec, NULL), "different")
+})
+
+test_that("different spellings of equal versions have no upgrade direction", {
+  expect_identical(.status_version("1.0-1", "1.0.1"), "equivalent")
+  expect_identical(.status_version("1.0.1", "1.0-1"), "equivalent")
+})

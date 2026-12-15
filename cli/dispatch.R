@@ -10,7 +10,9 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
 
 .inventory <- function(project, library, profile, check_load) {
   if ("renv3_status" %in% getNamespaceExports("renvvv")) {
-    return(renvvv::renv3_status(project, library, profile, check_load))
+    result <- renvvv::renv3_status(project, library, profile, check_load)
+    if (length(result$issues)) result$issues <- as.list(result$issues)
+    return(result)
   }
   if (check_load) stop("Install the matching renvvv tool library for status --load.")
   # Retain basic inventory with tool libraries predating the R status API.

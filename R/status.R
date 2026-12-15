@@ -5,6 +5,10 @@
 #' that archives are available or that a project can be reproduced.
 #'
 #' @inheritParams renv3_snapshot
+#' @param library Existing library directories in search order. By default,
+#'   inspect the renv restore target even if absent, including for a standalone
+#'   lockfile. Use \code{.libPaths()} by default only when there is no lockfile,
+#'   profile, library path configuration, target directory or renv directory.
 #' @param check_load If TRUE, probe installed locked or discovered packages
 #'   in separate R processes. Use this only with trusted packages. Their load
 #'   hooks can execute arbitrary code. Defaults to FALSE.
@@ -45,11 +49,12 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   for (lib in unique(c(library, target))) {
     deps <- deps[!startsWith(deps$Source, paste0(lib, "/")), , drop = FALSE]
   }
-  discovered <- unique(deps$Package)
   requirements <- .populate_requirements(project, lock)
-  issues <- requirements$description_issue
+  discovered <- setdiff(union(deps$Package, requirements$direct$package), "R")
   records <- lock$Packages
   base <- .recovery_base_packages()
+  issues <- .populate_versions(requirements, library, base)$unresolved
+  if (!is.null(requirements$description_issue)) issues["DESCRIPTION"] <- requirements$description_issue
   packages <- sort(unique(c(rownames(installed), names(records), discovered)))
   if (check_load) {
     tmp <- tempfile("renvvv-status-")
@@ -66,10 +71,6 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
       path <- file.path(.Library, pkg)
       version <- .pkg_installed_version(pkg, .Library)
     }
-    comparison <- if (is.na(version)) "missing" else if (is.null(rec$Version)) {
-      "unlocked"
-    } else if (identical(version, rec$Version)) "match" else if (
-      utils::compareVersion(version, rec$Version) > 0L) "newer" else "older"
     source <- "not_checked"
     blockers <- character()
     load <- "not_checked"
@@ -77,7 +78,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
     relevant <- !is.null(rec) || pkg %in% discovered
     if (relevant && !is.null(path)) {
       if (!is.null(rec)) source <- .status_source(path, rec, lock)
-      ok <- tryCatch(.recovery_deps_ok(pkg, dirname(path), NULL, base, extra = library,
+      ok <- tryCatch(.recovery_deps_ok(pkg, library, NULL, base, path = path,
         problem = function(name, version, dep, ...) blockers <<- union(blockers, dep)),
         error = function(e) NA)
       dependencies <- if (is.na(ok)) "unknown" else if (ok) "satisfied" else "blocked"
@@ -87,7 +88,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
       }
     }
     list(package = pkg, installed = version, locked = rec$Version,
-         discovered = pkg %in% discovered, version_match = comparison,
+         discovered = pkg %in% discovered, version_match = .status_version(version, rec$Version),
          source_match = source, requirements = dependencies, blocked_by = I(blockers),
          loadability = load, source_availability = "not_checked",
          stale = requirements$stale[[pkg]])
@@ -95,7 +96,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   current <- as.character(getRversion())
   r <- lock$R$Version
   failed <- vapply(rows, function(row) {
-    row$version_match %in% c("older", "newer", "missing") ||
+    row$version_match %in% c("older", "newer", "equivalent", "missing") ||
       (row$discovered && row$version_match == "unlocked" && !row$package %in% base) ||
       row$source_match == "different" || row$requirements == "blocked" ||
       row$loadability == "failed" || !is.null(row$stale)
@@ -107,12 +108,28 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
                  r = list(current = current, locked = r), issues = issues))
 }
 
+.status_version <- function(installed, locked) {
+  if (is.na(installed)) return("missing")
+  if (is.null(locked)) return("unlocked")
+  if (identical(installed, locked)) return("match")
+  order <- utils::compareVersion(installed, locked)
+  if (order > 0L) "newer" else if (order < 0L) "older" else "equivalent"
+}
+
 .status_source <- function(path, rec, lock) {
   tryCatch({
     desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
     bioc <- lock$Bioconductor$Version
     repo <- .policy_record_repository(rec, unlist(lock$R$Repositories), bioc)
     if (.policy_origin(desc, rec, repo, bioc, path)) return("match")
+    type <- tolower(unname(desc["RemoteType"]))
+    repository <- isTRUE(rec$Source %in% c("Repository", "Bioconductor"))
+    if (repository && !is.na(type) && !type %in% c("standard", "cran", "bioc")) return("different")
+    if (identical(rec$Source, "URL")) {
+      if (!is.na(type) && type != "url") return("different")
+      if (!is.null(rec$RemoteUrl) && !is.na(desc["RemoteUrl"]) &&
+          desc["RemoteUrl"] != rec$RemoteUrl) return("different")
+    }
     if (.policy_git(rec)) {
       fields <- intersect(names(rec), c("RemoteSha", "RemoteUrl", "RemoteHost", "RemoteRepo",
                                         "RemoteUsername", "RemoteSubdir"))
