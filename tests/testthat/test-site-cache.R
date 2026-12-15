@@ -79,7 +79,7 @@ test_that("a shared read-only cache can supply detached and linked targets", {
   Sys.setenv(RENV_PATHS_CACHE = paste(scratch, sb$cache, sep = .Platform$path.sep))
   if (.Platform$OS.type == "unix") {
     paths <- list.dirs(sb$cache)
-    Sys.chmod(paths, "0555")
+    Sys.chmod(paths, "0555", use_umask = FALSE)
     on.exit(Sys.chmod(paths, "0755"), add = TRUE, after = FALSE)
   }
   again <- file.path(sb$root, "again")
