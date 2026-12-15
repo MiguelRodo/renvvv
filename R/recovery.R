@@ -690,11 +690,12 @@
   .recovery_absent(path)
 }
 
-# Hard dependency names of an installed package.
-.recovery_dep_names <- function(path) {
+.strong_fields <- c("Depends", "Imports", "LinkingTo")
+
+.recovery_dep_names <- function(path, fields = .strong_fields) {
   description <- file.path(path, "DESCRIPTION")
   if (!file.exists(description)) return(character())
-  fields <- read.dcf(description, fields = c("Depends", "Imports", "LinkingTo"))
+  fields <- read.dcf(description, fields = fields)
   setdiff(stats::na.omit(.recovery_hard_deps(fields[1L, ])$package), "R")
 }
 
@@ -2386,12 +2387,13 @@ renvvv_prewarm <- renv3_prewarm
   }
 }
 
-# The hard-dependency closure of `pkg` among packages installed in `lib`.
-.recovery_dependents_of <- function(lib, pkg, include_missing = FALSE) {
+# Only the root can request fields beyond hard dependencies.
+.recovery_dependents_of <- function(lib, pkg, include_missing = FALSE, fields = .strong_fields) {
   closure <- character()
   queue <- pkg
   while (length(queue)) {
-    deps <- unique(unlist(lapply(queue, function(p) .recovery_dep_names(file.path(lib, p)))))
+    deps <- unique(unlist(lapply(queue, function(p) .recovery_dep_names(file.path(lib, p), fields))))
+    fields <- .strong_fields
     if (!include_missing) deps <- deps[file.exists(file.path(lib, deps, "DESCRIPTION"))]
     deps <- setdiff(deps, c(closure, pkg))
     closure <- c(closure, deps)

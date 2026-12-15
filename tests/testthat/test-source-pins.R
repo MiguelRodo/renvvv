@@ -180,3 +180,26 @@ test_that("later source retries repair only the clients of the repaired pin", {
   expect_identical(result$packages[[3L]]$outcome, "already_satisfied")
   expect_identical(result$packages[[4L]]$outcome, "installed")
 })
+
+test_that("source pins follow selected root fields and only strong dependencies below them", {
+  lib <- tempfile()
+  on.exit(unlink(lib, recursive = TRUE), add = TRUE)
+  dir.create(file.path(lib, "client"), recursive = TRUE)
+  dir.create(file.path(lib, "helper"))
+  writeLines(c("Imports: dep", "Suggests: helper", "Enhances: extra"),
+             file.path(lib, "client", "DESCRIPTION"))
+  writeLines(c("Imports: indirect", "Suggests: ignored"), file.path(lib, "helper", "DESCRIPTION"))
+  deps <- function(value) {
+    fields <- .source_dependency_fields(list(dependencies = value, project = lib))
+    .recovery_dependents_of(lib, "client", include_missing = TRUE, fields = fields)
+  }
+  old <- options(renv.settings.package.dependency.fields = "Suggests")
+  on.exit(options(old), add = TRUE)
+  expect_setequal(deps(NULL), c("helper", "indirect"))
+  expect_identical(deps(NA), "dep")
+  expect_setequal(deps(TRUE), c("dep", "helper", "indirect"))
+  expect_setequal(deps("most"), deps(TRUE))
+  expect_setequal(deps("all"), c("dep", "helper", "indirect", "extra"))
+  expect_setequal(deps(c("strong", "Enhances")), c("dep", "extra"))
+  expect_length(.source_dependency_fields(list(dependencies = FALSE)), 0L)
+})

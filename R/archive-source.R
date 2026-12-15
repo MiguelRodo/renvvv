@@ -236,6 +236,23 @@
   failures
 }
 
+# Match renv::retrieve() at the roots. Descendants always use strong fields.
+.source_dependency_fields <- function(args) {
+  fields <- args$dependencies
+  if (is.null(fields)) fields <- renv::settings$package.dependency.fields(project = args$project)
+  selected <- character()
+  for (field in fields) {
+    if (isFALSE(field)) next
+    if (is.na(field) || identical(field, "strong")) {
+      field <- .strong_fields
+    } else if (isTRUE(field) || field %in% c("most", "all")) {
+      field <- c(.strong_fields, "Suggests", if (field == "all") "Enhances")
+    }
+    selected <- union(selected, field)
+  }
+  selected
+}
+
 .source_requests <- function(args, dir, repos, pins = list()) {
   override <- getOption("renv.download.override")
   origins <- list()
@@ -267,15 +284,9 @@
     })
   }
   on.exit(options(old), add = TRUE)
-  strong <- c("Depends", "Imports", "LinkingTo")
-  if (!is.null(args$dependencies)) {
-    fields <- args$dependencies
-    if (isTRUE(fields)) fields <- c(strong, "Suggests")
-    if (identical(fields, NA) || identical(fields, "strong")) fields <- strong
-    if (isFALSE(fields)) fields <- character()
-    prior <- options(renv.settings.package.dependency.fields = fields)
-    on.exit(options(prior), add = TRUE)
-  }
+  fields <- .source_dependency_fields(args)
+  prior <- options(renv.settings.package.dependency.fields = fields)
+  on.exit(options(prior), add = TRUE)
   paths <- .libPaths()
   set_paths <- if ("include.site" %in% names(formals(.libPaths))) {
     function(x) .libPaths(x, include.site = FALSE)
@@ -305,12 +316,6 @@
     Filter(function(pkg) any(file.exists(file.path(.libPaths(), pkg, "DESCRIPTION"))),
            setdiff(names(pins), names(files)))
   }
-  if (length(warm)) {
-    if (is.null(args$dependencies)) fields <- renv::settings$package.dependency.fields(project = args$project)
-    if ("strong" %in% fields) fields <- c(fields, strong)
-    if (any(c("most", "all") %in% fields)) fields <- c(fields, strong, "Suggests")
-    if ("all" %in% fields) fields <- c(fields, "Enhances")
-  }
   needed <- character()
   records <- lapply(names(files), function(pkg) {
     path <- files[[pkg]]
@@ -328,7 +333,7 @@
       }
     }
     if (length(warm)) {
-      selected <- if (pkg %in% roots) fields else strong
+      selected <- if (pkg %in% roots) fields else .strong_fields
       needed <<- union(needed, .recovery_hard_deps(desc[selected])$package)
     }
     # renv can replace a pin that conflicts with a client's requirements.
