@@ -11,7 +11,7 @@ test_that("site reuse and hydration produce distinct, project-scoped runtimes", 
   dir.create(site)
   old <- options(renv.config.pak.enabled = FALSE, renv.config.auto.snapshot = FALSE,
                  repos = c(CRAN = fx$repo), renv.config.repos.override = fx$repo,
-                 renv.config.cache.symlinks = FALSE)
+                 renv.config.cache.enabled = TRUE, renv.config.cache.symlinks = FALSE)
   on.exit(options(old), add = TRUE)
   for (dir in c(project, other)) {
     minimum <- if (dir == project) "2.0.0" else "3.0.0"
