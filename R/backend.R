@@ -169,6 +169,10 @@
   normalizePath(file.path(lib, "pak"), winslash = "/", mustWork = TRUE)
 }
 
+.cache_site_policy <- function() {
+  any(nzchar(Sys.getenv(c("RENV_CACHE_ACLS", "RENV_CACHE_MODE", "RENV_CACHE_USER"))))
+}
+
 # A failed bootstrap can fall back before the operation starts. Never replay
 # an operation after the worker has started modifying the target.
 .backend_delegate <- function(operation, backend, env) {
@@ -192,6 +196,7 @@
     }
     NULL
   }
+  if (.cache_site_policy()) return(give_up("the worker cannot preserve site cache ownership or permissions"))
   fun <- get(paste0("renvvv_", operation))
   args <- mget(setdiff(names(formals(fun)), "..."), envir = env)
   routes <- grep("^args_", names(args), value = TRUE)
@@ -237,7 +242,7 @@
     library <- renv::paths$library(project = project)
   }
   auto_update <- !explicit && operation == "update"
-  if (!explicit && (!.recovery_cache_enabled(project) || .recovery_copy_cache())) {
+  if (!explicit && (!.recovery_cache_enabled(project) || .recovery_copy_cache(library))) {
     return(give_up("the operation must preserve the caller's cache settings"))
   }
   if (!explicit && operation %in% c("restore", "update")) {

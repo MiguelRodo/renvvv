@@ -50,6 +50,10 @@
 renv3_provision <- function(engine, operation, project, library, ...,
                               cache = NULL, profile = NULL, repos = NULL,
                               backend = engine$backend, staged = FALSE) {
+  if (.cache_site_policy()) {
+    stop("The isolated worker cannot preserve site cache ownership or permissions. Use native renv.",
+         call. = FALSE)
+  }
   tool_paths <- c(callr = .provision_require("callr"),
                   fs = .provision_require("fs"), cli = .provision_require("cli"))
   operation <- match.arg(operation, c("install", "restore", "update", "restore_and_update",

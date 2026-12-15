@@ -230,9 +230,31 @@
   renv::config$cache.enabled() && renv::settings$use.cache(project = project)
 }
 
-# Leave renv's platform-specific automatic choice alone.
-.recovery_copy_cache <- function() {
-  identical(renv::config$cache.symlinks(default = NULL), FALSE)
+# Follow renv's Windows drive rule for the actual destination, which can
+# differ from the default project library when staging an explicit target.
+.recovery_copy_cache <- function(library = NULL, windows = .Platform$OS.type == "windows",
+                                 cache = renv::paths$cache()) {
+  links <- renv::config$cache.symlinks(default = NULL)
+  if (!is.null(links)) return(isFALSE(links))
+  if (!windows || !length(library)) return(FALSE)
+  drives <- toupper(substr(c(library[1L], cache), 1L, 2L))
+  !all(grepl("^[A-Z]:$", drives)) || length(unique(drives)) != 1L
+}
+
+# file.copy preserves read-only directories. Moving a directory between
+# parents on Unix requires write access to update its '..' entry. Restore
+# owner access on the new directories only, preserving executable files.
+.recovery_private_copy <- function(paths, dir) {
+  if (!all(file.copy(paths, dir, recursive = TRUE))) return(FALSE)
+  if (.Platform$OS.type == "windows") return(TRUE)
+  writable <- function(path) {
+    if (.recovery_is_link(path)) return(FALSE)
+    if (file.access(path, 2L) != 0L &&
+        !Sys.chmod(path, bitwOr(file.mode(path), as.octmode("700")))) return(FALSE)
+    children <- list.files(path, all.files = TRUE, no.. = TRUE, full.names = TRUE)
+    all(vapply(children[dir.exists(children)], writable, FALSE))
+  }
+  all(vapply(file.path(dir, basename(paths)), writable, FALSE))
 }
 
 # Same-origin cache entries named by their real versions: candidates, not verified builds.
@@ -838,7 +860,11 @@
   Sys.setenv(RENV_CONFIG_PPM_ENABLED = "FALSE", PKG_USE_BIOCONDUCTOR = "false",
              PKG_CRAN_MIRROR = mirror)
 
-  copy_cache <- .recovery_copy_cache()
+  copy_cache <- .recovery_copy_cache(library)
+  if (copy_cache && !prewarm) {
+    old_links <- options(renv.config.cache.symlinks = FALSE)
+    on.exit(options(old_links), add = TRUE)
+  }
   stage_packages <- function(paths, dir) {
     # Disposable prewarm probes need direct links to verify cache targets.
     if (copy_cache && !prewarm) {
@@ -849,7 +875,7 @@
       copy <- vapply(normalizePath(paths, winslash = "/"), function(path) {
         any(startsWith(path, roots))
       }, FALSE)
-      if (any(copy) && !all(file.copy(paths[copy], dir, recursive = TRUE))) return(FALSE)
+      if (any(copy) && !.recovery_private_copy(paths[copy], dir)) return(FALSE)
       paths <- paths[!copy]
     }
     if (!length(paths)) TRUE else .recovery_link(paths, file.path(dir, basename(paths)))
