@@ -1629,6 +1629,9 @@
     .recovery_blocker(lock, binary_policy)
   }
   if (!is.null(blocker)) {
+    if (length(attr(lock, "renvvv.local", exact = TRUE))) {
+      stop("Local sources require staged recovery: ", blocker, call. = FALSE)
+    }
     if (!first && !is.null(binary_policy)) stop("Cannot apply binary_policy: ", blocker, call. = FALSE)
     if (mode == "relaxed") stop("A relaxed restore is unavailable: ", blocker, call. = FALSE)
     .strategy("Using standard restore because staged recovery is unavailable.")

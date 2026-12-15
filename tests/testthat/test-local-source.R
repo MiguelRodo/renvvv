@@ -93,3 +93,28 @@ test_that("local plans validate the original lock path before using parsed recor
                "must not contain project metadata or a lockfile")
   expect_identical(tools::md5sum(file), before)
 })
+
+test_that("implicit local sources check activation before resolving a target", {
+  sb <- .recovery_sandbox()
+  lock <- list(Packages = list(dcProbe = list(Package = "dcProbe", Version = "1.0.0",
+                                              Source = "Local", Path = "./dcProbe")))
+  testthat::local_mocked_bindings(
+    .recovery_lock = function(...) lock,
+    .check_renv_activation = function(...) stop("activation checked"),
+    .provision_target_args = function(...) stop("premature target lookup")
+  )
+  expect_error(renv3_restore(), "activation checked")
+})
+
+test_that("checkout mappings cannot fall back to remote Git during a transaction", {
+  sb <- .recovery_sandbox()
+  lock <- list(Packages = list(dcProbe = list(Package = "dcProbe", Version = "1.0.0",
+    Source = "git", RemoteType = "git", RemoteUrl = "https://example.invalid/team/mono",
+    RemoteSha = strrep("a", 40))))
+  args <- list(project = sb$project, library = sb$library, lockfile = lock)
+  testthat::local_mocked_bindings(restore = function(...) stop("unexpected restore"), .package = "renv")
+  expect_error(renv3_restore(args_restore = args, binary_policy = "exact_then_newer",
+                             transactional = TRUE, git_sources = c(dcProbe = "vendor")),
+               "Local sources require staged recovery: transactional")
+  expect_length(list.files(sb$library, all.files = TRUE, no.. = TRUE), 0L)
+})

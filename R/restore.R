@@ -293,10 +293,8 @@ renv3_restore <- function(github = TRUE,
     }
     if (is.null(binary_policy)) binary_policy <- "exact"
     if (is.null(backend)) backend <- "native"
-    # Preserve the original path for metadata and target overlap checks.
-    args_restore <- .provision_target_args(args_restore)
+    # Keep the original arguments until activation and target validation.
     attr(lock, "renvvv.local") <- local
-    args_restore$lockfile <- lock
   }
   # Keep native support for other original renv sources
   # outside the binary planner. Explicit policies retain their own checks.
@@ -387,7 +385,10 @@ renv3_restore <- function(github = TRUE,
   # project in the working directory.
   explicit <- !is.null(args_restore$project) || !is.null(args_restore$lockfile)
   if (!explicit) .check_renv_activation()
-  if (release_urls && is.null(scope)) args_restore$lockfile <- lock
+  if (release_urls && is.null(scope) && !length(local)) {
+    args_restore <- .provision_target_args(args_restore)
+    args_restore$lockfile <- lock
+  }
 
   # Native renv can rewrite the shared bootstrap using the active profile's pin.
   # Keep the script selected by init or an explicit upgrade, even on an error.
@@ -409,7 +410,7 @@ renv3_restore <- function(github = TRUE,
   selection <- NULL
   if (!is.null(backend)) {
     args_restore <- .provision_target_args(args_restore)
-    if (is.null(scope)) lock <- .recovery_lock(args_restore)
+    if (is.null(scope) && !length(local)) lock <- .recovery_lock(args_restore)
     lock_packages <- names(lock$Packages)
     selection <- if (!is.null(native_reason)) {
       list(requested = backend, selected = "native", reason = native_reason)
