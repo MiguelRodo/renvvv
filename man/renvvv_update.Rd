@@ -56,7 +56,10 @@ Package names in \code{exclude} are added to \code{skip} for the update, includi
 retries. Use \code{skip} directly with \code{prefer_cache} or automatic worker
 delegation. Only staged updates protect skipped packages from changes
 as dependencies. These wrappers reject \code{check = TRUE} in either argument
-list before starting work. For a preview, use \code{renv::update(check = TRUE)}.}
+list before starting work. For a native preview, disable renv's pak integration
+and confirm \code{renv::config$pak.enabled()} is \code{FALSE} before calling
+\code{renv::update(check = TRUE)}. Otherwise pak can install packages
+before renv processes the preview request.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}.}
 

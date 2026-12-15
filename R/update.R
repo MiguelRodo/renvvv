@@ -33,7 +33,10 @@
 #'   retries. Use `skip` directly with `prefer_cache` or automatic worker
 #'   delegation. Only staged updates protect skipped packages from changes
 #'   as dependencies. These wrappers reject `check = TRUE` in either argument
-#'   list before starting work. For a preview, use `renv::update(check = TRUE)`.
+#'   list before starting work. For a native preview, disable renv's pak integration
+#'   and confirm `renv::config$pak.enabled()` is `FALSE` before calling
+#'   `renv::update(check = TRUE)`. Otherwise pak can install packages
+#'   before renv processes the preview request.
 #' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
 #' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
 #'   binary package repositories (Posit Package Manager on supported Linux
@@ -260,7 +263,8 @@ renvvv_update <- renv3_update
   check <- which(names(args) %in% c("c", "ch", "che", "chec", "check"))
   if (length(check)) {
     if (length(check) > 1L || !(is.null(args[[check]]) || isFALSE(args[[check]]))) {
-      stop("Only check = FALSE is supported for updates. For a preview use renv::update(check = TRUE).",
+      stop("Only check = FALSE is supported for updates. For a native preview, ",
+           "disable renv's pak integration before calling renv::update(check = TRUE).",
            call. = FALSE)
     }
     args[check] <- NULL

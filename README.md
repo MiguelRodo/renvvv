@@ -163,10 +163,23 @@ Starting in 0.9.0, `RENV_PATHS_LOCKFILE` can select package records without
 activating an unrelated working directory. Use `args_restore` or
 `args_update` to supply an explicit `project` or `lockfile`.
 
-For a read-only update preview, use `renv::update(check = TRUE)`.
 `renv3_update()` and `renv3_restore_and_update()` reject preview requests
-before changing the project. To hold packages during the update phase,
-use `args_update = list(exclude = c("pkgA", "pkgB"))`. Use `skip` to hold
+before changing the project. For a native preview, disable renv's pak
+integration first. In renv 1.3.1, renv can send packages to pak for
+installation before it checks `check = TRUE`.
+
+```r
+local({
+  old <- options(renv.config.pak.enabled = FALSE)
+  tryCatch({
+    stopifnot(isFALSE(renv::config$pak.enabled()))
+    renv::update(check = TRUE)
+  }, finally = options(old))
+})
+```
+
+To hold packages during the update phase, use
+`args_update = list(exclude = c("pkgA", "pkgB"))`. Use `skip` to hold
 them during both phases of a combined restore and update.
 
 ### Snapshot an ordinary R project
