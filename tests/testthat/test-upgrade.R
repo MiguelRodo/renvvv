@@ -122,8 +122,29 @@ test_that("release and main select the installed version and source independentl
   before <- tools::md5sum(lock)
   expect_error(renv3_upgrade(project, "9.8.7", c(CRAN = unname(repos))), "distinct name")
   expect_identical(tools::md5sum(lock), before)
-  expect_identical(.pkg_installed_version("renv", renv::paths$library(project = project)),
-                   as.character(worker))
+  library <- renv::paths$library(project = project)
+  expect_identical(.pkg_installed_version("renv", library), as.character(worker))
+
+  # Fail verification after the real package swap and both metadata writes.
+  files <- c(lock, "renv/activate.R", file.path(library, "renv/DESCRIPTION"))
+  saved <- tools::md5sum(files)
+  if (.Platform$OS.type == "unix") for (path in files[1:2]) {
+    mode <- file.mode(path)
+    tryCatch({
+      Sys.chmod(path, "0444")
+      if (file.access(path, 2L) != 0L) {
+        expect_error(renv3_upgrade(project, "9.8.7", repos), "read-only")
+        expect_identical(tools::md5sum(files), saved)
+      }
+    }, finally = Sys.chmod(path, mode))
+  }
+  expect_error(testthat::with_mocked_bindings(
+    renv3_upgrade(project, "9.8.7", repos),
+    .upgrade_activation_matches = function(...) FALSE
+  ), "activation script")
+  expect_identical(tools::md5sum(files), saved)
+  expect_true(.recovery_loadable("renv", library, .recovery_probe_script(repo)))
+
   run <- renv3_setup(project, upgrade = "9.8.7", repos = repos, prefer_binaries = FALSE)
   expect_identical(run$status, "complete")
   expect_identical(run$phases$restore$renv_pin$action, "present")
@@ -172,4 +193,58 @@ test_that("an R package can use renv's default project-specific library", {
     Sys.setenv(RENV_PATHS_LIBRARY = previous), add = TRUE)
   Sys.setenv(RENV_PATHS_LIBRARY = sb$library)
   expect_error(.upgrade_check(sb$project), "safe project-local")
+})
+
+test_that("an explicit renv release uses the first repository supplying that version", {
+  sb <- .recovery_sandbox()
+  Sys.setenv(RENV_CONFIG_CACHE_ENABLED = "FALSE")
+  project <- sb$project
+  old <- options(renv.userdir.override = file.path(sb$root, "user"))
+  on.exit(options(old), add = TRUE)
+  writeLines(c("Package: demo", "Version: 1.0"), file.path(project, "DESCRIPTION"))
+  repo <- .upgrade_fixture()
+  repos <- c(empty = .empty_repo(), private = .recovery_file_url(repo))
+  renv::lockfile_write(list(R = list(Version = as.character(getRversion()), Repositories = repos),
+                            Packages = list()), file.path(project, "renv.lock"))
+  expect_error(renv3_upgrade(project, "stable", c(repos, bad = "https://user:pass@example.org")),
+               "repository URLs")
+  result <- renv3_upgrade(project, "9.8.7", repos)
+  expect_true(file.exists(file.path(project, "renv/activate.R")))
+  lock <- renv::lockfile_read(result$lockfile)
+  expect_identical(result$installed, "9.8.7")
+  expect_identical(lock$Packages$renv$Repository, "private")
+  expect_identical(lock$R$Repositories$private, unname(repos["private"]))
+  desc <- read.dcf(file.path(result$library, "renv/DESCRIPTION"))
+  expect_identical(unname(desc[1L, "RemoteRepos"]), unname(repos["private"]))
+  # The installed copy and a verified private cache entry both work offline.
+  stopifnot(file.rename(repo, paste0(repo, "-offline")))
+  expect_false(renv3_upgrade(project, "9.8.7", rev(repos))$changed)
+  Sys.setenv(RENV_CONFIG_CACHE_ENABLED = "TRUE")
+  cached <- file.path(renv::paths$cache()[1L], "renv", "9.8.7", strrep("a", 32L))
+  stopifnot(dir.create(cached, recursive = TRUE),
+            file.rename(file.path(result$library, "renv"), file.path(cached, "renv")))
+  expect_true(renv3_upgrade(project, "9.8.7", repos)$changed)
+  expect_identical(.pkg_installed_version("renv", result$library), "9.8.7")
+})
+
+test_that("an archived renv release keeps its repository ahead of a later index", {
+  sb <- .recovery_sandbox()
+  Sys.setenv(RENV_CONFIG_CACHE_ENABLED = "FALSE")
+  project <- sb$project
+  dir.create(file.path(project, "renv"))
+  writeLines("# existing activation script", file.path(project, "renv/activate.R"))
+  repo <- .upgrade_fixture()
+  contrib <- file.path(repo, "src/contrib")
+  archive <- file.path(contrib, "Archive/renv")
+  dir.create(archive, recursive = TRUE)
+  name <- "renv_9.8.7.tar.gz"
+  stopifnot(file.rename(file.path(contrib, name), file.path(archive, name)))
+  unlink(file.path(contrib, c("PACKAGES.rds", "PACKAGES.gz")))
+  writeLines(character(), file.path(contrib, "PACKAGES"))
+  repos <- c(first = .recovery_file_url(repo), second = .recovery_file_url(.upgrade_fixture()))
+  result <- renv3_upgrade(project, "9.8.7", repos)
+  expect_identical(renv::lockfile_read(result$lockfile)$Packages$renv$Repository, "first")
+  desc <- read.dcf(file.path(result$library, "renv/DESCRIPTION"))
+  expect_identical(unname(desc[1L, "Version"]), "9.8.7")
+  expect_identical(unname(desc[1L, "RemoteRepos"]), unname(repos["first"]))
 })

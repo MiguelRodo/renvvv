@@ -62,7 +62,9 @@ Bare `--upgrade` selects the latest stable repository release. Use
 `--upgrade main` for rstudio/renv on GitHub or supply an exact release.
 The standalone commands are `renv3 upgrade`, `renv3 upgrade main` and
 `renv3 upgrade 1.3.1`. To move to an older release, supply its version
-explicitly. Review the infrastructure changes and restart active R sessions.
+explicitly. Upgrades stage the installation and project files, then verify
+the pin and activation script before discarding the previous versions.
+Review the changes and restart active R sessions.
 
 Use the default project library for initialisation and upgrades. With an
 existing lock, `setup --library DIR` supports a separate development target.
@@ -149,7 +151,7 @@ packages before running your analysis.
 | --- | --- |
 | `install dplyr ggplot2` | Install package references into the selected target. |
 | `update` or `restore --update` | Update packages, optionally restoring first. No automatic snapshot. |
-| `upgrade [stable\|main\|VERSION]` | Change the selected project's renv pin, activation script and potentially its startup files. |
+| `upgrade [stable\|main\|VERSION]` | Change the selected project's renv installation, lock record and activation script. |
 | `init` | Initialise a project. Add `--snapshot` to request a lockfile. |
 | `snapshot [PACKAGE ...]` | Write a complete lockfile or report incomplete results separately. Ordinary projects use the Rscript library search path. |
 | `status` | Inspect installed versions, lock records and discovered dependencies. This does not test namespace loadability. |
@@ -168,8 +170,8 @@ To compare a standalone snapshot with your ordinary R library instead,
 pass that library explicitly. Use `--library DIR` for an explicit target, repeatable in search order for
 status and snapshot. Use `--cache DIR` for a cache root. Install, update and
 prewarm accept `--backend native|auto|pak`. Install, update, setup and upgrade
-accept repeated `--repo NAME=URL`. Stable and versioned renv upgrades use
-repositories. The main branch uses GitHub. Use repository
+accept repeated `--repo NAME=URL`. An explicit renv version checks the
+repositories in order, including their archives. The main branch uses GitHub. Use repository
 URLs without embedded credentials. Restore uses the project's locked sources.
 Operations that can rewrite renv infrastructure require the standard
 project-local renv directory. Linked startup files are refused before

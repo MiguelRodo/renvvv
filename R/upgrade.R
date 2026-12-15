@@ -1,8 +1,8 @@
 #' Upgrade the project's renv installation
 #'
 #' Changes the selected profile's project library and renv lock record and
-#' refreshes the activation script. The main branch upgrade can also update
-#' startup files. An initialised bare project gets a lock with only renv.
+#' refreshes the activation script. The previous files and installation are
+#' restored if verification fails. A bare project gets a lock with only renv.
 #' Restart R to use the new version. This does not update a provisioning engine.
 #'
 #' @param project Existing renv project directory.
@@ -31,10 +31,14 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
   if (!file.exists(lockfile) && !file.exists(file.path(project, "renv/activate.R"))) {
     stop("Upgrade requires an existing renv project.")
   }
+  # Profiles share activate.R. Keep the file backups on the project filesystem.
+  work <- file.path(project, ".renvvv-upgrade")
+  if (!dir.create(work, mode = "0700", showWarnings = FALSE)) stop("Cannot lock the project for upgrade.")
+  on.exit(.recovery_release(work), add = TRUE)
   lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile)
   before <- lock$Packages[["renv"]]
   .strategy_start("Upgrading project renv", project, library, lockfile,
-    "Select ", version, ". Update the renv pin and activation script. Startup files may change.",
+    "Select ", version, ". Stage and verify the project renv, lockfile and activation script together.",
     lock = lock)
   # Package projects can keep their library outside the profile directory.
   if (!dir.exists(dirname(lockfile)) &&
@@ -50,23 +54,26 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
   if (!identical(.libPaths()[1L], library)) stop("Cannot select project library.")
   if (is.null(repos)) repos <- getOption("repos")
   repos[repos == "@CRAN@"] <- "https://cloud.r-project.org"
+  if (version != "main" || is.null(lock)) {
+    .recovery_scope(list(R = list(Repositories = repos)), required = TRUE)
+  }
+  use_cache <- .recovery_cache_enabled(project)
   opts <- options(repos = repos, renv.config.repos.override = repos,
+                  renv.config.cache.enabled = use_cache,
                   renv.config.auto.snapshot = FALSE, renv.config.pak.enabled = FALSE,
                   renv.config.ppm.enabled = FALSE, renv.config.crandb.enabled = FALSE,
                   renv.verbose = FALSE)
   on.exit(options(opts), add = TRUE)
+  release <- NULL
   if (version == "main") {
-    if (is.null(lock) && file.exists(file.path(project, "manifest.json"))) {
-      stop("Native upgrade would import manifest.json. Create a project lockfile first.")
-    }
     if (renv::config$github.host() != "api.github.com") stop("Expected GitHub for main.")
-    selector <- file.path(project, "renv/profile")
-    if (file.exists(selector)) {
-      saved <- readBin(selector, "raw", file.size(selector))
-      on.exit(if (!file.exists(selector)) writeBin(saved, selector), add = TRUE)
+    # Resolve without modifying the project. Native upgrade writes before we can verify.
+    record <- renv::record("rstudio/renv@main", lockfile = list(), project = project,
+                           enrich = FALSE)$Packages$renv
+    if (is.null(lock)) {
+      lock <- list(R = list(Version = as.character(getRversion()), Repositories = repos))
     }
-    changed <- renv::upgrade(project = project, version = "main", prompt = FALSE, reload = FALSE)
-    record <- renv::lockfile_read(lockfile)$Packages[["renv"]]
+    write_lock <- !identical(before, record)
     if (!identical(record$RemoteUsername, "rstudio") || !identical(record$RemoteRepo, "renv") ||
         !identical(record$RemoteRef, "main") || !isTRUE(grepl("^[[:xdigit:]]{40}$", record$RemoteSha))) {
       stop("Expected a verified rstudio/renv main commit.")
@@ -88,8 +95,8 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
         stop("The repository release is older than the installed or locked project renv.")
       }
     } else {
-      record <- list(Package = "renv", Version = version, Source = "Repository",
-                     Repository = names(repos)[1L])
+      release <- .upgrade_release(work, library, version, repos, use_cache)
+      record <- release$record
     }
     if (identical(before$Source, "Repository") && identical(before$Version, record$Version) &&
         identical(before$Repository, record$Repository)) record <- before
@@ -106,56 +113,77 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
     }
     if (is.null(existing)) lock$R$Repositories[[name]] <- unname(selected)
     write_lock <- is.null(existing) || !identical(before, record)
-    changed <- write_lock
-  }
-  # Native upgrade skips installation when the lock record already matches.
-  sources <- if (version == "main") repos else selected
-  probe <- tempfile("renvvv-upgrade-")
-  dir.create(probe)
-  on.exit(unlink(probe, recursive = TRUE), add = TRUE)
-  matches <- function(lib) !is.null(.policy_project_renv(record, lib, sources))
-  loadable <- function(lib) {
-    .recovery_loadable("renv", lib, .recovery_probe_script(probe))
-  }
-  if (!matches(library)) {
-    # A version-only cache hit may be from another repository. Verify before replacing anything.
-    guard <- file.path(library, ".renvvv-recovery")
-    if (!dir.create(guard, showWarnings = FALSE)) stop("Cannot lock the project library for upgrade.")
-    on.exit(.recovery_release(guard), add = TRUE)
-    stage <- file.path(guard, "stage")
-    if (!dir.create(stage)) stop("Cannot stage the project renv upgrade.")
-    renv::install(list(record), project = project, library = stage, prompt = FALSE,
-                  repos = sources, transactional = TRUE, dependencies = FALSE)
-    if (!matches(stage) || !loadable(stage) ||
-        !.recovery_swap("renv", stage, library, file.path(guard, "backup"),
-                        verify = function() matches(library))) {
-      stop("Cannot verify the requested renv in the project library.")
-    }
-    changed <- TRUE
-  } else if (!loadable(library)) {
-    stop("Cannot verify the requested renv in the project library.")
   }
   activate <- file.path(project, "renv/activate.R")
   sha <- if (version == "main") record$RemoteSha
-  if (version != "main" && write_lock) {
+  write_activate <- !.upgrade_activation_matches(activate, record$Version, sha)
+  if (write_activate && !dir.exists(dirname(activate)) && !dir.create(dirname(activate))) {
+    stop("Cannot create the project activation directory.")
+  }
+  change <- c(write_lock, write_activate)
+  targets <- c(lockfile, activate)[change]
+  existing <- targets[file.exists(targets)]
+  if (any(file.access(existing, 2L) != 0L)) stop("Cannot update read-only project files.")
+  scratch <- file.path(work, "renv.lock")
+  staged <- c(scratch, file.path(work, "renv/activate.R"))[change]
+  if (length(targets)) {
     lock$Packages$renv <- record
-    renv::lockfile_write(lock, lockfile)
+    renv::lockfile_write(lock, scratch)
+    if (write_activate) {
+      # record() creates activate.R in the scratch project, including the main SHA.
+      pin <- record
+      attr(pin$Version, "sha") <- sha
+      renv::record(list(renv = pin), lockfile = scratch, project = work)
+    }
+    for (i in which(file.exists(targets))) {
+      if (!Sys.chmod(staged[i], file.mode(targets[i]))) stop("Cannot retain project file permissions.")
+    }
   }
-  if (!.upgrade_activation_matches(activate, record$Version, sha)) {
-    # record() refreshes activate.R even when targeting a private copy of the lock.
-    scratch <- file.path(probe, "renv.lock")
-    if (!file.copy(lockfile, scratch)) stop("Cannot stage the lockfile for activation.")
-    # renv 1.3.1 passes the version's sha attribute to its activation template.
-    attr(record$Version, "sha") <- sha
-    renv::record(list(renv = record), lockfile = scratch, project = project)
-    attr(record$Version, "sha") <- NULL
+  sources <- if (version == "main") repos else selected
+  matches <- function(lib) !is.null(.policy_project_renv(record, lib, sources))
+  loadable <- function(lib) .recovery_loadable("renv", lib, .recovery_probe_script(work))
+  verify <- function() {
+    if (!.upgrade_activation_matches(activate, record$Version, sha)) {
+      stop("Project activation script does not request the selected renv.")
+    }
+    locked <- renv::lockfile_read(lockfile)$Packages[["renv"]]
+    if (!identical(locked$Version, record$Version) || !identical(locked$RemoteSha, record$RemoteSha) ||
+        !identical(locked$Repository, record$Repository)) {
+      stop("Project renv does not match the lockfile.")
+    }
+    TRUE
+  }
+  # Publish within the library swap. Both operations roll back on a failed write or check.
+  publish <- function() {
+    if (!length(targets)) return(verify())
+    backup <- file.path(work, "backup")
+    if (!dir.create(backup)) stop("Cannot prepare project file backups.")
+    .recovery_publish(staged, targets, file.rename, backup, verify)
+  }
+  changed <- any(change)
+  guard <- file.path(library, ".renvvv-recovery")
+  if (!dir.create(guard, showWarnings = FALSE)) stop("Cannot lock the project library for upgrade.")
+  on.exit(.recovery_release(guard), add = TRUE)
+  if (!matches(library)) {
+    stage <- file.path(guard, "stage")
+    if (!dir.create(stage)) stop("Cannot stage the project renv upgrade.")
+    if (!is.null(release$cached)) {
+      if (!file.copy(release$cached, stage, recursive = TRUE)) stop("Cannot stage cached renv.")
+    } else {
+      install <- if (is.null(release$install)) record else release$install
+      renv::install(list(install), project = work, library = stage, prompt = FALSE,
+                    repos = sources, transactional = TRUE, dependencies = FALSE)
+    }
+    if (!matches(stage) || !loadable(stage) ||
+        !.recovery_swap("renv", stage, library, file.path(guard, "backup"),
+                        verify = function() matches(library) && publish())) {
+      stop("Cannot verify the requested renv in the project library.")
+    }
     changed <- TRUE
+  } else {
+    if (!loadable(library)) stop("Cannot verify the requested renv in the project library.")
+    publish()
   }
-  if (!.upgrade_activation_matches(activate, record$Version, sha)) {
-    stop("Project activation script does not request the selected renv.")
-  }
-  locked <- renv::lockfile_read(lockfile)$Packages[["renv"]]
-  if (!identical(locked$Version, record$Version)) stop("Project renv does not match the lockfile.")
   .strategy("Project renv ", record$Version,
             if (version == "main") paste0(" at rstudio/renv commit ", record$RemoteSha),
             " verified. Restart R to use it.")
@@ -222,4 +250,49 @@ renvvv_upgrade <- renv3_upgrade
     paths <- unique(dirname(paths[dirname(paths) != paths]))
     paths <- paths[paths != project]
   }
+}
+
+.upgrade_release <- function(work, library, version, repos, use_cache) {
+  # record() may return metadata for a newer release when an exact archive is absent.
+  old <- options("repos", "renv.config.repos.override", "renv.config.install.shortcuts",
+                 "renv.download.override")
+  on.exit(options(old))
+  for (i in seq_along(repos)) {
+    source <- .recovery_url(repos[i])
+    name <- names(source)
+    record <- list(Package = "renv", Version = version, Source = "Repository", Repository = name)
+    matches <- function(lib) !is.null(.policy_project_renv(record, lib, source))
+    if (matches(library)) return(list(record = record))
+    if (use_cache) {
+      cached <- .recovery_cache_entries(record, NULL, function(desc, pkg, path) matches(dirname(path)))
+      if (length(cached) && !is.null(.policy_installed_files(cached[1L]))) {
+        return(list(record = record, cached = unname(cached[1L])))
+      }
+    }
+    dir <- tempfile("retrieve-", tmpdir = work)
+    if (!dir.create(dir)) stop("Cannot stage the requested renv release.")
+    options(repos = source, renv.config.repos.override = source, renv.config.install.shortcuts = FALSE,
+            renv.download.override = function(url, ...) {
+              if (!startsWith(url, paste0(source, "/"))) stop("Unexpected renv repository.")
+              utils::download.file(url, ...)
+            })
+    path <- tryCatch(
+      suppressWarnings(renv::retrieve(paste0("renv@", version), project = work, destdir = dir)),
+      error = function(e) {
+        if (.recovery_fatal(e) || i == length(repos)) stop(e)
+        NULL
+      }
+    )
+    if (!length(path) || !file.exists(path[1L]) || dirname(path[1L]) != dir) next
+    # Install the exact retrieved artifact, preserving the repository even for archived versions.
+    install <- record
+    install$Source <- "Local"
+    install$Path <- unname(path[1L])
+    install$Cacheable <- FALSE
+    install$RemoteType <- "standard"
+    install$RemoteRepos <- unname(source)
+    install$RemoteReposName <- name
+    return(list(record = record, install = install))
+  }
+  stop("Cannot locate the requested renv release in the configured repositories.")
 }

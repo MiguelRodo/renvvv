@@ -29,7 +29,7 @@ version, change flag, library and lockfile paths, or \code{TRUE}. Errors propaga
 }
 \description{
 Changes the selected profile's project library and renv lock record and
-refreshes the activation script. The main branch upgrade can also update
-startup files. An initialised bare project gets a lock with only renv.
+refreshes the activation script. The previous files and installation are
+restored if verification fails. A bare project gets a lock with only renv.
 Restart R to use the new version. This does not update a provisioning engine.
 }
