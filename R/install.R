@@ -12,7 +12,14 @@
 #'   Bioconductor, or GitHub package references (e.g., `"dplyr"`, `"user/repo@v1"`).
 #' @param prompt Logical. Whether to prompt for user confirmation during
 #'   installation. Default is `FALSE`.
-#' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
+#' @param args_install List. Arguments for [renv::install()]. With
+#'   `type = "source"` and renv 1.3.1, `include` and `exclude` select the
+#'   requested package names before retrieval. Selected packages still
+#'   require their dependencies. An explicit version or Git pin applies
+#'   even when that dependency is excluded as a direct request. For a
+#'   private Git repository whose name differs from its package name,
+#'   use `"package=owner/repository@ref"` so the name is known even if
+#'   the metadata lookup fails.
 #' @param prefer_binaries Logical. If `TRUE` (default), look for compatible
 #'   binaries within the caller's repository and package type settings.
 #'   On Linux, use `args_install = list(type = "source")` to request source,
@@ -23,6 +30,9 @@
 #'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
+#'   A source-only request uses native renv to verify the downloaded
+#'   archives. In that case `use_pak = TRUE` is a preference and
+#'   `backend = "pak"` is rejected before installation.
 #' @param prefer_cache Logical. If `TRUE`, first install the newest version
 #'   available in the global renv cache by package name, even if it differs
 #'   from the requested version or source. Cache misses use the normal

@@ -25,7 +25,14 @@ Bioconductor, or GitHub package references (e.g., \code{"dplyr"}, \code{"user/re
 \item{prompt}{Logical. Whether to prompt for user confirmation during
 installation. Default is \code{FALSE}.}
 
-\item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}.}
+\item{args_install}{List. Arguments for \code{\link[renv:install]{renv::install()}}. With
+\code{type = "source"} and renv 1.3.1, \code{include} and \code{exclude} select the
+requested package names before retrieval. Selected packages still
+require their dependencies. An explicit version or Git pin applies
+even when that dependency is excluded as a direct request. For a
+private Git repository whose name differs from its package name,
+use \code{"package=owner/repository@ref"} so the name is known even if
+the metadata lookup fails.}
 
 \item{prefer_binaries}{Logical. If \code{TRUE} (default), look for compatible
 binaries within the caller's repository and package type settings.
@@ -38,7 +45,10 @@ otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 \code{PBS_NP}, \code{NSLOTS}, \code{MC_CORES}) or caps at \code{min(4L, cores - 1L)}.}
 
 \item{use_pak}{Logical. If \code{TRUE} and the \code{pak} package is installed,
-temporarily enables \code{renv.config.pak.enabled}. Default is \code{FALSE}.}
+temporarily enables \code{renv.config.pak.enabled}. Default is \code{FALSE}.
+A source-only request uses native renv to verify the downloaded
+archives. In that case \code{use_pak = TRUE} is a preference and
+\code{backend = "pak"} is rejected before installation.}
 
 \item{prefer_cache}{Logical. If \code{TRUE}, first install the newest version
 available in the global renv cache by package name, even if it differs
