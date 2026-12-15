@@ -77,6 +77,39 @@ test_that("upgrade refuses unsafe targets and arbitrary Git refs", {
   repo
 }
 
+test_that("locked upgrades preserve unrelated files at the project renv destination", {
+  sb <- .recovery_sandbox()
+  project <- sb$project
+  target <- file.path(renv::paths$library(project = project), "renv")
+  stopifnot(startsWith(target, paste0(project, "/")))
+  dir.create(dirname(target), recursive = TRUE)
+  lock <- renv::paths$lockfile(project = project)
+  activate <- file.path(project, "renv/activate.R")
+  repos <- c(local = .recovery_file_url(.upgrade_fixture()))
+  renv::lockfile_write(list(R = list(Version = as.character(getRversion()), Repositories = repos),
+                            Packages = list()), lock)
+  writeLines("# existing activation script", activate)
+  check <- function(marker) {
+    files <- c(marker, lock, activate)
+    before <- tools::md5sum(files)
+    expect_error(renv3_setup(project, upgrade = "9.8.7", repos = repos), "existing project renv")
+    expect_identical(tools::md5sum(files), before)
+    expect_error(renv3_upgrade(project, "9.8.7", repos), "existing project renv")
+    expect_identical(tools::md5sum(files), before)
+  }
+  writeLines("original", target)
+  check(target)
+  unlink(target)
+  dir.create(target)
+  marker <- file.path(target, "keep")
+  writeLines("original", marker)
+  check(marker)
+  dir.create(file.path(target, "Meta"))
+  file.create(file.path(target, "Meta/package.rds"))
+  writeLines(c("Package: other", "Version: 1.0"), file.path(target, "DESCRIPTION"))
+  check(marker)
+})
+
 test_that("setup creates a new profile lock directory before installing to an external library", {
   sb <- .recovery_sandbox()
   old <- options(renv.userdir.override = file.path(sb$root, "user"))

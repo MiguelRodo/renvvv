@@ -176,6 +176,7 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
       renv::install(list(install), project = work, library = stage, prompt = FALSE,
                     repos = sources, transactional = TRUE, dependencies = FALSE)
     }
+    .upgrade_destination_check(library)
     if (!matches(stage) || !loadable(stage) ||
         !.recovery_swap("renv", stage, library, file.path(guard, "backup"),
                         verify = function() matches(library) && publish())) {
@@ -239,6 +240,18 @@ renvvv_upgrade <- renv3_upgrade
     stop("Upgrade requires safe project-local paths.")
   }
   .project_infrastructure_check(project, upgrade = TRUE)
+  .upgrade_destination_check(library)
+}
+
+.upgrade_destination_check <- function(library) {
+  path <- file.path(library, "renv")
+  if (.recovery_absent(path)) return(invisible(NULL))
+  files <- file.path(path, c("DESCRIPTION", "Meta/package.rds"))
+  if (all(utils::file_test("-f", files))) {
+    package <- tryCatch(read.dcf(files[1L], fields = "Package")[, 1L], error = function(e) NULL)
+    if (identical(unname(package), "renv")) return(invisible(NULL))
+  }
+  stop("Cannot verify the existing project renv. Upgrade stopped: ", path)
 }
 
 .upgrade_release <- function(work, library, version, repos, use_cache) {

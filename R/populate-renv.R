@@ -32,9 +32,7 @@
     version <- NA_character_
     return(result("blocked", "Supply a lockfile with an explicit renv pin."))
   }
-  repos <- unlist(lock$R$Repositories)
-  if (is.null(repos)) repos <- getOption("repos")
-  repos <- vapply(repos, .recovery_url, "")
+  repos <- .policy_repositories(lock)
   match_pin <- function(lib) .policy_project_renv(pin, lib, repos)
 
   sha <- isTRUE(grepl("^[[:xdigit:]]{40}$", pin$RemoteSha))

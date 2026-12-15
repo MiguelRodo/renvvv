@@ -13,8 +13,13 @@
   stopifnot(file.copy(normalizePath(find.package("renv")), library, recursive = TRUE))
   file <- file.path(library, "renv", "DESCRIPTION")
   desc <- read.dcf(file)[1L, ]
-  fields <- grep("^Remote", names(pin), value = TRUE)
-  desc[fields] <- unlist(pin[fields])
+  if (identical(pin$Source, "Repository")) {
+    desc <- desc[!startsWith(names(desc), "Remote")]
+    desc["Repository"] <- pin$Repository
+  } else {
+    fields <- grep("^Remote", names(pin), value = TRUE)
+    desc[fields] <- unlist(pin[fields])
+  }
   write.dcf(t(desc), file)
   file
 }
@@ -180,6 +185,47 @@ test_that("only a development scan acquires a pin required solely by the project
   expect_identical(blocked$status, "partial")
   expect_match(blocked$scan$unresolved[["renv"]], "Existing renv left unchanged")
   expect_identical(tools::md5sum(c(path, desc)), before)
+})
+
+test_that("a direct renv import accepts only a verified CRAN alias for the project pin", {
+  skip_if_not(all(c("strict", "retry") %in% names(formals(renv::restore))))
+  sb <- .recovery_sandbox()
+  writeLines(c("Package: Example", "Version: 1.0", "Imports: renv"),
+             file.path(sb$project, "DESCRIPTION"))
+  cloud <- "https://cloud.r-project.org"
+  pin <- list(Package = "renv", Version = as.character(utils::packageVersion("renv")),
+              Source = "Repository", Repository = "CRAN")
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(REPO_NAME = cloud)),
+               Packages = list(renv = pin))
+  cache <- file.path(renv::paths$cache(), "renv", pin$Version, strrep("b", 32L))
+  dir.create(cache, recursive = TRUE)
+  desc <- .pin_copy(cache, pin)
+  before <- tools::md5sum(desc)
+  seen <- NULL
+  local_mocked_bindings(install = function(packages, project, library, prompt, dependencies, repos) {
+    seen <<- list(packages, repos)
+    stop("HTTP 404")
+  }, .package = "renv")
+
+  run <- renv3_populate(sb$project, sb$library, lock, prefer_binaries = FALSE)
+  expect_identical(run$status, "complete")
+  expect_identical(run$renv_pin$action, "copied")
+  expect_identical(.pkg_installed_version("renv", sb$library), pin$Version)
+  expect_identical(tools::md5sum(desc), before)
+  expect_null(seen)
+
+  verify <- function() .populate_renv(lock, sb$library, sb$project, project_requires = TRUE)
+  expect_identical(verify()$action, "present")
+  lock$R$Repositories$other <- "https://elsewhere.invalid"
+  expect_identical(verify()$action, "blocked")
+  lock$R$Repositories <- list(REPO_NAME = "https://elsewhere.invalid")
+  expect_identical(verify()$action, "blocked")
+
+  lock$R$Repositories <- list(REPO_NAME = cloud)
+  lock$Packages$renv$Version <- "0.0.0"
+  missing <- .populate_renv(lock, file.path(sb$root, "empty"), sb$project, project_requires = TRUE)
+  expect_true(missing$native_attempted)
+  expect_identical(seen, list("renv@0.0.0", c(CRAN = cloud)))
 })
 
 test_that("a direct renv import must load from the project library", {

@@ -330,7 +330,7 @@
   providers
 }
 
-.policy_plan <- function(lock, library, policy, prefer_binaries, skip, dir, followup = NULL) {
+.policy_repositories <- function(lock) {
   repositories <- unlist(lock$R$Repositories)
   if (is.null(repositories)) repositories <- getOption("repos")
   repositories <- vapply(repositories, .recovery_url, "")
@@ -343,6 +343,11 @@
              !grepl("/__linux__/", repositories, fixed = TRUE)) {
     repositories["CRAN"] <- repositories[[1L]]
   }
+  repositories
+}
+
+.policy_plan <- function(lock, library, policy, prefer_binaries, skip, dir, followup = NULL) {
+  repositories <- .policy_repositories(lock)
   # Apply the same URL, name and version validation as staged recovery.
   .recovery_scope(list(R = list(Repositories = repositories)), required = TRUE)
   records <- lock$Packages[setdiff(names(lock$Packages), "renv")]
