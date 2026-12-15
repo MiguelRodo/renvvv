@@ -151,6 +151,12 @@
 # override. Newer parallel installs need a separate retrieve and verify step.
 .install_request <- function(args, pins = list()) {
   if (!identical(getOption("renvvv.provider.type"), "source")) {
+    # Native rebuilds can overwrite a shared build with the same DESCRIPTION.
+    # A named rebuild may target a dependency resolved inside renv.
+    if (length(args$rebuild) && !isFALSE(args$rebuild)) {
+      prior <- options(renv.config.cache.enabled = FALSE)
+      on.exit(options(prior), add = TRUE)
+    }
     return(do.call(renv::install, args))
   }
   dir <- tempfile("renvvv-source-")

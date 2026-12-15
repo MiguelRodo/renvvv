@@ -122,6 +122,7 @@ test_that("verified direct source builds populate an empty cache for offline res
   build("original")
   repo <- c(CRAN = .recovery_file_url("repo"))
   opts <- options(renv.config.repos.override = repo, renv.config.cache.enabled = FALSE,
+                  pkgType = "source",
                   renv.cache.linkable = TRUE, renv.config.cache.symlinks = TRUE)
   on.exit(options(opts), add = TRUE)
   install <- function(rebuild = FALSE, library = tempfile(tmpdir = sb$root)) {
@@ -162,7 +163,8 @@ test_that("verified direct source builds populate an empty cache for offline res
     stopifnot(file.rename(waiting, version))
     records
   })
-  for (rebuild in list(TRUE, c("other", pkg), "*", c("other", NA_character_))) {
+  rebuilds <- list(TRUE, c("other", pkg), "*", c("other", NA_character_))
+  for (rebuild in rebuilds) {
     expect_true(file.rename(version, waiting))
     expect_identical(install(rebuild), "changed")
     expect_identical(.recovery_run_fixture(dirname(cached$path), pkg), "original")
@@ -181,6 +183,18 @@ test_that("verified direct source builds populate an empty cache for offline res
   expect_identical(origin(file.path(library, pkg)), unname(repo))
   expect_identical(origin(cached$path), unname(original))
   expect_identical(.recovery_run_fixture(dirname(cached$path), pkg), "original")
+
+  # Without an explicit type, native renv handles the rebuild directly.
+  for (rebuild in rebuilds) {
+    target <- tempfile(tmpdir = sb$root)
+    args <- list(project = sb$project, library = target, repos = repo, rebuild = rebuild)
+    result <- renv3_install(pkg, args_install = args, backend = "native",
+                            prefer_binaries = FALSE, details = TRUE)
+    expect_identical(result$status, "complete")
+    expect_true(getOption("renv.config.cache.enabled"))
+    expect_identical(.recovery_run_fixture(target, pkg), "changed")
+    expect_identical(.recovery_run_fixture(dirname(cached$path), pkg), "original")
+  }
 
   expect_true(file.rename("other", "offline"))
   repo <- original

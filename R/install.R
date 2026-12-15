@@ -141,6 +141,8 @@ renv3_install <- function(packages,
     "Try a batch first and retry only missing or unchanged packages after an error.",
     if (isTRUE(prefer_cache)) " Prefer the newest eligible cached versions, even across sources.",
     .strategy_package_type(prefer_binaries),
+    if (!is.null(native_reason) && !identical(getOption("renvvv.provider.type"), "source"))
+      " Bypass the installed-package cache during native rebuilds.",
     if (isTRUE(args_install$lock)) " Allow renv to update the lockfile." else " No snapshot requested.")
   if (!is.null(backend) && is.null(native_reason)) {
     delegated <- .backend_delegate("install", backend, environment())
