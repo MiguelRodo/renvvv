@@ -247,8 +247,12 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
     ),
     install = renvvv::renv3_install(req$packages, args_install = target,
                                     backend = backend, details = TRUE),
-    update = renvvv::renv3_update(args_update = target, args_install = target,
-                                  backend = backend, details = TRUE),
+    update = if (isTRUE(req$check)) {
+      renvvv::renv3_update(args_update = target, backend = backend, check = TRUE)
+    } else {
+      renvvv::renv3_update(args_update = target, args_install = target,
+                           backend = backend, details = TRUE)
+    },
     prewarm = renvvv::renv3_prewarm(project = project, backend = backend),
     init = renvvv::renv3_init(project, snapshot = isTRUE(req$snapshot), details = TRUE),
     setup = renvvv::renv3_setup(project, library, upgrade = req$upgrade, update = isTRUE(req$update),

@@ -49,8 +49,8 @@ currently available. Default is \code{TRUE}.}
 \item{prompt}{Logical. Whether to prompt for user confirmation during renv
 operations. Default is \code{FALSE}.}
 
-\item{transactional}{Logical. Whether to use transactional package
-restoration. Default is \code{FALSE}.}
+\item{transactional}{Must be \code{FALSE}. The restore and update phases are
+separate operations with independent retries.}
 
 \item{args_restore}{List of restore arguments as in \code{\link[=renv3_restore]{renv3_restore()}}.
 Use \code{skip} for exclusions that should apply to both phases.}

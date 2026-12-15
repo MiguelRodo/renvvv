@@ -22,8 +22,9 @@
 #'   Default is `character(0)` (no packages skipped).
 #' @param prompt Logical. Whether to prompt for user confirmation during renv
 #'   operations. Default is `FALSE`.
-#' @param transactional Logical. Whether to use transactional package
-#'   restoration. Default is `FALSE`.
+#' @param transactional Logical. `TRUE` requests a native transaction for
+#'   each restore call. A later retry can succeed independently. For one
+#'   transaction across the entire request, use [renv::restore()] directly.
 #' @param args_restore List of arguments for `renv::restore()`. Use the
 #'   top-level `prompt` and `transactional` arguments. Use `skip` to exclude
 #'   packages. An `exclude` entry keeps independent packages out of retries,
@@ -216,6 +217,9 @@ renv3_restore <- function(github = TRUE,
   }
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  control_reason <- .check_operation_controls("restore", transactional, args_restore,
+    args_install = args_install, backend = backend, use_pak = use_pak)
+  if (!is.null(control_reason) && is.null(backend)) backend <- "native"
   if ((isTRUE(relaxed) || !is.null(binary_policy)) && is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
   # Detect explicit binary URL pins before a pak worker can reinterpret the
   # GitHub download path as a source repository and subdirectory.
@@ -263,7 +267,9 @@ renv3_restore <- function(github = TRUE,
     any(vapply(lock$Packages[setdiff(active, c("R", "renv", "pak"))], function(rec) {
       identical(rec$Source, "Repository") && is.null(rec$Path) && !.policy_git(rec)
     }, FALSE))
-  native_reason <- if (release_urls) {
+  native_reason <- if (!is.null(control_reason)) {
+    control_reason
+  } else if (release_urls) {
     "preserve locked binary release URLs"
   } else if (identical(backend, "auto")) {
     if (!.recovery_cache_enabled(args_restore$project)) {

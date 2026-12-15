@@ -102,6 +102,7 @@ fn command() -> Command {
             Command::new("update")
                 .arg(library.clone())
                 .about("Update project packages")
+                .arg(clap::arg!(--check "Review repository candidates without installing packages"))
                 .arg(backend.clone())
                 .arg(repo.clone()),
         )
@@ -244,6 +245,9 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     }
     if name == "init" && cmd.get_flag("snapshot") {
         data["snapshot"] = json!(true);
+    }
+    if name == "update" && cmd.get_flag("check") {
+        data["check"] = json!(true);
     }
     let leaf = cmd.subcommand().map_or(cmd, |(_, sub)| sub);
     if let Ok(Some(packages)) = leaf.try_get_many::<String>("packages") {
@@ -533,6 +537,9 @@ fn package_lines(rows: &[Value]) -> Vec<String> {
             .or(if outcome == "exact" { requested } else { None })
             .unwrap_or(version);
         let mut line = format!("  {package}  {actual}  {outcome}");
+        if let Some(candidate) = row["candidate"].as_str() {
+            line.push_str(&format!(" (candidate {candidate})"));
+        }
         if let Some(need) = requested
             && need != actual
         {
@@ -618,6 +625,7 @@ fn summary(result: &Value) -> String {
         "libraries",
         "library",
         "lockfile",
+        "preview",
         "renv_pin",
         "candidate",
         "snapshot",
@@ -933,6 +941,8 @@ mod tests {
         assert!(parse(&["restore", "--exact", "--update"]).is_err());
         assert!(parse(&["restore", "--relaxed", "--update"]).is_err());
         assert!(parse(&["restore", "--backend", "pak"]).is_err());
+        assert_eq!(parse(&["update", "--check"]).unwrap()["check"], true);
+        assert!(parse(&["restore", "--update", "--check"]).is_err());
         assert!(parse(&["restore", "--library", "a", "--library", "b"]).is_err());
         assert!(parse(&["--library", "a", "restore", "--library", "b"]).is_err());
         assert!(parse(&["upgrade", "--library", "a"]).is_err());

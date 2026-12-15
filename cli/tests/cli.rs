@@ -351,6 +351,37 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
 }
 
 #[test]
+fn update_check_reads_candidates_without_upgrading() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let lock = root.join("project/renv.lock");
+    let before = fs::read(&lock).unwrap();
+    json(
+        project(MAIN, root).args(["restore", "--exact", "--library", "target"]),
+        "complete",
+    );
+    restore_fixture(root, &["update"]);
+    let result = json(
+        project(MAIN, root).args([
+            "update",
+            "--check",
+            "--library",
+            "target",
+            "--backend",
+            "pak",
+        ]),
+        "complete",
+    );
+    assert_eq!(result["preview"], true);
+    assert_eq!(result["attempts"], 0);
+    assert_eq!(result["packages"][0]["candidate"], "2.3.4");
+    assert_eq!(result["packages"][0]["outcome"], "would_update");
+    verify_fixture(root, &root.join("target"));
+    assert_eq!(fs::read(lock).unwrap(), before);
+}
+
+#[test]
 fn native_prefer_cache_restores_the_selected_project_offline() {
     let dir = tempdir().unwrap();
     let root = dir.path();

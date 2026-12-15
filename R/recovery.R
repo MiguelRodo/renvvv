@@ -2042,7 +2042,8 @@ renvvv_prewarm <- renv3_prewarm
 # back. Skipped packages and the renv pin are never changed, even
 # transitively. Publication swaps entries in with backup and rollback.
 .recovery_update <- function(references, selection, split_depth, library, args,
-                             report, lockfile_packages, skip = character(), bioc = NULL) {
+                             report, lockfile_packages, skip = character(), bioc = NULL,
+                             review = NULL) {
   .recovery_check_args(split_depth, "exact", FALSE)
   # Named references (package names) keep remote specs unambiguous.
   names <- names(references)
@@ -2051,6 +2052,15 @@ renvvv_prewarm <- renv3_prewarm
   references <- references[keep]
   names <- names[keep]
   if (!length(references)) return(invisible(character()))
+  # renv 1.3.1 update() lacks a repos argument. Keep its resolver and every
+  # subsequent install on the same repositories used for the candidate check.
+  repos <- args$repos
+  if (is.null(repos)) repos <- renv::config$repos.override()
+  if (is.null(repos)) repos <- review$repos
+  if (length(repos)) {
+    repo_options <- options(repos = repos, renv.config.repos.override = repos)
+    on.exit(options(repo_options), add = TRUE)
+  }
   library <- .provision_library(library)
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
   guard <- file.path(library, ".renvvv-recovery")
@@ -2073,10 +2083,11 @@ renvvv_prewarm <- renv3_prewarm
     rec <- lockfile_packages[[name]]
     is.null(rec) || (identical(rec$Source, "Repository") && is.null(rec$RemoteUsername))
   }, logical(1))
-  candidates <- attr(.filter_outdated_cran_pkgs(
-    names[repository], library = library, report = report, args = args,
+  lookup <- .filter_outdated_cran_pkgs(
+    names[repository], avail = review$source, library = library, report = report, args = args,
     with_candidates = TRUE
-  ), "candidates")
+  )
+  candidates <- attr(lookup, "candidates")
   confirmed <- character()
   held <- character()
   present <- function(name) !is.na(.pkg_installed_version(name, stage))
@@ -2090,6 +2101,7 @@ renvvv_prewarm <- renv3_prewarm
   # once staged changes have been published (moved) there.
   outstanding <- function(batch, lib = stage) {
     batch[vapply(batch, function(name) {
+      if (name %in% skip) return(FALSE)
       version <- .pkg_installed_version(name, lib)
       if (is.na(version)) return(TRUE)
       if (!repository[[name]]) return(!name %in% setdiff(confirmed, names(held)))
@@ -2133,6 +2145,9 @@ renvvv_prewarm <- renv3_prewarm
     call_args$library <- .backend_pak_libraries(stage, backend == "pak", guard)
     call_args <- call_args[!duplicated(names(call_args))]
     call_args <- call_args[names(call_args) %in% names(formals(fun))]
+    if ("exclude" %in% names(formals(fun))) {
+      call_args$exclude <- union(call_args$exclude, c(skip, "renv"))
+    }
     before <- vapply(batch, commit, "")
     if (!is.null(report)) {
       event <- length(report$events) + 1L
@@ -2154,6 +2169,23 @@ renvvv_prewarm <- renv3_prewarm
       cli::cli_alert_warning("Update attempt failed for {.pkg {batch}}: {conditionMessage(e)}")
       FALSE
     })
+    # A solver may have added a held dependency even in a failed batch.
+    # Restore it before any subsequent retry sees the staging library.
+    protected <- intersect(list.files(stage), c(skip, "renv"))
+    revert(protected[!vapply(protected, same, FALSE)])
+    if (length(review$binaries)) {
+      for (pkg in changes()) {
+        path <- file.path(stage, pkg)
+        if (!.recovery_origin(path) %in% c("repository", "bioconductor")) next
+        fields <- read.dcf(file.path(path, "DESCRIPTION"),
+                           fields = c("Version", "NeedsCompilation", "OS_type"))[1L, ]
+        reason <- .update_binary_hold(pkg, fields[["Version"]], review$binaries, fields)
+        if (!is.null(reason)) {
+          revert(pkg, reason)
+          skip <<- union(skip, pkg)
+        }
+      }
+    }
     if (backend == "pak") {
       if (length(remote) && is.list(result)) {
         unexpected <- setdiff(result$package[result$direct %in% TRUE], batch)
@@ -2270,9 +2302,15 @@ renvvv_prewarm <- renv3_prewarm
   remaining <- outstanding(names, library)
   if (length(remaining)) {
     cli::cli_alert_danger("Not updated: {.pkg {remaining}}")
-  } else {
-    cli::cli_alert_success("All requested packages are installed and current.")
   }
+  if (!isTRUE(attr(lookup, "index_ok"))) {
+    unknown <- intersect(names(candidates)[is.na(candidates)], setdiff(installed, changed))
+    if (length(unknown)) {
+      cli::cli_alert_warning("Could not verify repository candidates for {.pkg {unknown}}.")
+      remaining <- union(remaining, unknown)
+    }
+  }
+  if (!length(remaining)) cli::cli_alert_success("All requested packages are installed and current.")
   invisible(remaining)
 }
 

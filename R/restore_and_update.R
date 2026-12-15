@@ -25,8 +25,8 @@
 #'   currently available. Default is `TRUE`.
 #' @param prompt Logical. Whether to prompt for user confirmation during renv
 #'   operations. Default is `FALSE`.
-#' @param transactional Logical. Whether to use transactional package
-#'   restoration. Default is `FALSE`.
+#' @param transactional Must be `FALSE`. The restore and update phases are
+#'   separate operations with independent retries.
 #' @param args_restore List of restore arguments as in [renv3_restore()].
 #'   Use `skip` for exclusions that should apply to both phases.
 #' @param args_update List. Update arguments as in [renv3_update()].
@@ -84,13 +84,21 @@ renv3_restore_and_update <- function(github = TRUE,
                                       retain_installed = FALSE) {
   args_update <- .update_args(args_update)
   args_install <- .update_args(args_install)
+  .check_operation_controls("restore_and_update", transactional, args_restore,
+                            args_update, args_install)
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   .strategy_start("Restore and update", args_restore$project, args_restore$library, args_restore$lockfile,
     "Restore first, then check for updates even if some packages could not be restored.",
     if (isTRUE(prefer_cache) && .recovery_cache_enabled(args_restore$project))
       " Prefer cached packages in both phases.")
-  if (!is.null(backend)) {
+  project <- args_update$project
+  if (is.null(project)) project <- args_install$project
+  settings <- .update_settings(project)
+  .check_update_controls(settings, args_update, args_install, backend,
+                         prefer_cache, biocmanager_install, skip)
+  # A combined worker has just one skip list shared by both phases.
+  if (!is.null(backend) && !length(settings$types) && !length(settings$ignored)) {
     delegated <- .backend_delegate("restore_and_update", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }

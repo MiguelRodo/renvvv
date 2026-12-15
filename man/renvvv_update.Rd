@@ -21,7 +21,8 @@ renv3_update(
   prefer_cache = FALSE,
   details = FALSE,
   backend = NULL,
-  split_depth = 3L
+  split_depth = 3L,
+  check = FALSE
 )
 }
 \arguments{
@@ -46,8 +47,8 @@ to install and is not currently available. Default is \code{TRUE}.}
 \item{prompt}{Logical. Whether to prompt for user confirmation during renv
 operations. Default is \code{FALSE}.}
 
-\item{transactional}{Logical. Whether to use transactional package
-restoration. Default is \code{FALSE}.}
+\item{transactional}{Must be \code{FALSE}. Independent update retries cannot
+provide one transaction for the entire library.}
 
 \item{args_update}{List. Arguments for the update operation. Use \code{project}
 to target another project and \code{lockfile} to select packages from an
@@ -55,8 +56,8 @@ explicit lockfile path or a lockfile read with \code{\link[renv:lockfile_read]{r
 Package names in \code{exclude} are added to \code{skip} for the update, including
 retries. Use \code{skip} directly with \code{prefer_cache} or automatic worker
 delegation. Only staged updates protect skipped packages from changes
-as dependencies. These wrappers reject \code{check = TRUE} in either argument
-list before starting work.
+as dependencies. The wrappers reject \code{check = TRUE} inside either argument
+list before starting work. Use the top-level \code{check} argument instead.
 In renv 1.3.1, \code{renv::update(check = TRUE)} can install packages through
 pak before processing the preview request. Even with pak disabled, renv
 can install a missing BiocManager to find Bioconductor repositories.
@@ -95,8 +96,8 @@ complete.
 It cannot be combined with
 transactional installation or different target libraries. With this
 option, use only \code{library} in \code{args_install}, \code{args_restore}, and
-\code{args_update}. Standalone \code{\link[=renv3_restore]{renv3_restore()}} also accepts
-\code{args_restore$project} to select the project. Other arguments such
+\code{args_update}. Standalone \code{\link[=renv3_restore]{renv3_restore()}} and \code{\link[=renv3_update]{renv3_update()}} also accept
+\code{args_restore$project} and \code{args_update$project}, respectively. Other arguments such
 as \code{rebuild}, \code{lock}, and \code{clean} are rejected. If specifying a fallback or
 update library for a restore, also supply it in \code{args_restore$library}.
 The newest cached version of each package and of its cached hard
@@ -137,9 +138,22 @@ with pak (see \code{split_depth}), then package by package with native renv.}
 \item{split_depth}{Integer from 0 to 3. With \code{backend}, how many times a
 failed pak batch may be bisected per branch before native fallback.
 Default is \code{3}.}
+
+\item{check}{If \code{TRUE}, return a read-only preview using installed package
+metadata and source repository indexes. Does not activate the project,
+invoke an installer, start a worker, probe namespaces or write the
+project, library or lockfile. Repository metadata may be downloaded.
+Does not simulate builds, cache selection or solver decisions.
+If a worker might target a different library, supply an explicit
+\code{args_update$library}. Conflicting repository candidates are unverified.}
 }
 \value{
-Invisibly returns \code{TRUE} by default, even after recoverable package
+With \code{check = TRUE}, a list with \code{preview = TRUE}, \code{status} and
+\code{packages}. Each row reports the installed version, candidate, outcome
+and any reason for a hold or uncertainty. Unresolved sources including
+Git and Bioconductor make the preview \code{partial}. Otherwise \code{complete}
+means the review finished, even if updates are proposed or held.
+Actual updates invisibly return \code{TRUE} by default, even after recoverable package
 failures. With \code{details = TRUE}, returns a \link[=provisioning_results]{provisioning result}.
 }
 \description{
@@ -151,6 +165,19 @@ Unless a project or lockfile is supplied, the function activates an
 inactive renv project detected in the working directory. Interactive
 sessions prompt for confirmation before activation.
 }
+\section{Binary holds}{
+
+The \code{update.filter} project setting requires staged updates. The updater
+checks Windows and macOS indexes for \code{"binary"} or the listed package
+types for explicit filters. It holds a compiled repository update when
+its exact candidate version is unverified on a required platform. A client
+is also held when the installed dependency cannot satisfy the new constraint.
+A package with \code{NeedsCompilation: no} is exempt. Filtered updates run in
+this session so that retries respect settings supplied in memory. They
+reject \code{lock = TRUE} in either argument list before installation. On
+renv 1.3.1, reading a saved filter requires the optional jsonlite package.
+}
+
 \section{Update recovery}{
 
 With an explicit \code{backend} (and without \code{prefer_cache} or

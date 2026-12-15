@@ -57,8 +57,8 @@ complete.
 It cannot be combined with
 transactional installation or different target libraries. With this
 option, use only \code{library} in \code{args_install}, \code{args_restore}, and
-\code{args_update}. Standalone \code{\link[=renv3_restore]{renv3_restore()}} also accepts
-\code{args_restore$project} to select the project. Other arguments such
+\code{args_update}. Standalone \code{\link[=renv3_restore]{renv3_restore()}} and \code{\link[=renv3_update]{renv3_update()}} also accept
+\code{args_restore$project} and \code{args_update$project}, respectively. Other arguments such
 as \code{rebuild}, \code{lock}, and \code{clean} are rejected. If specifying a fallback or
 update library for a restore, also supply it in \code{args_restore$library}.
 The newest cached version of each package and of its cached hard

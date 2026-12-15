@@ -246,10 +246,11 @@
   if (!explicit && (!.recovery_cache_enabled(project) || .recovery_copy_cache(library))) {
     return(give_up("the operation must preserve the caller's cache settings"))
   }
+  if (operation %in% c("restore", "update", "restore_and_update") &&
+      Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
+    return(give_up("the worker uses the default renv directory"))
+  }
   if (!explicit && operation %in% c("restore", "update")) {
-    if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
-      return(give_up("the worker uses the default renv directory"))
-    }
     target_path <- .provision_library(library)
     if (target_path %in% .libPaths()) {
       if (!.provision_active_library(normalizePath(project, winslash = "/"), target_path)) {
@@ -290,7 +291,9 @@
   args[c("backend", "use_pak", "prompt", "biocmanager_install", "lockfile", "project")] <- NULL
   # The caller already resolved the lock and library for this profile. An
   # empty profile selects the root even when a different profile is saved.
-  if (operation == "restore" || auto_update) args$profile <- Sys.getenv("RENV_PROFILE")
+  if (operation %in% c("restore", "update", "restore_and_update")) {
+    args$profile <- Sys.getenv("RENV_PROFILE")
+  }
   previous <- options(renvvv.strategy.started = TRUE)
   on.exit(options(previous), add = TRUE)
   run <- do.call(renvvv_provision, c(

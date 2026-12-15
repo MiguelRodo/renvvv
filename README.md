@@ -173,12 +173,38 @@ looking up Bioconductor repositories. To avoid changes to your working
 project, inspect updates in a disposable project copy with a separate
 library.
 
-In the development version, `renv3_update()` and
-`renv3_restore_and_update()` reject preview requests before changing the
-project. The development version also respects
-`args_update = list(exclude = c("pkgA", "pkgB"))` during update retries.
-Use `skip` to hold packages during both phases of a combined restore and
-update. Only staged updates protect held packages from transitive changes.
+The development version offers a read-only metadata preview. Use the
+top-level `check` argument or run `renv3 update --check`.
+
+```r
+plan <- renvvv::renv3_update(check = TRUE, skip = "pkgA")
+plan$packages
+```
+
+The preview reads installed versions and source repository indexes. It
+can download index files. It skips project activation, workers and package
+installation. A candidate can still fail to build or resolve. Git,
+Bioconductor and missing index entries appear as `unverified` and make
+the review partial. When an isolated worker might use different repositories,
+the preview checks the lockfile repositories too. It marks conflicting
+candidates as `unverified`. A complete preview can include pending updates.
+Nested `check = TRUE` requests and previews of a combined restore and
+update are refused before installation.
+
+Use `args_update = list(exclude = c("pkgA", "pkgB"))` to omit roots during
+update retries. Use `skip` for both phases of a combined restore and update.
+Only staged updates protect held packages from transitive changes.
+
+To wait for compiled binaries, set the project's `update.filter` with
+`renv::settings$update.filter(c("win.binary", "mac.binary.big-sur-arm64"))`
+on a renv version that exposes that setting. Choose the types your team
+uses. The shorthand `"binary"` checks the Windows and macOS targets for
+the running R series. Missing or unreadable indexes hold updates until
+the required versions can be verified. Packages marked
+`NeedsCompilation: no` are exempt. Check `held_back` reasons for clients
+that need a newer held dependency. Filters require staged updates and
+keep automatic selection in the current session. With renv 1.3.1 the
+wrapper can read a saved filter using jsonlite.
 
 ### Snapshot an ordinary R project
 
@@ -427,6 +453,31 @@ To reproduce its cache-switching test, select that exact pak-capable
 engine, set `RENVVV_TEST_PAK_ENGINE` to its `tool_dir`, and run
 `testthat::test_local(filter = "provision")` with the current checkout
 installed in an isolated R library.
+
+### Transaction and build controls
+
+A best-effort operation can finish with independent packages installed and
+other requests outstanding. Inspect the package rows with `details = TRUE`.
+For example, `renv3_restore(transactional = TRUE)` uses native transactions
+**per restore call** on supported renv versions. An individual retry can
+still succeed after a failed batch. For one transaction, use one native
+`renv::restore(transactional = TRUE, prompt = FALSE)` with pak disabled
+and an explicit target library. Check your renv version's formals first.
+Rollback in renv 1.3.1 requires staging. The wrapper rejects a transaction
+when `renv.config.install.staged` or `RENV_CONFIG_INSTALL_STAGED` disables it.
+
+The wrappers reject cleanup, explicit retry controls and unsupported
+transaction requests before starting work. Use native renv in a dedicated
+target for cleanup. For a forced build, use
+`renv3_install("pkg", args_install = list(rebuild = TRUE, type = "source"), prefer_binaries = FALSE)`.
+This selects native installation and keeps build arguments on retries.
+Use native renv directly to rebuild locked versions. An ordinary update
+may skip a package already at the latest version.
+
+With `backend = "auto"`, an explicit false value in either
+`renv.config.pak.enabled` or `RENV_CONFIG_PAK_ENABLED` vetoes automatic
+pak selection. This is deliberate even when the R option would take
+precedence in native renv 1.3.1.
 
 ### Machine-readable results
 

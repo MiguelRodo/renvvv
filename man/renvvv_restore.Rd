@@ -45,8 +45,9 @@ Default is \code{character(0)} (no packages skipped).}
 \item{prompt}{Logical. Whether to prompt for user confirmation during renv
 operations. Default is \code{FALSE}.}
 
-\item{transactional}{Logical. Whether to use transactional package
-restoration. Default is \code{FALSE}.}
+\item{transactional}{Logical. \code{TRUE} requests a native transaction for
+each restore call. A later retry can succeed independently. For one
+transaction across the entire request, use \code{\link[renv:restore]{renv::restore()}} directly.}
 
 \item{args_restore}{List of arguments for \code{renv::restore()}. Use the
 top-level \code{prompt} and \code{transactional} arguments. Use \code{skip} to exclude
