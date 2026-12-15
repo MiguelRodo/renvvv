@@ -33,25 +33,34 @@ exercise <- function(other) {
   cat("Project", substr(root, 1, 2), "cache", substr(cache, 1, 2),
       "resolved cache", substr(renv::paths$cache(), 1, 2), "\n")
   if (identical(Sys.getenv("GITHUB_ACTIONS"), "true")) stopifnot(!same)
-  for (setting in list(NULL, FALSE, TRUE)) {
+  check <- function(parent, setting = NULL, expected = setting, cold = FALSE) {
     options(renv.config.cache.symlinks = setting)
-    library <- tempfile("target-", tmpdir = root)
+    library <- tempfile("target-", tmpdir = parent)
     result <- renv3_restore_exact(project, library, prefer_binaries = FALSE)
     path <- file.path(library, "cliFixture")
     stopifnot(result$status == "complete", identical(tools::md5sum("project/renv.lock"), bytes))
     links <- renvvv:::.recovery_is_link(path)
-    cat("cache.symlinks", if (is.null(setting)) "default" else setting,
+    cat("target", substr(parent, 1, 2), "cache.symlinks", if (is.null(setting)) "default" else setting,
         "link", links, "attempts", result$attempts, "\n")
-    stopifnot(identical(links, if (is.null(setting)) same else setting))
+    stopifnot(identical(links, expected), identical(getOption("renv.config.cache.symlinks"), setting),
+              if (cold) result$attempts > 0 else result$attempts == 0)
     ok <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", "-e",
       shQuote("a <- commandArgs(TRUE); .libPaths(a[1]); stopifnot(cliFixture::probe() == 42L)"),
       shQuote(library)))
     stopifnot(ok == 0L)
-    if (is.null(setting)) {
-      stopifnot(file.rename("repo", "offline"))
-    } else stopifnot(result$attempts == 0)
     stopifnot(isTRUE(renvvv:::.recovery_cleanup(library)))
   }
+  check(root, expected = same, cold = TRUE)
+  stopifnot(file.rename("repo", "offline"))
+  check(root, setting = FALSE)
+  check(root, setting = TRUE)
+
+  # Only the project lives on the other drive. Start with a fresh cache.
+  stopifnot(file.rename("offline", "repo"))
+  Sys.setenv(RENV_PATHS_CACHE = file.path(cache, "fresh"))
+  check(cache, expected = TRUE, cold = TRUE)
+  stopifnot(file.rename("repo", "offline"))
+  check(cache, expected = TRUE)
 }
 
 exercise(commandArgs(TRUE)[1L])
