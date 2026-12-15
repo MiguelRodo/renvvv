@@ -767,3 +767,33 @@ test_that("unlocked setup uses explicit repositories before any update and resto
   expect_identical(getOption("renv.config.repos.override"), ambient)
   expect_false(getOption("renvvv.provision.keep_repos"))
 })
+
+test_that("setup preserves malformed DESCRIPTION issues through final verification", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  repos <- c(CRAN = .empty_repo())
+  path <- file.path(sb$project, "renv.lock")
+  writeLines("DESCRIPTION", file.path(sb$project, ".renvignore"))
+  for (locked in c(FALSE, TRUE)) {
+    if (locked) {
+      renv::lockfile_write(list(R = list(Version = as.character(getRversion()),
+                                        Repositories = as.list(repos)), Packages = list()), path)
+      before <- tools::md5sum(path)
+    }
+    bad <- if (locked) "fake-secret invalid line" else c("", "Depends: R (>= 999.0)")
+    writeLines(c("Package: demo", "Version: 0.1", bad), file.path(sb$project, "DESCRIPTION"))
+    output <- capture.output(messages <- capture.output(
+      run <- renv3_setup(sb$project, repos = repos, prefer_binaries = FALSE),
+      type = "message"
+    ))
+    expect_false(identical(run$status, "complete"))
+    expect_identical(run$phases$populate$status, "partial")
+    issue <- run$phases$populate$scan$discovery_issues$DESCRIPTION
+    expect_match(issue, "DESCRIPTION")
+    expect_identical(run$phases$verify$unresolved$DESCRIPTION, issue)
+    expect_false(any(grepl("fake-secret", c(issue, messages, output))))
+    if (locked) expect_identical(tools::md5sum(path), before) else expect_false(file.exists(path))
+  }
+})

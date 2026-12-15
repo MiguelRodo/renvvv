@@ -182,6 +182,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
 .populate_finish <- function(result, details, requirements, library, extra = NULL) {
   issues <- extra$unresolved
   if (is.null(extra) && isTRUE(details)) issues <- unlist(result$scan$discovery_issues)
+  if (!is.null(requirements$description_issue)) issues["DESCRIPTION"] <- requirements$description_issue
   # Without a lockfile, initialisation leaves renv to the project bootstrap.
   if (is.null(extra) && requirements$renv && !.populate_renv_usable(library)) {
     issues["renv"] <- "Missing or unusable in the final library."
@@ -238,8 +239,12 @@ renvvv_restore_exact <- renv3_restore_exact
 # The active profile can impose a higher minimum than the root DESCRIPTION.
 # A locked Git commit can be exact and still be too old for the project.
 .populate_requirements <- function(project, lock) {
-  path <- file.path(project, "DESCRIPTION")
-  desc <- if (file.exists(path)) tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
+  desc <- tryCatch(.snapshot_description(project, "explicit"), error = identity)
+  description_issue <- NULL
+  if (inherits(desc, "error")) {
+    description_issue <- "Could not read a single valid project DESCRIPTION record."
+    desc <- NULL
+  }
   deps <- .project_description_deps(desc, Sys.getenv("RENV_PROFILE"))
   direct <- deps[!is.na(deps$package), ]
   renv <- "renv" %in% direct$package
@@ -254,7 +259,8 @@ renvvv_restore_exact <- renv3_restore_exact
     .strategy("Stale lockfile. ", pkg, " ", version, " does not meet the DESCRIPTION requirement ",
               if (deps$operator[i] == ">=") "of at least " else "for version ", deps$version[i], ".")
   }
-  list(renv = renv, direct = direct, constraints = deps, stale = stale)
+  list(renv = renv, direct = direct, constraints = deps, stale = stale,
+       description_issue = description_issue)
 }
 
 .restore_scan <- function(project, lock, library) {
@@ -283,7 +289,11 @@ renvvv_restore_exact <- renv3_restore_exact
   repos <- repos[!grepl("/container-binaries/|/__linux__/", repos)]
   if (!length(repos)) stop("No source repository in the lockfile.")
   description <- file.path(project, "DESCRIPTION")
-  if (file.exists(description) && !is.na(read.dcf(description, "Remotes")[1L, 1L])) {
+  remotes <- if (file.exists(description)) tryCatch(
+    read.dcf(description, "Remotes"),
+    error = function(e) stop("Could not check project DESCRIPTION for Remotes.")
+  )
+  if (any(!is.na(remotes))) {
     stop("Project declares Remotes. Pin missing packages explicitly before scanning.")
   }
 
