@@ -148,7 +148,7 @@ renv3_update <- function(github = TRUE,
   if (!isTRUE(check) && !isFALSE(check)) stop("check must be TRUE or FALSE.", call. = FALSE)
   args_update <- .update_args(args_update)
   args_install <- .update_args(args_install)
-  skip <- union(skip, args_update[["exclude"]])
+  skip <- union(skip, c(args_update[["exclude"]], args_install[["exclude"]]))
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   .check_operation_controls("update", transactional, args_update = args_update,

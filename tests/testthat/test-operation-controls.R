@@ -33,6 +33,9 @@ test_that("an automatic backend veto survives conflicting pak configuration", {
   for (opt in c(TRUE, FALSE)) {
     options(renv.config.pak.enabled = opt)
     Sys.setenv(RENV_CONFIG_PAK_ENABLED = as.character(!opt))
+    if (utils::packageVersion("renv") == "1.3.1") {
+      expect_identical(renv::config$pak.enabled(), opt)
+    }
     expect_identical(.backend_select("auto")$selected, "native")
     expect_false(.with_backend("native", renv::config$pak.enabled()))
     expect_identical(getOption("renv.config.pak.enabled"), opt)
@@ -42,18 +45,90 @@ test_that("an automatic backend veto survives conflicting pak configuration", {
 
 test_that("rebuild goes to the native installer on the batch and retry", {
   seen <- list()
+  build <- c(dcProbe = "--enable-local")
+  old <- options(configure.args = build)
+  on.exit(options(old), add = TRUE)
   target <- tempfile()
   dir.create(target)
-  capture <- function(packages, ..., rebuild, library) {
-    seen[[length(seen) + 1L]] <<- list(rebuild, library, renv::config$pak.enabled())
+  capture <- function(packages, ..., rebuild, library, type) {
+    seen[[length(seen) + 1L]] <<- list(
+      rebuild, library, type, getOption("configure.args"), renv::config$pak.enabled()
+    )
     if (length(packages) > 1) stop("local build failure")
     invisible(TRUE)
   }
   testthat::local_mocked_bindings(install = capture, .package = "renv")
   suppressWarnings(suppressMessages(renv3_install(
     c("dcProbe", "dcMissing"), prefer_binaries = FALSE,
-    args_install = list(rebuild = TRUE, library = target)
+    args_install = list(rebuild = TRUE, library = target, type = "source")
   )))
   expect_length(seen, 3L)
-  for (call in seen) expect_identical(call, list(TRUE, target, FALSE))
+  for (call in seen) expect_identical(call, list(TRUE, target, "source", build, FALSE))
+})
+
+test_that("a later failure keeps the cached success and leaves other libraries alone", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  old <- options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new,
+                 renv.config.pak.enabled = FALSE)
+  wd <- setwd(sb$project)
+  on.exit({
+    options(old)
+    setwd(wd)
+  }, add = TRUE, after = FALSE)
+  project_lib <- renv::paths$library(project = sb$project)
+  dir.create(project_lib, recursive = TRUE)
+  utils::install.packages(c("dcUp", "dcFail", "dcStay"), lib = project_lib,
+                          repos = c(CRAN = fx$old), type = "source", quiet = TRUE)
+  seed <- file.path(sb$root, "seed")
+  dir.create(seed)
+  renv::install("dcUp", project = sb$project, library = seed,
+                repos = c(CRAN = fx$new), type = "source", prompt = FALSE)
+  packages <- c("dcUp", "dcFail")
+  records <- lapply(packages, function(pkg) {
+    list(Package = pkg, Version = "2.0.0", Source = "Repository", Repository = "CRAN",
+         Requirements = "R")
+  })
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(list(
+    R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$new)),
+    Packages = stats::setNames(records, packages)
+  ), path)
+  before <- tools::md5sum(path)
+  testthat::local_mocked_bindings(.check_renv_activation = function() NULL)
+  for (mode in c("cache", "transaction")) {
+    target <- file.path(sb$root, paste0("target-", mode))
+    dir.create(target)
+    expect_true(all(file.copy(list.files(project_lib, full.names = TRUE), target, recursive = TRUE)))
+    args <- list(library = target)
+    expect_error(renv3_update(transactional = TRUE, args_update = args), "transactional")
+    expect_error(renv3_restore(args_restore = c(args, list(clean = TRUE))), "clean")
+    expect_identical(.recovery_run_fixture(target, "dcUp"), "1.0.0")
+    result <- if (mode == "cache") {
+      renv3_update(prefer_cache = TRUE, args_update = args, backend = "native",
+                   prefer_binaries = FALSE, details = TRUE)
+    } else {
+      if (!"transactional" %in% names(formals(renv::restore))) next
+      renv3_restore(transactional = TRUE, args_restore = c(args, list(project = sb$project)),
+                    prefer_binaries = FALSE, details = TRUE)
+    }
+    rows <- stats::setNames(result$packages, vapply(result$packages, `[[`, "", "package"))
+    expect_identical(result$status, "partial")
+    expect_identical(rows$dcFail$outcome, "failed_retained")
+    if (mode == "cache") {
+      expect_identical(result$attempt_log[[1L]]$backend, "renv-cache")
+      expect_match(rows$dcUp$cache, "^cache_hit_")
+    } else {
+      expect_gt(result$attempts, 1L)
+      expect_identical(rows$dcUp$outcome, "updated")
+    }
+    expect_identical(.recovery_run_fixture(target, "dcUp"), "2.0.0")
+    expect_identical(.recovery_run_fixture(project_lib, "dcUp"), "1.0.0")
+    for (lib in c(project_lib, target)) {
+      expect_identical(.recovery_run_fixture(lib, "dcFail"), "1.0.0")
+      expect_identical(.recovery_run_fixture(lib, "dcStay"), "1.0.0")
+    }
+    expect_identical(tools::md5sum(path), before)
+  }
 })

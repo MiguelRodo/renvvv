@@ -440,6 +440,29 @@ engine, set `RENVVV_TEST_PAK_ENGINE` to its `tool_dir`, and run
 `testthat::test_local(filter = "provision")` with the current checkout
 installed in an isolated R library.
 
+### Transaction and build controls
+
+A best-effort operation can finish with independent packages installed and
+other requests outstanding. Inspect the package rows with `details = TRUE`.
+For example, `renv3_restore(transactional = TRUE)` uses native transactions
+**per restore call** on supported renv versions. An individual retry can
+still succeed after a failed batch. For one transaction, use one native
+`renv::restore(transactional = TRUE, prompt = FALSE)` with pak disabled
+and an explicit target library. Check your renv version's formals first.
+
+The wrappers reject cleanup, explicit retry controls and unsupported
+transaction requests before starting work. Use native renv in a dedicated
+target for cleanup. For a forced build, use
+`renv3_install("pkg", args_install = list(rebuild = TRUE, type = "source"), prefer_binaries = FALSE)`.
+This selects native installation and keeps build arguments on retries.
+Use native renv directly to rebuild locked versions. An ordinary update
+may skip a package already at the latest version.
+
+With `backend = "auto"`, an explicit false value in either
+`renv.config.pak.enabled` or `RENV_CONFIG_PAK_ENABLED` vetoes automatic
+pak selection. This is deliberate even when the R option would take
+precedence in native renv 1.3.1.
+
 ### Machine-readable results
 
 For automation such as renv-cache, opt in with `details = TRUE` on any of
@@ -465,26 +488,3 @@ and any backend fallback.
 ## License
 
 MIT
-
-### Transaction and build controls
-
-A best-effort operation can finish with independent packages installed and
-other requests outstanding. Inspect the package rows with `details = TRUE`.
-For example, `renv3_restore(transactional = TRUE)` uses native transactions
-**per restore call** on supported renv versions. An individual retry can
-still succeed after a failed batch. For one transaction, use one native
-`renv::restore(transactional = TRUE, prompt = FALSE)` with pak disabled
-and an explicit target library. Check your renv version's formals first.
-
-The wrappers reject cleanup, explicit retry controls and unsupported
-transaction requests before starting work. Use native renv in a dedicated
-target for cleanup. For a forced build, use
-`renv3_install("pkg", args_install = list(rebuild = TRUE, type = "source"), prefer_binaries = FALSE)`.
-This selects native installation and keeps build arguments on retries.
-Use native renv directly to rebuild locked versions. An ordinary update
-may skip a package already at the latest version.
-
-With `backend = "auto"`, an explicit false value in either
-`renv.config.pak.enabled` or `RENV_CONFIG_PAK_ENABLED` vetoes automatic
-pak selection. This is deliberate even when the R option would take
-precedence in native renv 1.3.1.

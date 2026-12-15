@@ -1,3 +1,12 @@
+# renvvv (development version)
+
+* `renv3_update(check = TRUE)` and `renv3 update --check` preview repository
+  candidates without installing packages. Staged updates respect project
+  `update.filter` binary requirements through retries and publication (#146).
+* Best-effort operations reject unsupported cleanup, retry, rebuild and
+  transaction requests before installation. Native transactions apply to
+  each restore call. Forced installs keep build options on retries (#152).
+
 # renvvv 0.15.0
 
 * `renv3 setup` and `renv3_setup()` initialise, restore, populate and
@@ -16,9 +25,6 @@
   project renv dependency at its exact pin. `bioc` in R and `--bioc` in the
   CLI opt into a compatible Bioconductor release in memory. Verified
   official source and container builds can satisfy the same release pin.
-* `renv3_update(check = TRUE)` and `renv3 update --check` preview repository
-  candidates without installing packages. Staged updates respect project
-  `update.filter` binary requirements through retries and publication (#146).
 * Restore reports include package-specific download and compiler diagnostics
   when available, and identify dependents blocked by a failure.
 
