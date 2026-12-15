@@ -379,6 +379,7 @@ renv3_restore <- function(github = TRUE,
     }
   }
 
+  .check_standard_pin(lock)
   # Keep the ordinary cache-miss fallback even when renv disables cache lookups.
   prefer_cache <- use_cache
   # Resolve targets the same way with or without details.

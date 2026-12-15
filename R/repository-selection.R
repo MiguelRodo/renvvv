@@ -47,7 +47,7 @@
       lock$Packages[[pkg]]$Repository <- record$Repository <- labels[[1L]]
     }
     origin <- .policy_record_repository(record, selected, lock$Bioconductor$Version)
-    # Project renv is never a restore candidate. Keep its original repository
+    # Staged recovery never installs project renv. Keep its original repository
     # only for checking a local pin, e.g. after an explicit setup upgrade.
     if (pkg == "renv" && is.na(origin) && identical(record$Source, "Repository")) {
       if (!is.na(.policy_record_repository(record, locked))) {
@@ -61,6 +61,18 @@
     }
   }
   lock
+}
+
+# Standard renv can resolve project renv itself, including as a dependency.
+# Do not give that path an origin reserved for local validation.
+.check_standard_pin <- function(lock) {
+  pin <- lock$Packages[["renv"]]
+  if (!identical(pin$Source, "Repository") || is.null(.repository_override())) return()
+  origin <- .policy_record_repository(pin, .policy_repositories(lock))
+  if (is.na(origin) || !origin %in% .repository_override() || !is.null(pin$RemoteUrl)) {
+    stop("Standard restore cannot use the project renv pin with the selected repositories. ",
+         "Supply the matching named repository or use staged recovery.", call. = FALSE)
+  }
 }
 
 .provider_settings <- function(project = NULL) {

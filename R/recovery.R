@@ -1932,6 +1932,7 @@ renvvv_prewarm <- renv3_prewarm
 # lockfiles or renv versions outside the staged engine. A package counts as
 # cached when its installed version is in the renv cache.
 .prewarm_standard <- function(lock, references, project, report) {
+  .check_standard_pin(lock)
   dir <- tempfile("renvvv-prewarm-")
   dir.create(dir)
   on.exit(.recovery_cleanup(dir), add = TRUE)
