@@ -83,6 +83,30 @@ test_that("a matching version can still verify an ordinary installer error", {
   expect_identical(result$status, "complete")
 })
 
+test_that("only forced rebuilds fail when matching pins survive installer errors", {
+  skip_if_not_installed("testthat", "3.1.7")
+  sb <- .recovery_sandbox()
+  .result_fixture(sb$library, "resultgood", "1.0")
+  .result_fixture(sb$library, "resultbad", "1.0")
+  testthat::local_mocked_bindings(.install_request = function(args, ...) {
+    if (length(args$packages) > 1L) stop("batch failed")
+    stop("individual error for ", args$packages)
+  })
+  run <- function(rebuild) suppressMessages(renv3_install(
+    c("resultbad@1.0", "resultgood@1.0"), backend = "native", details = TRUE,
+    args_install = list(project = sb$project, library = sb$library, rebuild = rebuild)
+  ))
+  result <- run(c("other", "resultbad"))
+  rows <- .result_rows(result)
+  expect_identical(result$status, "partial")
+  expect_identical(rows$resultgood$outcome, "already_satisfied")
+  expect_identical(rows$resultbad$outcome, "failed_retained")
+  expect_identical(rows$resultbad$reason, "individual error for resultbad@1.0")
+  for (rebuild in list(TRUE, "*", c("other", NA_character_))) {
+    expect_identical(run(rebuild)$status, "failed")
+  }
+})
+
 test_that("restore reports skips and blocked dependencies without changing the lockfile", {
   skip_if_not_installed("testthat", "3.1.7")
   project <- .result_tempdir()

@@ -361,10 +361,7 @@
     }
     # A forced rebuild can overwrite another writer's build even if the
     # version directory is empty when we plan this install.
-    # renv maps a standalone "*" to NA, its wildcard for every package.
-    rebuild <- isTRUE(args$rebuild) || identical(args$rebuild, "*") ||
-      any(c(NA_character_, pkg) %in% args$rebuild)
-    cacheable <- cache && !rebuild &&
+    cacheable <- cache && !.rebuild_requested(pkg, args$rebuild) &&
       all(.recovery_absent(file.path(renv::paths$cache(), pkg, version)))
     list(Package = pkg, Version = version, Source = "Local", Path = path,
          RemoteType = "standard", RemoteRepos = repos[[index]],

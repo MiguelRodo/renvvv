@@ -216,6 +216,11 @@ renv3_install <- function(packages,
 #' @export
 renvvv_install <- renv3_install
 
+# renv maps a standalone "*" to NA, its wildcard for every package.
+.rebuild_requested <- function(pkg, rebuild) {
+  isTRUE(rebuild) || identical(rebuild, "*") || any(c(NA_character_, pkg) %in% rebuild)
+}
+
 .renv_install_robust_impl <- function(packages, prompt, args_install, report = NULL,
                                       selection = NULL, split_depth = 3L,
                                       windows = .Platform$OS.type == "windows") {
@@ -433,6 +438,7 @@ renvvv_install <- renv3_install
             if (!is.null(selection)) " with native renv", ".")
 
   failed_final <- character(0)
+  rebuild_errors <- character()
   unresolved <- character()
 
   # When source resolution failed, the individual call is the first install.
@@ -489,6 +495,12 @@ renvvv_install <- renv3_install
           cli::cli_alert_danger("Error installing {.pkg {nm}}.")
           message("Error: ", .condition_message(e))
           failed_final <<- c(failed_final, nm)
+        } else if (.rebuild_requested(nm, args_install$rebuild) &&
+                   (!length(failed) || !is.null(e$parent))) {
+          rebuild_errors <<- c(rebuild_errors, nm)
+          .provision_note(report, nm, "rebuild_error", .condition_message(e))
+          cli::cli_alert_danger("Failed to rebuild {.pkg {nm}}.")
+          message("Error: ", .condition_message(e))
         } else if (length(failed)) {
           if (!is.null(e$parent)) message("Error: ", .condition_message(e$parent))
         } else if (isTRUE(attr(e, "renvvv.resolution_failed"))) {
@@ -508,6 +520,7 @@ renvvv_install <- renv3_install
   }
   if (is.null(report)) .strategy("Install finished after individual retries. ",
                                  length(failed_final), " still missing.",
+                                 if (length(rebuild_errors)) paste0(" ", length(rebuild_errors), " failed to rebuild."),
                                  if (unresolved) paste0(" ", unresolved, " installed with unresolved source requirements."))
 
   invisible(TRUE)

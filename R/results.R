@@ -499,6 +499,9 @@ NULL
     } else if (!is.null(note$held_back)) {
       reason <- paste("Update held back:", note$held_back)
       "held_back"
+    } else if (!is.null(note$rebuild_error)) {
+      reason <- note$rebuild_error
+      if (retained) "failed_retained" else "failed"
     } else if (!is.null(note$pin_error)) {
       reason <- note$pin_error
       if (retained) "failed_retained" else "failed"
