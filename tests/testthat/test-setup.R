@@ -187,6 +187,38 @@ test_that("a cold native setup keeps the root activation script across profiles"
   expect_identical(tools::md5sum(c(root, dev, activate)), before)
 })
 
+test_that("setup verifies only the selected profile's DESCRIPTION constraints", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.pak.enabled = FALSE)
+  profile <- Sys.getenv("RENV_PROFILE", unset = NA)
+  on.exit({
+    options(old)
+    if (is.na(profile)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = profile)
+  }, add = TRUE)
+  writeLines(c("Package: demo", "Version: 0.1", "Imports: dcDep",
+               "Config/renv/profiles/dev/dependencies: dcDep (>= 2.0)"),
+             file.path(sb$project, "DESCRIPTION"))
+  lock <- .recovery_fixture()$cases$left
+  Sys.unsetenv("RENV_PROFILE")
+  expect_length(.populate_requirements(sb$project, lock)$stale, 0L)
+
+  Sys.setenv(RENV_PROFILE = "dev")
+  library <- renv::paths$library(project = sb$project)
+  path <- renv::paths$lockfile(project = sb$project)
+  dir.create(dirname(path), recursive = TRUE)
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  run <- renv3_setup(sb$project, prefer_binaries = FALSE)
+  expect_identical(run$library, library)
+  expect_identical(.recovery_run_fixture(library, "dcDep"), "1.0.0")
+  expect_identical(run$phases$populate$scan$stale$dcDep$installed, "1.0.0")
+  expect_match(run$phases$verify$unresolved$dcDep, ">= 2.0")
+  expect_identical(run$status, "partial")
+  expect_identical(tools::md5sum(path), before)
+})
+
 test_that("setup restores once, adds discoveries and verifies actual project requirements", {
   skip_on_cran()
   skip_if_not("strict" %in% names(formals(renv::restore)))

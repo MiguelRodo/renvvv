@@ -98,7 +98,8 @@ candidates against the dependencies selected in the same pass.
 Both newer-version modes preserve Git pins and the selected Bioconductor
 release by default. None of these commands takes a snapshot.
 
-Population checks DESCRIPTION version requirements. A locked dependency
+Population checks DESCRIPTION version requirements, including
+`Config/renv/profiles/<profile>/dependencies` for the active profile. A locked dependency
 can be an exact match and still be too old for the project. See
 `scan.stale` for these conflicts and `scan.unresolved` for unmet requests.
 If a dependency needs renv and the project copy is absent, population

@@ -77,9 +77,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     requested <- setdiff(requested, c(names(base), ignored))
     dependencies <- list()
     if (type %in% c("explicit", "implicit", "packrat") && length(desc)) {
-      fields <- c("Depends", "Imports", "LinkingTo", if (dev) "Suggests",
-                  if (nzchar(profile)) paste0("Config/renv/profiles/", profile, "/dependencies"))
-      dependencies$DESCRIPTION <- .recovery_hard_deps(desc[fields])
+      dependencies$DESCRIPTION <- .project_description_deps(desc, profile, dev)
     }
     # renv preserves platform-specific records from the previous lockfile.
     if (file.exists(target) && !file.copy(target, path, copy.mode = FALSE)) {
@@ -308,6 +306,12 @@ renvvv_snapshot <- renv3_snapshot
     loaded_version = if (pkg %in% loaded) as.character(getNamespaceVersion(pkg)),
     loaded_path = if (pkg %in% loaded) getNamespaceInfo(pkg, "path")
   )
+}
+
+.project_description_deps <- function(desc, profile, dev = FALSE) {
+  fields <- c("Depends", "Imports", "LinkingTo", if (dev) "Suggests",
+              if (nzchar(profile)) paste0("Config/renv/profiles/", profile, "/dependencies"))
+  .recovery_hard_deps(desc[fields])
 }
 
 .snapshot_dependencies <- function(pkg, record, library) {

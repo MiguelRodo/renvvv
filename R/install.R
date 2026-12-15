@@ -39,9 +39,10 @@
 #'   complete.
 #'   It cannot be combined with
 #'   transactional installation or different target libraries. With this
-#'   option, the only supported `args_install`, `args_restore`, and
-#'   `args_update` entry is `library`; other arguments such as `rebuild`,
-#'   `lock`, `project`, and `clean` are rejected. If specifying a fallback or
+#'   option, use only `library` in `args_install`, `args_restore`, and
+#'   `args_update`. Standalone [renv3_restore()] also accepts
+#'   `args_restore$project` to select the project. Other arguments such
+#'   as `rebuild`, `lock`, and `clean` are rejected. If specifying a fallback or
 #'   update library for a restore, also supply it in `args_restore$library`.
 #'   The newest cached version of each package and of its cached hard
 #'   dependencies is requested explicitly from renv, which installs them from

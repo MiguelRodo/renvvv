@@ -22,8 +22,9 @@
 #'   requires the default project library.
 #' @param lockfile Optional lockfile path or parsed lockfile. Defaults to
 #'   the project's active profile.
-#' @param scan Check DESCRIPTION version requirements and discover
-#'   dependencies absent from the lockfile using
+#' @param scan Check DESCRIPTION version requirements, including the active
+#'   profile's `Config/renv/profiles/<profile>/dependencies` field, and
+#'   discover dependencies absent from the lockfile using
 #'   [renv::dependencies()]. Use `FALSE` to limit restoration to the lockfile
 #'   or initialise a bare project when there is none. Newly discovered
 #'   repository packages and their hard dependencies are considered in memory
@@ -193,9 +194,10 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       result$status <- "partial"
     }
     result$scan <- scan
-    .strategy("Population ", result$status, ". ",
-              if (!is.null(extra)) paste0(length(scan$planned), " planned, "),
-              length(scan$unresolved), " unresolved.")
+    # Install failures live in the package rows, outside the discovery report.
+    .strategy("Population ", result$status, ".",
+              if (length(scan$planned)) paste0(" Additional packages planned: ", length(scan$planned), "."),
+              if (length(scan$unresolved)) paste0(" Discovery or version issues: ", length(scan$unresolved), "."))
   }
   invisible(result)
 }
@@ -229,11 +231,12 @@ renvvv_restore_relaxed <- renv3_restore_relaxed
 #' @export
 renvvv_restore_exact <- renv3_restore_exact
 
+# The active profile can impose a higher minimum than the root DESCRIPTION.
 # A locked Git commit can be exact and still be too old for the project.
 .populate_requirements <- function(project, lock) {
   path <- file.path(project, "DESCRIPTION")
   desc <- if (file.exists(path)) tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
-  deps <- .policy_deps(desc)
+  deps <- .project_description_deps(desc, Sys.getenv("RENV_PROFILE"))
   direct <- deps[!is.na(deps$package), ]
   renv <- "renv" %in% direct$package
   deps <- direct[!is.na(direct$operator) & nzchar(direct$operator), ]

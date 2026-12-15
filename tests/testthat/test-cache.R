@@ -572,6 +572,26 @@ test_that("restore and update filter skips before cache lookup", {
   }
 })
 
+test_that("cache preference leaves direct and transitive Git pins to locked restore", {
+  records <- list(client = list(Package = "client", Source = "Repository"),
+                  pinned = list(Package = "pinned", Source = "GitHub", RemoteSha = strrep("a", 40)))
+  restored <- NULL
+  testthat::local_mocked_bindings(
+    .cache_locked_hits = function(records) character(),
+    .renv_install_cached = function(packages, ...) {
+      expect_identical(as.character(packages), "client")
+      expect_identical(attr(packages, "init_constraints")$retained, "pinned")
+      "client"
+    },
+    .renv_restore_update_actual = function(pkg, ...) restored <<- pkg
+  )
+  .renv_restore_or_update_actual_wrapper(
+    pkg = c("client", "owner/pinned"), act = TRUE, restore = TRUE, source = "CRAN",
+    biocmanager_install = FALSE, prefer_cache = TRUE, lockfile_packages = records
+  )
+  expect_identical(restored, "owner/pinned")
+})
+
 test_that("disabled sources never consult the cache", {
   testthat::local_mocked_bindings(
     .renv_install_cached = function(...) stop("Unexpected cache lookup")

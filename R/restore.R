@@ -77,8 +77,10 @@
 #'   whose locked version is not cached, the newest cached version is
 #'   installed instead, as described in [renv3_install()]; packages with no
 #'   cached version are restored as usual. The lockfile is not changed and
-#'   substitutions are reported. The restrictions in [renv3_install()]
-#'   apply. Default is `FALSE`.
+#'   substitutions are reported. Git pins stay with locked restore.
+#'   Use `args_restore$project` to select a different project and its
+#'   default library, or include `args_restore$library` to override that
+#'   library. The restrictions in [renv3_install()] apply. Default is `FALSE`.
 #' @inheritParams renv3_install
 #'
 #' @section Development defaults:
@@ -262,17 +264,20 @@ renv3_restore <- function(github = TRUE,
     if (!is.null(delegated)) return(invisible(delegated))
   }
   if (isTRUE(prefer_cache)) {
+    args_restore <- .provision_target_args(args_restore)
+    # The project selects the lock and default library. Validate all other options.
+    cache_args <- args_restore
+    cache_args$project <- NULL
     .check_cache_options(
       transactional = transactional,
-      args_restore = args_restore,
+      args_restore = cache_args,
       args_install = args_install
     )
     if (!is.null(args_install$library) && is.null(args_restore$library)) {
       stop("Specify args_restore$library when setting args_install$library.")
     }
-    if (is.null(args_install$library)) {
-      args_install$library <- args_restore$library
-    }
+    args_install$project <- args_restore$project
+    args_install$library <- args_restore$library
   }
 
   # Sanitize to prevent overriding core arguments
@@ -369,7 +374,8 @@ renv3_restore <- function(github = TRUE,
         .provision_begin(
           "restore", unlist(package_list, use.names = FALSE), lockfile_list_pkg,
           library = args_restore$library,
-          fallback = args_install$library, use_pak = use_pak
+          fallback = args_install$library, use_pak = use_pak,
+          repositories = if (isTRUE(prefer_cache)) unlist(lock$R$Repositories)
         )
       }
       .renv_restore_or_update_impl(

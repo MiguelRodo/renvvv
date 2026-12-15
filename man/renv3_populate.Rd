@@ -93,8 +93,9 @@ otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 \item{details}{Logical. If \code{TRUE}, return a machine-readable
 \link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}
 
-\item{scan}{Check DESCRIPTION version requirements and discover
-dependencies absent from the lockfile using
+\item{scan}{Check DESCRIPTION version requirements, including the active
+profile's \verb{Config/renv/profiles/<profile>/dependencies} field, and
+discover dependencies absent from the lockfile using
 \code{\link[renv:dependencies]{renv::dependencies()}}. Use \code{FALSE} to limit restoration to the lockfile
 or initialise a bare project when there is none. Newly discovered
 repository packages and their hard dependencies are considered in memory

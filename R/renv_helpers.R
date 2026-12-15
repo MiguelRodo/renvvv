@@ -147,10 +147,14 @@
       if (restore) {
         # Locked versions already in the cache are linked by the ordinary restore.
         names_to_process <- vapply(pkg_to_process, .extract_pkg_name, character(1))
-        hits <- .cache_locked_hits(
-          lockfile_packages[intersect(names_to_process, names(lockfile_packages))]
-        )
-        candidates <- pkg_to_process[!names_to_process %in% hits]
+        records <- lockfile_packages[intersect(names_to_process, names(lockfile_packages))]
+        hits <- .cache_locked_hits(records)
+        # A name and version alone cannot identify a Git pin. Let renv
+        # restore those records, even when a cache candidate imports one.
+        pins <- union(names(Filter(.policy_git, lockfile_packages)),
+                      intersect(c(skip, "renv"), names(lockfile_packages)))
+        candidates <- pkg_to_process[!names_to_process %in% c(hits, pins)]
+        if (length(pins)) attr(candidates, "init_constraints") <- list(retained = pins)
       }
       cached <- if (length(candidates)) .renv_install_cached(
         candidates, library = library, prompt = prompt, report = report

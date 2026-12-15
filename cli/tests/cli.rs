@@ -346,6 +346,60 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
 }
 
 #[test]
+fn native_prefer_cache_restores_the_selected_project_offline() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    json(
+        project(MAIN, root).args(["restore", "--library", "seed"]),
+        "complete",
+    );
+    let cache = json(
+        project(MAIN, root).args(["cache", "list", "cliFixture"]),
+        "complete",
+    );
+    fs::remove_dir_all(root.join("repo")).unwrap();
+    let lock = root.join("project/renv.lock");
+    let mut records: Value = serde_json::from_slice(&fs::read(&lock).unwrap()).unwrap();
+    records["Packages"]["cliFixture"]["Hash"] = cache["entries"][0]["hash"].clone();
+    let bytes = serde_json::to_vec(&records).unwrap();
+    fs::write(&lock, &bytes).unwrap();
+    let restore = || {
+        let mut cmd = project(MAIN, root);
+        cmd.env("RENVVV_RESTORE_POLICY", "prefer_cache");
+        cmd.arg("restore");
+        cmd
+    };
+    let exact = json(&mut restore(), "complete");
+    assert_eq!(exact["selected_backend"], "native", "{exact}");
+    let row = &exact["packages"][0];
+    assert_eq!(row["restore_outcome"], "exact", "{exact}");
+    assert_eq!(row["after"]["source"], "CRAN", "{exact}");
+    let library = Path::new(row["library"].as_str().unwrap());
+    let project_dir = root.join("project").canonicalize().unwrap();
+    let restored = library.canonicalize().unwrap();
+    assert!(restored.starts_with(project_dir), "{exact}");
+    verify_fixture(root, library);
+    assert_eq!(fs::read(&lock).unwrap(), bytes);
+
+    records["Packages"]["cliFixture"]["Version"] = "1.0.0".into();
+    records["Packages"]["cliFixture"]
+        .as_object_mut()
+        .unwrap()
+        .remove("Hash");
+    let bytes = serde_json::to_vec(&records).unwrap();
+    fs::write(&lock, &bytes).unwrap();
+    let result = json(restore().args(["--library", "target"]), "partial");
+    let row = &result["packages"][0];
+    assert_eq!(row["outcome"], "cache_hit_alternative", "{result}");
+    assert_eq!(row["restore_outcome"], "substituted", "{result}");
+    assert_eq!(row["after"]["source"], "CRAN", "{result}");
+    assert_eq!(row["usability"]["loadability"], "loadable", "{result}");
+    verify_fixture(root, &root.join("target"));
+    assert_eq!(fs::read(lock).unwrap(), bytes);
+}
+
+#[test]
 fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
     let dir = tempdir().unwrap();
     let root = dir.path();

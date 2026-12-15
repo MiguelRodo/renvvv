@@ -34,6 +34,16 @@ test_that("native study restores explain the exclusion of the project renv pin",
   expect_false(dir.exists(file.path(sb$library, "renv")))
 })
 
+test_that("a clean scan does not hide installation failures in the population summary", {
+  sb <- .recovery_sandbox()
+  requirements <- .populate_requirements(sb$project, NULL)
+  progress <- file.path(sb$root, "progress")
+  old <- options(renvvv.cli.progress = progress)
+  on.exit(options(old))
+  .populate_finish(list(status = "partial"), TRUE, requirements, sb$library)
+  expect_identical(readLines(progress), "strategy Population partial.")
+})
+
 test_that("quiet operation suppresses strategy messages and progress in caller and worker", {
   skip_if_not_installed("callr")
   path <- tempfile()

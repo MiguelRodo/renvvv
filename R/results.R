@@ -231,7 +231,7 @@ NULL
   list(version = field("Version"), source = source, commit = commit)
 }
 
-.provision_installed <- function(package, library) {
+.provision_installed <- function(package, library, repositories = NULL) {
   if (!grepl("^[[:alnum:]][[:alnum:].]*$", package)) return(NULL)
   if (!file.exists(file.path(library, package, "DESCRIPTION"))) return(NULL)
   path <- find.package(package, lib.loc = library, quiet = TRUE)
@@ -240,7 +240,15 @@ NULL
     as.list(read.dcf(file.path(path[1L], "DESCRIPTION"))[1L, ]),
     error = function(e) NULL
   )
-  .provision_identity(record)
+  identity <- .provision_identity(record)
+  # Native renv can record only RemoteRepos, without the lock's repository label.
+  if (is.na(identity$source) && length(repositories) && !is.null(record$RemoteRepos)) {
+    matches <- names(repositories)[vapply(repositories, function(url) {
+      .recovery_same_origin(unlist(record), package, .recovery_url(url))
+    }, FALSE)]
+    if (length(matches) == 1L) identity$source <- matches
+  }
+  identity
 }
 
 .provision_request <- function(reference) {
@@ -262,9 +270,10 @@ NULL
 }
 
 .provision_begin <- function(operation, references, records = NULL, library,
-                             fallback = NULL, use_pak) {
+                             fallback = NULL, use_pak, repositories = NULL) {
   report <- new.env(parent = emptyenv())
   report$operation <- operation
+  report$repositories <- repositories
   report$started <- proc.time()[["elapsed"]]
   report$library <- .provision_library(library)
   report$libraries <- if (is.null(library)) {
@@ -287,7 +296,7 @@ NULL
     }
     list(
       package = package, reference = reference, requested = requested, lock = lock,
-      before = .provision_installed(package, report$library),
+      before = .provision_installed(package, report$library, repositories),
       fallback_before = if (report$fallback != report$library) {
         .provision_installed(package, report$fallback)
       }
@@ -350,7 +359,8 @@ NULL
 .provision_cached <- function(report, packages, library) {
   if (is.null(report)) return(invisible(NULL))
   for (package in packages) {
-    .provision_note(report, package, "cached", .provision_installed(package, library))
+    .provision_note(report, package, "cached",
+                    .provision_installed(package, library, report$repositories))
   }
 }
 
@@ -412,7 +422,7 @@ NULL
     package <- row$package
     note <- report$notes[[package]]
     library <- report$library
-    after <- .provision_installed(package, library)
+    after <- .provision_installed(package, library, report$repositories)
     events <- Filter(function(event) package %in% event$packages, report$events)
     primary <- Filter(function(event) event$library == library &&
                         event$backend != "renv-cache", events)

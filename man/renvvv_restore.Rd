@@ -73,8 +73,10 @@ recorded) is restored as usual, linked from the cache; for a package
 whose locked version is not cached, the newest cached version is
 installed instead, as described in \code{\link[=renv3_install]{renv3_install()}}; packages with no
 cached version are restored as usual. The lockfile is not changed and
-substitutions are reported. The restrictions in \code{\link[=renv3_install]{renv3_install()}}
-apply. Default is \code{FALSE}.}
+substitutions are reported. Git pins stay with locked restore.
+Use \code{args_restore$project} to select a different project and its
+default library, or include \code{args_restore$library} to override that
+library. The restrictions in \code{\link[=renv3_install]{renv3_install()}} apply. Default is \code{FALSE}.}
 
 \item{details}{Logical. If \code{TRUE}, return a machine-readable
 \link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}
