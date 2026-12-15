@@ -154,8 +154,9 @@ For both locked restore modes, `RENV_CONFIG_REPOS_OVERRIDE=CRAN=https://mirror.e
 selects a mirror before any provider checks. The `--repo NAME=URL` option
 on `restore` or `restore --exact` takes precedence over this
 environment variable. Match the lockfile's repository
-names. The operation stays in the calling R process and a conflicting pinned
-private URL stops the restore. Set `RENV_CONFIG_PPM_ENABLED=FALSE` to disable
+names. The operation stays in the calling R process. A conflicting private
+URL pin or a different Bioconductor release in a named mirror path stops
+the restore before download. Set `RENV_CONFIG_PPM_ENABLED=FALSE` to disable
 automatic public PPM discovery while retaining explicitly configured URLs.
 
 The default and strict restore can use cache-aware pak for the exact pass.

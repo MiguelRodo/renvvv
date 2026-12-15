@@ -408,6 +408,32 @@ a worker. The selected project's cache settings apply even when R starts
 in another project. Disabling the cache or requesting private copies also
 keeps automatic installs in the current session.
 
+### Select a repository or build from source
+
+With the development version, use the repository labels from your lockfile.
+For example, to use an internal CRAN mirror for a CRAN-only lock, run
+
+```r
+renvvv::renv3_restore(
+  args_restore = list(repos = c(CRAN = "https://mirror.example/cran")),
+  details = TRUE
+)
+```
+
+Explicit repositories take precedence over `renv.config.repos.override`
+and `RENV_CONFIG_REPOS_OVERRIDE`. A named mirror can replace a label.
+A conflicting private URL pin or a different Bioconductor release in the
+mirror path stops the restore before download. Setting
+`RENV_CONFIG_PPM_ENABLED=FALSE` disables automatic public PPM discovery.
+You can still supply an explicit PPM URL.
+
+For direct source builds, set `args_install = list(type = "source")` in
+`renv3_install()`. With renv 1.3.1, `include` and `exclude` select roots
+by package name. A Git request may need a metadata lookup to identify the
+package in a repository or subdirectory. A selected client still needs
+its dependencies, including any pinned version or Git commit you excluded
+as a root. The temporary dependency lock leaves the project lock untouched.
+
 ### Moving a project offline
 
 The development version supports source-only projects with native staged
