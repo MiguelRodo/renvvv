@@ -200,8 +200,9 @@
     args[c("include", "exclude")] <- NULL
     # A concurrent writer can publish a different build with the same
     # DESCRIPTION hash. Keep our verified build when renv syncs the cache.
-    links <- options(renv.cache.linkable = FALSE)
-    on.exit(options(links), add = TRUE)
+    # renv can still add unverified Remotes with dependencies = FALSE.
+    install_options <- options(renv.cache.linkable = FALSE, renv.config.install.remotes = FALSE)
+    on.exit(options(install_options), add = TRUE)
   } else {
     override <- getOption("renv.download.override")
     prior <- options(renv.config.cache.enabled = FALSE, renv.download.override = function(url, destfile, ...) {

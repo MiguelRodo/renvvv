@@ -21,7 +21,8 @@
   repo <- .recovery_file_url(file.path(workspace, "repo"))
   imports_by_package <- list()
   make <- function(name, version = "1.0.0", imports = NULL, c_body = NULL,
-                   directory = contrib, linking = NULL, r_extra = NULL, suggests = NULL) {
+                   directory = contrib, linking = NULL, r_extra = NULL, suggests = NULL,
+                   remotes = NULL) {
     dir.create(file.path(name, "R"), recursive = TRUE, showWarnings = FALSE)
     writeLines(c(
       paste("Package:", name), paste("Version:", version),
@@ -30,6 +31,7 @@
       "Maintainer: Fixture Author <fixture@example.invalid>", "License: CC0",
       if (!is.null(imports)) paste("Imports:", paste(imports, collapse = ", ")),
       if (!is.null(suggests)) paste("Suggests:", suggests),
+      if (!is.null(remotes)) paste("Remotes:", remotes),
       if (!is.null(linking)) paste("LinkingTo:", paste(linking, collapse = ", "))
     ), file.path(name, "DESCRIPTION"))
     dep <- sub(" .*", "", imports)
@@ -81,7 +83,7 @@
     "}"
   ))
   make("dcProbeUser", imports = "dcProbe (>= 1.0.0)")
-  make("dcSuggests", suggests = "dcProbe")
+  make("dcSuggests", suggests = "dcProbe", remotes = "dcProbe@1.0.0")
   make("dcMixed", imports = "dcProbe (>= 1.0.0)", linking = "dcDep (== 1.0.0)")
   shared <- sprintf("dcShare%02d", seq_len(8L))
   if (wide) {

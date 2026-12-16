@@ -210,3 +210,20 @@ test_that("source pins follow selected root fields and only strong dependencies 
   expect_setequal(walk(c(lib, other)), c("helper", "indirect"))
   expect_setequal(walk(c(other, lib)), c("helper", "shadow"))
 })
+
+test_that("verified installs ignore Remotes outside the selected dependency fields", {
+  skip_on_cran()
+  skip_if_not(.source_can_retrieve())
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.install.remotes = TRUE)
+  on.exit(options(old), add = TRUE)
+  args <- list(project = sb$project, library = sb$library, type = "source",
+               repos = c(CRAN = fx$repo), dependencies = "strong")
+  result <- renv3_install("dcSuggests", args_install = args, details = TRUE)
+  expect_true(getOption("renv.config.install.remotes"))
+  expect_identical(result$status, "complete")
+  expect_identical(.recovery_run_fixture(sb$library, "dcSuggests"), "1.0.0")
+  expect_false(dir.exists(file.path(sb$library, "dcProbe")))
+  expect_equal(nrow(renv3_cache_list("dcProbe")), 0L)
+})
