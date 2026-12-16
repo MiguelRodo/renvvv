@@ -440,8 +440,21 @@ code with the same DESCRIPTION hash.
 After a failed source install, a public repository package can have the
 same name and version as a pinned Git dependency. Check each requested
 package's final `outcome` and `reason` in `packages`, then inspect
-`attempt_log` for earlier errors. Use `details = TRUE` in `renv3_install()`
-or run `renv3 install owner/repo@ref --json` with your Git reference.
+`attempt_log` for earlier errors. To verify a Git pin, replace
+`owner/repo@ref` with your Git reference and request a source install in R.
+
+```r
+result <- renvvv::renv3_install(
+  "owner/repo@ref",
+  args_install = list(type = "source"),
+  details = TRUE
+)
+result$packages
+result$attempt_log
+```
+
+The CLI currently uses the default install path. On Linux, the default
+`pkgType = "source"` does not enable this verification.
 
 If the Git pin still fails verification after any retries, even through
 an already installed intermediate dependency, a newly installed root
