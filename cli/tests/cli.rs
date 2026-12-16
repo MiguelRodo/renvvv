@@ -70,6 +70,9 @@ fn both_launchers_work_without_r_and_reject_invalid_options() {
 }
 
 fn fixture_repo(root: &Path) -> String {
+    // Match fixture.R's normalizePath even when TMPDIR uses macOS's /var alias.
+    #[cfg(unix)]
+    let root = root.canonicalize().unwrap();
     format!(
         "file://{}{}/repo",
         if cfg!(windows) { "/" } else { "" },
@@ -656,10 +659,22 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
 fn setup_restores_discovers_and_updates_without_snapshotting() {
     let dir = tempdir().unwrap();
     let root = dir.path();
+    #[cfg(unix)]
+    let root = &{
+        let alias = root.join("alias");
+        fs::create_dir(root.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", &alias).unwrap();
+        alias
+    };
     restore_fixture(root, &[]);
     let path = root.join("project");
     let lock = path.join("renv.lock");
     let bytes = fs::read(&lock).unwrap();
+    #[cfg(unix)]
+    {
+        let lock: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(lock["R"]["Repositories"][0]["URL"], fixture_repo(root));
+    }
     fs::write(path.join("analysis.R"), "library(cliExact)").unwrap();
     fs::create_dir_all(path.join("renv")).unwrap();
     let activate = path.join("renv/activate.R");
