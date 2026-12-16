@@ -189,9 +189,22 @@ NULL
   args
 }
 
+.provision_check_library_globs <- function(library) {
+  # .libPaths() expands globs on both entry and restoration.
+  paths <- unique(path.expand(c(library, .libPaths())))
+  pattern <- if (.Platform$OS.type == "windows") "[*?[]" else "[*?[\\\\]"
+  for (path in paths[grepl(pattern, paths)]) {
+    if (!identical(Sys.glob(path), path)) {
+      stop("Cannot select library safely because glob expansion changes its path: ",
+           path, call. = FALSE)
+    }
+  }
+}
+
 .provision_ensure_library <- function(library) {
-  if (is.null(library)) return(invisible(NULL))
   path <- .provision_library(library)
+  .provision_check_library_globs(c(library, path))
+  if (is.null(library)) return(invisible(NULL))
   if (!dir.exists(path) && !dir.create(path, recursive = TRUE, showWarnings = FALSE) &&
       !dir.exists(path)) {
     stop("Cannot create the target library: ", path)

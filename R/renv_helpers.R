@@ -698,6 +698,7 @@
       stop("Cache installation cancelled.")
     }
   }
+  .provision_check_library_globs(c(library, .provision_library(library)))
   constraints <- attr(packages, "init_constraints")
   cached <- .renv_install_cached_attempt(pkg_names, library, report, constraints)
   if (is.null(cached)) {

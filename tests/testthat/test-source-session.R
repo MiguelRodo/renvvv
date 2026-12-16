@@ -69,3 +69,33 @@ test_that("source installs create the first selected library even without detail
   expect_false(dir.exists(file.path(sb$library, "dcProbe")))
   expect_identical(.recovery_run_fixture(target, "dcProbe"), "1.0.0")
 })
+
+test_that("source installs reject libraries that .libPaths would redirect", {
+  skip_on_cran()
+  skip_if_not("retrieve" %in% getNamespaceExports("renv"))
+  sb <- .recovery_sandbox()
+  target <- file.path(sb$root, "lib[1]")
+  dir.create(target)
+  skip_if(identical(Sys.glob(target), target))
+  paths <- .libPaths()
+  args <- list(type = "source", repos = c(CRAN = .recovery_fixture()$repo),
+               library = c(target, sb$library))
+  sibling <- file.path(sb$root, "lib1")
+  for (details in c(FALSE, TRUE)) {
+    if (details) dir.create(sibling)
+    expect_error(renv3_install("dcProbe", args_install = args, details = details),
+                 "library.*glob")
+    expect_identical(.libPaths(), paths)
+    expect_false(any(dir.exists(file.path(c(target, sibling, sb$library), "dcProbe"))))
+  }
+
+  expect_error(.provision_ensure_library(c(sb$library, target)), "library.*glob")
+  expect_error(.renv_install_cached("dcProbe", target), "library.*glob")
+
+  project <- list(type = "source", project = target, exclude = "dcProbe")
+  library <- renv::paths$library(project = target)
+  renv3_install("dcProbe", args_install = project)
+  expect_false(dir.exists(library))
+  expect_error(.provision_ensure_library(library), "library.*glob")
+  expect_false(dir.exists(library))
+})
