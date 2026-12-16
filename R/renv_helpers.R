@@ -13,7 +13,8 @@
                                          args_update = list(),
                                          prefer_cache = FALSE,
                                          report = NULL,
-                                         exact = FALSE) {
+                                         exact = FALSE,
+                                         cache_allowed = NULL) {
   lockfile_deps <- .renv_lockfile_deps_get(lockfile_list_pkg)
 
   cached_regular <- .renv_restore_or_update_actual_wrapper(
@@ -32,6 +33,7 @@
     args_install = args_install,
     args_update = args_update,
     prefer_cache = prefer_cache,
+    cache_allowed = cache_allowed,
     report = report,
     exact = exact
   )
@@ -52,6 +54,7 @@
     args_install = args_install,
     args_update = args_update,
     prefer_cache = prefer_cache,
+    cache_allowed = cache_allowed,
     report = report,
     exact = exact
   )
@@ -72,6 +75,7 @@
     args_install = args_install,
     args_update = args_update,
     prefer_cache = prefer_cache,
+    cache_allowed = cache_allowed,
     report = report,
     exact = exact
   )
@@ -111,7 +115,8 @@
                                                    args_update = list(),
                                                    prefer_cache = FALSE,
                                                    report = NULL,
-                                                   exact = FALSE) {
+                                                   exact = FALSE,
+                                                   cache_allowed = NULL) {
   pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
   
   idx_keep <- !pkg_names %in% skip
@@ -154,7 +159,9 @@
         pins <- union(names(Filter(.policy_git, lockfile_packages)),
                       c(skip, "renv"))
         candidates <- pkg_to_process[!names_to_process %in% c(hits, pins)]
-        attr(candidates, "init_constraints") <- list(project = args_restore$project, retained = pins)
+        attr(candidates, "init_constraints") <- list(
+          project = args_restore$project, retained = pins, allowed = cache_allowed
+        )
       }
       cached <- if (length(candidates)) .renv_install_cached(
         candidates, library = library, prompt = prompt, report = report
@@ -750,6 +757,10 @@
     }
   )
   if (is.null(linked)) return(NULL)
+  # An implicit install in the stage must not satisfy validation for a subset.
+  if (!is.null(constraints$allowed) && length(setdiff(list.files(stage), names(linked)))) {
+    return(NULL)
+  }
 
   installed <- vapply(pkg_names, function(pkg) {
     length(find.package(pkg, lib.loc = stage, quiet = TRUE)) > 0L

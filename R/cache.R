@@ -204,8 +204,9 @@ renvvv_cache_purge <- renv3_cache_purge
   while (length(queue)) {
     pkg <- queue[[1L]]
     queue <- queue[-1L]
-    rows <- entries[entries$package == pkg, , drop = FALSE]
     if (pkg %in% c(names(versions), base, constraints$retained)) next
+    if (!is.null(constraints$allowed) && !pkg %in% constraints$allowed) next
+    rows <- entries[entries$package == pkg, , drop = FALSE]
     if (!is.null(constraints$bounds[[pkg]])) {
       keep <- vapply(rows$version, .init_satisfies, logical(1), bounds = constraints$bounds[[pkg]])
       rows <- rows[keep, , drop = FALSE]

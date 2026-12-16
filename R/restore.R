@@ -524,6 +524,7 @@ renv3_restore <- function(github = TRUE,
         args_install = args_install,
         args_update = list(),
         prefer_cache = prefer_cache,
+        cache_allowed = if (!is.null(scope)) selected,
         report = report,
         exact = !is.null(selection) || !is.null(scope)
       )
