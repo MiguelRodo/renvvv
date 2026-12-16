@@ -164,9 +164,16 @@
     (target[5L] == "plain" || identical(releases[!is.na(releases)], sub("^Bioc", "", target[5L])))
 }
 
-.policy_origin <- function(desc, record, repository, bioc, path = NULL, repositories = NULL) {
+.policy_origin <- function(desc, record, repository, bioc, path = NULL, repositories = NULL,
+                           local = identical(record$Source, "Local")) {
   if (!identical(unname(desc["Package"]), record$Package) ||
       !.policy_built(desc, .policy_installed_files(path))) return(FALSE)
+  if (local && !.policy_git(record)) {
+    for (key in intersect(c("SHA256", "MD5sum"), names(record))) {
+      digest <- unname(desc[paste0("RemoteArchive", key)])
+      if (is.na(digest) || !identical(digest, tolower(record[[key]]))) return(FALSE)
+    }
+  }
   if (identical(record$Source, "Local") && identical(record$RemoteType, "local")) {
     return(!is.na(record$RemoteUrl) && identical(unname(desc["Version"]), record$Version) &&
              identical(unname(desc["RemoteType"]), "local") &&
@@ -473,7 +480,8 @@
   matches <- function(desc, pkg, path) {
     if (pkg == "renv") return(!is.null(pin) && identical(normalizePath(path, winslash = "/"), pin))
     !is.null(records[[pkg]]) &&
-      .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path, repositories)
+      .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path, repositories,
+                     local = pkg %in% names(local))
   }
   deps <- lapply(records, .policy_deps)
   versions <- vapply(records, "[[", "", "Version")
@@ -609,6 +617,10 @@
         if (identical(rec$Source, "Repository")) {
           rec$RemoteType <- "standard"
           rec$RemoteRepos <- origin
+        }
+        # renv copies Remote fields into DESCRIPTION. Record only verified archive digests.
+        if (!git) for (key in intersect(c("SHA256", "MD5sum"), names(rec))) {
+          rec[[paste0("RemoteArchive", key)]] <- tolower(rec[[key]])
         }
         rec$Path <- path
         rec$Source <- "Local"
