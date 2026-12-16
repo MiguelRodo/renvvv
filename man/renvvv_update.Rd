@@ -180,6 +180,12 @@ renv 1.3.1, reading a saved filter requires the optional jsonlite package.
 
 \section{Update recovery}{
 
+Updates hold local, cellar, URL and other unsupported lock sources. To
+protect these packages from dependency changes, the legacy installer
+switches to staged updates for these locks and generic Git remotes.
+This requires \code{prefer_cache}, \code{biocmanager_install}, \code{prompt} and \code{lock}
+to be false on that path.
+
 With an explicit \code{backend} (and without \code{prefer_cache} or
 \code{biocmanager_install}), every lockfile identity is a request, including
 packages absent from the target library, and:

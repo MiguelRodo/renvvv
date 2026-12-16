@@ -96,8 +96,13 @@
 # Native retries and transitive changes must not circumvent the source checks
 # on a direct request. Native renv may only record Repository or git_branch.
 .update_source_matches <- function(path, record, bioc) {
-  if (is.null(record$Source) || !record$Source %in% c("Bioconductor", "GitHub")) return(TRUE)
+  if (!.update_supported(record)) return(FALSE)
+  if (identical(record$Source, "Repository")) return(TRUE)
   d <- as.list(read.dcf(file.path(path, "DESCRIPTION"))[1L, ])
+  if (record$Source %in% c("git", "Git")) {
+    return(identical(d$RemoteType, "git") && identical(d$RemoteUrl, record$RemoteUrl) &&
+             identical(d$RemoteSubdir, record$RemoteSubdir))
+  }
   if (identical(record$Source, "Bioconductor")) {
     if (.recovery_origin(path) != "bioconductor") return(FALSE)
     if (is.null(bioc)) return(TRUE)

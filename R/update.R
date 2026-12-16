@@ -71,6 +71,12 @@
 #' renv 1.3.1, reading a saved filter requires the optional jsonlite package.
 #'
 #' @section Update recovery:
+#' Updates hold local, cellar, URL and other unsupported lock sources. To
+#' protect these packages from dependency changes, the legacy installer
+#' switches to staged updates for these locks and generic Git remotes.
+#' This requires `prefer_cache`, `biocmanager_install`, `prompt` and `lock`
+#' to be false on that path.
+#'
 #' With an explicit `backend` (and without `prefer_cache` or
 #' `biocmanager_install`), every lockfile identity is a request, including
 #' packages absent from the target library, and:
@@ -257,6 +263,18 @@ renv3_update <- function(github = TRUE,
     .renv_lockfile_read_pkgs()
   }
 
+  # renv::install(exclude=) can still replace a dependency. Stage the
+  # whole update when the legacy installer cannot express a locked source.
+  if ((is.null(backend) || prefer_cache || biocmanager_install) &&
+      !all(vapply(lock_packages, .update_supported, FALSE, staged = FALSE))) {
+    if (prefer_cache || biocmanager_install || prompt) {
+      stop("Protecting locked sources requires staged updates. Use backend = 'native' ",
+           "with prefer_cache, biocmanager_install and prompt set to FALSE.", call. = FALSE)
+    }
+    backend <- if (isTRUE(use_pak)) "pak" else "native"
+    .check_update_controls(settings, args_update, args_install, backend,
+                           prefer_cache, biocmanager_install, skip)
+  }
   selection <- NULL
   if (!is.null(backend)) {
     .recovery_check_args(split_depth, "exact", FALSE)
@@ -393,12 +411,27 @@ renvvv_update <- renv3_update
   args[!duplicated(names(args))]
 }
 
-.update_held <- function(records, selected, report, lock) {
+# Bare names are only safe for repository packages. The legacy installer
+# cannot express generic Git references from an update lock.
+.update_supported <- function(rec, staged = TRUE) {
+  if (!is.null(rec$Path)) return(FALSE)
+  if (identical(rec$Source, "GitHub")) return(staged || !is.null(rec$RemoteUsername))
+  if (!is.null(rec$RemoteUsername)) return(FALSE)
+  if (isTRUE(rec$Source %in% c("git", "Git"))) {
+    return(staged && (is.null(rec$RemoteType) || identical(rec$RemoteType, "git")) &&
+             isTRUE(nzchar(rec$RemoteUrl, keepNA = TRUE)))
+  }
+  if (!is.null(rec$RemoteUrl)) return(FALSE)
+  if (identical(rec$Source, "Bioconductor")) return(TRUE)
+  identical(rec$Source, "Repository") &&
+    (is.null(rec$RemoteType) || isTRUE(rec$RemoteType %in% c("standard", "cran")))
+}
+
+.update_held <- function(records, selected, report, lock, staged = FALSE) {
   if (identical(getOption("renvvv.provider.type"), "binary")) {
     # renv builds source remotes even with type = "binary".
     supported <- vapply(records, function(rec) {
-      identical(rec$Source, "Repository") && is.null(rec$Path) && is.null(rec$RemoteUrl) &&
-        is.null(rec$RemoteUsername) && !.policy_git(rec)
+      identical(rec$Source, "Repository") && .update_supported(rec)
     }, FALSE)
     blocked <- names(records)[!supported]
     reason <- "Binary-only update requires a repository binary."
@@ -412,6 +445,11 @@ renvvv_update <- renv3_update
          is.na(.policy_record_repository(rec, repositories, bioc)))
     }, records))
     reason <- "Cannot verify the locked Bioconductor release or repository."
+    unsupported <- names(records)[!vapply(records, .update_supported, FALSE, staged)]
+    if (length(unsupported)) {
+      blocked <- union(blocked, unsupported)
+      reason <- "Cannot verify the locked package or dependency source for update."
+    }
   }
   if (!length(blocked)) return(character())
   deps <- lapply(records, .policy_deps)
@@ -422,7 +460,7 @@ renvvv_update <- renv3_update
     .strategy(reason, " Holding ", paste(held, collapse = ", "), ".")
     .provision_note(report, held, "held_back", reason)
   }
-  held
+  if (staged) union(held, blocked) else held
 }
 
 .renv_update_recover <- function(lock_packages, selection, split_depth, github, non_github,
@@ -454,6 +492,8 @@ renvvv_update <- renv3_update
   .provision_note(report, disabled, "skipped", "Source disabled.")
   .provision_note(report, intersect("renv", names), "skipped",
                   "The project renv pin is not updated.")
+  held <- .update_held(lock_packages, setdiff(names, skip), report, lock, staged = TRUE)
+  skip <- union(skip, held)
   review <- NULL
   if (length(types)) {
     review <- .update_review(lock_packages, args, union(skip, c(disabled, "renv")), types)
@@ -464,9 +504,6 @@ renvvv_update <- renv3_update
     skip <- union(skip, names(review$held))
   }
   references <- references[!names %in% skip]
-  held <- .update_held(lock_packages, names(references), report, lock)
-  references <- references[!names(references) %in% held]
-  skip <- union(skip, held)
   if (!is.null(report)) .provision_ensure_library(library)
   old <- options(renv.config.auto.snapshot = FALSE)
   if (!is.null(bioc)) {
