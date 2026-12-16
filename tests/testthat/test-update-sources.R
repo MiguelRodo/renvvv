@@ -72,9 +72,17 @@ test_that("pak update verifies Bioconductor release and same-version GitHub comm
            direct = c(TRUE, TRUE), metadata = list(b, g))
     }
   )
+  args <- list(project = sb$project, library = sb$library)
   for (outcome in c("updated", "already_current")) {
+    # The same release may also be recorded as a named repository.
+    if (outcome == "already_current") {
+      args$lockfile <- lock
+      args$lockfile$R$Repositories$BioCsoft <- b[["RemoteRepos"]]
+      args$lockfile$Packages$dcDep$Source <- "Repository"
+      args$lockfile$Packages$dcDep$Repository <- "BioCsoft"
+    }
     result <- renv3_update(backend = "pak", details = TRUE, prefer_binaries = FALSE,
-                           args_update = list(project = sb$project, library = sb$library))
+                           args_update = args)
     expect_length(result$attempt_log, 1L)
     expect_identical(result$attempt_log[[1]]$backend, "pak")
     for (row in result$packages) expect_identical(row$outcome, outcome)

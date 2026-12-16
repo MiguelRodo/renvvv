@@ -188,7 +188,6 @@ renv3_update <- function(github = TRUE,
   # project in the working directory.
   explicit <- !is.null(lock_args$project) || !is.null(lock_args$lockfile)
   if (!check && !explicit) .check_renv_activation()
-  bioc <- NULL
   path <- lock_args$lockfile
   if (is.null(path)) path <- renv::paths$lockfile(project = settings$root)
   missing_lock <- (check || !is.null(backend)) && is.null(lock_args$lockfile) &&
@@ -206,7 +205,7 @@ renv3_update <- function(github = TRUE,
       records <- .update_installed_records(args)
     } else {
       lock_args$lockfile <- .recovery_lock(list(lockfile = path))
-      records <- .provision_lockfile(lock_args)
+      records <- .update_lock_records(lock_args)
       # A worker may use the lock repositories instead of this session's.
       # Do not load pak or start a provisioner to decide eligibility.
       project <- settings$project
@@ -227,8 +226,7 @@ renv3_update <- function(github = TRUE,
         worker_repos <- unlist(lock_args$lockfile$R$Repositories)
       }
     }
-    return(.update_preview(records, args, skip, types, github, non_github, worker_repos,
-                           lock_args$lockfile))
+    return(.update_preview(records, args, skip, types, github, non_github, worker_repos))
   }
   use_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(args_update$project)
   provider_opts <- .provider_options(c(args_update, args_install))
@@ -248,12 +246,11 @@ renv3_update <- function(github = TRUE,
   args_update$lockfile <- NULL
   lock_packages <- if (missing_lock) {
     .update_installed_records(args_update)
-  } else if (!is.null(backend) || isTRUE(details) || explicit) {
+  } else if (!is.null(backend) || isTRUE(details) || explicit || file.exists(path)) {
     if (is.list(path) || file.exists(path)) {
       lock_args$lockfile <- if (is.list(path)) path else renv::lockfile_read(path)
-      bioc <- lock_args$lockfile$Bioconductor$Version
     }
-    .provision_lockfile(lock_args)
+    .update_lock_records(lock_args)
   } else {
     .renv_lockfile_read_pkgs()
   }
@@ -273,7 +270,7 @@ renv3_update <- function(github = TRUE,
     }
     if (!isTRUE(prefer_cache) && !isTRUE(biocmanager_install)) {
       return(invisible(.renv_update_recover(
-        lock_packages, selection, split_depth = split_depth, github = github, bioc = bioc,
+        lock_packages, selection, split_depth = split_depth, github = github, lock = lock_args$lockfile,
         non_github = non_github, skip = skip, args_update = args_update,
         args_install = args_install, prefer_binaries = prefer_binaries,
         ncpus = ncpus, details = details, types = types
@@ -306,7 +303,7 @@ renv3_update <- function(github = TRUE,
       }
       selected <- c(if (non_github) c(package_list$regular, package_list$bioc),
                     if (github) vapply(package_list$gh, .extract_pkg_name, ""))
-      held <- .binary_update_held(lock_packages, setdiff(selected, skip), report)
+      held <- .update_held(lock_packages, setdiff(selected, skip), report, lock_args$lockfile)
       if (length(held)) {
         package_list <- lapply(package_list, function(refs) {
           refs[!vapply(refs, .extract_pkg_name, "") %in% held]
@@ -393,31 +390,42 @@ renvvv_update <- renv3_update
   args[!duplicated(names(args))]
 }
 
-# renv builds source remotes even with type = "binary". Keep independent
-# repository updates, but withhold clients that would pull a remote back in.
-.binary_update_held <- function(records, selected, report) {
-  if (!identical(getOption("renvvv.provider.type"), "binary")) return(character())
-  supported <- vapply(records, function(rec) {
-    identical(rec$Source, "Repository") && is.null(rec$Path) && is.null(rec$RemoteUrl) &&
-      is.null(rec$RemoteUsername) && !.policy_git(rec)
-  }, FALSE)
-  blocked <- names(records)[!supported]
+.update_held <- function(records, selected, report, lock) {
+  if (identical(getOption("renvvv.provider.type"), "binary")) {
+    # renv builds source remotes even with type = "binary".
+    supported <- vapply(records, function(rec) {
+      identical(rec$Source, "Repository") && is.null(rec$Path) && is.null(rec$RemoteUrl) &&
+        is.null(rec$RemoteUsername) && !.policy_git(rec)
+    }, FALSE)
+    blocked <- names(records)[!supported]
+    reason <- "Binary-only update requires a repository binary."
+  } else {
+    if (is.null(lock)) return(character())
+    bioc <- lock$Bioconductor$Version
+    repositories <- .policy_repositories(lock)
+    blocked <- names(Filter(function(rec) {
+      identical(rec$Source, "Bioconductor") &&
+        (!isTRUE(grepl("^[0-9]+[.][0-9]+$", bioc)) ||
+         is.na(.policy_record_repository(rec, repositories, bioc)))
+    }, records))
+    reason <- "Cannot verify the locked Bioconductor release or repository."
+  }
   if (!length(blocked)) return(character())
   deps <- lapply(records, .policy_deps)
   held <- Filter(function(pkg) {
     any(.policy_pending(records, setdiff(names(records), pkg), deps) %in% blocked)
   }, selected)
   if (length(held)) {
-    .strategy("Binary-only update cannot acquire source remotes or their clients: ",
-              paste(held, collapse = ", "), ".")
-    .provision_note(report, held, "held_back", "Binary-only update requires a repository binary.")
+    .strategy(reason, " Holding ", paste(held, collapse = ", "), ".")
+    .provision_note(report, held, "held_back", reason)
   }
   held
 }
 
 .renv_update_recover <- function(lock_packages, selection, split_depth, github, non_github,
                                  skip, args_update, args_install, prefer_binaries, ncpus,
-                                 details, bioc = NULL, types = character()) {
+                                 details, lock = NULL, types = character()) {
+  bioc <- lock$Bioconductor$Version
   args <- .update_target_args(args_update, args_install)
   args$lock <- FALSE
   # Resolve the target identically with or without details.
@@ -453,7 +461,7 @@ renvvv_update <- renv3_update
     skip <- union(skip, names(review$held))
   }
   references <- references[!names %in% skip]
-  held <- .binary_update_held(lock_packages, names(references), report)
+  held <- .update_held(lock_packages, names(references), report, lock)
   references <- references[!names(references) %in% held]
   skip <- union(skip, held)
   if (!is.null(report)) .provision_ensure_library(library)

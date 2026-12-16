@@ -83,29 +83,39 @@
   if (length(missing)) paste("Binary not verified for", paste(missing, collapse = ", "))
 }
 
+# Classify once so preview, update references and staged dependency checks
+# all use the same source, including when the lock lacks a release.
+.update_lock_records <- function(args) {
+  records <- .provision_lockfile(args)
+  lock <- args$lockfile
+  locked <- .policy_repositories(lock)
+  channels <- .policy_bioc_repos(lock$Bioconductor$Version, locked)
+  lapply(records, function(rec) {
+    if (!identical(rec$Source, "Repository") || !is.null(rec$RemoteUsername) ||
+        !is.null(rec$Path)) return(rec)
+    origin <- .recovery_record_repository(rec, locked)
+    if (is.na(origin) && !is.null(rec$Repository)) origin <- rec$Repository
+    if (isTRUE(rec$Repository %in% names(channels)) ||
+        isTRUE(grepl("^Bioconductor( |$)", rec$Repository)) ||
+        .policy_bioc_origin(origin, channels)) {
+      rec$Source <- "Bioconductor"
+      if (is.null(rec$RemoteType)) rec$RemoteType <- "bioc"
+    }
+    rec
+  })
+}
+
 # Inspect only metadata. Native update(check = TRUE) can initialise pak
 # or install BiocManager before processing the check flag.
-.update_review <- function(records, args, skip, types, lock = NULL) {
+.update_review <- function(records, args, skip, types) {
   library <- .provision_library(args$library)
   repos <- args$repos
   if (is.null(repos)) repos <- renv::config$repos.override()
   if (is.null(repos)) repos <- getOption("repos")
   roots <- setdiff(names(records), skip)
-  if (!is.null(lock)) {
-    locked <- .policy_repositories(lock)
-    channels <- .policy_bioc_repos(lock$Bioconductor$Version, locked)
-  }
   plain <- Filter(function(pkg) {
     rec <- records[[pkg]]
-    if (!identical(rec$Source, "Repository") || !is.null(rec$RemoteUsername) ||
-        !is.null(rec$Path)) return(FALSE)
-    if (is.null(lock)) return(TRUE)
-    # A missing or conflicting release still cannot justify a CRAN namesake.
-    if (isTRUE(rec$Repository %in% names(channels)) ||
-        isTRUE(grepl("^Bioconductor( |$)", rec$Repository))) return(FALSE)
-    origin <- .recovery_record_repository(rec, locked)
-    if (is.na(origin) && !is.null(rec$Repository)) origin <- rec$Repository
-    !.policy_bioc_origin(origin, channels)
+    identical(rec$Source, "Repository") && is.null(rec$RemoteUsername) && is.null(rec$Path)
   }, roots)
   source <- if (length(plain)) .update_index(repos, "source")
   binaries <- if (length(roots)) {
@@ -147,11 +157,11 @@
        updates = updates, plain = plain)
 }
 
-.update_preview <- function(records, args, skip, types, github, non_github, worker_repos, lock) {
+.update_preview <- function(records, args, skip, types, github, non_github, worker_repos) {
   args <- .provision_target_args(args)
   gh <- names(Filter(function(rec) !is.null(rec$RemoteUsername), records))
   skip <- union(skip, c("renv", if (!github) gh, if (!non_github) setdiff(names(records), gh)))
-  plan <- .update_review(records, args, skip, types, lock)
+  plan <- .update_review(records, args, skip, types)
   compare <- length(plan$plain) && length(worker_repos) &&
     !identical(unname(worker_repos), unname(unlist(plan$repos)))
   if (compare) worker <- .update_index(worker_repos, "source")
