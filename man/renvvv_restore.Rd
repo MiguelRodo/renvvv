@@ -200,6 +200,13 @@ packages retain the selected policy. Use \code{binary_policy} instead
 of \code{prefer_cache} or \code{relaxed} with these pins. This requires a compatible
 machine and a trusted release host, as with native \code{renv::restore()}.
 The catalogue and archive checksum are not rechecked.
+
+Repository records with a locked \code{SHA256} or \code{MD5sum} require staged
+verification, even if a project cellar archive has since been removed.
+Reuse requires evidence for every locked checksum. Keep the source
+archive available to rebuild older installations. Use \code{binary_policy}
+to select the restore policy for these records. The legacy \code{prefer_cache}
+and \code{relaxed} switches and native transactions are unavailable here.
 }
 
 \section{Staged restore}{

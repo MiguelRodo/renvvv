@@ -131,7 +131,12 @@ with both phase results.
 First restores packages from the lockfile, then updates them to the latest
 versions. Combines \code{renv3_restore()} and \code{renv3_update()} in sequence.
 
-If an renv project is detected (via \code{renv.lock} file) but not currently
+Before restoration, the combined operation checks both lockfile paths
+against the target libraries and rejects options incompatible with the
+update sources. Keep both lockfiles outside the libraries. See
+\code{\link[=renv3_update]{renv3_update()}} for sources that require staged updates.
+
+If a renv project is detected (via \code{renv.lock} file) but not currently
 active, the function will activate it. In interactive sessions, the user
 will be prompted for confirmation before activation. In non-interactive
 sessions, activation occurs automatically.

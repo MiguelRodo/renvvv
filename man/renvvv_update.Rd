@@ -182,7 +182,10 @@ renv 1.3.1, reading a saved filter requires the optional jsonlite package.
 
 Updates hold local, cellar, URL and other unsupported lock sources. To
 protect these packages from dependency changes, the legacy installer
-switches to staged updates for these locks and generic Git remotes.
+switches to staged updates for these locks, generic Git remotes and
+GitHub records that need more than \code{owner/package} to identify the
+source. For example, a package under \code{owner/mono/R/pkg} keeps its
+repository, subdirectory and requested ref during recovery.
 This requires \code{prefer_cache}, \code{biocmanager_install}, \code{prompt} and \code{lock}
 to be false on that path.
 

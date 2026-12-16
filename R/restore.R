@@ -155,6 +155,13 @@
 #' machine and a trusted release host, as with native `renv::restore()`.
 #' The catalogue and archive checksum are not rechecked.
 #'
+#' Repository records with a locked `SHA256` or `MD5sum` require staged
+#' verification, even if a project cellar archive has since been removed.
+#' Reuse requires evidence for every locked checksum. Keep the source
+#' archive available to rebuild older installations. Use `binary_policy`
+#' to select the restore policy for these records. The legacy `prefer_cache`
+#' and `relaxed` switches and native transactions are unavailable here.
+#'
 #' @section Staged restore:
 #' Supplying `backend` (or `relaxed = TRUE`) selects the staged restore when
 #' every lockfile record is a repository package from a repository named in the

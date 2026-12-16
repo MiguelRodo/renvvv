@@ -73,7 +73,10 @@
 #' @section Update recovery:
 #' Updates hold local, cellar, URL and other unsupported lock sources. To
 #' protect these packages from dependency changes, the legacy installer
-#' switches to staged updates for these locks and generic Git remotes.
+#' switches to staged updates for these locks, generic Git remotes and
+#' GitHub records that need more than `owner/package` to identify the
+#' source. For example, a package under `owner/mono/R/pkg` keeps its
+#' repository, subdirectory and requested ref during recovery.
 #' This requires `prefer_cache`, `biocmanager_install`, `prompt` and `lock`
 #' to be false on that path.
 #'

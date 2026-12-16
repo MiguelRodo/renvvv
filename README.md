@@ -485,10 +485,13 @@ when copying the project.
   project cellar archive when its locked checksum or the source DESCRIPTION
   verifies the repository URL. A package name and version alone cannot
   establish that origin.
-* If the lockfile pins a local or cellar archive by `SHA256` or `MD5sum`,
+* If the lockfile pins a local, cellar or repository archive by `SHA256` or `MD5sum`,
   reuse requires a matching verified checksum in the installed DESCRIPTION.
   Keep the archive available to rebuild older installations that lack this
-  record.
+  record. Repository checksums still apply after a cellar archive is
+  removed. Use the default staged restore or select `binary_policy`
+  explicitly. A native transaction or the legacy `prefer_cache` and
+  `relaxed` switches cannot verify these pins.
 * For a Git pin, supply a checkout explicitly. renvvv checks the checkout's
   origin against the recorded Git URL or public GitHub repository, then
   archives the locked 40-character commit and any recorded subdirectory.
@@ -651,6 +654,12 @@ engine, set `RENVVV_TEST_PAK_ENGINE` to its `tool_dir`, and run
 installed in an isolated R library.
 
 ### Transaction and build controls
+
+Keep both lockfiles outside the target libraries when calling
+`renv3_restore_and_update()`. It checks both paths and the update source
+requirements before starting the restore. Updates that require staging,
+including GitHub subdirectory packages, need `prefer_cache`,
+`biocmanager_install`, `prompt` and `lock` set to `FALSE`.
 
 A best-effort operation can finish with independent packages installed and
 other requests outstanding. Inspect the package rows with `details = TRUE`.
