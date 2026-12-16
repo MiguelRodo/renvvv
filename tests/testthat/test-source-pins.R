@@ -202,4 +202,11 @@ test_that("source pins follow selected root fields and only strong dependencies 
   expect_setequal(deps("all"), c("dep", "helper", "indirect", "extra"))
   expect_setequal(deps(c("strong", "Enhances")), c("dep", "extra"))
   expect_length(.source_dependency_fields(list(dependencies = FALSE)), 0L)
+
+  other <- file.path(lib, "other")
+  dir.create(file.path(other, "helper"), recursive = TRUE)
+  writeLines("Imports: shadow", file.path(other, "helper", "DESCRIPTION"))
+  walk <- function(paths) .recovery_dependents_of(paths, "client", TRUE, "Suggests")
+  expect_setequal(walk(c(lib, other)), c("helper", "indirect"))
+  expect_setequal(walk(c(other, lib)), c("helper", "shadow"))
 })

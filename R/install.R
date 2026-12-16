@@ -330,11 +330,12 @@ renvvv_install <- renv3_install
     .provision_note(report, repaired, "pins_repaired", TRUE)
     blocked <- character()
     if (!length(failures)) return(blocked)
+    libraries <- if (is.null(args_install$library)) .libPaths() else c(args_install$library, .Library)
     fields <- .source_dependency_fields(args_install)
     for (pkg in unique(pkg_names)) {
       if (!file.exists(file.path(library, pkg, "DESCRIPTION"))) next
       deps <- if (length(fields)) {
-        tryCatch(.recovery_dependents_of(library, pkg, include_missing = TRUE, fields = fields),
+        tryCatch(.recovery_dependents_of(libraries, pkg, include_missing = TRUE, fields = fields),
                  error = function(e) character())
       }
       affected <- intersect(c(pkg, deps, individual_pins[[pkg]]), names(failures))

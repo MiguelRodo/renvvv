@@ -248,8 +248,29 @@ test_that("source filters use the declared GitHub package and isolate inaccessib
   old_dir <- setwd(sb$root)
   tryCatch(utils::tar(archive, "dcDep", compression = "gzip", tar = "internal"),
            finally = setwd(old_dir))
-  batch <- run(c("dcDep=team/toolsRepo@v1", "dcLeftUser", "dcZAfter"),
-               exclude = "dcDep", transactional = FALSE, library = warm)
+
+  # The client installs into the first library using dcLeft from the second.
+  refs <- c("dcDep=team/toolsRepo@v1", "dcLeftUser", "dcZAfter")
+  args <- list(type = "source", repos = c(CRAN = fx$repo), exclude = "dcDep", transactional = FALSE)
+  paths <- .libPaths()
+  wd <- setwd(sb$project)
+  tryCatch({
+    .libPaths(c(sb$library, warm, paths))
+    active <- .libPaths()
+    split <- suppressMessages(renv3_install(refs, args_install = args, details = TRUE))
+    expect_identical(.libPaths(), active)
+  }, finally = {
+    setwd(wd)
+    .libPaths(paths)
+  })
+  expect_identical(split$status, "partial")
+  expect_identical(split$packages[[2L]]$after$version, "1.0.0")
+  expect_identical(split$packages[[2L]]$outcome, "failed")
+  expect_match(split$packages[[2L]]$reason, "dcDep")
+  expect_identical(split$packages[[3L]]$outcome, "installed")
+  expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "1.0.0")
+
+  batch <- run(refs, exclude = "dcDep", transactional = FALSE, library = warm)
   expect_identical(batch$status, "partial")
   expect_identical(batch$packages[[1L]]$outcome, "skipped")
   # Depending on build order the client itself may fail while dcDep is unavailable.

@@ -694,7 +694,8 @@
 
 .recovery_dep_names <- function(path, fields = .strong_fields) {
   description <- file.path(path, "DESCRIPTION")
-  if (!file.exists(description)) return(character())
+  description <- description[file.exists(description)][1L]
+  if (is.na(description)) return(character())
   fields <- read.dcf(description, fields = fields)
   setdiff(stats::na.omit(.recovery_hard_deps(fields[1L, ])$package), "R")
 }
@@ -2394,7 +2395,9 @@ renvvv_prewarm <- renv3_prewarm
   while (length(queue)) {
     deps <- unique(unlist(lapply(queue, function(p) .recovery_dep_names(file.path(lib, p), fields))))
     fields <- .strong_fields
-    if (!include_missing) deps <- deps[file.exists(file.path(lib, deps, "DESCRIPTION"))]
+    if (!include_missing) {
+      deps <- Filter(function(p) any(file.exists(file.path(lib, p, "DESCRIPTION"))), deps)
+    }
     deps <- setdiff(deps, c(closure, pkg))
     closure <- c(closure, deps)
     queue <- deps
