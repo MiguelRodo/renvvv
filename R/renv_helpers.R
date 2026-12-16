@@ -838,10 +838,11 @@
 .renv_install <- function(pkg, biocmanager_install, is_bioc, prompt = FALSE,
                           args_install = list(), args_update = list(),
                           report = NULL) {
+  if (!length(pkg)) return(invisible(NULL))
   .ensure_cli()
   library <- args_update$library
   if (is.null(library)) library <- args_install$library
-  .provision_ensure_library(report, library)
+  .provision_ensure_library(library)
 
   if (is_bioc) {
     if (biocmanager_install) {

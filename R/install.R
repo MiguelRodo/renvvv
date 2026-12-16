@@ -305,7 +305,8 @@ renvvv_install <- renv3_install
     pkg_names <- pkg_names[keep]
   }
 
-  .provision_ensure_library(report, args_install$library)
+  # .libPaths() drops missing directories, which can shift the install target.
+  .provision_ensure_library(args_install$library)
   # Record installed versions for requested packages before installation
   old_versions <- vapply(
     pkg_names, .pkg_installed_version, character(1), library = args_install$library

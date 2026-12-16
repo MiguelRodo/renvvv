@@ -455,7 +455,7 @@ renvvv_update <- renv3_update
   held <- .binary_update_held(lock_packages, names(references), report)
   references <- references[!names(references) %in% held]
   skip <- union(skip, held)
-  .provision_ensure_library(report, library)
+  if (!is.null(report)) .provision_ensure_library(library)
   old <- options(renv.config.auto.snapshot = FALSE)
   if (!is.null(bioc)) {
     release <- options(renv.settings.bioconductor.version = bioc, renv.bioconductor.version = bioc)

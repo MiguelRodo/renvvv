@@ -189,8 +189,8 @@ NULL
   args
 }
 
-.provision_ensure_library <- function(report, library) {
-  if (is.null(report) || is.null(library)) return(invisible(NULL))
+.provision_ensure_library <- function(library) {
+  if (is.null(library)) return(invisible(NULL))
   path <- .provision_library(library)
   if (!dir.exists(path) && !dir.create(path, recursive = TRUE, showWarnings = FALSE) &&
       !dir.exists(path)) {

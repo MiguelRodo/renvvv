@@ -837,6 +837,9 @@ test_that("Bioconductor cache misses use the explicit target library", {
 
 test_that("BiocManager library selection preserves precedence and default", {
   skip_if_not_installed("BiocManager")
+  sb <- .recovery_sandbox()
+  target <- file.path(sb$root, "update")
+  other <- file.path(sb$root, "install")
   libraries <- list()
   testthat::local_mocked_bindings(
     install = function(pkgs, update, ask, lib) {
@@ -850,10 +853,12 @@ test_that("BiocManager library selection preserves precedence and default", {
   )
   suppressMessages(.renv_install("testpkg", TRUE, TRUE))
   suppressMessages(.renv_install(
-    "testpkg", TRUE, TRUE, args_install = list(library = "install"),
-    args_update = list(library = "update")
+    "testpkg", TRUE, TRUE, args_install = list(library = other),
+    args_update = list(library = target)
   ))
-  expect_equal(libraries, list("default", "update"))
+  expect_equal(libraries, list("default", target))
+  expect_true(dir.exists(target))
+  expect_false(dir.exists(other))
 })
 
 test_that("failed cache replacement and fallback preserve installed packages", {

@@ -44,3 +44,28 @@ test_that("source retrieval sees dependencies in the active target library only"
   expect_identical(result$status, "failed")
   expect_false(any(dir.exists(file.path(sb$library, c("dcProbe", "dcProbeUser")))))
 })
+
+test_that("source installs create the first selected library even without details", {
+  skip_on_cran()
+  skip_if_not("retrieve" %in% getNamespaceExports("renv"))
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  wd <- setwd(sb$project)
+  paths <- .libPaths()
+  on.exit({
+    setwd(wd)
+    .libPaths(paths)
+  }, add = TRUE, after = FALSE)
+  .libPaths(c(sb$library, paths))
+  active <- .libPaths()
+  target <- file.path(sb$root, "new", "target")
+  args <- list(type = "source", repos = c(CRAN = fx$repo),
+               library = c(target, sb$library))
+
+  renv3_install("dcProbe", args_install = c(args, list(exclude = "dcProbe")))
+  expect_false(dir.exists(target))
+  renv3_install("dcProbe", args_install = args)
+  expect_identical(.libPaths(), active)
+  expect_false(dir.exists(file.path(sb$library, "dcProbe")))
+  expect_identical(.recovery_run_fixture(target, "dcProbe"), "1.0.0")
+})
