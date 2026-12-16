@@ -138,11 +138,24 @@
   }
   if (isTRUE(grepl("@[*]", record$RemotePkgRef)) &&
       !identical(d$RemoteSha, record$RemoteSha)) return(FALSE)
-  keys <- c("RemoteUsername", "RemoteRepo", "RemoteHost", "RemoteRef", "RemoteSubdir")
-  all(vapply(keys, function(k) identical(d[[k]], record[[k]]), TRUE)) &&
-    identical(d$RemoteType, "github") && isTRUE(grepl("^[[:xdigit:]]{40}$", d$RemoteSha)) &&
-    (!isTRUE(grepl("^[[:xdigit:]]{7,40}$|^refs/tags/", record$RemoteRef)) ||
-       identical(d$RemoteSha, record$RemoteSha))
+  keys <- c("RemoteUsername", "RemoteRepo", "RemoteHost", "RemoteSubdir")
+  if (!all(vapply(keys, function(k) identical(d[[k]], record[[k]]), TRUE)) ||
+      !identical(d$RemoteType, "github") ||
+      !.update_scalar(d$RemoteSha, "^[[:xdigit:]]{40}$")) return(FALSE)
+  ref <- record$RemoteRef
+  pinned <- identical(d$RemoteSha, record$RemoteSha)
+  if (identical(d$RemoteRef, ref)) {
+    return(pinned || !isTRUE(grepl("^[[:xdigit:]]{7,40}$|^refs/tags/", ref)))
+  }
+  # renv can resolve implicit HEAD to a branch or expand a commit prefix.
+  # A different ref spelling needs the exact locked commit.
+  if (!pinned) return(FALSE)
+  if (identical(ref, "HEAD")) {
+    return(.update_scalar(d$RemoteRef, "^[A-Za-z0-9_][A-Za-z0-9_./-]*$") &&
+             !grepl("^refs/|^[[:xdigit:]]{7,40}$", d$RemoteRef))
+  }
+  .update_scalar(ref, "^[[:xdigit:]]{7,39}$") && startsWith(d$RemoteSha, ref) &&
+    identical(d$RemoteRef, d$RemoteSha)
 }
 
 # An unqualified Git ref may name either a tag or a branch. Only
