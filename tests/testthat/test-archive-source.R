@@ -158,15 +158,18 @@ test_that("verified direct source builds populate an empty cache for offline res
   version <- dirname(dirname(cached$path))
   waiting <- paste0(version, "-waiting")
   plan <- .source_requests
-  testthat::local_mocked_bindings(.source_requests = function(...) {
-    records <- plan(...)
-    stopifnot(file.rename(waiting, version))
-    records
-  })
+  install_during_publication <- function(...) {
+    expect_true(file.rename(version, waiting))
+    testthat::local_mocked_bindings(.source_requests = function(...) {
+      records <- plan(...)
+      stopifnot(file.rename(waiting, version))
+      records
+    })
+    install(...)
+  }
   rebuilds <- list(TRUE, c("other", pkg), "*", c("other", NA_character_))
   for (rebuild in rebuilds) {
-    expect_true(file.rename(version, waiting))
-    expect_identical(install(rebuild), "changed")
+    expect_identical(install_during_publication(rebuild), "changed")
     expect_identical(.recovery_run_fixture(dirname(cached$path), pkg), "original")
   }
   # Different repositories can publish identical DESCRIPTIONs with different
@@ -176,15 +179,15 @@ test_that("verified direct source builds populate an empty cache for offline res
   repo <- c(CRAN = .recovery_file_url("other"))
   options(renv.config.repos.override = repo)
   library <- renv::paths$library(project = sb$project)
-  expect_true(file.rename(version, waiting))
-  expect_identical(install(FALSE, library), "changed")
+  expect_identical(install_during_publication(FALSE, library), "changed")
   expect_true(getOption("renv.cache.linkable"))
   origin <- function(path) unname(read.dcf(file.path(path, "DESCRIPTION"))[1L, "RemoteRepos"])
   expect_identical(origin(file.path(library, pkg)), unname(repo))
   expect_identical(origin(cached$path), unname(original))
   expect_identical(.recovery_run_fixture(dirname(cached$path), pkg), "original")
 
-  # Without an explicit type, native renv handles the rebuild directly.
+  # With type omitted, pkgType = "source" still uses the source planner on Windows and macOS.
+  expect_identical(.source_requests, plan)
   for (rebuild in rebuilds) {
     target <- tempfile(tmpdir = sb$root)
     args <- list(project = sb$project, library = target, repos = repo, rebuild = rebuild)
