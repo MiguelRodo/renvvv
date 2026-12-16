@@ -60,6 +60,18 @@ test_that("combined restore and update protect both locks before replacing packa
   combined(separate, list(project = sb$project), list(library = sb$library))
   combined(separate, separate, list(library = sb$library))
 
+  local_lock <- list(Packages = list(dcLocal = list(
+    Package = "dcLocal", Version = "1.0.0", Source = "Local", Path = "vendor/dcLocal"
+  )))
+  expect_error(
+    renv3_restore_and_update(backend = "native", biocmanager_install = TRUE,
+                             prefer_binaries = FALSE, args_restore = target,
+                             args_update = c(target, list(lockfile = local_lock))),
+    "Protecting locked sources"
+  )
+  expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "1.0.0")
+  expect_identical(readBin(project_lock, "raw", file.size(project_lock)), project_bytes)
+
   override <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA)
   on.exit(if (is.na(override)) Sys.unsetenv("RENV_PATHS_LOCKFILE") else
             Sys.setenv(RENV_PATHS_LOCKFILE = override), add = TRUE)
@@ -89,4 +101,38 @@ test_that("combined cache update inherits the restore library before checking lo
   )
   expect_true(renv3_restore_and_update(backend = "native", prefer_cache = TRUE,
                                       args_restore = list(library = target)))
+})
+
+test_that("combined updates reject incompatible source controls before restore or delegation", {
+  sb <- .recovery_sandbox()
+  lock <- list(Packages = list(dcLocal = list(
+    Package = "dcLocal", Version = "1.0.0", Source = "Local", Path = "vendor/dcLocal"
+  )))
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  testthat::local_mocked_bindings(
+    .backend_delegate = function(...) stop("worker selected"),
+    renvvv_restore = function(...) stop("restore started")
+  )
+  missing_lock <- list(lockfile = paste0(path, ".missing"))
+  expect_error(renv3_restore_and_update(args_update = missing_lock),
+               "Cannot read the requested renv lockfile")
+  expect_error(renv3_restore_and_update(args_update = missing_lock, backend = NULL),
+               "Cannot read the requested renv lockfile")
+  expect_error(renv3_restore_and_update(args_update = list(lockfile = lock),
+                                       backend = NULL), "restore started")
+  expect_error(renv3_restore_and_update(args_update = list(lockfile = path),
+                                       biocmanager_install = TRUE), "Protecting locked sources")
+  expect_error(renv3_restore_and_update(args_update = list(lockfile = lock),
+                                       backend = NULL, prompt = TRUE), "Protecting locked sources")
+  expect_error(renv3_restore_and_update(args_update = list(project = sb$project, lock = TRUE),
+                                       use_pak = FALSE), "lock = TRUE")
+  expect_error(renv3_restore_and_update(args_update = list(lockfile = lock),
+                                       args_install = list(lock = TRUE),
+                                       backend = NULL), "lock = TRUE")
+  override <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA)
+  on.exit(if (is.na(override)) Sys.unsetenv("RENV_PATHS_LOCKFILE") else
+            Sys.setenv(RENV_PATHS_LOCKFILE = override), add = TRUE)
+  Sys.setenv(RENV_PATHS_LOCKFILE = path)
+  expect_error(renv3_restore_and_update(prefer_cache = TRUE), "Protecting locked sources")
 })

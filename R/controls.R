@@ -50,16 +50,7 @@
   staged <- !is.null(backend) && !prefer_cache && !biocmanager_install
   held <- length(settings$types) || length(settings$ignored) || length(skip) ||
     length(args_update[["exclude"]]) || length(args_install[["exclude"]])
-  if (staged || held) {
-    for (args in list(args_update, args_install)) {
-      for (i in which(names(args) == "lock")) {
-        if (!is.null(args[[i]]) && !isFALSE(args[[i]])) {
-          stop("Staged updates and package holds cannot be combined with lock = TRUE. ",
-               "Snapshot the verified library separately.", call. = FALSE)
-        }
-      }
-    }
-  }
+  if (staged || held) .check_update_lock(args_update, args_install)
   if (check || !length(settings$types)) return(invisible(NULL))
   if (is.null(backend) || prefer_cache || biocmanager_install) {
     stop("Project update.filter requires staged updates. Use backend = 'auto' or 'native'.")
@@ -71,4 +62,29 @@
            ". Use backend = 'auto' or 'native'.", call. = FALSE)
     }
   }
+}
+
+.check_update_lock <- function(args_update, args_install) {
+  for (args in list(args_update, args_install)) {
+    for (i in which(names(args) == "lock")) {
+      if (!is.null(args[[i]]) && !isFALSE(args[[i]])) {
+        stop("Staged updates and package holds cannot be combined with lock = TRUE. ",
+             "Snapshot the verified library separately.", call. = FALSE)
+      }
+    }
+  }
+}
+
+# renv::install(exclude=) can still replace a dependency. Stage the whole
+# update when the legacy installer cannot express a locked source.
+.update_requires_staging <- function(records, backend, prefer_cache, biocmanager_install,
+                                     prompt, args_update, args_install) {
+  if (!is.null(backend) && !prefer_cache && !biocmanager_install) return(FALSE)
+  if (all(vapply(records, .update_supported, FALSE, staged = FALSE))) return(FALSE)
+  if (prefer_cache || biocmanager_install || prompt) {
+    stop("Protecting locked sources requires staged updates. Use backend = 'native' ",
+         "with prefer_cache, biocmanager_install and prompt set to FALSE.", call. = FALSE)
+  }
+  .check_update_lock(args_update, args_install)
+  TRUE
 }

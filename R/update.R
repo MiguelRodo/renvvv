@@ -266,17 +266,9 @@ renv3_update <- function(github = TRUE,
     .renv_lockfile_read_pkgs()
   }
 
-  # renv::install(exclude=) can still replace a dependency. Stage the
-  # whole update when the legacy installer cannot express a locked source.
-  if ((is.null(backend) || prefer_cache || biocmanager_install) &&
-      !all(vapply(lock_packages, .update_supported, FALSE, staged = FALSE))) {
-    if (prefer_cache || biocmanager_install || prompt) {
-      stop("Protecting locked sources requires staged updates. Use backend = 'native' ",
-           "with prefer_cache, biocmanager_install and prompt set to FALSE.", call. = FALSE)
-    }
+  if (.update_requires_staging(lock_packages, backend, prefer_cache, biocmanager_install,
+                               prompt, args_update, args_install)) {
     backend <- if (isTRUE(use_pak)) "pak" else "native"
-    .check_update_controls(settings, args_update, args_install, backend,
-                           prefer_cache, biocmanager_install, skip)
   }
   selection <- NULL
   if (!is.null(backend)) {

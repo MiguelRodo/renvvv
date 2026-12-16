@@ -108,6 +108,9 @@ renv3_restore_and_update <- function(github = TRUE,
   .check_update_controls(settings, args_update, args_install, backend,
                          prefer_cache, biocmanager_install, skip)
   .check_combined_targets(args_restore, update, args_install, backend, prefer_cache)
+  records <- .combined_update_records(update, settings$root)
+  .update_requires_staging(records, backend, prefer_cache, biocmanager_install,
+                           prompt, args_update, args_install)
   # A combined worker has just one skip list shared by both phases.
   if (!is.null(backend) && !length(settings$types) && !length(settings$ignored)) {
     delegated <- .backend_delegate("restore_and_update", backend, environment())
@@ -178,6 +181,18 @@ renv3_restore_and_update <- function(github = TRUE,
 
 #' @export
 renvvv_restore_and_update <- renv3_restore_and_update
+
+# Inspect the update lock before restore. Without a project lock, installed
+# records can only be determined after restore.
+.combined_update_records <- function(update, root) {
+  path <- update$lockfile
+  if (is.null(path)) {
+    path <- renv::paths$lockfile(project = root)
+    if (!nzchar(Sys.getenv("RENV_PATHS_LOCKFILE")) && !file.exists(path)) return(list())
+  }
+  update$lockfile <- .recovery_lock(list(lockfile = path))
+  .update_lock_records(update)
+}
 
 # Either phase can replace a package directory containing the other phase's lock.
 .check_combined_targets <- function(restore, update, install, backend, prefer_cache) {
