@@ -25,6 +25,11 @@ test_that("warm restores respect changed checksums at unchanged archive paths", 
     }
   }
   restore <- function() renv3_restore_exact(sb$project, sb$library, lock, prefer_binaries = FALSE)
+  ordinary <- function(backend = "native", ...) renv3_restore(
+    backend = backend, details = TRUE, prefer_binaries = FALSE,
+    args_restore = list(project = sb$project, library = sb$library,
+                        lockfile = lock, packages = "dcZAfter"), ...
+  )
   for (value in c("first", "second")) {
     build(value)
     lock$Packages$dcABefore$SHA256 <- .policy_sha256(archives[1L])
@@ -45,19 +50,29 @@ test_that("warm restores respect changed checksums at unchanged archive paths", 
   moved <- file.path(sb$root, basename(archives[2L]))
   stopifnot(file.rename(archives[2L], moved))
   expect_identical(status(), "different")
+  expect_error(ordinary(prefer_cache = TRUE), "Locked repository checksums")
+  expect_error(ordinary(relaxed = TRUE), "Locked repository checksums")
+  expect_error(ordinary(transactional = TRUE), "transactional")
+  expect_identical(ordinary(backend = NULL)$status, "failed")
+  expect_identical(ordinary(prefer_cache = FALSE)$status, "failed")
   expect_identical(restore()$status, "partial")
   expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "second")
   lock$Packages$dcZAfter <- pin
   expect_identical(restore()$attempts, 0L)
+  warm <- ordinary(backend = "pak", binary_policy = "exact_then_newer")
+  expect_identical(warm$selected_backend, "native")
+  expect_identical(warm$status, "complete")
+  expect_identical(warm$attempts, 0L)
 
   # A repository build needs evidence for every locked digest.
   lock$Packages$dcZAfter$SHA256 <- .policy_sha256(moved)
   expect_identical(status(), "unverified")
+  expect_identical(ordinary(prefer_cache = FALSE)$status, "failed")
   expect_identical(restore()$status, "partial")
   contrib <- file.path(sb$root, "src", "contrib")
   dir.create(contrib, recursive = TRUE)
   stopifnot(file.rename(moved, file.path(contrib, basename(moved))))
-  expect_identical(restore()$status, "complete")
+  expect_identical(ordinary(prefer_cache = FALSE)$status, "complete")
   expect_identical(status(), "match")
   expect_identical(restore()$attempts, 0L)
   expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "second")

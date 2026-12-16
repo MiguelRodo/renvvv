@@ -164,6 +164,11 @@
     (target[5L] == "plain" || identical(releases[!is.na(releases)], sub("^Bioc", "", target[5L])))
 }
 
+.policy_archive_pinned <- function(record) {
+  identical(record$Source, "Repository") && !.policy_git(record) &&
+    (!is.null(record$SHA256) || !is.null(record$MD5sum))
+}
+
 # renv copies these fields into DESCRIPTION for verified archives.
 .policy_archive_fields <- function(record) {
   keys <- intersect(c("SHA256", "MD5sum"), names(record))

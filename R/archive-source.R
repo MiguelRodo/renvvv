@@ -97,8 +97,7 @@
   for (pkg in setdiff(pending, c(plan$blocked, names(plan$reuse)))) {
     rec <- plan$records[[pkg]]
     record <- plan$requested[[pkg]]
-    pinned <- identical(record$Source, "Repository") && !.policy_git(record) &&
-      (!is.null(record$SHA256) || !is.null(record$MD5sum))
+    pinned <- .policy_archive_pinned(record)
     if (!warming && !verify_sources && !pinned) next
     # No verified cache entry was selected. A build with the same version
     # may belong to a different origin or have failed validation.

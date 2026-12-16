@@ -320,13 +320,18 @@ renv3_restore <- function(github = TRUE,
   if (!is.null(scope)) skip <- setdiff(skip, scope$required_exclusions)
   active <- if (isTRUE(non_github)) setdiff(names(lock$Packages), skip)
   release_urls <- any(vapply(lock$Packages[active], .policy_release_url, FALSE))
-  if (release_urls) {
+  pinned <- names(Filter(.policy_archive_pinned, lock$Packages))
+  checksums <- isTRUE(non_github) && length(pinned) > 0L &&
+    any(pinned %in% .policy_pending(lock$Packages, skip))
+  if (checksums || release_urls) {
     if (isTRUE(prefer_cache) || isTRUE(relaxed) || isTRUE(skip_incompatible)) {
-      stop("Locked binary release URLs require binary_policy = 'exact' or 'exact_or_newer', ",
-           "not prefer_cache, relaxed or skip_incompatible.", call. = FALSE)
+      stop(if (checksums) "Locked repository checksums" else "Locked binary release URLs",
+           " require staged restoration. Use binary_policy instead of prefer_cache, relaxed or skip_incompatible.",
+           call. = FALSE)
     }
     if (is.null(binary_policy)) binary_policy <- "exact"
     if (is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
+    if (checksums) args_restore$exclude <- NULL
   }
   # Keep ordinary exact-only restores on the verified route when an
   # override or type constraint prevents native archive resolution.
@@ -370,6 +375,8 @@ renv3_restore <- function(github = TRUE,
     control_reason
   } else if (length(local)) {
     "the project supplies local sources or cellar archives"
+  } else if (checksums) {
+    "locked archive checksums require verification"
   } else if (release_urls) {
     "preserve locked binary release URLs"
   } else if (identical(backend, "auto")) {
@@ -471,6 +478,7 @@ renv3_restore <- function(github = TRUE,
     }
   }
 
+  if (checksums) stop("Locked repository checksums require staged restoration.", call. = FALSE)
   .check_standard_pin(lock)
   # Keep the ordinary cache-miss fallback even when renv disables cache lookups.
   prefer_cache <- use_cache
