@@ -158,6 +158,13 @@ renvvv_provision <- renv3_provision
   paste0(sub("/+$", "", path), "/")
 }
 
+# A package replacement can remove either the link or its destination.
+.provision_file_dirs <- function(files) {
+  files <- files[file.exists(files)]
+  dirs <- dirname(c(files, normalizePath(files, winslash = "/", mustWork = TRUE)))
+  vapply(unique(dirs), .provision_library, "")
+}
+
 .provision_check_project_library <- function(project, library, lockfile = NULL) {
   target <- .provision_prefix(library)
   if (startsWith(.provision_prefix(project), target)) {
@@ -169,9 +176,7 @@ renvvv_provision <- renv3_provision
   profiles <- .provision_library(file.path(root, "profiles"))
   files <- c(renv::paths$lockfile(project = project), renv::paths$settings(project = project),
              if (is.character(lockfile)) lockfile)
-  files <- files[file.exists(files)]
-  dirs <- dirname(c(files, normalizePath(files, winslash = "/", mustWork = TRUE)))
-  protected <- c(root, profiles, vapply(unique(dirs), .provision_library, ""))
+  protected <- c(root, profiles, .provision_file_dirs(files))
   if (any(startsWith(.provision_prefix(protected), target)) ||
       .provision_prefix(dirname(library)) == .provision_prefix(profiles)) {
     stop("The target library must not contain project metadata or a lockfile.", call. = FALSE)

@@ -96,11 +96,13 @@ renv3_restore_and_update <- function(github = TRUE,
     "Restore first, then check for updates even if some packages could not be restored.",
     if (isTRUE(prefer_cache) && .recovery_cache_enabled(args_restore$project))
       " Prefer cached packages in both phases.")
-  project <- args_update$project
-  if (is.null(project)) project <- args_install$project
-  settings <- .update_settings(project)
+  update <- args_update
+  if (is.null(update$project)) update$project <- args_install$project
+  if (is.null(update$library)) update$library <- args_install$library
+  settings <- .update_settings(update$project)
   .check_update_controls(settings, args_update, args_install, backend,
                          prefer_cache, biocmanager_install, skip)
+  .check_combined_targets(args_restore, update, args_install, backend, prefer_cache)
   # A combined worker has just one skip list shared by both phases.
   if (!is.null(backend) && !length(settings$types) && !length(settings$ignored)) {
     delegated <- .backend_delegate("restore_and_update", backend, environment())
@@ -118,9 +120,7 @@ renv3_restore_and_update <- function(github = TRUE,
       args_install = args_install,
       args_update = args_update
     )
-    update_library <- args_update$library
-    if (is.null(update_library)) update_library <- args_install$library
-    if (!is.null(update_library) && is.null(args_restore$library)) {
+    if (!is.null(update$library) && is.null(args_restore$library)) {
       stop("Specify args_restore$library when setting an update library.")
     }
     if (is.null(args_install$library)) {
@@ -173,3 +173,41 @@ renv3_restore_and_update <- function(github = TRUE,
 
 #' @export
 renvvv_restore_and_update <- renv3_restore_and_update
+
+# Either phase can replace a package directory containing the other phase's lock.
+.check_combined_targets <- function(restore, update, install, backend, prefer_cache) {
+  update_lock <- renv::paths$lockfile(project = update$project)
+  locks <- unique(c(renv::paths$lockfile(project = restore$project), update_lock,
+                    if (is.character(restore$lockfile)) restore$lockfile,
+                    if (is.character(update$lockfile)) update$lockfile))
+  protected <- .provision_file_dirs(locks)
+  if (!length(protected)) return(invisible(NULL))
+
+  if (isTRUE(prefer_cache) && is.null(update$library)) update$library <- restore$library
+  check <- function(target) {
+    library <- target$library
+    if (is.null(library) && !is.null(target$project)) {
+      library <- renv::paths$library(project = target$project)
+    }
+    prefix <- .provision_prefix(.provision_library(library))
+    if (any(startsWith(.provision_prefix(protected), prefix))) {
+      stop("The target library must not contain project metadata or a lockfile.", call. = FALSE)
+    }
+  }
+  implicit <- function(args) {
+    is.null(args$library) && is.null(args$project) && is.null(args$lockfile)
+  }
+  active <- renv::project(default = NULL)
+  if (!is.null(active) && dir.exists(active) && !is.null(backend)) {
+    # An isolated worker defaults to the project instead of .libPaths()[1].
+    if (backend != "native" && (implicit(restore) || implicit(update))) {
+      check(list(project = active))
+    }
+    if (implicit(update) && !nzchar(Sys.getenv("RENV_PATHS_LOCKFILE")) && !file.exists(update_lock)) {
+      update$project <- active
+    }
+  }
+  check(restore)
+  check(update)
+  if (!is.null(install$project) || !is.null(install$library)) check(install)
+}
