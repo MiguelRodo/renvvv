@@ -383,7 +383,7 @@ renvvv_update <- renv3_update
 }
 
 # The renv reference for a lockfile record: a bare name for repository
-# records, bioc::name, user/repo[/subdir][@ref] for GitHub, git::url[@ref]
+# records, bioc::name, user/repo[/subdir][@ref] for GitHub, git::url[:subdir][@ref]
 # for git, and the URL for url remotes.
 .recovery_update_reference <- function(record, name) {
   field <- function(x) {
@@ -401,7 +401,10 @@ renvvv_update <- renv3_update
     return(paste0(prefix, field("RemoteUsername"), "/", repo, if (!is.null(subdir)) paste0("/", subdir), at))
   }
   if (grepl("bioc", tolower(c(field("Source"), "")[[1L]]))) return(paste0("bioc::", name))
-  if (type == "git" && !is.null(field("RemoteUrl"))) return(paste0("git::", field("RemoteUrl"), at))
+  if (type == "git" && .update_supported(record)) {
+    subdir <- field("RemoteSubdir")
+    return(paste0("git::", field("RemoteUrl"), if (!is.null(subdir)) paste0(":", subdir), at))
+  }
   if (type == "url" && !is.null(field("RemoteUrl"))) return(field("RemoteUrl"))
   name
 }
@@ -419,7 +422,7 @@ renvvv_update <- renv3_update
   if (!is.null(rec$RemoteUsername)) return(FALSE)
   if (isTRUE(rec$Source %in% c("git", "Git"))) {
     return(staged && (is.null(rec$RemoteType) || identical(rec$RemoteType, "git")) &&
-             isTRUE(nzchar(rec$RemoteUrl, keepNA = TRUE)))
+             .update_git_valid(rec))
   }
   if (!is.null(rec$RemoteUrl)) return(FALSE)
   if (identical(rec$Source, "Bioconductor")) return(TRUE)

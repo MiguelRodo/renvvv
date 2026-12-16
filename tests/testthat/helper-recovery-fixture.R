@@ -273,16 +273,17 @@
 # (https://fixture.invalid/org/ -> file://...). dcRemote 1.0.0 starts at
 # commit `first` (fixture() returns "A"); `advance()` pushes a second commit
 # at the same version (returning "B") and returns its SHA.
-.recovery_git_fixture <- function(env = parent.frame()) {
+.recovery_git_fixture <- function(env = parent.frame(), subdir = NULL) {
   if (!nzchar(Sys.which("git"))) testthat::skip("git is required for the remote fixture")
   workspace <- normalizePath(tempfile("renvvv-git-"), winslash = "/", mustWork = FALSE)
   src <- file.path(workspace, "src")
-  dir.create(file.path(src, "R"), recursive = TRUE)
+  pkg <- if (is.null(subdir)) src else file.path(src, subdir)
+  dir.create(file.path(pkg, "R"), recursive = TRUE)
   writeLines(c("Package: dcRemote", "Version: 1.0.0", "Title: Remote Fixture",
                "Description: Synthetic remote fixture.", "Author: Fixture Author",
                "Maintainer: Fixture Author <fixture@example.invalid>", "License: CC0"),
-             file.path(src, "DESCRIPTION"))
-  writeLines("export(fixture)", file.path(src, "NAMESPACE"))
+             file.path(pkg, "DESCRIPTION"))
+  writeLines("export(fixture)", file.path(pkg, "NAMESPACE"))
   git <- function(...) {
     out <- system2("git", c("-C", shQuote(src), "-c", "user.email=f@example.invalid",
                             "-c", "user.name=fixture", ...), stdout = TRUE, stderr = TRUE)
@@ -290,7 +291,7 @@
     out
   }
   commit <- function(value) {
-    writeLines(sprintf('fixture <- function() "%s"', value), file.path(src, "R", "f.R"))
+    writeLines(sprintf('fixture <- function() "%s"', value), file.path(pkg, "R", "f.R"))
     git("add", "-A")
     git("commit", "-q", "-m", value)
     git("rev-parse", "HEAD")
