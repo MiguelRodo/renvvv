@@ -127,16 +127,17 @@ test_that("fixed refs and release aliases cannot silently follow another SHA", {
 
 test_that("a branch advance requires unambiguous git evidence", {
   skip_on_cran()
-  skip_on_os("windows")
   remote <- .recovery_git_fixture()
   gh <- .update_github_fixture()
   gh$RemoteRepo <- "dcRemote"
   gh$RemoteSha <- remote$first
   sha <- remote$advance()
   # Reuse the fixture's insteadOf mapping. Forbid network transports.
-  old <- Sys.getenv("GIT_ALLOW_PROTOCOL", unset = NA)
-  on.exit(if (is.na(old)) Sys.unsetenv("GIT_ALLOW_PROTOCOL") else
-    Sys.setenv(GIT_ALLOW_PROTOCOL = old), add = TRUE)
+  old <- Sys.getenv(c("GIT_ALLOW_PROTOCOL", "GIT_TERMINAL_PROMPT"), unset = NA)
+  on.exit({
+    Sys.unsetenv(names(old)[is.na(old)])
+    if (any(!is.na(old))) do.call(Sys.setenv, as.list(old[!is.na(old)]))
+  }, add = TRUE)
   Sys.setenv(GIT_ALLOW_PROTOCOL = "file", GIT_CONFIG_VALUE_0 = "https://github.com/owner/")
   stage <- tempfile()
   dir.create(stage)
@@ -147,10 +148,15 @@ test_that("a branch advance requires unambiguous git evidence", {
     write.dcf(as.data.frame(installed), file.path(stage, "DESCRIPTION"))
     .update_source_matches(stage, record, NULL)
   }
+  Sys.unsetenv("GIT_TERMINAL_PROMPT")
   expect_true(matches(gh, sha))
+  expect_identical(Sys.getenv("GIT_TERMINAL_PROMPT", unset = NA), NA_character_)
   expect_false(matches(utils::modifyList(gh, list(RemoteHost = "ghe.example.org")), sha))
+  Sys.setenv(GIT_TERMINAL_PROMPT = "1")
   expect_false(.update_branch_tip(gh, strrep("f", 40)))
+  expect_identical(Sys.getenv("GIT_TERMINAL_PROMPT"), "1")
   path <- sub("^url.file://", "", Sys.getenv("GIT_CONFIG_KEY_0"))
+  path <- sub("^/([A-Za-z]:/)", "\\1", path)
   bare <- file.path(sub("/[.]insteadOf$", "", path), "dcRemote.git")
   expect_identical(system2("git", c("-C", shQuote(bare), "tag", "main", remote$first)), 0L)
   expect_false(matches(gh, sha))

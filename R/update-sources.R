@@ -170,9 +170,14 @@
     paste0("https://github.com/", record$RemoteUsername, "/", record$RemoteRepo, ".git")
   } else record$RemoteUrl
   head <- paste0("refs/heads/", ref)
+  # On Windows system2(env = ...) requires the executable to parse assignments.
+  old <- Sys.getenv("GIT_TERMINAL_PROMPT", unset = NA)
+  on.exit(if (is.na(old)) Sys.unsetenv("GIT_TERMINAL_PROMPT") else
+    Sys.setenv(GIT_TERMINAL_PROMPT = old), add = TRUE)
+  Sys.setenv(GIT_TERMINAL_PROMPT = "0")
   lines <- tryCatch(suppressWarnings(system2(git, c("ls-remote", "--refs",
     shQuote(url), shQuote(head), shQuote(paste0("refs/tags/", ref))),
-    env = "GIT_TERMINAL_PROMPT=0", stdout = TRUE, stderr = FALSE, timeout = 15)),
+    stdout = TRUE, stderr = FALSE, timeout = 15)),
     error = function(e) character())
   identical(lines, paste(sha, head, sep = "\t"))
 }
