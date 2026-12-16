@@ -99,3 +99,36 @@ test_that("source installs reject libraries that .libPaths would redirect", {
   expect_error(.provision_ensure_library(library), "library.*glob")
   expect_false(dir.exists(library))
 })
+
+test_that("source installs preserve an excluded site library on success and failure", {
+  skip_on_cran()
+  skip_if_not("include.site" %in% names(formals(.libPaths)))
+  skip_if_not_installed("callr")
+  skip_if_not_installed("pkgload")
+  fx <- .recovery_fixture()
+  sb <- .recovery_sandbox()
+  site <- file.path(sb$root, "site")
+  dir.create(site)
+  root <- getNamespaceInfo(asNamespace("renvvv"), "path")
+  result <- callr::r(function(root, site, args) {
+    if (length(list.files(file.path(root, "R"), pattern = "[.]R$"))) {
+      pkgload::load_all(root, quiet = TRUE, helpers = FALSE)
+    } else {
+      loadNamespace("renvvv", lib.loc = dirname(root))
+    }
+    stopifnot(site %in% normalizePath(.Library.site, winslash = "/"))
+    run <- function(pkg) {
+      .libPaths(c(args$library, .Library), include.site = FALSE)
+      before <- .libPaths()
+      stopifnot(!site %in% before)
+      result <- renvvv::renv3_install(pkg, args_install = args, details = TRUE)
+      list(status = result$status, restored = identical(.libPaths(), before))
+    }
+    list(run("dcProbe"), run("dcBroken"))
+  }, list(root, site, list(project = sb$project, library = sb$library,
+                          type = "source", repos = c(CRAN = fx$repo))),
+  env = c(callr::rcmd_safe_env(), R_LIBS_SITE = site), user_profile = FALSE, cmdargs = "--vanilla")
+  expect_identical(result, list(list(status = "complete", restored = TRUE),
+                                list(status = "failed", restored = TRUE)))
+  expect_identical(.recovery_run_fixture(sb$library, "dcProbe"), "1.0.0")
+})

@@ -159,6 +159,13 @@
     }
     return(do.call(renv::install, args))
   }
+  # Native renv installation can restore site libraries the caller excluded.
+  paths <- .libPaths()
+  set_paths <- if ("include.site" %in% names(formals(.libPaths))) {
+    function(x) .libPaths(x, include.site = FALSE)
+  } else .libPaths
+  on.exit(set_paths(paths), add = TRUE)
+  if (!is.null(args$library)) set_paths(c(args$library, .Library))
   dir <- tempfile("renvvv-source-")
   if (!dir.create(dir, mode = "0700")) stop("Cannot stage source packages.")
   on.exit(.recovery_cleanup(dir), add = TRUE)
@@ -298,12 +305,6 @@
   fields <- .source_dependency_fields(args)
   prior <- options(renv.settings.package.dependency.fields = fields)
   on.exit(options(prior), add = TRUE)
-  paths <- .libPaths()
-  set_paths <- if ("include.site" %in% names(formals(.libPaths))) {
-    function(x) .libPaths(x, include.site = FALSE)
-  } else .libPaths
-  on.exit(set_paths(paths), add = TRUE)
-  if (!is.null(args$library)) set_paths(c(args$library, .Library))
   specs <- as.list(args$packages)
   roots <- vapply(args$packages, .extract_pkg_name, "", USE.NAMES = FALSE)
   lockfile <- NULL
