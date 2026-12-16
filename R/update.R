@@ -227,7 +227,8 @@ renv3_update <- function(github = TRUE,
         worker_repos <- unlist(lock_args$lockfile$R$Repositories)
       }
     }
-    return(.update_preview(records, args, skip, types, github, non_github, worker_repos))
+    return(.update_preview(records, args, skip, types, github, non_github, worker_repos,
+                           lock_args$lockfile))
   }
   use_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(args_update$project)
   provider_opts <- .provider_options(c(args_update, args_install))

@@ -85,15 +85,27 @@
 
 # Inspect only metadata. Native update(check = TRUE) can initialise pak
 # or install BiocManager before processing the check flag.
-.update_review <- function(records, args, skip, types) {
+.update_review <- function(records, args, skip, types, lock = NULL) {
   library <- .provision_library(args$library)
   repos <- args$repos
   if (is.null(repos)) repos <- renv::config$repos.override()
   if (is.null(repos)) repos <- getOption("repos")
   roots <- setdiff(names(records), skip)
+  bioc <- lock$Bioconductor$Version
+  if (!is.null(bioc)) {
+    locked <- .policy_repositories(lock)
+    labels <- c(names(.policy_bioc_repos(bioc)), paste("Bioconductor", bioc))
+  }
   plain <- Filter(function(pkg) {
     rec <- records[[pkg]]
-    identical(rec$Source, "Repository") && is.null(rec$RemoteUsername) && is.null(rec$Path)
+    if (!identical(rec$Source, "Repository") || !is.null(rec$RemoteUsername) ||
+        !is.null(rec$Path)) return(FALSE)
+    if (is.null(bioc)) return(TRUE)
+    # A CRAN namesake cannot verify a locked Bioconductor source.
+    if (isTRUE(rec$Repository %in% labels)) return(FALSE)
+    origin <- .recovery_record_repository(rec, locked)
+    if (is.na(origin) && !is.null(rec$Repository)) origin <- rec$Repository
+    !.policy_is_bioc(rec, origin, bioc, locked)
   }, roots)
   source <- if (length(plain)) .update_index(repos, "source")
   binaries <- if (length(roots)) {
@@ -135,11 +147,11 @@
        updates = updates, plain = plain)
 }
 
-.update_preview <- function(records, args, skip, types, github, non_github, worker_repos = NULL) {
+.update_preview <- function(records, args, skip, types, github, non_github, worker_repos, lock) {
   args <- .provision_target_args(args)
   gh <- names(Filter(function(rec) !is.null(rec$RemoteUsername), records))
   skip <- union(skip, c("renv", if (!github) gh, if (!non_github) setdiff(names(records), gh)))
-  plan <- .update_review(records, args, skip, types)
+  plan <- .update_review(records, args, skip, types, lock)
   compare <- length(plan$plain) && length(worker_repos) &&
     !identical(unname(worker_repos), unname(unlist(plan$repos)))
   if (compare) worker <- .update_index(worker_repos, "source")
