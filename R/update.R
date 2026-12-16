@@ -228,6 +228,8 @@ renv3_update <- function(github = TRUE,
     }
     return(.update_preview(records, args, skip, types, github, non_github, worker_repos))
   }
+  # Check the merged target before replacing the explicit lockfile path with records.
+  if (is.character(args_update$lockfile)) args_update <- .provision_target_args(args_update)
   use_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(args_update$project)
   provider_opts <- .provider_options(c(args_update, args_install))
   on.exit(options(provider_opts), add = TRUE)
