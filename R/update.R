@@ -380,7 +380,7 @@ renvvv_update <- renv3_update
 # The renv reference for a lockfile record: a bare name for repository
 # records, bioc::name, user/repo[/subdir][@ref] for GitHub, git::url[:subdir][@ref]
 # for git, and the URL for url remotes.
-.recovery_update_reference <- function(record, name) {
+.recovery_update_reference <- function(record, name, native = TRUE) {
   field <- function(x) {
     value <- record[[x]]
     if (length(value) != 1L || is.na(value) || !nzchar(value)) NULL else value
@@ -392,7 +392,11 @@ renvvv_update <- renv3_update
     repo <- c(field("RemoteRepo"), name)[[1L]]
     subdir <- field("RemoteSubdir")
     host <- field("RemoteHost")
-    prefix <- if (!is.null(host) && host != "api.github.com") paste0("github@", host, "::")
+    # Bare pak references always mean public GitHub. Native renv uses its
+    # configured host and resolves an omitted ref to the default branch.
+    if (native && identical(ref, "HEAD")) at <- "@HEAD"
+    prefix <- if (!is.null(host) && (host != "api.github.com" ||
+      (native && !identical(renv::config$github.host(), host)))) paste0("github@", host, "::")
     return(paste0(prefix, field("RemoteUsername"), "/", repo, if (!is.null(subdir)) paste0("/", subdir), at))
   }
   if (grepl("bioc", tolower(c(field("Source"), "")[[1L]]))) return(paste0("bioc::", name))
@@ -415,7 +419,8 @@ renvvv_update <- renv3_update
   if (!is.null(rec$Path)) return(FALSE)
   if (identical(rec$Source, "GitHub")) {
     if (staged) return(TRUE)
-    return(.update_scalar(rec$RemoteUsername, "^[A-Za-z0-9-]+$") &&
+    return(identical(renv::config$github.host(), "api.github.com") &&
+             .update_scalar(rec$RemoteUsername, "^[A-Za-z0-9-]+$") &&
              !is.null(rec$RemoteRepo) && identical(rec$RemoteRepo, rec$Package) &&
              (is.null(rec$RemoteType) || identical(rec$RemoteType, "github")) &&
              (is.null(rec$RemoteHost) || identical(rec$RemoteHost, "api.github.com")) &&
@@ -486,7 +491,7 @@ renvvv_update <- renv3_update
   # References keep each record's source and ref, so an absent remote is
   # installed from its recorded remote rather than resolved by name.
   references <- vapply(selected, function(name) {
-    .recovery_update_reference(lock_packages[[name]], name)
+    .recovery_update_reference(lock_packages[[name]], name, native = FALSE)
   }, character(1), USE.NAMES = FALSE)
   names(references) <- selected
   all_references <- c(package_list$regular, package_list$bioc, package_list$gh)

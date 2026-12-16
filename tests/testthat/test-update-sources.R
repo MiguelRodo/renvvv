@@ -224,3 +224,55 @@ test_that("only plain public GitHub HEAD requests fit the legacy updater", {
     expect_false(.update_supported(utils::modifyList(gh, change), staged = FALSE))
   }
 })
+
+test_that("GitHub updates keep the locked host across legacy, pak and native retries", {
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.github.host = "ghe.example.org")
+  on.exit(options(old), add = TRUE)
+  gh <- .update_github_fixture("HEAD")
+  gh$RemoteRepo <- gh$Package
+  gh$RemoteSubdir <- NULL
+  expect_false(.update_supported(gh, staged = FALSE))
+  installs <- updates <- character()
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(renv_only = FALSE) NULL,
+    .backend_pak_libraries = function(library, pak, dir) library
+  )
+  testthat::local_mocked_bindings(
+    install = function(packages, ...) {
+      installs <<- c(installs, unname(packages))
+      invisible(NULL)
+    },
+    update = function(packages, ...) {
+      updates <<- c(updates, unname(packages))
+      invisible(NULL)
+    },
+    .package = "renv"
+  )
+  run <- function(backend) {
+    renv3_update(backend = backend, prefer_binaries = FALSE, details = TRUE,
+      args_update = list(project = sb$project, library = sb$library,
+                         lockfile = list(Packages = list(dcABefore = gh))))
+  }
+  for (backend in list(NULL, "native", "pak")) {
+    installs <- character()
+    run(backend)
+    expect_identical(unique(installs), "github@api.github.com::owner/dcABefore@HEAD")
+  }
+  expect_identical(unique(updates), "owner/dcABefore")
+  updates <- installs <- character()
+  gh$RemoteHost <- "private.example.org"
+  run("pak")
+  expect_length(updates, 0L)
+  expect_identical(installs, "github@private.example.org::owner/dcABefore@HEAD")
+
+  # Native update uses the installed DESCRIPTION, even when the lock disagrees.
+  path <- file.path(sb$library, gh$Package)
+  dir.create(path)
+  gh$RemoteHost <- "api.github.com"
+  write.dcf(as.data.frame(gh), file.path(path, "DESCRIPTION"))
+  gh$RemoteHost <- "private.example.org"
+  result <- run("native")
+  expect_length(updates, 0L)
+  expect_identical(result$packages[[1]]$outcome, "held_back")
+})

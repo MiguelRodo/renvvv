@@ -2260,7 +2260,21 @@ renvvv_prewarm <- renv3_prewarm
     }
     invisible(failure)
   }
-  updatable <- function(batch) batch[repository[batch] | vapply(batch, present, FALSE)]
+  updatable <- function(batch) Filter(function(name) {
+    if (repository[[name]]) return(TRUE)
+    if (!present(name)) return(FALSE)
+    record <- lockfile_packages[[name]]
+    # Native update resolves installed GitHub metadata before we can verify it.
+    if (identical(record$Source, "GitHub")) {
+      path <- file.path(stage, name, "DESCRIPTION")
+      host <- read.dcf(path, fields = "RemoteHost")[[1L]]
+      if (is.na(host) || !identical(host, record$RemoteHost)) {
+        held[[name]] <<- "installed GitHub host does not match the locked source"
+        return(FALSE)
+      }
+    }
+    TRUE
+  }, batch)
 
   if (selection$selected == "pak") {
     eligible <- Filter(function(name) {
@@ -2300,7 +2314,8 @@ renvvv_prewarm <- renv3_prewarm
       held[[name]] <- "cannot install an absent remote without an unambiguous source"
       next
     }
-    call(renv::install, name, "native", "install", "native_fallback", packages = references[[i]])
+    call(renv::install, name, "native", "install", "native_fallback",
+         packages = .recovery_update_reference(record, name))
   }
 
   revert(intersect(changes(), c(skip, "renv")), "skipped packages and the renv pin are not changed")
