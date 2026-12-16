@@ -485,6 +485,10 @@ when copying the project.
   project cellar archive when its locked checksum or the source DESCRIPTION
   verifies the repository URL. A package name and version alone cannot
   establish that origin.
+* If the lockfile pins a local or cellar archive by `SHA256` or `MD5sum`,
+  reuse requires a matching verified checksum in the installed DESCRIPTION.
+  Keep the archive available to rebuild older installations that lack this
+  record.
 * For a Git pin, supply a checkout explicitly. renvvv checks the checkout's
   origin against the recorded Git URL or public GitHub repository, then
   archives the locked 40-character commit and any recorded subdirectory.

@@ -1,5 +1,10 @@
 # renvvv (development version)
 
+* Selective restores with `prefer_cache` skip cached alternatives that
+  would replace packages outside the selection and its locked dependencies.
+* When `renv3_update()` cannot verify a locked Bioconductor release or
+  repository, it holds back that package and any selected packages that
+  depend on it in the lockfile.
 * Restore checks repository overrides, provider opt-outs and requested
   package types before selecting a backend or downloading packages (#142, #143).
 * Shared cache restores respect copy and link settings. The runtime guide
