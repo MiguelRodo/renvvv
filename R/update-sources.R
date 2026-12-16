@@ -138,9 +138,7 @@
   }
   if (isTRUE(grepl("@[*]", record$RemotePkgRef)) &&
       !identical(d$RemoteSha, record$RemoteSha)) return(FALSE)
-  keys <- c("RemoteUsername", "RemoteRepo", "RemoteHost", "RemoteSubdir")
-  if (!all(vapply(keys, function(k) identical(d[[k]], record[[k]]), TRUE)) ||
-      !identical(d$RemoteType, "github") ||
+  if (!.update_github_location_matches(record, d) ||
       !.update_scalar(d$RemoteSha, "^[[:xdigit:]]{40}$")) return(FALSE)
   ref <- record$RemoteRef
   pinned <- identical(d$RemoteSha, record$RemoteSha)

@@ -269,10 +269,14 @@ test_that("GitHub updates keep the locked host across legacy, pak and native ret
   # Native update uses the installed DESCRIPTION, even when the lock disagrees.
   path <- file.path(sb$library, gh$Package)
   dir.create(path)
-  gh$RemoteHost <- "api.github.com"
-  write.dcf(as.data.frame(gh), file.path(path, "DESCRIPTION"))
-  gh$RemoteHost <- "private.example.org"
-  result <- run("native")
-  expect_length(updates, 0L)
-  expect_identical(result$packages[[1]]$outcome, "held_back")
+  for (change in list(list(RemoteHost = "api.github.com"), list(RemoteType = "gitlab"),
+                      list(RemoteUsername = "other"), list(RemoteRepo = "other"),
+                      list(RemoteSubdir = "other"))) {
+    installed <- utils::modifyList(gh, change)
+    write.dcf(as.data.frame(installed), file.path(path, "DESCRIPTION"))
+    updates <- character()
+    result <- run("native")
+    expect_length(updates, 0L)
+    expect_identical(result$packages[[1]]$outcome, "held_back")
+  }
 })

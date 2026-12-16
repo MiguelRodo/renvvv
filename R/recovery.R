@@ -2267,9 +2267,9 @@ renvvv_prewarm <- renv3_prewarm
     # Native update resolves installed GitHub metadata before we can verify it.
     if (identical(record$Source, "GitHub")) {
       path <- file.path(stage, name, "DESCRIPTION")
-      host <- read.dcf(path, fields = "RemoteHost")[[1L]]
-      if (is.na(host) || !identical(host, record$RemoteHost)) {
-        held[[name]] <<- "installed GitHub host does not match the locked source"
+      d <- as.list(read.dcf(path)[1L, ])
+      if (!.update_github_location_matches(record, d)) {
+        held[[name]] <<- "installed GitHub location does not match the locked source"
         return(FALSE)
       }
     }

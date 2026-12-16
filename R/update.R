@@ -408,6 +408,14 @@ renvvv_update <- renv3_update
   name
 }
 
+.update_github_location_matches <- function(record, d) {
+  keys <- c("RemoteHost", "RemoteUsername", "RemoteRepo")
+  identical(d$RemoteType, "github") &&
+    (is.null(record$RemoteType) || identical(record$RemoteType, "github")) &&
+    all(vapply(keys, function(k) !is.null(d[[k]]) && identical(d[[k]], record[[k]]), TRUE)) &&
+    identical(d$RemoteSubdir, record$RemoteSubdir)
+}
+
 .update_target_args <- function(args_update, args_install) {
   args <- c(args_update, args_install)
   args[!duplicated(names(args))]
