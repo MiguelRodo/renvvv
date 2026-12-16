@@ -138,12 +138,26 @@ test_that("a branch advance requires unambiguous git evidence", {
   on.exit(if (is.na(old)) Sys.unsetenv("GIT_ALLOW_PROTOCOL") else
     Sys.setenv(GIT_ALLOW_PROTOCOL = old), add = TRUE)
   Sys.setenv(GIT_ALLOW_PROTOCOL = "file", GIT_CONFIG_VALUE_0 = "https://github.com/owner/")
-  expect_true(.update_branch_tip(gh, sha))
+  stage <- tempfile()
+  dir.create(stage)
+  on.exit(unlink(stage, recursive = TRUE), add = TRUE)
+  matches <- function(record, commit) {
+    installed <- record
+    installed$RemoteSha <- commit
+    write.dcf(as.data.frame(installed), file.path(stage, "DESCRIPTION"))
+    .update_source_matches(stage, record, NULL)
+  }
+  expect_true(matches(gh, sha))
+  expect_false(matches(utils::modifyList(gh, list(RemoteHost = "ghe.example.org")), sha))
   expect_false(.update_branch_tip(gh, strrep("f", 40)))
   path <- sub("^url.file://", "", Sys.getenv("GIT_CONFIG_KEY_0"))
   bare <- file.path(sub("/[.]insteadOf$", "", path), "dcRemote.git")
   expect_identical(system2("git", c("-C", shQuote(bare), "tag", "main", remote$first)), 0L)
-  expect_false(.update_branch_tip(gh, sha))
+  expect_false(matches(gh, sha))
+  gh$RemoteRef <- "v1.2"
+  expect_identical(system2("git", c("-C", shQuote(bare), "tag", gh$RemoteRef, sha)), 0L)
+  expect_false(matches(gh, sha))
+  expect_true(matches(gh, remote$first))
 })
 
 test_that("ambiguous missing remotes are never guessed or fetched from CRAN", {

@@ -85,7 +85,7 @@
   fields <- c("RemoteType", "RemoteHost", "RemoteUsername", "RemoteRepo", "RemoteSubdir",
               "RemoteRef", "RemoteSha")
   all(vapply(fields, function(key) identical(meta[[key]], d[[key]]), TRUE)) &&
-    .update_source_matches(dirname(path), record, bioc) && .update_branch_tip(record, d$RemoteSha)
+    .update_source_matches(dirname(path), record, bioc)
 }
 
 .update_bioc_url <- function(url, bioc) {
@@ -143,7 +143,7 @@
   ref <- record$RemoteRef
   pinned <- identical(d$RemoteSha, record$RemoteSha)
   if (identical(d$RemoteRef, ref)) {
-    return(pinned || !isTRUE(grepl("^[[:xdigit:]]{7,40}$|^refs/tags/", ref)))
+    return(.update_branch_tip(record, d$RemoteSha))
   }
   # renv can resolve implicit HEAD to a branch or expand a commit prefix.
   # A different ref spelling needs the exact locked commit.
@@ -160,12 +160,14 @@
 # consult git if the update resolved a different SHA. Do not guess from the name.
 .update_branch_tip <- function(record, sha) {
   ref <- record$RemoteRef
-  if (identical(sha, record$RemoteSha) || identical(ref, "HEAD") ||
-      startsWith(ref, "refs/heads/")) return(TRUE)
+  if (identical(sha, record$RemoteSha)) return(TRUE)
+  if (is.null(ref)) return(FALSE)
+  if (identical(ref, "HEAD") || startsWith(ref, "refs/heads/")) return(TRUE)
   if (startsWith(ref, "refs/") || grepl("^[[:xdigit:]]{7,40}$", ref)) return(FALSE)
   git <- Sys.which("git")
   if (!nzchar(git)) return(FALSE)
-  url <- if (identical(record$RemoteType, "github")) {
+  url <- if (identical(record$Source, "GitHub")) {
+    if (!is.null(.update_github_reason(record, public = TRUE))) return(FALSE)
     paste0("https://github.com/", record$RemoteUsername, "/", record$RemoteRepo, ".git")
   } else record$RemoteUrl
   head <- paste0("refs/heads/", ref)
