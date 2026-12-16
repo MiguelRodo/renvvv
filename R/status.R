@@ -181,6 +181,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
     repo <- .policy_record_repository(rec, repositories, bioc)
     type <- tolower(unname(desc["RemoteType"]))
     git <- .policy_git(rec)
+    if (isFALSE(.policy_archive_identity(desc, rec))) return("different")
     if (git && .policy_git_conflict(desc, rec)) return("different")
     release <- identical(rec$Source, "URL")
     binary <- c("X-Binary-Source", "X-Binary-Revision", "X-Binary-Source-SHA256")

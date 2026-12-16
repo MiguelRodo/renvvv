@@ -38,8 +38,9 @@
     }
     desc <- .source_description(path, pkg, tmp)
     if (is.null(desc) || !valid(desc, pkg, NULL)) return(NULL)
-    list(Source = "Local", Path = path, Cacheable = cacheable, RemoteType = "standard",
-         RemoteRepos = origin, RemoteReposName = label)
+    source <- list(Source = "Local", Path = path, Cacheable = cacheable, RemoteType = "standard",
+                   RemoteRepos = origin, RemoteReposName = label)
+    c(source, .policy_archive_fields(record))
   }, error = function(e) {
     if (.recovery_fatal(e)) stop(e)
     cli::cli_alert_info("Cannot verify archived source for {pkg}.")
@@ -92,10 +93,13 @@
 # renv 1.3.1 consults public crandb for archived pins even when disabled.
 # Resolve restricted requests locally before handing the graph to renv.
 .policy_prepare_archives <- function(plan, dir, warming, verify_sources) {
-  if (!warming && !verify_sources) return(plan)
   pending <- names(plan$acquisition)[plan$acquisition %in% c("source", "binary")]
   for (pkg in setdiff(pending, c(plan$blocked, names(plan$reuse)))) {
     rec <- plan$records[[pkg]]
+    record <- plan$requested[[pkg]]
+    pinned <- identical(record$Source, "Repository") && !.policy_git(record) &&
+      (!is.null(record$SHA256) || !is.null(record$MD5sum))
+    if (!warming && !verify_sources && !pinned) next
     # No verified cache entry was selected. A build with the same version
     # may belong to a different origin or have failed validation.
     if (renv::config$cache.enabled() &&
@@ -108,8 +112,7 @@
       plan$blocked <- union(plan$blocked, pkg)
       next
     }
-    record <- plan$requested[[pkg]]
-    if (!verify_sources || plan$acquisition[[pkg]] != "source" ||
+    if ((!verify_sources && !pinned) || plan$acquisition[[pkg]] != "source" ||
         .policy_git(record) || !is.null(rec$Path)) next
     origin <- plan$repo_of[[pkg]]
     valid <- function(desc, pkg, path) {

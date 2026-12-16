@@ -164,16 +164,27 @@
     (target[5L] == "plain" || identical(releases[!is.na(releases)], sub("^Bioc", "", target[5L])))
 }
 
-.policy_origin <- function(desc, record, repository, bioc, path = NULL, repositories = NULL,
-                           local = identical(record$Source, "Local")) {
+# renv copies these fields into DESCRIPTION for verified archives.
+.policy_archive_fields <- function(record) {
+  keys <- intersect(c("SHA256", "MD5sum"), names(record))
+  fields <- lapply(record[keys], tolower)
+  if (length(keys)) names(fields) <- paste0("RemoteArchive", keys)
+  fields
+}
+
+# The archive may have left the cellar since installation. A missing
+# digest is unverified, whereas a recorded mismatch is a known conflict.
+.policy_archive_identity <- function(desc, record) {
+  if (!isTRUE(record$Source %in% c("Local", "Cellar", "Repository")) ||
+      .policy_git(record) || !identical(unname(desc["Version"]), record$Version)) return(TRUE)
+  fields <- .policy_archive_fields(record)
+  all(vapply(names(fields), function(key) tolower(desc[key]) == fields[[key]], FALSE))
+}
+
+.policy_origin <- function(desc, record, repository, bioc, path = NULL, repositories = NULL) {
   if (!identical(unname(desc["Package"]), record$Package) ||
-      !.policy_built(desc, .policy_installed_files(path))) return(FALSE)
-  if (local && !.policy_git(record)) {
-    for (key in intersect(c("SHA256", "MD5sum"), names(record))) {
-      digest <- unname(desc[paste0("RemoteArchive", key)])
-      if (is.na(digest) || !identical(digest, tolower(record[[key]]))) return(FALSE)
-    }
-  }
+      !.policy_built(desc, .policy_installed_files(path)) ||
+      !isTRUE(.policy_archive_identity(desc, record))) return(FALSE)
   if (identical(record$Source, "Local") && identical(record$RemoteType, "local")) {
     return(!is.na(record$RemoteUrl) && identical(unname(desc["Version"]), record$Version) &&
              identical(unname(desc["RemoteType"]), "local") &&
@@ -480,8 +491,7 @@
   matches <- function(desc, pkg, path) {
     if (pkg == "renv") return(!is.null(pin) && identical(normalizePath(path, winslash = "/"), pin))
     !is.null(records[[pkg]]) &&
-      .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path, repositories,
-                     local = pkg %in% names(local))
+      .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path, repositories)
   }
   deps <- lapply(records, .policy_deps)
   versions <- vapply(records, "[[", "", "Version")
@@ -618,9 +628,9 @@
           rec$RemoteType <- "standard"
           rec$RemoteRepos <- origin
         }
-        # renv copies Remote fields into DESCRIPTION. Record only verified archive digests.
-        if (!git) for (key in intersect(c("SHA256", "MD5sum"), names(rec))) {
-          rec[[paste0("RemoteArchive", key)]] <- tolower(rec[[key]])
+        if (!git) {
+          fields <- .policy_archive_fields(rec)
+          rec[names(fields)] <- fields
         }
         rec$Path <- path
         rec$Source <- "Local"

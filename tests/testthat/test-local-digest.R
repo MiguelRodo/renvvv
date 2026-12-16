@@ -6,6 +6,7 @@ test_that("warm restores respect changed checksums at unchanged archive paths", 
   cellar <- file.path(sb$project, "renv", "cellar")
   dir.create(cellar, recursive = TRUE)
   lock <- fx$cases$consistent
+  lock$R$Repositories$CRAN <- .recovery_file_url(sb$root)
   lock$Packages <- lock$Packages[c("dcABefore", "dcZAfter")]
   lock$Packages$dcABefore$Source <- "Local"
   lock$Packages$dcABefore$Repository <- NULL
@@ -35,6 +36,32 @@ test_that("warm restores respect changed checksums at unchanged archive paths", 
     }
   }
   expect_identical(restore()$attempts, 0L)
+  path <- file.path(sb$library, "dcZAfter")
+  status <- function() .status_source(path, lock$Packages$dcZAfter, lock)
+  expect_identical(status(), "match")
+  pin <- lock$Packages$dcZAfter
+  lock$Packages$dcZAfter$MD5sum <- strrep("0", 32L)
+  expect_identical(status(), "different")
+  moved <- file.path(sb$root, basename(archives[2L]))
+  stopifnot(file.rename(archives[2L], moved))
+  expect_identical(status(), "different")
+  expect_identical(restore()$status, "partial")
+  expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "second")
+  lock$Packages$dcZAfter <- pin
+  expect_identical(restore()$attempts, 0L)
+
+  # A repository build needs evidence for every locked digest.
+  lock$Packages$dcZAfter$SHA256 <- .policy_sha256(moved)
+  expect_identical(status(), "unverified")
+  expect_identical(restore()$status, "partial")
+  contrib <- file.path(sb$root, "src", "contrib")
+  dir.create(contrib, recursive = TRUE)
+  stopifnot(file.rename(moved, file.path(contrib, basename(moved))))
+  expect_identical(restore()$status, "complete")
+  expect_identical(status(), "match")
+  expect_identical(restore()$attempts, 0L)
+  expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "second")
+
   path <- file.path(sb$library, "dcABefore")
   pin <- lock$Packages$dcABefore
   pin$RemoteType <- "local"
