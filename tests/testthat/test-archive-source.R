@@ -160,12 +160,18 @@ test_that("verified direct source builds populate an empty cache for offline res
   plan <- .source_requests
   install_during_publication <- function(...) {
     expect_true(file.rename(version, waiting))
+    published <- FALSE
     testthat::local_mocked_bindings(.source_requests = function(...) {
       records <- plan(...)
-      stopifnot(file.rename(waiting, version))
+      if (!published) {
+        stopifnot(file.rename(waiting, version))
+        published <<- TRUE
+      }
       records
     })
-    install(...)
+    result <- install(...)
+    expect_true(published)
+    result
   }
   rebuilds <- list(TRUE, c("other", pkg), "*", c("other", NA_character_))
   for (rebuild in rebuilds) {
