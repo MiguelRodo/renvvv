@@ -1032,6 +1032,11 @@
     # Disposable probes verify cache links. Publication follows the target drive.
     old_links <- options(renv.config.cache.symlinks = warming || !copy_cache)
     on.exit(options(old_links), add = TRUE)
+    # Strict restore can still add optional DESCRIPTION Remotes outside the plan.
+    if (!pak) {
+      old_remotes <- options(renv.config.install.remotes = FALSE)
+      on.exit(options(old_remotes), add = TRUE)
+    }
     options(renv.config.pak.enabled = pak)
     Sys.setenv(RENV_CONFIG_PAK_ENABLED = if (pak) "TRUE" else "FALSE")
     label <- if (pak) "pak" else "native renv"
