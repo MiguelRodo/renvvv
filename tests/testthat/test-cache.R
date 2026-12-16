@@ -570,6 +570,9 @@ test_that("restore and update retries inspect the explicit target", {
 })
 
 test_that("default installation does not consult the cache", {
+  paths <- .libPaths()
+  .libPaths(c(.recovery_sandbox()$library, paths))
+  on.exit(.libPaths(paths), add = TRUE, after = FALSE)
   installed <- NULL
   testthat::local_mocked_bindings(
     .renv_install_cached = function(...) stop("Unexpected cache lookup"),
@@ -722,6 +725,9 @@ test_that("global cache opt-out reaches install, update and isolated workers", {
 })
 
 test_that("public restore and update forward cache preference", {
+  paths <- .libPaths()
+  .libPaths(c(.recovery_sandbox()$library, paths))
+  on.exit(.libPaths(paths), add = TRUE, after = FALSE)
   preferences <- logical()
   testthat::local_mocked_bindings(
     .check_renv_activation = function() NULL,
@@ -962,6 +968,9 @@ test_that("empty cache uses fallback despite an installed package", {
 })
 
 test_that("cache preference rejects incompatible options before any changes", {
+  paths <- .libPaths()
+  .libPaths(c(.recovery_sandbox()$library, paths))
+  on.exit(.libPaths(paths), add = TRUE, after = FALSE)
   expect_error(renvvv_restore(prefer_cache = TRUE, transactional = TRUE),
                "cannot be combined")
   expect_error(renvvv_update(prefer_cache = TRUE, transactional = TRUE),
