@@ -417,11 +417,21 @@ renvvv_update <- renv3_update
   args[!duplicated(names(args))]
 }
 
-# Bare names are only safe for repository packages. The legacy installer
+# The legacy installer reduces GitHub references to owner/package and
 # cannot express generic Git references from an update lock.
 .update_supported <- function(rec, staged = TRUE) {
   if (!is.null(rec$Path)) return(FALSE)
-  if (identical(rec$Source, "GitHub")) return(staged || !is.null(rec$RemoteUsername))
+  if (identical(rec$Source, "GitHub")) {
+    if (staged) return(TRUE)
+    return(.update_scalar(rec$RemoteUsername, "^[A-Za-z0-9-]+$") &&
+             !is.null(rec$RemoteRepo) && identical(rec$RemoteRepo, rec$Package) &&
+             (is.null(rec$RemoteType) || identical(rec$RemoteType, "github")) &&
+             (is.null(rec$RemoteHost) || identical(rec$RemoteHost, "api.github.com")) &&
+             (is.null(rec$RemoteRef) || identical(rec$RemoteRef, "HEAD")) &&
+             is.null(rec$RemoteSubdir) && is.null(rec$RemoteUrl) &&
+             (is.null(rec$RemotePkgRef) ||
+                identical(rec$RemotePkgRef, paste0(rec$RemoteUsername, "/", rec$Package))))
+  }
   if (!is.null(rec$RemoteUsername)) return(FALSE)
   if (isTRUE(rec$Source %in% c("git", "Git"))) {
     return(staged && (is.null(rec$RemoteType) || identical(rec$RemoteType, "git")) &&

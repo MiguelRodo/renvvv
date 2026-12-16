@@ -191,3 +191,36 @@ test_that("Bioconductor resolution must agree with installed provenance", {
   write(Repository = "CRAN")
   expect_false(.update_source_matches(path, record, "3.21"))
 })
+
+test_that("legacy updates stage GitHub records that owner/package cannot express", {
+  sb <- .recovery_sandbox()
+  sha <- strrep("a", 40)
+  gh <- .update_github_fixture(sha)
+  args <- list(project = sb$project, library = sb$library,
+               lockfile = list(Packages = list(dcABefore = gh)))
+  requests <- character()
+  testthat::local_mocked_bindings(
+    install = function(packages, ...) {
+      requests <<- c(requests, unname(packages))
+      invisible(NULL)
+    },
+    .package = "renv"
+  )
+  renv3_update(backend = NULL, args_update = args, prefer_binaries = FALSE)
+  expect_identical(unique(requests), paste0("owner/mono/R/pkg@", sha))
+  expect_error(renv3_update(backend = NULL, args_update = args, prompt = TRUE),
+               "requires staged updates")
+})
+
+test_that("only plain public GitHub HEAD requests fit the legacy updater", {
+  gh <- .update_github_fixture("HEAD")
+  gh$RemoteRepo <- gh$Package
+  gh$RemoteSubdir <- NULL
+  expect_true(.update_supported(gh, staged = FALSE))
+  for (change in list(list(RemoteRef = "main"), list(RemoteRepo = "mono"),
+                      list(RemoteSubdir = "R/pkg"), list(RemoteHost = "ghe.example.org"),
+                      list(RemoteType = "gitlab"), list(RemoteRepo = NULL),
+                      list(RemotePkgRef = "owner/dcABefore@*release"))) {
+    expect_false(.update_supported(utils::modifyList(gh, change), staged = FALSE))
+  }
+})
