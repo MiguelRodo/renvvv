@@ -85,8 +85,11 @@
 
 .policy_is_bioc <- function(record, repository, bioc, repositories) {
   identical(record$Source, "Bioconductor") ||
-    (!is.null(bioc) && (repository %in% .policy_bioc_repos(bioc, repositories) ||
-                        isTRUE(startsWith(repository, "https://bioconductor.org/"))))
+    (!is.null(bioc) && .policy_bioc_origin(repository, .policy_bioc_repos(bioc, repositories)))
+}
+
+.policy_bioc_origin <- function(repository, channels) {
+  repository %in% channels || isTRUE(startsWith(repository, "https://bioconductor.org/"))
 }
 
 # NA distinguishes missing or malformed revision evidence from a known conflict.

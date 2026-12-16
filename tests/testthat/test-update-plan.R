@@ -399,16 +399,20 @@ test_that("preview cannot verify a locked Bioconductor package by name on CRAN",
   sb <- .recovery_sandbox()
   fx <- .recovery_update_fixture()
   mirror <- "https://mirror.invalid/packages/3.20/data/annotation"
-  lock <- list(R = list(Repositories = list(CRAN = fx$new, BioCann = mirror)),
-               Bioconductor = list(Version = "3.20"))
-  for (origin in c("BioCsoft", "BioCann", mirror, .policy_bioc_repos("3.20")[["BioCexp"]])) {
-    lock$Packages <- list(dcUp = list(Package = "dcUp", Version = "1.0.0",
-                                      Source = "Repository", Repository = origin))
-    args <- list(project = sb$project, library = sb$library, lockfile = lock,
-                 repos = c(CRAN = fx$new))
-    result <- renv3_update(check = TRUE, args_update = args)
-    expect_identical(result$status, "partial")
-    expect_identical(result$packages[[1L]]$outcome, "unverified")
-    expect_null(result$packages[[1L]]$candidate)
+  repos <- list(CRAN = fx$new, BioCsoft = "file:///packages/3.20/bioc", BioCann = mirror)
+  origins <- c("BioCsoft", "BioCann", mirror, "Bioconductor 3.20",
+               .policy_bioc_repos("3.20")[["BioCexp"]])
+  for (release in list("3.20", NULL, "3.21")) {
+    lock <- list(R = list(Repositories = repos), Bioconductor = list(Version = release))
+    for (origin in origins) {
+      lock$Packages <- list(dcUp = list(Package = "dcUp", Version = "1.0.0",
+                                        Source = "Repository", Repository = origin))
+      args <- list(project = sb$project, library = sb$library, lockfile = lock,
+                   repos = c(CRAN = fx$new))
+      result <- renv3_update(check = TRUE, args_update = args)
+      expect_identical(result$status, "partial")
+      expect_identical(result$packages[[1L]]$outcome, "unverified")
+      expect_null(result$packages[[1L]]$candidate)
+    }
   }
 })

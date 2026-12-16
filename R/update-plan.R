@@ -91,21 +91,21 @@
   if (is.null(repos)) repos <- renv::config$repos.override()
   if (is.null(repos)) repos <- getOption("repos")
   roots <- setdiff(names(records), skip)
-  bioc <- lock$Bioconductor$Version
-  if (!is.null(bioc)) {
+  if (!is.null(lock)) {
     locked <- .policy_repositories(lock)
-    labels <- c(names(.policy_bioc_repos(bioc)), paste("Bioconductor", bioc))
+    channels <- .policy_bioc_repos(lock$Bioconductor$Version, locked)
   }
   plain <- Filter(function(pkg) {
     rec <- records[[pkg]]
     if (!identical(rec$Source, "Repository") || !is.null(rec$RemoteUsername) ||
         !is.null(rec$Path)) return(FALSE)
-    if (is.null(bioc)) return(TRUE)
-    # A CRAN namesake cannot verify a locked Bioconductor source.
-    if (isTRUE(rec$Repository %in% labels)) return(FALSE)
+    if (is.null(lock)) return(TRUE)
+    # A missing or conflicting release still cannot justify a CRAN namesake.
+    if (isTRUE(rec$Repository %in% names(channels)) ||
+        isTRUE(grepl("^Bioconductor( |$)", rec$Repository))) return(FALSE)
     origin <- .recovery_record_repository(rec, locked)
     if (is.na(origin) && !is.null(rec$Repository)) origin <- rec$Repository
-    !.policy_is_bioc(rec, origin, bioc, locked)
+    !.policy_bioc_origin(origin, channels)
   }, roots)
   source <- if (length(plain)) .update_index(repos, "source")
   binaries <- if (length(roots)) {
