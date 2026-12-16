@@ -272,7 +272,8 @@ renv3_update <- function(github = TRUE,
     }
     if (!isTRUE(prefer_cache) && !isTRUE(biocmanager_install)) {
       return(invisible(.renv_update_recover(
-        lock_packages, selection, split_depth = split_depth, github = github, lock = lock_args$lockfile,
+        lock_packages = lock_packages, selection = selection, split_depth = split_depth,
+        github = github, lock = lock_args$lockfile,
         non_github = non_github, skip = skip, args_update = args_update,
         args_install = args_install, prefer_binaries = prefer_binaries,
         ncpus = ncpus, details = details, types = types
