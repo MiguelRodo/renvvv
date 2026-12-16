@@ -289,6 +289,10 @@ renv3_restore <- function(github = TRUE,
       result$scope <- scope
       return(invisible(result))
     }
+    # Keep optional fields and DESCRIPTION Remotes outside the selected lock closure.
+    old_scope <- options(renv.settings.package.dependency.fields = .strong_fields,
+                         renv.config.install.remotes = FALSE)
+    on.exit(options(old_scope), add = TRUE)
   }
   excluded <- if (isTRUE(non_github)) skip else names(lock$Packages)
   lock <- .restore_repositories(lock, .repository_override(args_restore$repos), excluded)
