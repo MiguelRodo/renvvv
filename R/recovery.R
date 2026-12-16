@@ -2261,19 +2261,19 @@ renvvv_prewarm <- renv3_prewarm
     invisible(failure)
   }
   updatable <- function(batch) Filter(function(name) {
-    if (repository[[name]]) return(TRUE)
-    if (!present(name)) return(FALSE)
+    if (!present(name)) return(repository[[name]])
     record <- lockfile_packages[[name]]
-    # Native update resolves installed GitHub metadata before we can verify it.
+    # Native update resolves installed remotes before we can verify the result.
+    d <- as.list(read.dcf(file.path(stage, name, "DESCRIPTION"))[1L, ])
     if (identical(record$Source, "GitHub")) {
-      path <- file.path(stage, name, "DESCRIPTION")
-      d <- as.list(read.dcf(path)[1L, ])
-      if (!.update_github_location_matches(record, d)) {
-        held[[name]] <<- "installed GitHub location does not match the locked source"
-        return(FALSE)
-      }
+      matches <- .update_github_location_matches(record, d)
+    } else if (isTRUE(record$Source %in% c("git", "Git"))) {
+      matches <- .update_git_location_matches(record, d)
+    } else {
+      matches <- !isTRUE(tolower(d$RemoteType) %in% c("git", "git2r", "xgit", "github", "gitlab", "bitbucket"))
     }
-    TRUE
+    if (!matches) held[[name]] <<- "installed Git location does not match the locked source"
+    matches
   }, batch)
 
   if (selection$selected == "pak") {

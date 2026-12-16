@@ -118,8 +118,7 @@
   if (identical(record$Source, "Repository")) return(TRUE)
   d <- as.list(read.dcf(file.path(path, "DESCRIPTION"))[1L, ])
   if (record$Source %in% c("git", "Git")) {
-    return(identical(d$RemoteType, "git") && identical(d$RemoteUrl, record$RemoteUrl) &&
-             identical(d$RemoteSubdir, record$RemoteSubdir) &&
+    return(.update_git_location_matches(record, d) &&
              isTRUE(grepl("^[[:xdigit:]]{40}$", d$RemoteSha)) &&
              (is.null(record$RemoteRef) ||
                (identical(d$RemoteRef, record$RemoteRef) && .update_branch_tip(record, d$RemoteSha))))
