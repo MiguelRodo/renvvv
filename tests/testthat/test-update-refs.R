@@ -14,8 +14,9 @@ test_that("native GitHub installs publish resolved refs only at the locked commi
   path <- file.path(sb$project, "renv.lock")
   renv::lockfile_write(lock, path)
   hash <- tools::md5sum(path)
-  testthat::local_mocked_bindings(install = function(packages, library, ...) {
+  testthat::local_mocked_bindings(install = function(packages, library, include = NULL, ...) {
     name <- sub("/R/pkg.*", "", sub("^.*org/", "", packages[[1]]))
+    stopifnot(identical(unname(include), name))
     archive <- file.path(fx$workspace, "repo/src/contrib", paste0(name, "_1.0.0.tar.gz"))
     utils::install.packages(archive, lib = library, repos = NULL, type = "source", quiet = TRUE)
     file <- file.path(library, name, "DESCRIPTION")

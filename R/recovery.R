@@ -2191,6 +2191,16 @@ renvvv_prewarm <- renv3_prewarm
     if ("exclude" %in% names(formals(fun))) {
       call_args$exclude <- union(call_args$exclude, c(skip, "renv"))
     }
+    remote <- batch[!repository[batch]]
+    # renv resolves the direct name from DESCRIPTION before expanding dependencies.
+    if (kind == "install" && length(remote)) {
+      if (!"include" %in% names(formals(fun))) {
+        held[[batch]] <<- "this renv cannot restrict remote installs by package name"
+        return(invisible())
+      }
+      if (length(call_args$include) && !batch %in% call_args$include) return(invisible())
+      call_args$include <- batch
+    }
     before <- vapply(batch, commit, "")
     if (!is.null(report)) {
       event <- length(report$events) + 1L
@@ -2198,7 +2208,13 @@ renvvv_prewarm <- renv3_prewarm
         if (length(report$events) >= event) report$events[[event]]$packages <- I(unname(batch))
       })
     }
-    remote <- batch[!repository[batch]]
+    # Native update has no include argument and may adopt a new direct name.
+    origin <- function(pkg) .recovery_origin(file.path(stage, pkg))
+    origins <- character()
+    if (backend == "native" && kind == "update" && length(remote)) {
+      origins <- vapply(remote, origin, "")
+      origins <- origins[grepl("^(git|github):", origins)]
+    }
     bioc_batch <- backend == "pak" && any(startsWith(packages, "bioc::"))
     result <- NULL
     failure <- tryCatch({
@@ -2248,6 +2264,14 @@ renvvv_prewarm <- renv3_prewarm
         }
       }
       return(invisible())
+    }
+    if (length(origins)) {
+      for (pkg in setdiff(changes(), remote)) {
+        renamed <- names(origins)[origins == origin(pkg)]
+        if (!length(renamed)) next
+        revert(pkg, "unexpected package name for the requested remote")
+        held[renamed] <<- paste("remote now resolves to", pkg)
+      }
     }
     changed <- remote[!mapply(identical, vapply(remote, commit, ""), before[remote])]
     checked <- if (completed) remote[vapply(remote, present, FALSE)] else changed

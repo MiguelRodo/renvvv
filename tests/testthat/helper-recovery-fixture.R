@@ -273,13 +273,14 @@
 # (https://fixture.invalid/org/ -> file://...). dcRemote 1.0.0 starts at
 # commit `first` (fixture() returns "A"); `advance()` pushes a second commit
 # at the same version (returning "B") and returns its SHA.
-.recovery_git_fixture <- function(env = parent.frame(), subdir = NULL) {
+.recovery_git_fixture <- function(env = parent.frame(), subdir = NULL, imports = NULL) {
   if (!nzchar(Sys.which("git"))) testthat::skip("git is required for the remote fixture")
   workspace <- normalizePath(tempfile("renvvv-git-"), winslash = "/", mustWork = FALSE)
   src <- file.path(workspace, "src")
   pkg <- if (is.null(subdir)) src else file.path(src, subdir)
   dir.create(file.path(pkg, "R"), recursive = TRUE)
   writeLines(c("Package: dcRemote", "Version: 1.0.0", "Title: Remote Fixture",
+               if (!is.null(imports)) paste("Imports:", imports),
                "Description: Synthetic remote fixture.", "Author: Fixture Author",
                "Maintainer: Fixture Author <fixture@example.invalid>", "License: CC0"),
              file.path(pkg, "DESCRIPTION"))
@@ -300,7 +301,9 @@
   first <- commit("A")
   bare <- file.path(workspace, "dcRemote.git")
   stopifnot(system2("git", c("clone", "-q", "--bare", shQuote(src), shQuote(bare))) == 0L)
-  advance <- function() {
+  advance <- function(package = "dcRemote") {
+    path <- file.path(pkg, "DESCRIPTION")
+    writeLines(sub("^Package: .*", paste("Package:", package), readLines(path)), path)
     second <- commit("B")
     git("push", "-q", shQuote(bare), "main")
     second

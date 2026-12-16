@@ -649,6 +649,40 @@ test_that("update recovery updates an installed git remote at the same version",
   )
 })
 
+test_that("update recovery rejects a renamed git package without losing independent installs", {
+  .recovery_skip()
+  existing <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  remote <- .recovery_git_fixture(imports = "dcZAfter")
+  lock <- fx$cases$consistent
+  lock$Packages <- list(
+    dcRemote = list(Package = "dcRemote", Version = "1.0.0", Source = "git", RemoteType = "git",
+                    RemoteUrl = remote$url, RemoteRef = "main", RemoteSha = remote$first),
+    dcABefore = lock$Packages$dcABefore
+  )
+  path <- file.path(existing$project, "renv.lock")
+  lock_md5 <- .recovery_write_lock(lock, path)
+  run <- function(sb) .recovery_update_public(sb, list(new = fx$repo), backend = "native", details = TRUE)
+  run(existing)
+  expect_identical(.recovery_run_fixture(existing$library, "dcRemote"), "A")
+  expect_identical(.recovery_run_fixture(existing$library, "dcZAfter"), "1.0.0")
+
+  remote$advance("dcOther")
+  result <- run(existing)
+  expect_false(dir.exists(file.path(existing$library, "dcOther")))
+  expect_identical(.recovery_run_fixture(existing$library, "dcRemote"), "A")
+  expect_identical(unname(tools::md5sum(path)), lock_md5)
+
+  sb <- .recovery_sandbox()
+  path <- file.path(sb$project, "renv.lock")
+  lock_md5 <- .recovery_write_lock(lock, path)
+  result <- run(sb)
+  expect_identical(.recovery_rows(result)$dcRemote$outcome, "missing")
+  expect_false(dir.exists(file.path(sb$library, "dcOther")))
+  expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+  expect_identical(unname(tools::md5sum(path)), lock_md5)
+})
+
 test_that("update recovery installs an absent pinned git subdirectory", {
   .recovery_skip()
   sb <- .recovery_sandbox()

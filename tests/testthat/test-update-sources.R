@@ -212,16 +212,18 @@ test_that("legacy updates stage GitHub records that owner/package cannot express
   gh <- .update_github_fixture(sha)
   args <- list(project = sb$project, library = sb$library,
                lockfile = list(Packages = list(dcABefore = gh)))
-  requests <- character()
+  requests <- includes <- character()
   testthat::local_mocked_bindings(
-    install = function(packages, ...) {
+    install = function(packages, include = NULL, ...) {
       requests <<- c(requests, unname(packages))
+      includes <<- c(includes, unname(include))
       invisible(NULL)
     },
     .package = "renv"
   )
   renv3_update(backend = NULL, args_update = args, prefer_binaries = FALSE)
   expect_identical(unique(requests), paste0("owner/mono/R/pkg@", sha))
+  expect_identical(unique(includes), gh$Package)
   expect_error(renv3_update(backend = NULL, args_update = args, prompt = TRUE),
                "requires staged updates")
 })
@@ -253,7 +255,7 @@ test_that("GitHub updates keep the locked host across legacy, pak and native ret
     .backend_pak_libraries = function(library, pak, dir) library
   )
   testthat::local_mocked_bindings(
-    install = function(packages, ...) {
+    install = function(packages, include = NULL, ...) {
       installs <<- c(installs, unname(packages))
       invisible(NULL)
     },
