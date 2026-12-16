@@ -743,10 +743,17 @@
   linked <- tryCatch(
     .provision_attempt(report, pkg_names, library, "renv-cache", "cache", {
       # Link rather than copy, as for a project library.
-      old_options <- options(renv.cache.linkable = TRUE)
+      opts <- list(renv.cache.linkable = TRUE)
+      args <- list(paste0(names(versions), "@", versions), library = stage,
+                   project = constraints$project, prompt = FALSE)
+      if (!is.null(constraints$allowed)) {
+        # The selected closure already contains every permitted dependency.
+        args$dependencies <- FALSE
+        opts$renv.config.install.remotes <- FALSE
+      }
+      old_options <- options(opts)
       tryCatch(
-        renv::install(paste0(names(versions), "@", versions), library = stage,
-                      project = constraints$project, prompt = FALSE),
+        do.call(renv::install, args),
         finally = options(old_options)
       )
       stats::setNames(as.list(versions), names(versions))

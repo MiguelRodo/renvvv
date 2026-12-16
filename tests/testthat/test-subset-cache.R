@@ -4,6 +4,7 @@ test_that("cached alternatives cannot expand a selected restore", {
   fx <- .recovery_fixture()
   repo <- c(CRAN = fx$repo)
   old <- options(repos = repo, renv.config.repos.override = repo,
+                 renv.config.install.remotes = TRUE,
                  renv.config.pak.enabled = FALSE, renvvv.restore_policy = "prefer_cache")
   on.exit(options(old), add = TRUE)
   seed <- file.path(sb$root, "seed")
@@ -32,4 +33,5 @@ test_that("cached alternatives cannot expand a selected restore", {
   expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "1.0.0")
   expect_identical(result$status, "partial")
   expect_identical(tools::md5sum(path), before)
+  expect_true(getOption("renv.config.install.remotes"))
 })
