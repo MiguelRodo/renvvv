@@ -1,0 +1,96 @@
+test_that("implicit bounds, hard rules and empty selections stay distinct", {
+  sb <- .recovery_sandbox()
+  p <- sb$project
+  defaults <- renv3_policy(p)
+  expect_null(defaults$packages)
+  expect_false(defaults$explicit_limit)
+  expect_identical(defaults$limit, "minor")
+  expect_identical(renvvv_policy(p, "update")$limit, "major")
+  expect_identical(renv3_policy(p, limit = "minor")$explicit_limit, TRUE)
+  policy <- list(packages = "client", exclude = "other", skip = "dataPkg",
+                 limits = c(client = "major"), pins = list(client = list(version = "1.2")))
+  run <- renv3_policy(p, policy = policy, strict = TRUE, packages = character(),
+                      exclude = character(), skip = "other",
+                      pins = list(client = list(sha256 = strrep("A", 64))))
+  expect_identical(run$packages, character())
+  expect_identical(run$exclude, character())
+  expect_identical(run$skip, c("dataPkg", "other"))
+  expect_identical(run$limit, "exact")
+  expect_identical(run$limits, c(client = "exact"))
+  expect_identical(run$pins$client, list(version = "1.2", sha256 = strrep("a", 64)))
+  expect_identical(run$sources$pins$client, c(version = "policy", sha256 = "argument"))
+  expect_identical(run$sources$limit, "strict")
+  expect_identical(list.files(p), character())
+})
+
+test_that("project and one-off policies resolve setup phases for two profiles", {
+  skip_if_not_installed("jsonlite")
+  p <- .recovery_sandbox()$project
+  path <- file.path(p, "renvvv.json")
+  dir.create(file.path(p, "renv"))
+  writeLines("analysis", file.path(p, "renv/profile"))
+  old <- Sys.getenv("RENV_PROFILE", unset = NA)
+  on.exit(if (is.na(old)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = old))
+  Sys.unsetenv("RENV_PROFILE")
+  writeLines('{
+    "packages":["common"],
+    "pins":{"dataPkg":{"commit":"1234567890123456789012345678901234567890",
+      "source":{"Source":"GitHub","RemoteHost":"api.github.com","RemoteUsername":"team","RemoteRepo":"data"}}},
+    "operations":{"setup":{"exclude":["helper"]},"update":{"skip":["dataPkg"]}},
+    "profiles":{"analysis":{"packages":["client"],"operations":{"update":{"limits":{"client":"patch"}}}},
+                "ci":{"operations":{"restore":{"packages":[]}}}}
+  }', path)
+  before <- tools::md5sum(path)
+  restore <- renv3_policy(p, c("setup", "restore"))
+  expect_identical(restore$packages, "client")
+  expect_identical(restore$exclude, "helper")
+  expect_length(restore$skip, 0)
+  update <- renv3_policy(p, c("setup", "update"))
+  expect_identical(update$skip, "dataPkg")
+  expect_identical(update$limits, c(client = "patch"))
+  expect_identical(update$sources$limits[["client"]], "renvvv.json.profiles.analysis.operations.update")
+  expect_identical(update$pins, restore$pins)
+  expect_identical(update$pins$dataPkg$source$RemoteRepo, "data")
+  Sys.setenv(RENV_PROFILE = "ci")
+  expect_identical(renv3_policy(p)$packages, character())
+  expect_identical(renv3_policy(p, "populate")$packages, "common")
+  override <- list(profiles = list(ci = list(operations = list(restore = list(packages = "tool")))))
+  expect_identical(renv3_policy(p, policy = override)$packages, "tool")
+  expect_identical(renv3_policy(p, policy = override, packages = "last")$packages, "last")
+  expect_identical(renv3_policy(p, profile = "analysis")$packages, "client")
+  expect_identical(tools::md5sum(path), before)
+  expect_false(file.exists(file.path(p, "renv.lock")))
+})
+
+test_that("hard constraints cannot be silently loosened or contradicted", {
+  p <- .recovery_sandbox()$project
+  policy <- list(limit = "minor", limits = c(dataPkg = "patch"),
+                 pins = list(dataPkg = list(exact = TRUE, version = "1.0")))
+  expect_error(renv3_policy(p, policy = policy, limit = "major"), "relax")
+  expect_error(renv3_policy(p, policy = policy, limits = c(dataPkg = "minor")), "relax")
+  expect_error(renv3_policy(p, policy = policy, pins = list(dataPkg = list(version = "2.0"))), "Conflicting")
+  expect_identical(renv3_policy(p, policy = policy, limit = "exact")$limits, c(dataPkg = "exact"))
+  for (pin in list(list(exact = FALSE), list(version = "latest"), list(commit = "ab12"),
+                   list(sha256 = strrep("g", 64)), list(source = list(Source = "GitHub")),
+                   list(source = list(Source = "URL", RemoteUrl = "https://u:p@host/file")),
+                   list(commit = strrep("b", 40), source = list(Source = "Repository", Repository = "CRAN")))) {
+    expect_error(renv3_policy(p, pins = list(dataPkg = pin)), "pin")
+  }
+  expect_error(renv3_policy(p, operation = "updat"))
+  expect_error(renv3_policy(p, packages = c("ok", NA_character_)))
+  expect_error(renv3_policy(p, policy = list(profiles = list(unused = list(typo = "x")))))
+  expect_error(renv3_policy(p, policy = list(operations = list(typo = list(skip = "pkg")))))
+})
+
+test_that("malformed JSON cannot lose or disclose policy rules", {
+  skip_if_not_installed("jsonlite")
+  p <- .recovery_sandbox()$project
+  for (json in c('{"packages":null}', '{"skip":["a"],"skip":[]}', '[]',
+                 '{"pins":{"pkg":{"source":{"Source":"URL","RemoteUrl":"https://example.org/?token=secret"}}}}',
+                 '{"oops":"secret"')) {
+    writeLines(json, file.path(p, "renvvv.json"))
+    error <- tryCatch(renv3_policy(p), error = identity)
+    expect_s3_class(error, "error")
+    expect_false(grepl("secret", conditionMessage(error)))
+  }
+})
