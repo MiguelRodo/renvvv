@@ -185,7 +185,8 @@ fn site_paths_apply_before_renv_without_running_project_startup() {
         );
     }
     let status = json(command().arg("status"), "complete");
-    assert_eq!(status["libraries"][0], doctor["library"]);
+    assert_eq!(status["library_context"], "ambient");
+    assert_eq!(status["restore_target"], doctor["library"]);
     fs::write(
         &site,
         format!(
