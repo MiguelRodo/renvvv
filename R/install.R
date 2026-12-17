@@ -122,12 +122,20 @@ renv3_install <- function(packages,
                            exclude = NULL, skip = NULL,
                            policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   if (missing(backend) && missing(use_pak)) backend <- "auto"
+  backend <- .backend_args(backend, use_pak, !missing(use_pak))
   project <- args_install$project
   if (is.null(project)) project <- renv::project(default = getwd())
   rules <- .operation_policy("install", project, args_install$library, NULL,
                              policy, NULL, exclude, skip, limit, pins, limits)
   if (.policy_scoped(rules) || .policy_restricted(rules)) {
+    if (!isTRUE(use_pak) && !isFALSE(use_pak)) stop("use_pak must be TRUE or FALSE.")
     names <- vapply(packages, .extract_pkg_name, "")
+    # Direct install requests override saved roots, but nested calls keep
+    # the parent operation's scope.
+    if (is.null(getOption("renvvv.package.policy"))) {
+      rules$packages <- unname(names)
+      rules$sources$packages <- "argument"
+    }
     roots <- .policy_roots(names, rules)
     if (any(!packages[names %in% roots] %in% roots) || isTRUE(prompt) ||
         length(setdiff(names(args_install), c("project", "library", "repos")))) {
@@ -137,20 +145,31 @@ renv3_install <- function(packages,
     old_rules <- options(renvvv.package.policy = rules)
     on.exit(options(old_rules), add = TRUE)
     args <- .provision_target_args(args_install)
-    repos <- args$repos
-    if (is.null(repos)) repos <- getOption("repos")
+    repos <- .repository_override(args$repos)
     path <- renv::paths$lockfile(project = project)
-    lock <- if (file.exists(path)) renv::lockfile_read(path) else {
-      list(R = list(Repositories = as.list(repos)), Packages = list())
+    input <- if (file.exists(path)) renv::lockfile_read(path) else {
+      list(R = list(Repositories = as.list(getOption("repos"))), Packages = list())
     }
-    attr(lock, "renvvv.lockless") <- !file.exists(path)
-    target <- list(project = project, library = args$library, lockfile = lock)
+    attr(input, "renvvv.lockless") <- !file.exists(path)
+    lock <- input
+    if (!is.null(repos)) {
+      lock$Packages <- .policy_records(lock$Packages, rules)
+      lock <- .restore_repositories(.policy_apply_pins(lock), repos, rules$skip)
+      selected <- .policy_repositories(lock)
+      # A source pin fixes the URL behind its original repository label.
+      for (pkg in intersect(c(roots, names(lock$Packages)), names(rules$identities))) {
+        pin <- rules$identities[[pkg]]
+        if (!is.null(pin$origin) && !identical(.policy_record_repository(pin$source, selected), pin$origin)) {
+          stop("Repository selection conflicts with the source pin for ", pkg, ".", call. = FALSE)
+        }
+      }
+    }
+    target <- list(project = project, library = args$library, lockfile = lock, repos = repos)
     result <- .populate_locked(target, prefer_binaries, ncpus, TRUE, TRUE, NULL, FALSE,
-                               unname(roots), backend = "native")
+                               unname(roots), backend = "native", input = input)
     result$operation <- "install"
     return(invisible(if (details) result else TRUE))
   }
-  backend <- .backend_args(backend, use_pak, !missing(use_pak))
   native_reason <- .check_operation_controls("install", args_install = args_install,
                                              backend = backend, use_pak = use_pak)
   if (!is.null(native_reason) && is.null(backend)) backend <- "native"
