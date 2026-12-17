@@ -536,7 +536,7 @@
   }
   # Plan prerequisites first. A candidate can also introduce an edge absent
   # from the lock. Revisit just the clients waiting on a changed version.
-  waiting <- upgrades <- unavailable <- list()
+  waiting <- upgrades <- unavailable <- rejected_versions <- list()
   if (policy == "exact_or_newer" && !is.null(library)) {
     upgrades <- attr(lock, "renvvv.upgrades", exact = TRUE)
     if (is.null(upgrades)) upgrades <- list()
@@ -606,7 +606,7 @@
               d$operator[i] %in% c(">=", ">") && is.null(needs) &&
               name %in% names(records) &&
               .upgradeable(records[[name]]) && !name %in% names(local) &&
-              !identical(unavailable[[pkg]]$candidate, unname(desc["Version"])) &&
+              !unname(desc["Version"]) %in% rejected_versions[[pkg]] &&
               (acquisition[[name]] %in% c("installed", "cache") || !is.null(upgrades[[name]]) ||
                (acquisition[[name]] == "source" && (!length(followup) || name %in% followup)))) {
             needs <<- list(package = name, client = pkg, operator = d$operator[i],
@@ -633,7 +633,7 @@
       installed <- read.dcf(file.path(bundled, "DESCRIPTION"))[1L, ]
       if (identical(unname(installed["Priority"]), "recommended") &&
           identical(unname(installed["Version"]), rec$Version) &&
-          matches(installed, pkg, bundled) && compatible(installed)) {
+          acceptable(unname(installed["Version"])) && matches(installed, pkg, bundled) && compatible(installed)) {
         desc <- installed
         reuse[pkg] <- bundled
         acquisition[pkg] <- "installed"
@@ -766,15 +766,21 @@
       if (!identical(previous, merged)) pending <- union(needs$package, pending)
     }
     if (is.null(desc) && !is.null(bound)) {
-      # Retry one fewer client at a time. Never relax the project's constraints.
-      requests <- .upgrade_requests(bound)
-      if (is.null(needs) && bound$client != "DESCRIPTION" && length(requests) > 1L) {
-        unavailable[[bound$client]] <- requests[[bound$client]]
-        requests[[bound$client]] <- NULL
+      # Reject only the candidate that needed this floor. Other versions
+      # of that client can require less, even when it was the sole client.
+      client <- bound$client
+      if (is.null(needs) && client != "DESCRIPTION" && length(bound$candidate) &&
+          !bound$candidate %in% rejected_versions[[client]]) {
+        rejected_versions[[client]] <- union(rejected_versions[[client]], bound$candidate)
+        requests <- .upgrade_requests(bound)
+        if (identical(records[[client]]$Version, bound$candidate)) {
+          unavailable[[client]] <- requests[[client]]
+        }
+        requests[[client]] <- NULL
         weaker <- Reduce(.upgrade_bound, requests, init = NULL)
-        weaker$constraints <- bound$constraints
+        if (!is.null(weaker)) weaker$constraints <- bound$constraints
         upgrades[[pkg]] <- weaker
-        pending <- union(pkg, pending)
+        pending <- union(c(pkg, client), pending)
       }
       next
     }
