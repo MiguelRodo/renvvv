@@ -170,7 +170,7 @@
     entries, list(package = "", condition = "", operator = "", version = ""), perl = TRUE
   )
   if (anyNA(parsed$package)) {
-    bad <- sub("[[:space:](].*$", "", entries[is.na(parsed$package)])
+    bad <- sub("[[:space:](<>=!].*$", "", entries[is.na(parsed$package)])
     attr(parsed, "rejected") <- bad[grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", bad)]
   }
   parsed
