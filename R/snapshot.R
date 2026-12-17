@@ -56,7 +56,8 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   if (!length(library) || any(!dir.exists(library))) stop("Expected existing snapshot libraries.")
   library <- unique(normalizePath(library, winslash = "/", mustWork = TRUE))
   if (dir.exists(target) || .recovery_is_link(target)) stop("Unsafe lockfile destination.")
-  rules <- .operation_policy("snapshot", project, library, NULL, policy, packages,
+  baseline <- if (file.exists(target)) renv::lockfile_read(target)
+  rules <- .operation_policy("snapshot", project, library, baseline, policy, packages,
                              exclude, skip, limit, pins, limits)
   old_rules <- options(renvvv.package.policy = rules)
   on.exit(options(old_rules), add = TRUE)
@@ -90,7 +91,6 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       # Unnamed remotes may supply a package unrelated to the repository
       # name. A read-only snapshot cannot resolve that identity online.
       recommended <- if (!any(names(remotes) == "")) setdiff(.snapshot_recommended(), names(remotes))
-      previous_lock <- if (file.exists(target)) renv::lockfile_read(target)
     }
     dependencies <- list()
     if (type %in% c("explicit", "implicit", "packrat") && length(desc)) {
@@ -130,16 +130,16 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     for (pkg in reported) {
       location <- .snapshot_location(pkg, library, loaded, attached)
       result$locations[[pkg]] <- location
-      if (is.null(snapshot$Packages[[pkg]])) next
-      if (!pkg %in% rules$skip && !.policy_snapshot_ok(pkg, location$library)) {
+      if (is.null(snapshot$Packages[[pkg]]) || pkg %in% rules$skip) next
+      if (!.policy_snapshot_ok(pkg, location$library)) {
         result$omitted[pkg] <- "Installed identity does not satisfy the package policy."
         next
       }
       if (use_system && identical(location$library, .Library) && !.Library %in% default) {
-        locked <- previous_lock$Packages[[pkg]]
+        locked <- baseline$Packages[[pkg]]
         if (!pkg %in% recommended || .policy_git(locked) || .policy_archive_pinned(locked) ||
             (!is.null(locked) && !.policy_cran_mirror(
-              .policy_record_repository(locked, .policy_repositories(previous_lock))))) {
+              .policy_record_repository(locked, .policy_repositories(baseline))))) {
           result$omitted[pkg] <- "System package cannot supply the requested source."
           next
         }
@@ -153,19 +153,28 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       }
     }
     snapshot$Packages[names(result$omitted)] <- NULL
+    keep <- character()
     if (guarded) {
-      baseline <- if (file.exists(target)) renv::lockfile_read(target)
       snapshot$Packages[rules$skip] <- NULL
       protected <- union(c(rules$skip, rules$exclude), names(rules$pins))
-      keep <- intersect(names(baseline$Packages), setdiff(protected, names(snapshot$Packages)))
-      snapshot$Packages[keep] <- baseline$Packages[keep]
+      # A freshly selected dependency brings its own closure. For the rest,
+      # follow the locked records, even if they are absent from the library.
+      absent <- setdiff(names(baseline$Packages), names(snapshot$Packages))
+      keep <- .policy_pending(baseline$Packages[absent], setdiff(absent, protected))
+      if (length(keep)) {
+        snapshot <- .snapshot_retain(snapshot, baseline, keep)
+        for (pkg in keep) {
+          record <- baseline$Packages[[pkg]]
+          dependencies[[pkg]] <- rbind(.policy_deps(record), .recovery_hard_deps(record$Requirements))
+        }
+      }
     }
     records <- snapshot$Packages
     missing <- setdiff(requested, c(names(records), names(result$omitted)))
     if (length(missing)) result$omitted[missing] <- "No installed record found"
     versions <- c(base, vapply(records, `[[`, character(1), "Version"))
     for (pkg in names(dependencies)) {
-      problems <- .snapshot_unresolved(dependencies[[pkg]], versions, ignored)
+      problems <- .snapshot_unresolved(dependencies[[pkg]], versions, if (!pkg %in% keep) ignored)
       if (length(problems)) result$unresolved[[pkg]] <- problems
     }
     incomplete <- length(result$omitted) || length(result$unresolved) ||
@@ -200,6 +209,46 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
 #' @rdname renv3_snapshot
 #' @export
 renvvv_snapshot <- renv3_snapshot
+
+# Keep protected records verbatim. When repository names collide, give
+# the fresh records a distinct label for their own repository.
+.snapshot_retain <- function(snapshot, baseline, keep) {
+  retained <- baseline$Packages[keep]
+  locked <- vapply(unlist(baseline$R$Repositories), .recovery_url, "")
+  fresh <- vapply(unlist(snapshot$R$Repositories), .recovery_url, "")
+  for (record in retained) {
+    if (identical(record$Source, "Bioconductor")) {
+      release <- baseline$Bioconductor$Version
+      if (is.null(release) || (!is.null(snapshot$Bioconductor$Version) &&
+          !identical(snapshot$Bioconductor$Version, release))) {
+        stop("Cannot preserve the locked Bioconductor release.")
+      }
+      snapshot$Bioconductor <- baseline$Bioconductor
+    }
+    if (!identical(record$Source, "Repository")) next
+    url <- .recovery_record_repository(record, locked)
+    if (is.na(url) || (!is.null(record$RemoteRepos) &&
+        !identical(.recovery_url(record$RemoteRepos), url))) {
+      stop("Cannot preserve the locked repository for ", record$Package, ".")
+    }
+    label <- record$Repository
+    if (!label %in% names(locked)) label <- names(locked)[match(url, locked)]
+    if (label %in% names(fresh) && !identical(fresh[[label]], url)) {
+      alias <- utils::tail(make.unique(c(names(fresh), names(locked), label)), 1L)
+      fresh[alias] <- fresh[[label]]
+      for (pkg in names(snapshot$Packages)) {
+        if (identical(snapshot$Packages[[pkg]]$Repository, label)) {
+          snapshot$Packages[[pkg]]$Repository <- alias
+        }
+      }
+    }
+    fresh[label] <- url
+  }
+  snapshot$R$Repositories <- as.list(fresh)
+  if (length(fresh)) .recovery_scope(list(R = snapshot$R), required = TRUE)
+  snapshot$Packages[keep] <- retained
+  snapshot
+}
 
 # A checkout may retain the startup hook but lack its renv directory.
 # Never source project code to decide which library to use.
