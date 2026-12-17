@@ -40,6 +40,9 @@
       for (field in required) if (is.null(pin[[field]])) pin[[field]] <- "locked"
       if (!is.null(record$MD5sum)) pin$md5 <- tolower(record$MD5sum)
     }
+    # For Git, an omitted subdirectory means the root, not a wildcard.
+    moved <- is.list(pin$source) && .policy_git(pin$source) &&
+      !identical(pin$source$RemoteSubdir, source$RemoteSubdir)
     evidence <- character()
     for (field in intersect(names(locked), names(pin))) {
       value <- locked[[field]]
@@ -60,7 +63,7 @@
           isTRUE(match(layer, order) > match(layers["exact"], order))
         if (strict || (exact && !override)) {
           if (field == "source") {
-            if (any(!vapply(names(pin$source), function(key) {
+            if (moved || any(!vapply(names(pin$source), function(key) {
               identical(pin$source[[key]], value[[key]])
             }, FALSE))) fail(field)
             pin$source <- value
@@ -76,7 +79,10 @@
       source <- .rule_pin(list(source = pin$source))$source
       type <- tolower(source$Source)
       if (type %in% c("repository", "bioconductor")) {
-        repositories <- .policy_repositories(lock)
+        # A session mirror can select a download location. It cannot prove
+        # which repository the original lock intended.
+        relative <- strict || exact || identical(evidence[["source"]], "lockfile")
+        repositories <- .policy_repositories(lock, fallback = if (!relative) getOption("repos"))
         if (type == "bioconductor") {
           pin$bioc <- lock$Bioconductor$Version
           if (is.null(pin$bioc)) fail("Bioconductor release")
@@ -86,6 +92,9 @@
           origin <- .policy_record_repository(source, repositories, pin$bioc)
         } else {
           origin <- .recovery_record_repository(source, repositories)
+          if (is.na(origin) && !is.null(source$RemoteRepos)) {
+            origin <- .recovery_url(source$RemoteRepos)
+          }
         }
         if (is.na(origin) || !grepl("^(https?|file)://", origin) || grepl("[?#@[:cntrl:]]", origin) ||
             (!is.null(source$RemoteRepos) && !identical(.recovery_url(source$RemoteRepos), origin))) {
@@ -103,7 +112,7 @@
     # from the original lock. Additional evidence alone is not a replacement.
     if (!is.null(record) && any(vapply(names(evidence), function(field) {
       if (field == "source") {
-        return(any(vapply(intersect(names(pin$source), names(locked$source)), function(key) {
+        return(moved || any(vapply(intersect(names(pin$source), names(locked$source)), function(key) {
           a <- pin$source[[key]]
           b <- locked$source[[key]]
           if (key == "RemoteRepos") return(!identical(.recovery_url(a), .recovery_url(b)))
@@ -132,9 +141,10 @@
     pin <- pins[[pkg]]
     rec <- lock$Packages[[pkg]]
     source <- pin$source
-    if (!is.null(source) && any(!vapply(names(source), function(key) {
+    moved <- .policy_git(source) && !identical(source$RemoteSubdir, rec$RemoteSubdir)
+    if (!is.null(source) && (moved || any(!vapply(names(source), function(key) {
       identical(source[[key]], rec[[key]])
-    }, FALSE))) {
+    }, FALSE)))) {
       sha <- if (.policy_git(rec)) rec$RemoteSha
       rec <- rec[!grepl("^(Remote|git_|X-Binary-|Source$|Repository$|Path$)", names(rec))]
       rec[names(source)] <- source

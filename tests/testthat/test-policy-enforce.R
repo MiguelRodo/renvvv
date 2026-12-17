@@ -333,3 +333,40 @@ test_that("a new dependency edge can reach a verified skipped copy in the target
   expect_false(identical(incompatible$acquisition[["dcClient"]], "cache"))
   expect_identical(incompatible$conflicts$dcClient, "dcDep")
 })
+
+test_that("a locked repository needs independent origin evidence", {
+  rec <- list(Package = "data", Version = "1.0", Source = "Repository", Repository = "internal")
+  lock <- list(Packages = list(data = rec))
+  old <- options(repos = c(internal = "https://session.invalid"))
+  on.exit(options(old))
+  for (pin in list(list(source = "locked"), list(exact = TRUE))) {
+    policy <- list(pins = list(data = pin))
+    expect_error(.policy_validate_pins(policy, lock, NULL), "repository evidence")
+    known <- lock
+    known$Packages$data$RemoteRepos <- "https://original.invalid"
+    rules <- .policy_validate_pins(policy, known, NULL)
+    expect_identical(rules$identities$data$origin, "https://original.invalid")
+  }
+})
+
+test_that("strict Git sources distinguish a package subdirectory from the repository root", {
+  source <- list(Source = "GitHub", RemoteRepo = "repo", RemoteUsername = "owner",
+                 RemoteHost = "api.github.com")
+  rec <- c(list(Package = "data", Version = "1.0", RemoteSha = strrep("a", 40)), source)
+  lock <- list(Packages = list(data = rec))
+  old <- options(renvvv.package.policy = NULL)
+  on.exit(options(old))
+  for (root in c(TRUE, FALSE)) {
+    lock$Packages$data$RemoteSubdir <- if (!root) "pkg"
+    source$RemoteSubdir <- if (root) "pkg"
+    policy <- list(strict = TRUE, pins = list(data = list(source = source)))
+    expect_error(.policy_validate_pins(policy, lock, NULL), "source evidence")
+    policy$strict <- FALSE
+    rules <- .policy_validate_pins(policy, lock, NULL)
+    expect_identical(rules$replacements, "data")
+    options(renvvv.package.policy = rules)
+    after <- .policy_apply_pins(lock)$Packages$data
+    expect_identical(after$RemoteSubdir, source$RemoteSubdir)
+    expect_identical(after$RemoteSha, rec$RemoteSha)
+  }
+})

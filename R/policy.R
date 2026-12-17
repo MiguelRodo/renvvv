@@ -441,9 +441,9 @@
   providers
 }
 
-.policy_repositories <- function(lock) {
+.policy_repositories <- function(lock, fallback = getOption("repos")) {
   repositories <- unlist(lock$R$Repositories)
-  if (is.null(repositories)) repositories <- getOption("repos")
+  if (is.null(repositories)) repositories <- fallback
   repositories <- vapply(repositories, .recovery_url, "")
   if (!"CRAN" %in% names(repositories) && "PPM" %in% names(repositories) &&
       .policy_cran_mirror(repositories[["PPM"]]) &&
