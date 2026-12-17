@@ -49,7 +49,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   }
   # A lock alone cannot distinguish a copied project from a standalone
   # snapshot. Report both views without mixing their dependency checks.
-  ambient <- if (context == "standalone_lock") .libPaths()
+  ambient <- if (context == "standalone_lock") .libPaths() else character()
   available <- function(pkg) {
     if (!length(ambient) || !grepl("^[A-Za-z][A-Za-z0-9.]*$", pkg)) return(NULL)
     path <- find.package(pkg, lib.loc = ambient, quiet = TRUE)
