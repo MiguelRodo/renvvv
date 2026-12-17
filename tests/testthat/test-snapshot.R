@@ -21,6 +21,34 @@ test_that("implicit snapshots inspect the selected library and profile offline",
   expect_identical(Sys.getenv("RENV_PROFILE", unset = NA), previous)
 })
 
+test_that("snapshot and status exclude inspected libraries before parsing scripts", {
+  sb <- .snapshot_fixture()
+  targets <- file.path(sb$project, c("target", "target.two"))
+  for (target in targets) dir.create(target)
+  libraries <- c(targets, sb$library)
+  writeLines("library(personalTool)", file.path(targets[1L], "template.R"))
+  writeLines("library(", file.path(targets[2L], "template.R"))
+  ignore <- structure("/ignored[.]R$", asis = TRUE)
+  old <- options(renv.renvignore.exclude = ignore)
+  on.exit(options(old), add = TRUE)
+  writeLines("library(", file.path(sb$project, "ignored.R"))
+
+  snapshot <- renv3_snapshot(sb$project, libraries)
+  expect_identical(snapshot$status, "complete", info = snapshot$snapshot_error)
+  expect_named(snapshot$packages, "cli")
+  status <- renv3_status(sb$project, libraries)
+  discovered <- Filter(function(row) row$discovered, status$packages)
+  expect_identical(vapply(discovered, `[[`, "", "package"), "cli")
+  expect_identical(getOption("renv.renvignore.exclude"), ignore)
+
+  before <- tools::md5sum(snapshot$lockfile)
+  writeLines("library(", file.path(sb$project, "target-analysis.R"))
+  expect_error(renv3_status(sb$project, libraries))
+  expect_identical(renv3_snapshot(sb$project, libraries)$status, "failed")
+  expect_identical(tools::md5sum(snapshot$lockfile), before)
+  expect_identical(getOption("renv.renvignore.exclude"), ignore)
+})
+
 test_that("omissions and missing transitive dependencies preserve the good lock", {
   sb <- .snapshot_fixture()
   lock <- file.path(sb$project, "renv.lock")
