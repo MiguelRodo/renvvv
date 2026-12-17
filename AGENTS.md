@@ -5,6 +5,9 @@
 `renvvv` wraps renv for resilient, best-effort R package provisioning, especially shared-cache devcontainer builds and workspace initialisation. A recoverable package failure should not stop independent packages being attempted. Exact reproducibility remains renv's responsibility; never silently change a project's lockfile or claim a partial environment is a reproducible restore.
 
 - Use public renv APIs and existing helpers before introducing custom cache, dependency or installation logic. Verify behaviour against the installed renv version; do not assume that current upstream APIs exist in older versions.
+- Apply common package controls across R and the CLI. Select roots with `packages` and remove direct requests with `exclude`. Required dependencies may still be included. A hard `skip` prohibits installation and modification even for dependencies, although a compatible existing package may satisfy a requirement. Keep policy separate from lockfile identities.
+- Default to minor movement for development population and relaxed restore, and allow major movement for update. A necessary transitive upgrade can cross the implicit default only. Respect explicit global and package bounds, hard pins and skips. Describe why the change was necessary.
+- Report environment usability, fidelity to the original lockfile, mandatory policy compliance and snapshot outcome independently. Permitted substitutions may satisfy a request without reproducing the original lock. Never recompute fidelity against a newly written snapshot.
 - Strict restore requires the lockfile, installs only exact records and never expands project scope. Ordinary restore attempts exact versions first. During recovery a previously successful prerequisite may move only if a requested package needs a compatible upgrade within the lockfile. Populate, relaxed restore and setup also consider discovered project requirements.
 - Prefer available compatible versions and minimise changes. Preserve Git commits, Bioconductor releases, repository restrictions and the project renv pin. Stage affected packages together and verify existing dependants before accepting replacements. Roll back a failed group, keep independent successes and report each substitution and its cause.
 - Restore and populate preserve lockfile bytes. Setup snapshots verified results by default, retains unresolved existing records and honours `--no-snapshot`. Only explicit setup `--update` requests broader package updates and only explicit upgrade changes a project's existing renv pin.
@@ -47,17 +50,17 @@ Read `.agents/skills/ponytail/SKILL.md` for coding, review and implementation de
 
 **Delegate by default. Verify the result. Recover selectively.**
 
-Prefer native renv and cache-aware pak for dependency resolution, binary
-selection, downloads, installation and metadata handling. Remove duplicate
-implementations when upstream meets the required guarantees. Verify actual
-results against the requested versions, provenance, dependency requirements
-and target library. Recover only the affected packages.
+Prefer public renv and pak interfaces. Choose a custom implementation when
+evidence shows a worthwhile improvement in performance, reliability,
+reproducibility, recoverability, functionality or usability. Weigh these
+benefits against maintenance cost, complexity and failure modes. A custom
+capability can be a permanent advantage of renvvv.
 
-Maintain [the upstream exceptions](docs/upstream-exceptions.md) whenever
-adding, changing or removing overlapping logic. State the missing guarantee,
-the relevant upstream issue or tested version, a regression check and the
-condition for removing the exception. Reassess these exceptions when
-upgrading renv or pak, or when upstream gains the relevant capability.
+Keep [the upstream decision record](docs/upstream-decisions.md) current
+when changing significant architectural decisions. Describe the supporting
+evidence, trade-offs, validation and reasons to reassess the choice. Revisit
+decisions when user needs, operating conditions or upstream capabilities
+change. Retain, adapt or replace the implementation based on the evidence.
 
 Optimise for operational simplicity, reliability, reproducibility and
 recoverability. Assume capable coding agents will maintain the
