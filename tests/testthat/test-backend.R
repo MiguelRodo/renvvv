@@ -475,6 +475,9 @@ test_that("automatic exact restore uses warm cache and installed packages withou
     }
   }
   restore_plain()
+  expect_error(renv3_restore(args_restore = list(project = sb$project, library = target),
+                             prefer_cache = TRUE, skip = c("renv", "dcABefore")),
+               "constraints require staged restoration")
 
   # A warm cache must not conceal a missing project pin check.
   testthat::local_mocked_bindings(.policy_plan = function(...) stop("unexpected cache probe"))
@@ -684,15 +687,15 @@ test_that("automatic installs respect cache opt-out and copy settings before boo
 test_that("automatic unlocked setup uses a warm cache without bootstrap", {
   skip_on_cran()
   sb <- .recovery_sandbox()
-  cached <- renv::paths$cache("dcABefore", "1.0.0", "testhash")
-  dir.create(cached, recursive = TRUE)
-  utils::install.packages("dcABefore", lib = cached, repos = c(CRAN = .recovery_fixture()$repo),
-                          type = "source", quiet = TRUE)
-  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
+  repos <- c(CRAN = .recovery_fixture()$repo)
+  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = FALSE,
                  renvvv.provision.keep_repos = FALSE, renv.config.cache.enabled = TRUE,
                  renv.settings.use.cache = TRUE, renv.config.cache.symlinks = NULL,
-                 repos = c(CRAN = .empty_repo()))
+                 repos = repos, renv.config.repos.override = NULL, renv.cache.linkable = TRUE)
   on.exit(options(old), add = TRUE)
+  # Seed the real cache with repository metadata so setup can verify the snapshot.
+  renv::install("dcABefore", project = sb$project, library = sb$library, repos = repos, prompt = FALSE)
+  options(renv.config.pak.enabled = NULL)
   testthat::local_mocked_bindings(
     .backend_pak_problem = function(...) "no cache integration",
     .backend_engine = function(...) stop("unexpected bootstrap")
@@ -701,7 +704,8 @@ test_that("automatic unlocked setup uses a warm cache without bootstrap", {
   run <- renv3_setup(sb$project, prefer_binaries = FALSE)
   expect_identical(run$status, "complete")
   expect_identical(.recovery_run_fixture(run$library, "dcABefore"), "1.0.0")
-  expect_true(file.exists(run$lockfile))
+  expect_true("renv-cache" %in% run$effective_backends)
+  expect_identical(renv::lockfile_read(run$lockfile)$Packages$dcABefore$Version, "1.0.0")
 })
 
 test_that("automatic installs and updates recheck the target renv pin and cache settings", {

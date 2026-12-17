@@ -1886,7 +1886,8 @@
     if (length(attr(lock, "renvvv.local", exact = TRUE))) {
       stop("Local sources require staged recovery: ", blocker, call. = FALSE)
     }
-    if (.policy_restricted() || (!first && !is.null(binary_policy)) || identical(getOption("renvvv.provider.type"), "binary")) {
+    if (.policy_restricted(retained = if (isTRUE(prefer_cache)) "renv") ||
+        (!first && !is.null(binary_policy)) || identical(getOption("renvvv.provider.type"), "binary")) {
       stop("Cannot apply binary_policy: ", blocker, call. = FALSE)
     }
     if (mode == "relaxed") stop("A relaxed restore is unavailable: ", blocker, call. = FALSE)

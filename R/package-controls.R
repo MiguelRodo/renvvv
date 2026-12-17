@@ -23,8 +23,8 @@
   .policy_validate_pins(rules, lock, library[1L], anchors)
 }
 
-.policy_restricted <- function(rules = getOption("renvvv.package.policy")) {
-  length(rules$skip) + length(rules$pins) + length(rules$limits) > 0L ||
+.policy_restricted <- function(rules = getOption("renvvv.package.policy"), retained = character()) {
+  length(setdiff(rules$skip, retained)) + length(rules$pins) + length(rules$limits) > 0L ||
     (isTRUE(rules$explicit_limit) && !isTRUE(rules$strict))
 }
 

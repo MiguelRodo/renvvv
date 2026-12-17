@@ -291,7 +291,10 @@ renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
     exclude <- rules$exclude
   }
   skip <- union(skip, rules$skip)
-  if (.policy_restricted(rules)) {
+  # Both ordinary exact recovery and cache-first restore retain project renv.
+  # Its skip alone need not force the binary planner.
+  retained <- if (isTRUE(prefer_cache) || (defaults && identical(preference, "exact"))) "renv"
+  if (.policy_restricted(rules, retained)) {
     if (isTRUE(transactional) || isTRUE(prefer_cache) || isTRUE(biocmanager_install)) {
       stop("Package constraints require staged restoration.")
     }
@@ -513,6 +516,8 @@ renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
 
   if (checksums) stop("Locked repository checksums require staged restoration.", call. = FALSE)
   .check_standard_pin(lock)
+  # Also protect transitive requests on cache misses and native retries.
+  if ("renv" %in% rules$skip) args_restore$exclude <- union(args_restore$exclude, "renv")
   # Keep the ordinary cache-miss fallback even when renv disables cache lookups.
   prefer_cache <- use_cache
   # Resolve targets the same way with or without details.
