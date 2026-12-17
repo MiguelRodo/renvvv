@@ -61,7 +61,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   old_rules <- options(renvvv.package.policy = rules)
   on.exit(options(old_rules), add = TRUE)
   packages <- rules$packages
-  guarded <- .policy_scoped(rules) || .policy_restricted(rules)
+  guarded <- length(rules$exclude) > 0L || .policy_restricted(rules)
   .strategy_start("Snapshot", project, library, target, profile = profile,
     "Validate a staged snapshot before replacing the lockfile.",
     if (!managed) " Use a temporary project to avoid creating renv infrastructure.")
@@ -153,10 +153,11 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     }
     snapshot$Packages[names(result$omitted)] <- NULL
     if (guarded) {
-      previous <- if (file.exists(target)) renv::lockfile_read(target)
+      baseline <- if (file.exists(target)) renv::lockfile_read(target)
       snapshot$Packages[rules$skip] <- NULL
-      keep <- setdiff(names(previous$Packages), names(snapshot$Packages))
-      snapshot$Packages[keep] <- previous$Packages[keep]
+      protected <- union(c(rules$skip, rules$exclude), names(rules$pins))
+      keep <- intersect(names(baseline$Packages), setdiff(protected, names(snapshot$Packages)))
+      snapshot$Packages[keep] <- baseline$Packages[keep]
     }
     records <- snapshot$Packages
     missing <- setdiff(requested, c(names(records), names(result$omitted)))

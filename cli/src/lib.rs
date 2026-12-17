@@ -53,9 +53,9 @@ fn command() -> Command {
             .value_name("[PACKAGE=]LIMIT"),
             repeated(
                 "pin",
-                "Require a version or the original lock record (repeatable)",
+                "Require exact, a version, or FIELD:VALUE (commit, sha256, source or version). Use locked for original evidence",
             )
-            .value_name("PACKAGE=VERSION|exact"),
+            .value_name("PACKAGE=VERSION|exact|FIELD:VALUE"),
             option("policy", "Read one-off rules from a JSON file")
                 .global(false)
                 .value_name("FILE"),
@@ -361,15 +361,32 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
             let mut rules = serde_json::Map::new();
             for value in values {
                 if let Some((pkg, bound)) = value.split_once('=') {
-                    if pkg.is_empty() || bound.is_empty() || rules.contains_key(pkg) {
-                        return Err("Expected a unique package and nonempty value for each rule.");
+                    if pkg.is_empty() || bound.is_empty() {
+                        return Err("Expected a package and nonempty value for each rule.");
                     }
-                    let rule = match (key, bound) {
-                        ("limit", _) => json!(bound),
-                        ("pin", "exact") => json!({"exact": true}),
-                        _ => json!({"version": bound}),
+                    if key == "limit" {
+                        if rules.insert(pkg.to_owned(), json!(bound)).is_some() {
+                            return Err("Duplicate package limit.");
+                        }
+                        continue;
+                    }
+                    let (field, identity) = match bound {
+                        "exact" => ("exact", Value::Bool(true)),
+                        _ => match bound.split_once(':') {
+                            Some((field @ ("version" | "source" | "commit" | "sha256"), value))
+                                if !value.is_empty() =>
+                            {
+                                (field, json!(value))
+                            }
+                            Some(_) => return Err("Unknown or empty pin field."),
+                            None => ("version", json!(bound)),
+                        },
                     };
-                    rules.insert(pkg.to_owned(), rule);
+                    let pin = rules.entry(pkg).or_insert_with(|| json!({}));
+                    if !pin[field].is_null() {
+                        return Err("Duplicate package pin field.");
+                    }
+                    pin[field] = identity;
                 } else if key == "limit" && data["limit"].is_null() {
                     data["limit"] = json!(value);
                 } else {
@@ -997,6 +1014,12 @@ mod tests {
             assert!(path::Path::new(req["policy"].as_str().unwrap()).is_absolute());
         }
         assert!(parse(&["install", "a", "--packages", "b"]).is_err());
+        let request =
+            parse(&["setup", "--pin", "data=commit:locked", "--pin", "data=1.2"]).unwrap();
+        assert_eq!(
+            request["pins"]["data"],
+            json!({"commit":"locked","version":"1.2"})
+        );
         assert!(parse(&["snapshot", "--pin", "x"]).is_err());
         assert!(parse(&["restore", "--pin", "a=1.0", "--pin", "a=2.0"]).is_err());
         assert!(parse(&["restore", "--limit", "minor", "--limit", "major"]).is_err());

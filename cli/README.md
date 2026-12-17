@@ -141,6 +141,7 @@ and `snapshot` accept the same package controls.
 renv3 restore --packages knitr rmarkdown --skip digest
 renv3 setup --exclude testthat --limit minor --limit knitr=patch
 renv3 update --check --pin digest=exact
+renv3 setup --update --pin surveyData=commit:locked --limit minor --limit model=major
 renv3 restore --policy team.json --pin knitr=1.50
 ```
 
@@ -152,6 +153,11 @@ dependencies. All three selection flags accept comma-separated names.
 Movement limits are `exact`, `patch`, `minor` and `major`. Supply one
 global limit and optional package-specific limits. Use `--pin NAME=exact`
 to require the lock record or `--pin NAME=VERSION` for a specific version.
+Use `--pin NAME=commit:locked` to retain the original Git commit without
+copying it. The fields `version`, `commit`, `sha256` and `source` support
+`locked`. Repeat the flag to combine different fields. Supply a replacement
+source as an object in the JSON file. A package-specific limit takes
+precedence over a general default. A broader limit never removes a pin.
 For commit, archive or source constraints, use a JSON object in a local
 file. For example, `team.json` could contain
 
