@@ -619,7 +619,7 @@
               d$operator[i] %in% c(">=", ">") && is.null(needs) &&
               name %in% names(records) &&
               .upgradeable(records[[name]]) && !name %in% names(local) &&
-              (identical(acquisition[[name]], "installed") || !is.null(upgrades[[name]]))) {
+              (acquisition[[name]] %in% c("installed", "cache") || !is.null(upgrades[[name]]))) {
             needs <<- list(package = name, client = pkg, operator = d$operator[i],
                            version = d$version[i], candidate = unname(desc["Version"]))
           }
@@ -794,11 +794,11 @@
     if (!is.null(desc)) {
       selected <- unname(desc["Version"])
       if (!identical(selected, rec$Version)) rec$Hash <- NULL
-      # An unrecorded edge can be seen before its installed prerequisite.
+      # An unrecorded edge can be seen before its verified prerequisite.
       # Wake waiting clients on verification too, including an installed
       # client whose own upgrade was waiting on a deeper dependency.
       if (!identical(selected, versions[[pkg]]) ||
-          (first_visit && acquisition[[pkg]] == "installed")) {
+          (first_visit && acquisition[[pkg]] %in% c("installed", "cache"))) {
         versions[pkg] <- selected
         pending <- union(pending, waiting[[pkg]])
         waiting[[pkg]] <- NULL
