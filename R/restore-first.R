@@ -49,7 +49,6 @@
   # Numeric version equality includes trailing zeros. Only a strict floor wins ties.
   wins_tie <- request$operator == ">" && identical(bound$operator, ">=")
   if (is.null(bound) || .recovery_version_ok(request$version, if (wins_tie) ">=" else ">", bound$version)) {
-    request$constraints <- bound$constraints
     bound <- request
   }
   bound$requests <- requests

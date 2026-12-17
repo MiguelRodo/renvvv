@@ -68,11 +68,13 @@ test_that("offline repair follows shared, nested and newly discovered minima in 
                         discovered = list(deps = data.frame(Package = clients, Require = "")))
   lock$Packages <- c(lock$Packages, scan$records)
   bound <- scan$upgrades$dcDep
-  bound$constraints <- data.frame(package = "dcDep", operator = ">", version = "2.0")
+  attr(lock, "renvvv.discovery") <- list(
+    constraints = data.frame(package = "dcDep", operator = ">", version = "2.0"))
   attr(lock, "renvvv.upgrades") <- list(dcDep = bound)
   limited <- .policy_plan(lock, sb$library, "exact_or_newer", FALSE, character(), sb$root)
   expect_identical(limited$records$dcDep$Version, "1.0")
 
+  attr(lock, "renvvv.discovery") <- NULL
   attr(lock, "renvvv.upgrades") <- NULL
   add("dcAlt", "1.1", "dcDep (>= 4.0)")
   add("dcAlt", "1.2", "dcDep (>= 3.0)")

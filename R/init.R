@@ -430,11 +430,25 @@ renvvv_init <- renv3_init
   }
 }
 
-.discover_dependencies <- function(project, ...) {
+.discover_dependencies <- function(project, ..., library = NULL) {
+  root <- NULL
+  path <- if (!is.null(library) && !is.null(project)) normalizePath(project, winslash = "/")
+  if (!is.null(path) && startsWith(library, paste0(path, "/"))) {
+    # Keep renv's project root and user patterns, including custom roots and raw regexes.
+    find_root <- get0("renv_dependencies_root", asNamespace("renv"), inherits = FALSE)
+    patterns <- get0("renv_renvignore_pattern_extra", asNamespace("renv"), inherits = FALSE)
+    if (is.function(find_root)) root <- find_root(project)
+    if (is.null(root)) root <- path
+    if (is.function(patterns)) {
+      exclude <- c(patterns("exclude", root), paste0("^\\Q", library, "/\\E$"))
+      old <- options(renv.renvignore.exclude = structure(exclude, asis = TRUE))
+      on.exit(options(old), add = TRUE)
+    }
+  }
   progress <- .strategy_timer()
   progress("Discovering project dependencies")
   issue <- NULL
-  deps <- withCallingHandlers(.project_dependencies(project, errors = "reported", ...),
+  deps <- withCallingHandlers(.project_dependencies(project, root = root, errors = "reported", ...),
     renv.dependencies.problems = function(cnd) {
       issue <<- "Dependency discovery was incomplete."
     }
