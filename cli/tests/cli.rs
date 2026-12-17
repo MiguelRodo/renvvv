@@ -596,14 +596,17 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
             if exists {
                 fs::create_dir(&target).unwrap();
             }
-            let result = json(
-                with_user_library(&target)
-                    .args(args)
-                    .arg("--library")
-                    .arg(&target),
-                "complete",
-            );
+            let mut cmd = with_user_library(&target);
+            // Native update looks up candidates in the session repositories.
+            // Leave installs eligible for the worker until the target check.
+            if args[0] == "restore" {
+                cmd.env("RENV_CONFIG_REPOS_OVERRIDE", fixture_repo(root));
+            }
+            let result = json(cmd.args(args).arg("--library").arg(&target), "complete");
             assert!(result["provisioner"].is_null(), "{args:?} {result}");
+            if args[0] == "restore" {
+                assert_eq!(result["packages"][0]["outcome"], "already_current");
+            }
             verify_fixture(root, &target);
         }
     }
@@ -611,7 +614,7 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
     let user = root.join("user");
     fs::create_dir(&user).unwrap();
     let nested = json(
-        with_user_library(&user).args(["install", "cliFixture", "--library", "user/dev"]),
+        with_user_library(&user).args(["install", source.as_str(), "--library", "user/dev"]),
         "complete",
     );
     assert!(nested["provisioner"].is_null(), "{nested}");
