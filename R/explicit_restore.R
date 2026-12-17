@@ -471,19 +471,20 @@ renvvv_restore_exact <- renv3_restore_exact
 .scan_cached <- function(pkg, library, repos, bioc, acceptable) {
   record <- list(Package = pkg, Version = "0.0", Source = "Repository")
   installed <- file.path(library, pkg)
+  installed_desc <- if (file.exists(file.path(installed, "DESCRIPTION"))) {
+    read.dcf(file.path(installed, "DESCRIPTION"))[1L, ]
+  }
+  cached <- NULL
   for (name in names(repos)) {
-    origin <- repos[[name]]
-    matches <- function(desc, pkg, path) {
-      acceptable(unname(desc["Version"])) && .policy_origin(desc, record, origin, bioc, path)
+    matches <- function(desc, path) {
+      acceptable(unname(desc["Version"])) && .policy_origin(desc, record, repos[[name]], bioc, path)
     }
-    if (file.exists(file.path(installed, "DESCRIPTION"))) {
-      desc <- read.dcf(file.path(installed, "DESCRIPTION"))[1L, ]
-      if (matches(desc, pkg, installed)) return(list(desc = desc, repo = name))
+    if (!is.null(installed_desc) && matches(installed_desc, installed)) {
+      return(list(desc = installed_desc, repo = name))
     }
-    paths <- .recovery_cache_entries(record, origin, matches)
-    if (length(paths)) {
-      desc <- read.dcf(file.path(paths[1L], "DESCRIPTION"))[1L, ]
-      return(list(desc = desc, repo = name))
+    if (is.null(cached)) cached <- .recovery_cache_candidates(record)
+    for (entry in cached) {
+      if (matches(entry$desc, entry$path)) return(list(desc = entry$desc, repo = name))
     }
   }
 }
