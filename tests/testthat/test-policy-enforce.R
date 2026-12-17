@@ -31,7 +31,9 @@ test_that("preflight resolves combined pins and requires independent source evid
   policy$pins$data$commit <- strrep("b", 40)
   expect_error(.policy_validate_pins(policy, lock, NULL), "commit")
   policy$pins$data <- list(version = "2.0")
+  policy$strict <- TRUE
   expect_error(.policy_validate_pins(policy, lock, NULL), "version")
+  policy$strict <- FALSE
   desc <- c(unlist(rec), RemoteType = "github")
   old <- options(renvvv.package.policy = NULL)
   on.exit(options(old))
@@ -88,12 +90,13 @@ test_that("staged plans honor skips and prove source checksums before publicatio
   attr(lock, "renvvv.upgrades") <- list(dcSkipped = list(
     package = "dcSkipped", client = "dcWant", candidate = "2.0.0", operator = ">=", version = "2.0.0"))
   policy$skip <- character()
-  for (explicit in c(FALSE, TRUE)) {
+  for (client in c("dcWant", "DESCRIPTION")) for (explicit in c(FALSE, TRUE)) {
+    attr(lock, "renvvv.upgrades")$dcSkipped$client <- client
     policy$explicit_limit <- explicit
     options(renvvv.package.policy = .policy_validate_pins(policy, lock, sb$library))
     plan <- .policy_plan(lock, sb$library, "exact_or_newer", FALSE, character(), sb$root)
     expect_identical(plan$records$dcSkipped$Version, if (explicit) "1.0.0" else "2.0.0")
-    if (explicit) expect_identical(plan$conflicts$dcWant, "dcSkipped")
+    if (explicit) expect_identical(plan$conflicts[[client]], "dcSkipped")
   }
 })
 
@@ -126,4 +129,84 @@ test_that("the update transaction verifies transitive changes outside the reques
   expect_false(dir.exists(file.path(sb$library, "dcSkipped")))
   expect_false(dir.exists(file.path(sb$library, "dcWant")))
   expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "2.0.0")
+})
+
+test_that("original Git pins survive changed requests and accept deliberate replacements", {
+  sha <- strrep("a", 40)
+  other <- strrep("b", 40)
+  rec <- list(Package = "data", Version = "1.0", Source = "GitHub", RemoteType = "github",
+              RemoteRepo = "data", RemoteUsername = "owner", RemoteHost = "api.github.com",
+              RemoteRef = "HEAD", RemoteSha = sha, Hash = "original")
+  lock <- list(Packages = list(data = rec))
+  policy <- list(limit = "major", pins = list(data = list(commit = "locked")))
+  expect_error(.policy_validate_pins(policy, NULL, NULL), "commit")
+  rules <- .policy_validate_pins(policy, lock, NULL)
+  expect_identical(rules$sources$evidence$data, c(commit = "lockfile"))
+  old <- options(renvvv.package.policy = rules)
+  on.exit(options(old))
+  later <- lock
+  later$Packages$data$RemoteSha <- other
+  expect_identical(.policy_apply_pins(later)$Packages$data$RemoteSha, sha)
+  expect_false(.policy_pin_matches(rec, unlist(later$Packages$data)))
+  policy$pins$data <- list(exact = TRUE, commit = other)
+  policy$sources$pins$data <- c(exact = "renvvv.json", commit = "argument")
+  rules <- .policy_validate_pins(policy, lock, NULL)
+  options(renvvv.package.policy = rules)
+  changed <- .policy_apply_pins(lock)
+  expect_identical(changed$Packages$data$RemoteSha, other)
+  expect_identical(changed$Packages$data$RemoteRef, other)
+  expect_identical(changed$Packages$data$RemoteUsername, "owner")
+  expect_null(changed$Packages$data$Hash)
+  expect_identical(lock$Packages$data, rec)
+  expect_identical(rules$sources$evidence$data[["version"]], "lockfile")
+  expect_identical(rules$sources$evidence$data[["commit"]], "argument")
+  expect_true(.policy_pin_matches(rec, unlist(changed$Packages$data)))
+  expect_false(.policy_pin_matches(rec, unlist(rec)))
+  policy$strict <- TRUE
+  expect_error(.policy_validate_pins(policy, lock, NULL), "commit")
+  policy$strict <- FALSE
+  replacement <- list(Source = "GitHub", RemoteHost = "api.github.com",
+                      RemoteUsername = "other", RemoteRepo = "data")
+  policy$pins$data <- list(source = replacement, commit = "locked")
+  options(renvvv.package.policy = .policy_validate_pins(policy, lock, NULL))
+  changed <- .policy_apply_pins(lock)$Packages$data
+  expect_identical(changed$RemoteUsername, "other")
+  expect_identical(changed$RemoteRef, sha)
+  expect_true(.policy_pin_matches(rec, unlist(changed)))
+  policy$pins$data$source$RemoteRef <- other
+  expect_error(.policy_validate_pins(policy, lock, NULL), "commit")
+})
+
+test_that("replacement versions, sources and archive hashes form one disposable identity", {
+  sha <- strrep("a", 64)
+  rec <- list(Package = "data", Version = "1.0", Source = "Repository", Repository = "old",
+              RemoteRepos = "https://old.example", SHA256 = sha, Hash = "original")
+  lock <- list(R = list(Repositories = list(old = "https://old.example", new = "https://new.example")),
+               Packages = list(data = rec))
+  policy <- list(limit = "minor", explicit_limit = TRUE,
+                 pins = list(data = list(version = "locked", source = "locked", sha256 = "locked")))
+  rules <- .policy_validate_pins(policy, lock, NULL)
+  expect_identical(rules$identities$data$sha256, sha)
+  expect_identical(rules$identities$data$origin, "https://old.example")
+  missing <- lock
+  missing$Packages$data$SHA256 <- NULL
+  expect_error(.policy_validate_pins(policy, missing, NULL), "sha256")
+  policy$pins$data <- list(version = "2.0", source = list(Source = "Repository", Repository = "new"),
+                           sha256 = strrep("b", 64))
+  expect_error(.policy_validate_pins(policy, lock, NULL), "movement limit")
+  policy$limits <- c(data = "major")
+  rules <- .policy_validate_pins(policy, lock, NULL)
+  old <- options(renvvv.package.policy = rules)
+  on.exit(options(old))
+  changed <- .policy_apply_pins(lock)
+  after <- changed$Packages$data
+  expect_identical(after$Version, "2.0")
+  expect_identical(after$Repository, "new")
+  expect_null(after$RemoteRepos)
+  expect_identical(after$SHA256, strrep("b", 64))
+  expect_null(after$Hash)
+  expect_identical(.policy_apply_pins(changed), changed)
+  expect_true(.policy_pin_matches(after, c(unlist(after), RemoteRepos = "https://new.example",
+                                           RemoteArchiveSHA256 = after$SHA256)))
+  expect_identical(lock$Packages$data, rec)
 })

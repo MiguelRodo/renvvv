@@ -549,6 +549,14 @@ and release URLs stay pinned. Use `renv3_restore_exact()` for a strict run.
 A report with substitutions is partial. Inspect `result$packages` before
 deciding whether to take a new snapshot.
 
+When evaluating package rules, resolve `"locked"` against the original
+lockfile once. The resolved policy records the evidence for each field in
+`sources$evidence`. Replacements change the in-memory request only. Missing
+locked fields and conflicts with strict exact restoration are errors.
+During population and setup, a required DESCRIPTION minimum may cross
+a major version under the implicit minor default. Explicit caps, skips
+and pins still apply. Ordinary restores remain scoped to the lockfile.
+
 Both newer-version policies evaluate dependencies together. A newer cached
 vctrs that requires rlang 1.1.7 can use rlang 1.3.0 selected in the same
 pass, even if rlang 1.1.4 was restored successfully. The planner keeps
