@@ -106,6 +106,28 @@ test_that("named private Git dependencies are isolated from repository namesakes
     expect_identical(tools::md5sum(path), before)
     expect_identical(.recovery_run_fixture(sb$library, "dcProbe"), "private")
   }
+
+  # Only the client is requested. Its private dependency has a public namesake.
+  unlink(file.path(sb$project, "DESCRIPTION"))
+  lock$Packages <- list(dcProbe = saved, dcABefore = fx$cases$consistent$Packages$dcABefore)
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  for (operation in c("populate", "setup")) {
+    target <- file.path(sb$root, operation)
+    dir.create(target)
+    run <- if (operation == "populate") {
+      renv3_populate(sb$project, target, packages = "dcProbeUser", prefer_binaries = FALSE)
+    } else {
+      renv3_setup(sb$project, target, packages = "dcProbeUser", prefer_binaries = FALSE,
+                  snapshot = FALSE)
+    }
+    expect_identical(run$status, "complete")
+    expect_identical(.recovery_run_fixture(target, "dcProbeUser"), "1.0.0")
+    expect_identical(.recovery_run_fixture(target, "dcProbe"), "private")
+    expect_identical(read.dcf(file.path(target, "dcProbe", "DESCRIPTION"))[1L, "RemoteSha"][[1L]], sha)
+    expect_false(dir.exists(file.path(target, "dcABefore")))
+    expect_identical(tools::md5sum(path), before)
+  }
 })
 
 test_that("reading requirements does not try to resolve unlabelled remotes", {

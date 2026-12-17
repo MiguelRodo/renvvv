@@ -78,6 +78,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
                             packages = NULL, exclude = NULL, skip = NULL,
                             policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   .provision_project(project)
+  .scope_profile(project)
   if (!is.logical(scan) || length(scan) != 1L || is.na(scan)) {
     stop("scan must be TRUE or FALSE.", call. = FALSE)
   }
@@ -115,8 +116,11 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   old <- options(renvvv.strategy.started = TRUE)
   on.exit(options(old), add = TRUE)
   rules <- getOption("renvvv.package.policy")
+  available <- args$lockfile$Packages
+  missing <- setdiff(names(input$Packages), names(available))
+  if (length(missing)) available <- c(available, input$Packages[missing])
+  requirements <- if (scan) .populate_requirements(project, input, dev, resolve_remotes = TRUE)
   args$lockfile$Packages <- .policy_records(args$lockfile$Packages, rules)
-  requirements <- if (scan) .populate_requirements(project, args$lockfile, dev, resolve_remotes = TRUE)
   if ("renv" %in% names(requirements$remotes$specs)) attr(args$lockfile, "renvvv.lockless") <- NULL
   release <- .populate_bioc(args$lockfile, bioc)
   unavailable <- release$report$unavailable
@@ -135,6 +139,8 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   if (isTRUE(details) && !is.null(release$report)) result$bioconductor <- release$report
   if (!scan) return(invisible(result))
   args$lockfile <- release$lock
+  remaining <- setdiff(names(available), names(args$lockfile$Packages))
+  if (length(remaining)) args$lockfile$Packages <- c(args$lockfile$Packages, available[remaining])
   .populate_discover(args, requirements, pin, result, prefer_binaries, ncpus, details, dev, extra, backend)
 }
 
@@ -144,6 +150,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   # Only a verified minimum can authorise a prerequisite replacement.
   project <- args$project
   lock <- args$lockfile
+  restored <- names(.policy_records(lock$Packages, getOption("renvvv.package.policy")))
   if (!.recovery_cache_enabled(project)) {
     old <- options(renv.config.cache.enabled = FALSE)
     on.exit(options(old), add = TRUE)
@@ -151,7 +158,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   .strategy("Scanning for missing dependencies and unmet version requirements.")
   scan <- function(resolve = FALSE, discovered = NULL) {
     tryCatch(.restore_scan(project, lock, args$library, dev, extra, requirements$remotes,
-                           resolve, discovered),
+                           resolve, discovered, restored),
              error = function(e) list(unresolved = c(scan = conditionMessage(e))))
   }
   worker <- NULL
@@ -191,13 +198,23 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   }
   if (length(extra$records) || length(upgrades)) {
     .strategy("Adding ", length(extra$records), " development requests without snapshotting.")
+    # Reach through the full lock only from accepted discoveries. A locked
+    # dependency may have been outside the initial root selection.
     args$lockfile$Packages <- c(lock$Packages, extra$records)
+    reached <- character()
+    if (length(extra$records) && length(setdiff(names(lock$Packages), restored))) {
+      closure <- .restore_subset(args$lockfile, names(extra$records), character())
+      reached <- setdiff(closure$dependencies, restored)
+    }
+    args$lockfile$Packages <- args$lockfile$Packages[c(restored, reached, names(extra$records))]
     # A newly discovered client can be the first package to require project renv.
-    clients <- names(Filter(function(record) "renv" %in% record$Requirements, extra$records))
+    added <- c(reached, names(extra$records))
+    clients <- names(Filter(function(record) "renv" %in% record$Requirements,
+                            args$lockfile$Packages[added]))
     if (length(clients)) {
       if (is.null(pin)) {
         pin <- .populate_renv(args$lockfile, args$library, project,
-                              skip = names(lock$Packages))
+                              skip = restored)
       } else {
         pin$dependents <- union(pin$dependents, clients)
       }
@@ -210,7 +227,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     attr(args$lockfile, "renvvv.upgrades") <- upgrades
     additions <- renvvv_restore(
       args_restore = args, binary_policy = "exact_or_newer",
-      skip = setdiff(names(lock$Packages), names(upgrades)),
+      skip = union(setdiff(restored, names(upgrades)), requirements$remotes$held),
       backend = backend, retain_installed = TRUE,
       prefer_binaries = prefer_binaries, ncpus = ncpus, details = details
     )
@@ -221,15 +238,17 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
         additions$elapsed <- additions$elapsed + worker$elapsed
       }
       additions$packages <- Filter(function(row) {
-        row$package %in% names(extra$records) ||
+        row$package %in% added ||
           (row$outcome == "substituted" && row$recovery$publication %in% c("installed", "replaced"))
       }, additions$packages)
-      changed <- intersect(names(lock$Packages), vapply(additions$packages, `[[`, "", "package"))
+      changed <- intersect(restored, vapply(additions$packages, `[[`, "", "package"))
       result$packages <- Filter(function(row) !row$package %in% changed, result$packages)
       # Provisional requests are not lockfile matches. Keep their attempt
       # identifiers distinct from those of the locked restore.
       additions$packages <- lapply(additions$packages, function(row) {
-        if (!row$package %in% changed) row[c("lockfile", "lockfile_match", "fidelity")] <- list(NULL)
+        if (row$package %in% names(extra$records)) {
+          row[c("lockfile", "lockfile_match", "fidelity")] <- list(NULL)
+        }
         if (length(row$attempt_ids)) row$attempt_ids <- I(paste0("scan:", row$attempt_ids))
         row
       })
@@ -297,6 +316,13 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     if (length(scan$unresolved) && identical(result$status, "complete")) {
       if (!length(issues)) scan$version_only <- TRUE
       result$status <- "partial"
+    }
+    rules <- getOption("renvvv.package.policy")
+    pinned <- intersect(names(scan$unresolved), setdiff(names(rules$identities), rules$skip))
+    for (pkg in pinned) {
+      if (!.policy_snapshot_ok(pkg, library)) {
+        result$policy_failures[[pkg]] <- "Could not verify the required package identity."
+      }
     }
     result$scan <- scan
     result <- .provision_assess(result)
@@ -383,7 +409,7 @@ renvvv_restore_exact <- renv3_restore_exact
 
 .restore_scan <- function(project, lock, library, dev = FALSE, extra = character(),
                           remotes = .remote_plan(project, .snapshot_description(project, "explicit"), lock),
-                          resolve = FALSE, discovered = NULL) {
+                          resolve = FALSE, discovered = NULL, restored = names(lock$Packages)) {
   library <- .provision_library(library)
   root <- NULL
   path <- if (!is.null(project)) normalizePath(project, winslash = "/")
@@ -442,6 +468,7 @@ renvvv_restore_exact <- renv3_restore_exact
   index <- NULL
   records <- list()
   pending <- requested
+  checked <- setdiff(union(restored, remotes$held), "renv")
   upgrades <- list()
   while (length(pending)) {
     pkg <- pending[1L]
@@ -502,7 +529,7 @@ renvvv_restore_exact <- renv3_restore_exact
       have <- .pkg_installed_version(required[i], library)
       is.na(have) || (nzchar(hard$operator[i]) &&
         !.recovery_version_ok(have, hard$operator[i], hard$version[i]))
-    }, which(required %in% setdiff(names(lock$Packages), "renv")))
+    }, which(required %in% checked))
     if (length(conflicts) && !remote && all(vapply(conflicts, function(i) {
       hard$operator[i] %in% c(">=", ">") && .upgradeable(lock$Packages[[required[i]]]) &&
         !required[i] %in% remotes$held

@@ -193,3 +193,30 @@ test_that("scanned population checks the project renv version after bare init", 
                    list(value = TRUE, visible = FALSE))
   expect_false(file.exists(run$lockfile))
 })
+
+test_that("unresolved mandatory pins fail population and setup within selected scope", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  lock <- .recovery_fixture()$cases$left
+  lock$Packages <- list()
+  renv::lockfile_write(lock, file.path(sb$project, "renv.lock"))
+  pin <- list(version = "1.0")
+  pins <- list(dcGhost = pin, dcOtherGhost = pin, dcSkipped = pin)
+  for (operation in c("populate", "setup")) {
+    run <- if (operation == "populate") {
+      renv3_populate(sb$project, sb$library, packages = c("dcGhost", "dcSkipped"),
+                     skip = "dcSkipped", pins = pins)
+    } else {
+      renv3_setup(sb$project, sb$library, packages = c("dcGhost", "dcSkipped"),
+                  skip = "dcSkipped", pins = pins, snapshot = FALSE)
+    }
+    expect_identical(run$policy_compliance, "violated")
+    expect_identical(run$status, "failed")
+    phase <- if (operation == "populate") run else run$phases$populate
+    expect_identical(names(phase$policy_failures), "dcGhost")
+    expect_match(phase$policy_failures$dcGhost, "identity")
+  }
+  other <- renv3_populate(sb$project, sb$library, packages = "dcMissing", pins = pins)
+  expect_identical(other$policy_compliance, "compliant")
+})
