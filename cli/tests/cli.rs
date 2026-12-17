@@ -262,6 +262,42 @@ fn locked_restores_honor_repository_overrides_before_delegation() {
 }
 
 #[test]
+fn discovery_commands_use_verified_pak_engine() {
+    let Some(engine) = env::var_os("RENVVV_TEST_PAK_ENGINE").filter(|p| !p.is_empty()) else {
+        eprintln!("Skipping pak discovery without RENVVV_TEST_PAK_ENGINE");
+        return;
+    };
+    for args in [&["populate"][..], &["restore", "--relaxed"]] {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        restore_fixture(root, &["discovery"]);
+        let lock = root.join("project/renv.lock");
+        let bytes = fs::read(&lock).unwrap();
+        let target = root.join("pak library");
+        let result = json(
+            project(MAIN, root)
+                .env_remove("RENV_CONFIG_PAK_ENABLED")
+                .env_remove("RENV_CONFIG_REPOS_OVERRIDE")
+                .env("RENVVV_PROVISION_RENV", "true")
+                .env("RENVVV_TOOL_DIR", &engine)
+                .args(args)
+                .arg("--library")
+                .arg(&target),
+            "complete",
+        );
+        assert_eq!(result["scan"]["planned"], "cliFixture", "{result}");
+        assert_eq!(result["provisioner"]["backend"], "pak", "{result}");
+        assert_eq!(
+            result["packages"][0]["backends"],
+            json!(["pak"]),
+            "{result}"
+        );
+        verify_fixture(root, &target);
+        assert_eq!(fs::read(lock).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn locked_restores_use_verified_pak_engine() {
     let Some(engine) = env::var_os("RENVVV_TEST_PAK_ENGINE").filter(|p| !p.is_empty()) else {
         eprintln!("Skipping pak restore without RENVVV_TEST_PAK_ENGINE");

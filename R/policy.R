@@ -739,7 +739,7 @@
   list(records = choices, requested = records, repositories = repositories,
        repo_of = repo_of, matches = matches, pin = pin, acquisition = acquisition, reuse = reuse,
        providers = rbind(providers$providers, pak_index$providers), policy = policy,
-       local_failures = local_failures, binary_only = binary_only,
+       local_failures = local_failures, binary_only = binary_only, bioc = bioc,
        blocked = names(acquisition)[acquisition == "unknown" &
          (is.na(repo_of) | names(repo_of) %in% c(binary_only, names(local_failures)))])
 }
@@ -802,7 +802,10 @@
             length(plan$reuse) + sum(plan$acquisition %in% c("local", "cellar", "git_checkout")), ", binary ",
             sum(plan$acquisition == "binary"), ", source ", sum(plan$acquisition == "source"),
             ". Verify before publication.")
-  if (!warming) plan$sources <- new.env(parent = emptyenv())
+  if (!warming) {
+    plan$sources <- new.env(parent = emptyenv())
+    plan$sources$published <- early$published
+  }
   # renv can infer Bioconductor from biocViews even for a local archive.
   # Supplying just the approved release origins prevents an implicit
   # BiocManager installation before offline verification.

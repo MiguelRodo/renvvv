@@ -82,6 +82,23 @@ test_that("ordinary lockless setup delegates only cache misses", {
   result <- renv3_setup(sb$project)
   expect_identical(result$phases$populate$provisioner$commit, "fixture")
   expect_false(file.exists(result$lockfile))
+
+  previous <- Sys.getenv("RENV_CACHE_VERSION", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENV_CACHE_VERSION") else
+    Sys.setenv(RENV_CACHE_VERSION = previous), add = TRUE)
+  Sys.setenv(RENV_CACHE_VERSION = "v99")
+  native <- FALSE
+  testthat::local_mocked_bindings(
+    .backend_engine = function(...) stop("unexpected bootstrap"),
+    .renv_install_robust_impl = function(packages, selection, ...) {
+      expect_identical(packages, "plain")
+      expect_identical(selection$selected, "native")
+      expect_true(any(grepl("/v99/", renv::paths$cache(), fixed = TRUE)))
+      native <<- TRUE
+    }
+  )
+  renv3_setup(sb$project)
+  expect_true(native)
 })
 
 test_that("a verified worker populates lockless and stale projects and reuses its cache offline", {

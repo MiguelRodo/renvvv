@@ -82,7 +82,76 @@ test_that("lockless discovery preserves the caller's native and repository polic
   expect_identical(rownames(utils::available.packages(repos = selected_repos["extra"], type = type)), "plain")
   Sys.setenv(RENVVV_PROVIDER_PROFILE = "none")
   expect_null(.backend_session_reason(TRUE))
-  Sys.setenv(RENV_PATHS_LOCKFILE = file.path(sb$root, "outside.lock"))
-  check(staged = FALSE)
-  expect_false(file.exists(Sys.getenv("RENV_PATHS_LOCKFILE")))
+  for (path in c(file.path(sb$root, "outside.lock"), "../outside.lock")) {
+    Sys.setenv(RENV_PATHS_LOCKFILE = path)
+    check(staged = FALSE)
+    expect_false(file.exists(renv::paths$lockfile(project = sb$project)))
+  }
+})
+
+test_that("configured cellar archives remain available after a cache miss", {
+  sb <- .recovery_sandbox()
+  old <- setwd(sb$root)
+  on.exit(setwd(old), add = TRUE, after = FALSE)
+  cellar <- file.path(sb$root, "archives")
+  dir.create(cellar)
+  dir.create("dcCellar/R", recursive = TRUE)
+  writeLines(c("Package: dcCellar", "Version: 1.0.0", "Title: Cellar Test", "Description: Local.",
+               "Author: Test", "Maintainer: Test <test@example.invalid>", "License: CC0"),
+             "dcCellar/DESCRIPTION")
+  writeLines("export(fixture)", "dcCellar/NAMESPACE")
+  writeLines("fixture <- function() 'cellar'", "dcCellar/R/fixture.R")
+  utils::tar(file.path(cellar, "dcCellar_1.0.0.tar.gz"), "dcCellar", compression = "gzip", tar = "internal")
+  unlink("dcCellar", recursive = TRUE)
+  previous <- Sys.getenv("RENV_PATHS_CELLAR", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENV_PATHS_CELLAR") else
+    Sys.setenv(RENV_PATHS_CELLAR = previous), add = TRUE)
+  Sys.setenv(RENV_PATHS_CELLAR = cellar)
+  opts <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
+                  renv.config.repos.override = NULL, repos = c(CRAN = .empty_repo()))
+  on.exit(options(opts), add = TRUE)
+  testthat::local_mocked_bindings(
+    .init_bare = function(...) NULL,
+    .backend_pak_problem = function(...) "no cache integration",
+    .backend_engine = function(...) stop("unexpected bootstrap")
+  )
+  writeLines("library(dcCellar)", file.path(sb$project, "analysis.R"))
+  result <- renv3_init(sb$project, snapshot = FALSE, details = TRUE, ncpus = 1L)
+  expect_identical(result$status, "complete")
+  expect_identical(result$selected_backend, "native")
+  lib <- renv::paths$library(project = sb$project)
+  expect_identical(.pkg_installed_version("dcCellar", lib), "1.0.0")
+  expect_identical(.recovery_run_fixture(lib, "dcCellar"), "cellar")
+})
+
+test_that("named Bioconductor mirrors and their clients stay out of pak batches", {
+  sb <- .recovery_sandbox()
+  repos <- list(BioCsoft = "https://mirror.invalid/packages/3.20/bioc", CRAN = .empty_repo())
+  pin <- list(Package = "dcProbe", Version = "1.0.0", Source = "Repository", Repository = "BioCsoft",
+              git_branch = "RELEASE_3_20", git_last_commit = "43c716a")
+  plain <- list(Package = "plain", Version = "1.0", Source = "Repository", Repository = "CRAN")
+  client <- plain
+  client$Package <- "client"
+  client$Requirements <- "dcProbe"
+  lock <- list(R = list(Repositories = repos), Bioconductor = list(Version = "3.20"),
+               Packages = list(dcProbe = pin, client = client, plain = plain))
+  plan <- .policy_plan(lock, sb$library, "exact_or_newer", FALSE, character(), sb$root)
+  expect_identical(.recovery_pak_sources(plan), "plain")
+})
+
+test_that("native deferred retries can see verified pak publications", {
+  sb <- .recovery_sandbox()
+  records <- lapply(c("aEarly", "zLate"), function(pkg) {
+    list(Package = pkg, Version = "1.0", Source = "Repository", Repository = "CRAN")
+  })
+  lock <- list(R = list(Repositories = list(CRAN = .empty_repo())),
+               Packages = stats::setNames(records, c("aEarly", "zLate")))
+  testthat::local_mocked_bindings(
+    .policy_pak_first = function(...) list(published = "zLate"),
+    .recovery_run = function(..., plan) {
+      expect_identical(plan$sources$published, "zLate")
+      list(states = c(aEarly = "exact", zLate = "exact"))
+    }
+  )
+  .policy_run(lock, sb$library, sb$project, "exact_or_newer", TRUE, NULL, backend = "pak")
 })

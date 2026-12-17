@@ -786,6 +786,7 @@
     plan$acquisition[[p]] == "source" && identical(rec$Source, "Repository") &&
       is.null(rec$Path) && !.policy_archive_pinned(rec) && !any(startsWith(names(rec), "Remote")) &&
       !startsWith(plan$repo_of[[p]], "https://bioconductor.org/packages/") &&
+      !.policy_is_bioc(rec, plan$repo_of[[p]], plan$bioc, plan$repositories) &&
       plan$repo_of[[p]] %in% plan$repositories
   }, setdiff(names(plan$records), "pak"))
   base <- setdiff(c(.recovery_base_packages(), "R"), names(plan$records))
