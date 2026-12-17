@@ -165,7 +165,8 @@
     if (!.update_scalar(d$RemoteRef, "^[A-Za-z0-9_][A-Za-z0-9_./-]*$") ||
         grepl("^refs/|^[[:xdigit:]]{7,40}$", d$RemoteRef)) return(FALSE)
     if (!.update_enterprise(record)) return(TRUE)
-    # A default branch reported by the API must also be unambiguous in Git.
+    # The resolved branch and Git's default branch must both identify the pin.
+    if (!identical(.update_git_tip(record), record$RemoteSha)) return(FALSE)
     record$RemoteRef <- d$RemoteRef
     return(identical(.update_git_tip(record, branch_only = TRUE), record$RemoteSha))
   }
@@ -247,13 +248,16 @@
 .update_enterprise_reason <- function(record, path) {
   reason <- .update_github_reason(record)
   if (!is.null(reason)) return(reason)
-  if (file.exists(path)) {
+  installed <- file.exists(path)
+  if (installed) {
     d <- as.list(read.dcf(path)[1L, ])
     if (!.update_github_record_matches(record, d, installed = TRUE) || !is.null(d$RemoteUrl)) {
       return("installed GitHub location or ref does not match the lock")
     }
-    if (identical(record$RemoteRef, "HEAD") && identical(d$RemoteRef, "HEAD") &&
-        is.null(.update_git_tip(record))) return("cannot verify the locked GitHub host's default branch")
+  }
+  if (identical(record$RemoteRef, "HEAD") && (!installed || identical(d$RemoteRef, "HEAD")) &&
+      is.null(.update_git_tip(record))) {
+    return("cannot verify the locked GitHub host's default branch")
   }
   if (grepl("^refs/", record$RemoteRef) && !grepl("^refs/(heads|tags)/.", record$RemoteRef)) {
     return("unsupported GitHub ref")
@@ -269,11 +273,11 @@
 # to resolution alone so dependencies keep their own configured hosts.
 .update_enterprise_record <- function(record, project) {
   spec <- .recovery_update_reference(record, record$Package)
+  spec <- sub("@HEAD$", "", spec)
   if (!grepl(":", record$RemoteHost)) return(.remote_record(project, spec, record$Package))
   old <- options(renv.config.github.host = record$RemoteHost)
   on.exit(options(old))
   if (!identical(renv::config$github.host(), record$RemoteHost)) return(NULL)
   spec <- sub("^github@[^:]+:[0-9]+::", "", spec)
-  # Let renv resolve the default branch. The caller checks its full commit.
-  .remote_record(project, sub("@HEAD$", "", spec), record$Package)
+  .remote_record(project, spec, record$Package)
 }
