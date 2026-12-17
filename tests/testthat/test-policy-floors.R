@@ -59,6 +59,18 @@ test_that("offline repair follows shared, nested and newly discovered minima in 
                         discovered = list(deps = data.frame(Package = "dcLower", Require = "")))
   expect_identical(scan$upgrades$dcDep$version, "2.0.0")
   expect_identical(probes, 0L)
+
+  # A weaker client may make progress, but not against a mandatory project floor.
+  cache <- file.path(renv::paths$cache(), "dcDep", "3.0")
+  expect_true(file.rename(cache, paste0(cache, "-offline")))
+  scan <- .restore_scan(sb$project, lock, sb$library, remotes = list(),
+                        discovered = list(deps = data.frame(Package = clients, Require = "")))
+  lock$Packages <- c(lock$Packages, scan$records)
+  bound <- scan$upgrades$dcDep
+  bound$constraints <- data.frame(package = "dcDep", operator = ">", version = "2.0")
+  attr(lock, "renvvv.upgrades") <- list(dcDep = bound)
+  limited <- .policy_plan(lock, sb$library, "exact_or_newer", FALSE, character(), sb$root)
+  expect_identical(limited$records$dcDep$Version, "1.0")
 })
 
 test_that("a missing locked prerequisite receives its DESCRIPTION minimum", {
