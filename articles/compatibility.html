@@ -81,7 +81,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-45685a071a8e43491ae7fdae2d750d0e.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -111,6 +111,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 }</script>
 
 
+<link rel="stylesheet" href="../articles/site.css">
 </head>
 
 <body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
@@ -130,24 +131,47 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
           <div class="collapse navbar-collapse" id="navbarCollapse">
             <ul class="navbar-nav navbar-nav-scroll me-auto">
   <li class="nav-item">
-    <a class="nav-link" href="../index.html"> 
-<span class="menu-text">Home</span></a>
-  </li>  
-  <li class="nav-item">
     <a class="nav-link" href="../articles/getting-started.html"> 
-<span class="menu-text">Get Started</span></a>
+<span class="menu-text">Get started</span></a>
   </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="../articles/provisioning.html"> 
-<span class="menu-text">Provisioning</span></a>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-guides" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Guides</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-guides">    
+        <li>
+    <a class="dropdown-item" href="../articles/workflows.html">
+ <span class="dropdown-text">Projects and profiles</span></a>
   </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/provisioning.html">
+ <span class="dropdown-text">Restore and verify</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/policy.html">
+ <span class="dropdown-text">Package rules and pins</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/sources.html">
+ <span class="dropdown-text">Mirrors and local sources</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/providers.html">
+ <span class="dropdown-text">Binary providers</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/engine.html">
+ <span class="dropdown-text">Backends and shared caches</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/site-runtime.html">
+ <span class="dropdown-text">Containers and site libraries</span></a>
+  </li>  
+    </ul>
+  </li>
   <li class="nav-item">
     <a class="nav-link" href="../articles/reference.html"> 
 <span class="menu-text">Reference</span></a>
-  </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="../articles/providers.html"> 
-<span class="menu-text">Providers</span></a>
   </li>  
   <li class="nav-item">
     <a class="nav-link active" href="../articles/compatibility.html" aria-current="page"> 
@@ -155,7 +179,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="../NEWS.html"> 
-<span class="menu-text">Release Notes</span></a>
+<span class="menu-text">Release notes</span></a>
   </li>  
 </ul>
             <ul class="navbar-nav navbar-nav-scroll ms-auto">
@@ -181,9 +205,13 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#measured-combinations" id="toc-measured-combinations" class="nav-link active" data-scroll-target="#measured-combinations">Measured combinations</a></li>
-  <li><a href="#automatic-selection-in-the-development-build" id="toc-automatic-selection-in-the-development-build" class="nav-link" data-scroll-target="#automatic-selection-in-the-development-build">Automatic selection in the development build</a></li>
+  <li><a href="#choosing-an-installer-in-v0.17.0" id="toc-choosing-an-installer-in-v0.17.0" class="nav-link active" data-scroll-target="#choosing-an-installer-in-v0.17.0">Choosing an installer in v0.17.0</a></li>
+  <li><a href="#measurements-during-v0.17.0-development" id="toc-measurements-during-v0.17.0-development" class="nav-link" data-scroll-target="#measurements-during-v0.17.0-development">Measurements during v0.17.0 development</a></li>
+  <li><a href="#measured-combinations" id="toc-measured-combinations" class="nav-link" data-scroll-target="#measured-combinations">Earlier compatibility checks</a>
+  <ul class="collapse">
+  <li><a href="#automatic-selection-in-the-development-build" id="toc-automatic-selection-in-the-development-build" class="nav-link" data-scroll-target="#automatic-selection-in-the-development-build">Earlier automatic selection tests</a></li>
   <li><a href="#isolated-worker-in-0.9.0" id="toc-isolated-worker-in-0.9.0" class="nav-link" data-scroll-target="#isolated-worker-in-0.9.0">Isolated worker in 0.9.0</a></li>
+  </ul></li>
   <li><a href="#cache-aware-pak" id="toc-cache-aware-pak" class="nav-link" data-scroll-target="#cache-aware-pak">Cache-aware pak</a></li>
   <li><a href="#reproduce" id="toc-reproduce" class="nav-link" data-scroll-target="#reproduce">Reproduce</a></li>
   </ul>
@@ -211,9 +239,50 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </header>
 
 
-<p>Native renv is the baseline for provisioning with released dependencies. The compatibility results are tied to the package commit and the installed versions. They cover the runtime R package. DevContainerFeatures separately checks image builds, startup, mounts, permissions and pinned project activation.</p>
+<section id="choosing-an-installer-in-v0.17.0" class="level2">
+<h2 class="anchored" data-anchor-id="choosing-an-installer-in-v0.17.0">Choosing an installer in v0.17.0</h2>
+<p>After <a href="../articles/getting-started.html">installation</a>, use <code>renv3_restore(backend = "native")</code> for native renv. Automatic selection can use a separate cache-aware pak worker for eligible repository packages. Inspect <code>effective_backends</code> in a <a href="../articles/provisioning.html#report-provisioning-results">detailed report</a> to see which installers ran. A cache hit may need no installer.</p>
+<p>Setup and population check installed packages and the cache before starting a worker. Discovery can send a new batch from one named repository to pak. Git pins, Bioconductor constraints, multiple repositories and dependencies shared with locked packages can require native planning. Use <code>RENVVV_PROVISION_RENV=false</code> to prevent automatic renv bootstrap.</p>
+</section>
+<section id="measurements-during-v0.17.0-development" class="level2">
+<h2 class="anchored" data-anchor-id="measurements-during-v0.17.0-development">Measurements during v0.17.0 development</h2>
+<p>These local Linux checks used R 4.6.2 and session renv 1.3.1 during <a href="https://github.com/MiguelRodo/renvvv/pull/198">development of v0.17.0</a>. The isolated worker used renv 1.3.1.9000 at <code>1ca554e</code> and pak 0.11.2. Each row below compares one cold population per build with fresh libraries, a local HTTP server and a simulated delay per archive. Worker tools were already installed. Both runs verified package versions, loading, function results and unchanged lockfiles.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 26%">
+<col style="width: 26%">
+<col style="width: 26%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Linux binaries</th>
+<th style="text-align: right;">Delay per archive</th>
+<th style="text-align: right;">v0.16.0 native</th>
+<th style="text-align: right;">Development build with pak</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>3</td>
+<td style="text-align: right;">1.25 s</td>
+<td style="text-align: right;">12.44 s</td>
+<td style="text-align: right;">25.38 s</td>
+</tr>
+<tr class="even">
+<td>12</td>
+<td style="text-align: right;">3.60 s</td>
+<td style="text-align: right;">62.15 s</td>
+<td style="text-align: right;">48.28 s</td>
+</tr>
+</tbody>
+</table>
+<p>The worker overlapped downloads on the larger run. Both package count and latency changed, so these measurements cannot predict the batch size at which pak becomes faster.</p>
+<p>In separate native setup checks, both R and the CLI ran twice in fresh processes. When the first run satisfied the pins, the second made zero install attempts, index requests or successful archive downloads and left the lockfile bytes and modification time unchanged. After partial setup, the second run retried the missing package and kept the working one. These checks used small fixtures. Test your own image, storage and startup configuration before relying on offline reuse.</p>
+</section>
 <section id="measured-combinations" class="level2">
-<h2 class="anchored" data-anchor-id="measured-combinations">Measured combinations</h2>
+<h2 class="anchored" data-anchor-id="measured-combinations">Earlier compatibility checks</h2>
+<p>The following results apply to earlier versions. They do not establish v0.17.0 support for every command on these systems. In particular, staged restore policies need <code>strict</code> and <code>retry</code> on <code>renv::restore()</code>.</p>
 <table class="caption-top table">
 <colgroup>
 <col style="width: 25%">
@@ -258,20 +327,20 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </table>
 <p>The version-specific release-matrix entries above come from the <a href="https://github.com/MiguelRodo/renvvv/actions/runs/48551703982">0.8.0 checks</a>. The <a href="https://github.com/MiguelRodo/renvvv/actions/runs/48638608326">0.9.0 checks</a> also passed on Linux (oldrel-1, release and devel), macOS (release) and Windows (release).</p>
 <p>The legacy native fixture checks a cold source install, an exact cache restore, a compatible update alongside an intentional compilation failure, a repeat update, and combined restore and update. It verifies versions and loadability in the intended library and checks that the lockfile and caller settings survive. The broader suite also checks same-version Git commits, dependency-blocked updates and rollback. Older renv combinations on Windows and macOS, and HPC filesystems other than those exercised by the fixtures, remain untested.</p>
-</section>
-<section id="automatic-selection-in-the-development-build" class="level2">
-<h2 class="anchored" data-anchor-id="automatic-selection-in-the-development-build">Automatic selection in the development build</h2>
+<section id="automatic-selection-in-the-development-build" class="level3">
+<h3 class="anchored" data-anchor-id="automatic-selection-in-the-development-build">Earlier automatic selection tests</h3>
 <p>The <a href="https://github.com/MiguelRodo/renvvv/actions/runs/48999185359">automatic selection probe</a> for <a href="https://github.com/MiguelRodo/renvvv/pull/117">#117</a> exercised the native fallback with pak absent. Both Linux combinations above with R 4.0.0 and 4.4.3 restored offline after the local repository was removed. An independent update succeeded alongside a deliberately broken one. The working sibling, lockfile bytes, library paths and pak settings were preserved.</p>
 <p>The <a href="https://github.com/MiguelRodo/DevContainerFeatures/pull/359#issuecomment-7655846897">UCT Apptainer 1.5.5 smoke test</a> used R 4.5.3 and renv 1.3.1 with pak disabled. A new project populated from a local source package reactivated on a second launch with the repository removed. The package loaded from scratch storage without a lockfile. Remote downloads and pak on that cluster remain unverified.</p>
 </section>
-<section id="isolated-worker-in-0.9.0" class="level2">
-<h2 class="anchored" data-anchor-id="isolated-worker-in-0.9.0">Isolated worker in 0.9.0</h2>
+<section id="isolated-worker-in-0.9.0" class="level3">
+<h3 class="anchored" data-anchor-id="isolated-worker-in-0.9.0">Isolated worker in 0.9.0</h3>
 <p>The <a href="https://github.com/MiguelRodo/renvvv/pull/85">0.9.0 worker fix</a> covers native provisioning on Linux R 4.0.0 with renv 1.0.0. An activated caller can also use site-installed tools such as cli while the worker excludes the site library from project dependency resolution.</p>
 <p>With renv 1.0.0, a native restore into an explicit alternate library can still fail when renv discovers R’s recommended packages and cannot see them in that library. The legacy native fixture uses the active project’s library.</p>
 </section>
+</section>
 <section id="cache-aware-pak" class="level2">
 <h2 class="anchored" data-anchor-id="cache-aware-pak">Cache-aware pak</h2>
-<p>Native renv is the baseline. Cache-aware pak needs pak 0.11.2 or later and a version of renv containing <a href="https://github.com/rstudio/renv/pull/2518">rstudio/renv#2518</a>. Released renv through 1.3.1 lacks that cache integration. The experimental combination below was tested on Linux R 4.6.2 with pak 0.11.2. <a href="https://github.com/MiguelRodo/DevContainerFeatures/pull/325">Container verification</a></p>
+<p>In the current R session, renvvv accepts pak 0.11.2 or later. The isolated worker checks for exactly pak 0.11.2. Both paths require renv with <a href="https://github.com/rstudio/renv/pull/2518">rstudio/renv#2518</a>. Released renv through 1.3.1 lacks that cache integration. The experimental combination below was tested on Linux R 4.6.2 with pak 0.11.2. See the <a href="https://github.com/MiguelRodo/DevContainerFeatures/pull/325">container verification</a> for this revision.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>engine <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_provisioner</span>(</span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>  <span class="st">"~/.cache/renvvv/tools"</span>,</span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">ref =</span> <span class="st">"1ca554e79ff7d075de9742ad777ce3f698098f6e"</span>,</span>

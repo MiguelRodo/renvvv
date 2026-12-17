@@ -81,7 +81,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-45685a071a8e43491ae7fdae2d750d0e.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -111,9 +111,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 }</script>
 
 
+<link rel="stylesheet" href="articles/site.css">
 </head>
 
-<body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
+<body class="nav-fixed fullcontent quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
 
 <div id="quarto-search-results"></div>
   <header id="quarto-header" class="headroom fixed-top">
@@ -130,24 +131,47 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
           <div class="collapse navbar-collapse" id="navbarCollapse">
             <ul class="navbar-nav navbar-nav-scroll me-auto">
   <li class="nav-item">
-    <a class="nav-link active" href="./index.html" aria-current="page"> 
-<span class="menu-text">Home</span></a>
-  </li>  
-  <li class="nav-item">
     <a class="nav-link" href="./articles/getting-started.html"> 
-<span class="menu-text">Get Started</span></a>
+<span class="menu-text">Get started</span></a>
   </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="./articles/provisioning.html"> 
-<span class="menu-text">Provisioning</span></a>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-guides" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Guides</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-guides">    
+        <li>
+    <a class="dropdown-item" href="./articles/workflows.html">
+ <span class="dropdown-text">Projects and profiles</span></a>
   </li>  
+        <li>
+    <a class="dropdown-item" href="./articles/provisioning.html">
+ <span class="dropdown-text">Restore and verify</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./articles/policy.html">
+ <span class="dropdown-text">Package rules and pins</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./articles/sources.html">
+ <span class="dropdown-text">Mirrors and local sources</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./articles/providers.html">
+ <span class="dropdown-text">Binary providers</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./articles/engine.html">
+ <span class="dropdown-text">Backends and shared caches</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./articles/site-runtime.html">
+ <span class="dropdown-text">Containers and site libraries</span></a>
+  </li>  
+    </ul>
+  </li>
   <li class="nav-item">
     <a class="nav-link" href="./articles/reference.html"> 
 <span class="menu-text">Reference</span></a>
-  </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="./articles/providers.html"> 
-<span class="menu-text">Providers</span></a>
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="./articles/compatibility.html"> 
@@ -155,7 +179,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="./NEWS.html"> 
-<span class="menu-text">Release Notes</span></a>
+<span class="menu-text">Release notes</span></a>
   </li>  
 </ul>
             <ul class="navbar-nav navbar-nav-scroll ms-auto">
@@ -176,24 +200,14 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
 <!-- sidebar -->
 <!-- margin-sidebar -->
-    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
-        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
-    <h2 id="toc-title">On this page</h2>
-   
-  <ul>
-  <li><a href="#installation" id="toc-installation" class="nav-link active" data-scroll-target="#installation">Installation</a></li>
-  <li><a href="#choose-a-restore" id="toc-choose-a-restore" class="nav-link" data-scroll-target="#choose-a-restore">Choose a restore</a></li>
-  <li><a href="#guides" id="toc-guides" class="nav-link" data-scroll-target="#guides">Guides</a></li>
-  <li><a href="#license" id="toc-license" class="nav-link" data-scroll-target="#license">License</a></li>
-  </ul>
-</nav>
-    </div>
+    
 <!-- main -->
 <main class="content" id="quarto-document-content" tabindex="-1">
 
 <header id="title-block-header" class="quarto-title-block default">
 <div class="quarto-title">
 <h1 class="title">renvvv</h1>
+<p class="subtitle lead">Set up and repair R project libraries</p>
 </div>
 
 
@@ -210,68 +224,78 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </header>
 
 
-<!-- badges: start -->
-<p><a href="https://github.com/MiguelRodo/renvvv/actions/workflows/R-CMD-check.yaml"><img src="https://github.com/MiguelRodo/renvvv/actions/workflows/R-CMD-check.yaml/badge.svg" class="img-fluid" alt="R-CMD-check"></a> <a href="https://app.codecov.io/gh/MiguelRodo/renvvv"><img src="https://codecov.io/gh/MiguelRodo/renvvv/graph/badge.svg" class="img-fluid" alt="Codecov test coverage"></a></p>
-<!-- badges: end -->
-<p>renvvv wraps renv to restore, install and update R packages even when individual packages fail. It retries failures and reports which packages are usable, including for shared caches and container builds.</p>
-<section id="installation" class="level2">
-<h2 class="anchored" data-anchor-id="installation">Installation</h2>
-<p>Install from <a href="https://miguelrodo.r-universe.dev/renvvv">MiguelRodo’s R-universe</a> and check the version available to your R session.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">install.packages</span>(<span class="st">"renvvv"</span>, <span class="at">repos =</span> <span class="fu">c</span>(</span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>  <span class="st">"https://miguelrodo.r-universe.dev"</span>,</span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="st">"https://cloud.r-project.org"</span></span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>))</span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="fu">packageVersion</span>(<span class="st">"renvvv"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>To install <a href="https://github.com/MiguelRodo/renvvv/releases/tag/v0.12.0">0.12.0</a> directly from GitHub, pin the release tag.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co"># install.packages("devtools")</span></span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>devtools<span class="sc">::</span><span class="fu">install_github</span>(<span class="st">"MiguelRodo/renvvv@v0.12.0"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>When one package fails to install, <strong>renvvv</strong> keeps working on independent packages. It uses renv and, where supported, pak. The report shows which packages loaded, which versions changed and what still needs attention.</p>
+<p><a href="./articles/getting-started.html" class="btn btn-primary mb-2">Install the CLI or R package</a> <a href="./NEWS.html" class="btn btn-outline-primary mb-2">What’s new in 0.17.0</a></p>
+<section id="start-in-a-trusted-project" class="level2">
+<h2 class="anchored" data-anchor-id="start-in-a-trusted-project">Start in a trusted project</h2>
+<p>For development, use setup from the project directory. Choose either the terminal or R. Setup restores locked packages first, discovers dependencies from your project and verifies the library. It also works without a lockfile.</p>
+<div class="grid">
+<div class="g-col-12 g-col-md-6">
+<p><strong>Terminal</strong></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">renv3</span> setup</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<div class="g-col-12 g-col-md-6">
+<p><strong>R</strong></p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>result <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_setup</span>()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</div>
+<p><strong>Setup writes <code>renv.lock</code> by default</strong>, even after partial success. Review the diff before committing. To skip the final snapshot, use <code>renv3 setup --no-snapshot</code> or <code>renvvv::renv3_setup(snapshot = FALSE)</code>.</p>
 </section>
-<section id="choose-a-restore" class="level2">
-<h2 class="anchored" data-anchor-id="choose-a-restore">Choose a restore</h2>
-<p>The package is named <code>renvvv</code>. Prefer the <code>renv3_*</code> spelling when available. Existing <code>renvvv_*</code> names remain supported. Check which functions are installed before using a development example.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">packageVersion</span>(<span class="st">"renvvv"</span>)</span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="fu">grep</span>(<span class="st">"^renv3_"</span>, <span class="fu">getNamespaceExports</span>(<span class="st">"renvvv"</span>), <span class="at">value =</span> <span class="cn">TRUE</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<section id="choose-the-right-command" class="level2">
+<h2 class="anchored" data-anchor-id="choose-the-right-command">Choose the right command</h2>
 <table class="caption-top table">
 <colgroup>
-<col style="width: 50%">
-<col style="width: 50%">
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
 </colgroup>
 <thead>
 <tr class="header">
-<th>Goal</th>
-<th>Entry point</th>
+<th>I want to…</th>
+<th>Run</th>
+<th>What changes</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
-<td>Populate a new project or fill gaps in a stale lock</td>
-<td><code>renvvv::renv3_populate()</code></td>
+<td>Inspect a project</td>
+<td><code>renv3 status</code></td>
+<td>Compares installed packages and pins without installing.</td>
 </tr>
 <tr class="even">
-<td>Allow compatible upgrades for locked packages without scanning</td>
-<td><code>renvvv::renv3_restore_relaxed(scan = FALSE)</code></td>
+<td>Reproduce locked packages</td>
+<td><code>renv3 restore --exact</code></td>
+<td>Installs only locked identities. Missing pins stay unresolved.</td>
 </tr>
 <tr class="odd">
-<td>Request just the locked versions</td>
-<td><code>renvvv::renv3_restore_exact()</code></td>
+<td>Recover an older project</td>
+<td><code>renv3 restore</code></td>
+<td>Tries locked versions first, then compatible repairs within the lock.</td>
+</tr>
+<tr class="even">
+<td>Fill gaps during development</td>
+<td><code>renv3 populate</code></td>
+<td>Scans for dependencies and can use compatible alternatives immediately.</td>
+</tr>
+<tr class="odd">
+<td>Preview updates</td>
+<td><code>renv3 update --check</code></td>
+<td>Reads repository metadata without installing.</td>
 </tr>
 </tbody>
 </table>
-<p>These helpers are available from 0.11.0. For 0.10.3, use <code>renvvv::renv3_restore(binary_policy = "exact", details = TRUE)</code> for a lockfile or explicitly choose <code>"exact_or_newer"</code> for development. Inspect the status and package results. Keep snapshots separate from restores and check the analysis before relying on a recovered environment.</p>
+<p>These commands leave the lockfile unchanged. A working library can differ from the original lock. Review the <a href="./articles/provisioning.html#verification-and-limits">verification results</a> before relying on it for an analysis.</p>
 </section>
-<section id="guides" class="level2">
-<h2 class="anchored" data-anchor-id="guides">Guides</h2>
+<section id="common-tasks" class="level2">
+<h2 class="anchored" data-anchor-id="common-tasks">Common tasks</h2>
 <ul>
-<li><a href="./articles/getting-started.html">Get started</a> with restore, update and project initialization.</li>
-<li><a href="./articles/provisioning.html">Provision environments</a> by combining lockfiles, prewarming caches or using an isolated renv.</li>
-<li><a href="./articles/reference.html">Find a function</a> and open its installed R help.</li>
-<li><a href="./articles/compatibility.html">Check compatibility</a> for tested R, renv and backend combinations.</li>
-<li><a href="./NEWS.html">Read the release notes</a> for changes and upgrade details.</li>
+<li><a href="./articles/workflows.html#keeping-development-tools-out-of-production">Use separate profiles for development and production</a></li>
+<li><a href="./articles/policy.html">Protect a package version or Git commit</a></li>
+<li><a href="./articles/workflows.html#snapshot-an-ordinary-r-project">Take a snapshot without initialising renv</a></li>
+<li><a href="./articles/sources.html#moving-a-project-offline">Prepare a project for offline use</a></li>
+<li><a href="./articles/site-runtime.html">Use a shared library in a container or on a cluster</a></li>
+<li><a href="./articles/reference.html">Look up an R function</a> or <a href="https://github.com/MiguelRodo/renvvv/blob/main/cli/README.md">read the CLI guide</a></li>
 </ul>
-</section>
-<section id="license" class="level2">
-<h2 class="anchored" data-anchor-id="license">License</h2>
-<p>MIT</p>
 
 
 </section>

@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>Backends and shared caches – renvvv</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../">
+<script src="../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../site_libs/quarto-html/popper.min.js"></script>
+<script src="../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../site_libs/bootstrap/bootstrap-45685a071a8e43491ae7fdae2d750d0e.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script id="quarto-search-options" type="application/json">{
+  "location": "navbar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "end",
+  "type": "overlay",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+
+
+<link rel="stylesheet" href="../articles/site.css">
+</head>
+
+<body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark" aria-label="Site">
+      <div class="navbar-container container-fluid">
+      <div class="navbar-brand-container mx-auto">
+    <a class="navbar-brand" href="../index.html">
+    <span class="navbar-title">renvvv</span>
+    </a>
+  </div>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+  <span class="navbar-toggler-icon"></span>
+</button>
+          <div class="collapse navbar-collapse" id="navbarCollapse">
+            <ul class="navbar-nav navbar-nav-scroll me-auto">
+  <li class="nav-item">
+    <a class="nav-link" href="../articles/getting-started.html"> 
+<span class="menu-text">Get started</span></a>
+  </li>  
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-guides" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Guides</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-guides">    
+        <li>
+    <a class="dropdown-item" href="../articles/workflows.html">
+ <span class="dropdown-text">Projects and profiles</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/provisioning.html">
+ <span class="dropdown-text">Restore and verify</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/policy.html">
+ <span class="dropdown-text">Package rules and pins</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/sources.html">
+ <span class="dropdown-text">Mirrors and local sources</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/providers.html">
+ <span class="dropdown-text">Binary providers</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/engine.html">
+ <span class="dropdown-text">Backends and shared caches</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/site-runtime.html">
+ <span class="dropdown-text">Containers and site libraries</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link" href="../articles/reference.html"> 
+<span class="menu-text">Reference</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../articles/compatibility.html"> 
+<span class="menu-text">Compatibility</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="../NEWS.html"> 
+<span class="menu-text">Release notes</span></a>
+  </li>  
+</ul>
+            <ul class="navbar-nav navbar-nav-scroll ms-auto">
+  <li class="nav-item compact">
+    <a class="nav-link" href="https://github.com/MiguelRodo/renvvv"> <i class="bi bi-github" role="img" aria-label="GitHub">
+</i> 
+<span class="menu-text"></span></a>
+  </li>  
+</ul>
+          </div> <!-- /navcollapse -->
+            <div class="quarto-navbar-tools">
+</div>
+            <div id="quarto-search" class="" title="Search"></div>
+      </div> <!-- /container-fluid -->
+    </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<!-- sidebar -->
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#how-automatic-selection-works" id="toc-how-automatic-selection-works" class="nav-link active" data-scroll-target="#how-automatic-selection-works">How automatic selection works</a></li>
+  <li><a href="#shared-site-caches" id="toc-shared-site-caches" class="nav-link" data-scroll-target="#shared-site-caches">Shared site caches</a></li>
+  <li><a href="#use-a-separate-renv-for-provisioning" id="toc-use-a-separate-renv-for-provisioning" class="nav-link" data-scroll-target="#use-a-separate-renv-for-provisioning">Use a separate renv for provisioning</a></li>
+  <li><a href="#transaction-and-build-controls" id="toc-transaction-and-build-controls" class="nav-link" data-scroll-target="#transaction-and-build-controls">Transaction and build controls</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<h1 class="title">Backends and shared caches</h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<p>Read the progress messages to see why renvvv selected a backend. Inspect <code>effective_backends</code> in the result to see which installers actually ran. A library that already satisfies all requests can need no installer at all.</p>
+<section id="how-automatic-selection-works" class="level2">
+<h2 class="anchored" data-anchor-id="how-automatic-selection-works">How automatic selection works</h2>
+<p>A compatible installed engine is reused first. With installed renvvv, callr, fs, jsonlite and pak 0.11.2, a missing cache-aware renv can be bootstrapped from a verified upstream main revision in a temporary directory. Cleanup runs on return and on error. Set <code>RENVVV_PROVISION_RENV=false</code> to prevent automatic bootstrap or <code>true</code> to keep reusable tools in <code>RENVVV_TOOL_DIR</code> (by default the renvvv user cache). Use <code>backend = "native"</code> to avoid pak entirely. If the project masks a site copy of pak, the worker can use the site copy independently. When pak 0.11.2 is unavailable, interactive sessions ask before installing a temporary tool from the r-lib stable feed. CI or explicit provisioning permission allows this without a prompt. Project pins stay intact. Explicit <code>backend = NULL</code> or an explicit <code>use_pak</code> preserves legacy behaviour.</p>
+<p>Setup, population and relaxed restore check installed packages and the cache before starting an isolated worker. This also applies to discovery without a lockfile. Eligible repository requests go to cache-aware pak before native binary discovery. Native renv handles Git pins, selected archives and recovery. Discovery plans stay in memory and population never snapshots. Check the strategy messages for the worker decision and <code>effective_backends</code> for the installers used.</p>
+<p>When a project already has a lock, a cold batch of additional packages from one named repository can go straight to the worker by name. The worker installs into a temporary library. The caller checks the proposed versions against DESCRIPTION minimums and verifies repository origins, dependency constraints and loadability before publishing from the renv cache. An unrelated project renv pin stays in place.</p>
+<p>Local candidates, multiple repositories, Git or Bioconductor constraints, and upper or exact version bounds need native planning to preserve the selected sources and versions. Native planning also handles incomplete worker results and any dependency that overlaps a locked or installed package. Only a verified project or client minimum can justify a prerequisite upgrade in this pass. Exact restore skips discovery.</p>
+<p>Explicit repository and package type settings, a disabled cache or a request for private copies keep automatic discovery in the current session. Standalone <code>renv3_install(prefer_cache = TRUE)</code> also stays in the session.</p>
+</section>
+<section id="shared-site-caches" class="level2">
+<h2 class="anchored" data-anchor-id="shared-site-caches">Shared site caches</h2>
+<p>Put a writable scratch cache first and a read-only build cache second in <code>RENV_PATHS_CACHE</code>. Join the paths with <code>.Platform$path.sep</code>. Use <code>options(renv.config.cache.symlinks = FALSE)</code> before provisioning a fresh runtime library if the cache mount will disappear. On Windows, the default for staged restores is to copy across drives and link on the same drive. An explicit setting takes precedence. Existing links in an already populated library still need their original targets.</p>
+<p>With <code>renv.cache.callback</code>, <code>RENV_CACHE_USER</code>, <code>RENV_CACHE_MODE</code> or <code>RENV_CACHE_ACLS</code> set, automatic provisioning avoids a worker that would discard site policy. Explicit isolated workers reject those settings before project writes. Use a native in-session installation on managed infrastructure. See <a href="../articles/site-runtime.html">Reuse a site library or ship an independent R library</a> for deployment examples.</p>
+</section>
+<section id="use-a-separate-renv-for-provisioning" class="level2">
+<h2 class="anchored" data-anchor-id="use-a-separate-renv-for-provisioning">Use a separate renv for provisioning</h2>
+<p>For image builds, HPC, or older pinned projects, opt in to a separate provisioning engine. This requires an installed copy of <code>renvvv</code> and the optional packages <code>callr</code> and <code>fs</code> (<code>jsonlite</code> is needed to resolve and download upstream renv).</p>
+<p>If you have saved project or profile rules in <code>renvvv.json</code>, use <code>renvvv::renv3_restore(details = TRUE)</code> or the corresponding high-level operation. These wrappers resolve rules before delegation. In 0.17.0, <a href="https://github.com/MiguelRodo/renvvv/issues/208">direct worker calls can miss saved rules</a>, including packages you asked to skip. Use the direct examples below only for projects without those rules.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>engine <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_provisioner</span>(<span class="st">"~/.cache/renvvv/tools"</span>)</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>attempt <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_provision</span>(</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  engine, <span class="st">"restore"</span>, <span class="at">project =</span> <span class="st">"/work/project"</span>,</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">library =</span> <span class="st">"/work/project-library"</span>, <span class="at">cache =</span> <span class="st">"/work/renv-cache"</span>,</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">details =</span> <span class="cn">TRUE</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>attempt<span class="sc">$</span>result<span class="sc">$</span>packages</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="fu">stopifnot</span>(<span class="fu">identical</span>(attempt<span class="sc">$</span>result<span class="sc">$</span>status, <span class="st">"complete"</span>))</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Use <code>"install"</code> (with <code>packages = ...</code>), <code>"update"</code>, or <code>"restore_and_update"</code> with the same engine. Supply the <strong>final library path expected by the pinned renv</strong>. Include the platform prefix and R version directory chosen by that version of renv. Set <code>profile</code> explicitly or let the worker use <code>RENV_PROFILE</code> or <code>renv/profile</code>. Pass repository, cache and other provisioning options explicitly. The worker skips project startup code. Explicit <code>repos</code> wins, then the lockfile’s repositories, then the caller’s repositories. Ambient renv repository overrides and binary preferences cannot replace those URLs.</p>
+<p>The worker stages settings and a lockfile in a scratch project. Local lockfile sources, project external libraries, forced rebuilds, and custom activation hooks are not supported. The worker honors the explicit cache or <code>RENV_PATHS_CACHE</code>, standard cache enable/link flags, simple renv platform prefixes, and <code>RENV_PATHS_LOCKFILE</code> within the project. It keeps staging, downloads, and pak’s own caches in scratch space and does not inherit external libraries. Target and cache paths must not overlap any protected library. Install or migrate the project’s own <code>renv</code> separately. For a linked pin the worker uses a private copy during the operation. It restores the original link if its cache entry is intact. Otherwise it restores a private package copy and reports the cache change without repairing the shared cache. Do not provision into a library concurrently with another writer. Process termination cannot guarantee rollback or cleanup. An interrupted operation may leave a <code>.renvvv-pin-*</code> backup in the target library.</p>
+<p>The first selection resolves the newest suitable <strong>stable GitHub release</strong> from <code>rstudio/renv</code> (minimum renv 1.0.3), checks its declared R requirements, then installs and probes the exact revision in a dedicated tool directory. Repeated calls reuse a verified installation. Use <code>refresh = TRUE</code> to look for a newer stable release, <code>offline = TRUE</code> to prohibit bootstrap downloads, or <code>ref = "1.3.1"</code> to pin a release. A failed bootstrap does not silently replace your selection. Fresh resolution uses the public GitHub API and may be rate-limited. Repeated cached selections do not need the API. <code>offline</code> does not prevent package operations from accessing their configured repositories.</p>
+<p>The low-level <code>renv3_provisioner()</code> defaults to native renv. Pak needs released <strong>pak 0.11.2</strong> already installed in a library visible to the launcher and an upstream renv revision containing the cache fix from rstudio/renv#2518. No stable release through renv 1.3.1 has that fix. The example below selects the revision tested in <a href="https://github.com/MiguelRodo/DevContainerFeatures/pull/325">DevContainerFeatures #325</a>.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>engine <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_provisioner</span>(</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>  <span class="st">"~/.cache/renvvv/tools"</span>, <span class="at">ref =</span> <span class="st">"1ca554e79ff7d075de9742ad777ce3f698098f6e"</span>,</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">backend =</span> <span class="st">"pak"</span>, <span class="at">fallback_native =</span> <span class="cn">TRUE</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="co"># Explicitly request native renv for this call</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>attempt <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_provision</span>(</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>  engine, <span class="st">"restore"</span>, <span class="at">project =</span> <span class="st">"/work/project"</span>,</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>  <span class="at">library =</span> <span class="st">"/work/project-library"</span>, <span class="at">backend =</span> <span class="st">"native"</span>, <span class="at">details =</span> <span class="cn">TRUE</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a><span class="fu">stopifnot</span>(<span class="fu">identical</span>(attempt<span class="sc">$</span>result<span class="sc">$</span>status, <span class="st">"complete"</span>))</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>attempt<span class="sc">$</span>engine[<span class="fu">c</span>(<span class="st">"version"</span>, <span class="st">"source"</span>, <span class="st">"commit"</span>, <span class="st">"requested_backend"</span>,</span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>                 <span class="st">"attempt_backend"</span>, <span class="st">"backend"</span>, <span class="st">"pak_version"</span>, <span class="st">"fallback_reason"</span>)]</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>If a compatible pak is unavailable or the project lockfile pins pak, set <code>fallback_native = TRUE</code> to proceed natively. The launcher does not choose which packages to retry, run a conflict solver, or infer completeness from the existing best-effort return value. Backend selection is separate from conflict recovery (<a href="https://github.com/MiguelRodo/DevContainerFeatures/issues/328">MiguelRodo/DevContainerFeatures#328</a>) and package-level result reporting (<a href="https://github.com/MiguelRodo/renvvv/issues/64">#64</a>). The launcher’s <code>engine</code> records selection and fallback, and <code>result</code> is the underlying operation’s result. Earlier <a href="../articles/compatibility.html">compatibility checks</a> exercised the native worker on Linux with R 4.0.0 and renv 1.0.0. It can load site-installed tools while keeping the site library out of project package resolution. The experimental pak combination was tested on Linux R 4.6.2. To reproduce its cache-switching test, select that exact pak-capable engine, set <code>RENVVV_TEST_PAK_ENGINE</code> to its <code>tool_dir</code>, and run <code>testthat::test_local(filter = "provision")</code> with the current checkout installed in an isolated R library.</p>
+</section>
+<section id="transaction-and-build-controls" class="level2">
+<h2 class="anchored" data-anchor-id="transaction-and-build-controls">Transaction and build controls</h2>
+<p>Keep both lockfiles outside the target libraries when calling <code>renv3_restore_and_update()</code>. It checks both paths and the update source requirements before starting the restore. Updates that require staging, including GitHub subdirectory packages, need <code>prefer_cache</code>, <code>biocmanager_install</code>, <code>prompt</code> and <code>lock</code> set to <code>FALSE</code>.</p>
+<p>A best-effort operation can finish with independent packages installed and other requests outstanding. Inspect the package rows with <code>details = TRUE</code>. For example, <code>renv3_restore(transactional = TRUE)</code> uses native transactions <strong>per restore call</strong> on supported renv versions. An individual retry can still succeed after a failed batch. For one transaction, use one native <code>renv::restore(transactional = TRUE, prompt = FALSE)</code> with pak disabled and an explicit target library. Check your renv version’s formals first. Rollback in renv 1.3.1 requires staging. The wrapper rejects a transaction when <code>renv.config.install.staged</code> or <code>RENV_CONFIG_INSTALL_STAGED</code> disables it.</p>
+<p>The wrappers reject cleanup, explicit retry controls and unsupported transaction requests before starting work. Use native renv in a dedicated target for cleanup. For a forced build, use <code>renv3_install("pkg", args_install = list(rebuild = TRUE, type = "source"), prefer_binaries = FALSE)</code>. This selects native installation and keeps build arguments on retries. Use native renv directly to rebuild locked versions. An ordinary update may skip a package already at the latest version.</p>
+<p>With <code>backend = "auto"</code>, an explicit false value in either <code>renv.config.pak.enabled</code> or <code>RENV_CONFIG_PAK_ENABLED</code> vetoes automatic pak selection. This is deliberate even when the R option would take precedence in native renv 1.3.1.</p>
+
+
+</section>
+
+</main> <!-- /main -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp("https:\/\/miguelrodo\.github\.io\/renvvv\/");
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"Scrollable code","output":"Scrollable output"};
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

@@ -81,7 +81,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-45685a071a8e43491ae7fdae2d750d0e.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -111,6 +111,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 }</script>
 
 
+<link rel="stylesheet" href="../articles/site.css">
 </head>
 
 <body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
@@ -130,24 +131,47 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
           <div class="collapse navbar-collapse" id="navbarCollapse">
             <ul class="navbar-nav navbar-nav-scroll me-auto">
   <li class="nav-item">
-    <a class="nav-link" href="../index.html"> 
-<span class="menu-text">Home</span></a>
-  </li>  
-  <li class="nav-item">
     <a class="nav-link active" href="../articles/getting-started.html" aria-current="page"> 
-<span class="menu-text">Get Started</span></a>
+<span class="menu-text">Get started</span></a>
   </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="../articles/provisioning.html"> 
-<span class="menu-text">Provisioning</span></a>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-guides" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Guides</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-guides">    
+        <li>
+    <a class="dropdown-item" href="../articles/workflows.html">
+ <span class="dropdown-text">Projects and profiles</span></a>
   </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/provisioning.html">
+ <span class="dropdown-text">Restore and verify</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/policy.html">
+ <span class="dropdown-text">Package rules and pins</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/sources.html">
+ <span class="dropdown-text">Mirrors and local sources</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/providers.html">
+ <span class="dropdown-text">Binary providers</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/engine.html">
+ <span class="dropdown-text">Backends and shared caches</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/site-runtime.html">
+ <span class="dropdown-text">Containers and site libraries</span></a>
+  </li>  
+    </ul>
+  </li>
   <li class="nav-item">
     <a class="nav-link" href="../articles/reference.html"> 
 <span class="menu-text">Reference</span></a>
-  </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="../articles/providers.html"> 
-<span class="menu-text">Providers</span></a>
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="../articles/compatibility.html"> 
@@ -155,7 +179,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="../NEWS.html"> 
-<span class="menu-text">Release Notes</span></a>
+<span class="menu-text">Release notes</span></a>
   </li>  
 </ul>
             <ul class="navbar-nav navbar-nav-scroll ms-auto">
@@ -181,11 +205,17 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#installation" id="toc-installation" class="nav-link active" data-scroll-target="#installation">Installation</a></li>
-  <li><a href="#populate-a-development-project" id="toc-populate-a-development-project" class="nav-link" data-scroll-target="#populate-a-development-project">Populate a development project</a></li>
-  <li><a href="#restore-update-or-install" id="toc-restore-update-or-install" class="nav-link" data-scroll-target="#restore-update-or-install">Restore, update or install</a></li>
-  <li><a href="#projects-and-lockfiles" id="toc-projects-and-lockfiles" class="nav-link" data-scroll-target="#projects-and-lockfiles">Projects and lockfiles</a></li>
-  <li><a href="#start-a-new-project-from-the-cache" id="toc-start-a-new-project-from-the-cache" class="nav-link" data-scroll-target="#start-a-new-project-from-the-cache">Start a new project from the cache</a></li>
+  <li><a href="#installation" id="toc-installation" class="nav-link active" data-scroll-target="#installation">Installation</a>
+  <ul class="collapse">
+  <li><a href="#cli" id="toc-cli" class="nav-link" data-scroll-target="#cli">Install the renv3 CLI</a></li>
+  <li><a href="#outside-renv" id="toc-outside-renv" class="nav-link" data-scroll-target="#outside-renv">Install the R package outside renv</a></li>
+  <li><a href="#inside-renv" id="toc-inside-renv" class="nav-link" data-scroll-target="#inside-renv">Install the R package in an existing renv project</a></li>
+  </ul></li>
+  <li><a href="#first-setup" id="toc-first-setup" class="nav-link" data-scroll-target="#first-setup">Try setup without a snapshot</a></li>
+  <li><a href="#record-the-verified-dependencies" id="toc-record-the-verified-dependencies" class="nav-link" data-scroll-target="#record-the-verified-dependencies">Record the verified dependencies</a></li>
+  <li><a href="#test-exact-restoration-in-a-separate-library" id="toc-test-exact-restoration-in-a-separate-library" class="nav-link" data-scroll-target="#test-exact-restoration-in-a-separate-library">Test exact restoration in a separate library</a></li>
+  <li><a href="#choose-what-to-do-next" id="toc-choose-what-to-do-next" class="nav-link" data-scroll-target="#choose-what-to-do-next">Choose what to do next</a></li>
+  <li><a href="#optional-tools" id="toc-optional-tools" class="nav-link" data-scroll-target="#optional-tools">Optional tools</a></li>
   </ul>
 </nav>
     </div>
@@ -211,63 +241,219 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </header>
 
 
-<p>renvvv continues package provisioning after individual failures, retries failed packages and reports the outcome. Use it to make progress on a development environment and check which packages still need attention.</p>
+<p>Suppose you just cloned an R analysis. Some packages are in <code>renv.lock</code>, a script uses another package, and one dependency fails to build. renvvv can install the independent packages and show you which problems remain. You can try this even if the project has no lockfile yet.</p>
 <section id="installation" class="level2">
 <h2 class="anchored" data-anchor-id="installation">Installation</h2>
-<p>Install from <a href="https://miguelrodo.r-universe.dev/renvvv">MiguelRodo’s R-universe</a> and check the version available to your R session.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">install.packages</span>(<span class="st">"renvvv"</span>, <span class="at">repos =</span> <span class="fu">c</span>(</span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>  <span class="st">"https://miguelrodo.r-universe.dev"</span>,</span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="st">"https://cloud.r-project.org"</span></span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>))</span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="fu">packageVersion</span>(<span class="st">"renvvv"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>To install <a href="https://github.com/MiguelRodo/renvvv/releases/tag/v0.12.0">0.12.0</a> directly from GitHub, pin the release tag.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co"># install.packages("devtools")</span></span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>devtools<span class="sc">::</span><span class="fu">install_github</span>(<span class="st">"MiguelRodo/renvvv@v0.12.0"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The three restore helpers below are available from version 0.11.0.</p>
+<p>Start with <strong>R 4.0 or later</strong> and a trusted project. Check <a href="../articles/compatibility.html">compatibility</a> for the combinations tested. Individual packages may require a newer R, compilers or system libraries.</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Where do you want to work?</th>
+<th>Install one of these</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Terminal, CI or devcontainer</td>
+<td><a href="#cli">The renv3 CLI</a> with its private copy of renvvv</td>
+</tr>
+<tr class="even">
+<td>R console or scripts outside an activated project</td>
+<td><a href="#outside-renv">The R package in your usual library</a></td>
+</tr>
+<tr class="odd">
+<td>R console or scripts in an isolated project</td>
+<td><a href="#inside-renv">The R package in the project library</a></td>
+</tr>
+</tbody>
+</table>
+<p>Installing the R package alone leaves your terminal commands unchanged. If you already have v0.17.0, <a href="#first-setup">try your first setup</a>.</p>
+<section id="cli" class="level3">
+<h3 class="anchored" data-anchor-id="cli">Install the renv3 CLI</h3>
+<p>Run <code>Rscript --version</code> in a terminal. If that fails, add the directory containing Rscript to PATH and open a new terminal. The <a href="https://github.com/MiguelRodo/renvvv/releases/tag/v0.17.0">v0.17.0 release</a> includes prebuilt commands and an <code>install.R</code> script in each CLI archive. The default installation needs neither a Rust compiler nor administrator access.</p>
+<p>On <strong>Linux x86-64</strong>, including WSL and Linux devcontainers, run the following in a shell with <code>curl</code> and <code>tar</code>. On <strong>Apple silicon macOS</strong>, change <code>linux-amd64</code> to <code>darwin-arm64</code>.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="va">target</span><span class="op">=</span>linux-amd64</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="va">bundle</span><span class="op">=</span><span class="va">$(</span><span class="fu">mktemp</span> <span class="at">-d</span><span class="va">)</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="ex">curl</span> <span class="at">-fL</span> <span class="st">"https://github.com/MiguelRodo/renvvv/releases/download/v0.17.0/renv3-</span><span class="va">$target</span><span class="st">.tar.gz"</span> <span class="at">-o</span> <span class="st">"</span><span class="va">$bundle</span><span class="st">/renv3.tar.gz"</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">tar</span> <span class="at">-xzf</span> <span class="st">"</span><span class="va">$bundle</span><span class="st">/renv3.tar.gz"</span> <span class="at">-C</span> <span class="st">"</span><span class="va">$bundle</span><span class="st">"</span> <span class="kw">&amp;&amp;</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>  <span class="ex">Rscript</span> <span class="at">--vanilla</span> <span class="st">"</span><span class="va">$bundle</span><span class="st">/install.R"</span> <span class="at">--prefix</span> <span class="st">"</span><span class="va">$HOME</span><span class="st">/.local"</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="bu">export</span> <span class="va">PATH</span><span class="op">=</span><span class="st">"</span><span class="va">$HOME</span><span class="st">/.local/bin:</span><span class="va">$PATH</span><span class="st">"</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a><span class="ex">renv3</span> <span class="at">--version</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="ex">renv3</span> doctor</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>On <strong>Windows x86-64</strong>, use PowerShell with <code>tar.exe</code> available.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode powershell code-with-copy"><code class="sourceCode powershell"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="va">$bundle</span> <span class="op">=</span> <span class="fu">New-Item</span> <span class="op">-</span>ItemType Directory <span class="op">-</span>Path <span class="op">(</span><span class="fu">Join-Path</span> <span class="va">$env</span><span class="op">:</span><span class="va">TEMP</span> <span class="op">([</span>guid<span class="op">]::</span>NewGuid<span class="op">().</span><span class="fu">ToString</span><span class="op">()))</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="va">$archive</span> <span class="op">=</span> <span class="fu">Join-Path</span> <span class="va">$bundle</span><span class="op">.</span><span class="fu">FullName</span> <span class="st">"renv3.tar.gz"</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="fu">Invoke-WebRequest</span> <span class="st">"https://github.com/MiguelRodo/renvvv/releases/download/v0.17.0/renv3-windows-amd64.tar.gz"</span> <span class="op">-</span>OutFile <span class="va">$archive</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>tar<span class="op">.</span><span class="fu">exe</span> <span class="op">-</span>xzf <span class="va">$archive</span> <span class="op">-</span>C <span class="va">$bundle</span><span class="op">.</span><span class="fu">FullName</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>Rscript<span class="op">.</span><span class="fu">exe</span> <span class="op">--</span>vanilla <span class="op">(</span><span class="fu">Join-Path</span> <span class="va">$bundle</span><span class="op">.</span><span class="fu">FullName</span> <span class="st">"install.R"</span><span class="op">)</span> <span class="op">--</span>prefix <span class="st">"</span><span class="va">$HOME</span><span class="st">\.local"</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a><span class="va">$env</span><span class="op">:</span><span class="va">Path</span> <span class="op">=</span> <span class="st">"</span><span class="va">$HOME</span><span class="st">\.local\bin;</span><span class="va">$env</span><span class="op">:</span><span class="va">Path</span><span class="st">"</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>renv3 <span class="op">--</span>version</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>renv3 doctor</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>The PATH change lasts for this terminal. Add the same <code>bin</code> directory to your shell startup file or Windows user PATH to keep it. The installer reuses <code>renv</code>, <code>cli</code> and <code>jsonlite</code> or downloads missing packages from CRAN.</p>
+<p>Check that <code>renv3 --version</code> prints <code>renv3 0.17.0</code> and <code>renv3 doctor</code> succeeds. If an old version appears, check <code>command -v renv3</code> in a shell or <code>Get-Command renv3</code> in PowerShell. Both <code>renv3</code> and <code>renvvv</code> run the same command.</p>
+<p>The installer refuses to overwrite a different <code>renv3</code> or <code>renvvv</code> on PATH. If a devcontainer or package manager already provides the commands, check their version and upgrade through that provider. For an existing bundle installation, use its original prefix.</p>
+<ul>
+<li><strong>Offline installation</strong> requires the matching archive and local copies of <code>renv</code>, <code>cli</code> and <code>jsonlite</code> visible to <code>Rscript --vanilla</code>. Add <code>--offline</code> to the installer command. Project packages have their own <a href="../articles/sources.html#moving-a-project-offline">offline requirements</a>.</li>
+<li><strong>To upgrade</strong>, run the installer from the new archive with the same <code>--prefix</code>. This updates the commands and private R package together.</li>
+<li><strong>To uninstall</strong>, run the installer with the same prefix and append <code>--remove</code>. Keep the installer available or extract the bundle again.</li>
+</ul>
 </section>
-<section id="populate-a-development-project" class="level2">
-<h2 class="anchored" data-anchor-id="populate-a-development-project">Populate a development project</h2>
-<p>Run this in the project directory.</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>result <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_populate</span>()</span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>status</span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>packages</span>
-<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>scan<span class="sc">$</span>unresolved</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>With a lockfile, population allows compatible upgrades, keeps Git pins and scans for dependencies missing from the lock. The extra pass leaves installed packages in place. Review unresolved requirements, including any missing remote pins. Without a lockfile, population initializes the default project library and may add renv startup files. Neither path takes a snapshot.</p>
-<p><code>renv3_restore_relaxed()</code> is another name for <code>renv3_populate()</code>. Use <code>scan = FALSE</code> to restore only locked packages or initialize a bare project when no lock exists. Explicit lockfile paths must exist.</p>
-<p>For a locked analysis use <code>renvvv::renv3_restore_exact()</code> in a separate library. It requires a lockfile, skips discovery and can downgrade packages. All three helpers return a detailed report by default. Check the <a href="../articles/provisioning.html#verification-and-limits">verification limits</a> before treating a run as reproducible.</p>
+<section id="outside-renv" class="level3">
+<h3 class="anchored" data-anchor-id="outside-renv">Install the R package outside renv</h3>
+<p>Start a fresh R session outside an activated project. The release archive needs two CRAN packages, <code>renv</code> and <code>cli</code>. Install them first because <code>repos = NULL</code> skips dependency resolution.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">install.packages</span>(<span class="fu">c</span>(<span class="st">"renv"</span>, <span class="st">"cli"</span>), <span class="at">repos =</span> <span class="st">"https://cloud.r-project.org"</span>)</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="fu">install.packages</span>(</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>  <span class="st">"https://github.com/MiguelRodo/renvvv/releases/download/v0.17.0/renvvv_0.17.0.tar.gz"</span>,</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">repos =</span> <span class="cn">NULL</span>, <span class="at">type =</span> <span class="st">"source"</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="fu">packageVersion</span>(<span class="st">"renvvv"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Alternatively, install from <a href="https://miguelrodo.r-universe.dev/renvvv">R-universe</a> and CRAN in one step. Check the version as it can differ from the GitHub release.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">install.packages</span>(<span class="st">"renvvv"</span>, <span class="at">repos =</span> <span class="fu">c</span>(</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>  <span class="st">"https://miguelrodo.r-universe.dev"</span>, <span class="st">"https://cloud.r-project.org"</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>))</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="fu">packageVersion</span>(<span class="st">"renvvv"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
-<section id="restore-update-or-install" class="level2">
-<h2 class="anchored" data-anchor-id="restore-update-or-install">Restore, update or install</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">library</span>(renvvv)</span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="co"># Restore lockfile versions and check the outcome.</span></span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>result <span class="ot">&lt;-</span> <span class="fu">renv3_restore</span>(<span class="at">binary_policy =</span> <span class="st">"exact"</span>, <span class="at">details =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>status</span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>packages</span>
-<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a><span class="co"># Choose one of these when you want to update packages.</span></span>
-<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a><span class="fu">renv3_update</span>(<span class="at">details =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a><span class="fu">renv3_restore_and_update</span>(<span class="at">details =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a><span class="co"># Install specific packages independently of the lockfile.</span></span>
-<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a><span class="fu">renv3_install</span>(<span class="fu">c</span>(<span class="st">"cli"</span>, <span class="st">"jsonlite"</span>), <span class="at">details =</span> <span class="cn">TRUE</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Use <code>details = TRUE</code> in automation. Check the overall status (<code>complete</code>, <code>partial</code> or <code>failed</code>) and the package-level results. The default invisible <code>TRUE</code> also occurs after recoverable package failures. With <code>binary_policy = "exact"</code>, restore attempts locked records and reports unresolved packages. For restore and updates, use <code>github</code>, <code>non_github</code> and <code>skip</code> to control the requested set. Set <code>biocmanager_install = TRUE</code> to use BiocManager for Bioconductor installations.</p>
+<section id="inside-renv" class="level3">
+<h3 class="anchored" data-anchor-id="inside-renv">Install the R package in an existing renv project</h3>
+<p>Open the trusted project in a fresh R session with its usual profile active. If startup files were disabled, run <code>source("renv/activate.R")</code> from the project root first. Check that <code>renv::project()</code> points to the intended project. The project’s renv installs renvvv and its required dependencies into the active library.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>renv<span class="sc">::</span><span class="fu">project</span>()</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>renv<span class="sc">::</span><span class="fu">install</span>(<span class="st">"MiguelRodo/renvvv@v0.17.0"</span>, <span class="at">prompt =</span> <span class="cn">FALSE</span>, <span class="at">lock =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="fu">packageVersion</span>(<span class="st">"renvvv"</span>)</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="fu">find.package</span>(<span class="st">"renvvv"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>With renv’s default settings this leaves <code>renv.lock</code> unchanged. If you have enabled <code>renv.config.auto.snapshot</code>, interactive renv sessions can still snapshot automatically. Check the diff. If renvvv is part of the analysis, declare it in the project and review a separate <code>renv::snapshot()</code> when you are ready to record the change.</p>
+<p>If R cannot find renvvv after you open a project, inspect <code>.libPaths()</code>. An isolated project can hide the package you installed in your usual library. Install it in the project as above or use the CLI.</p>
 </section>
-<section id="projects-and-lockfiles" class="level2">
-<h2 class="anchored" data-anchor-id="projects-and-lockfiles">Projects and lockfiles</h2>
-<p>From an inactive project directory with a lockfile for the current profile, renvvv prompts before activation in an interactive session and activates automatically in a non-interactive session. In 0.9.0, <code>RENV_PATHS_LOCKFILE</code> can select package records from elsewhere without turning an unrelated working directory into an renv project.</p>
-<p>For a different project, supply the target explicitly:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="fu">renv3_restore</span>(<span class="at">args_restore =</span> <span class="fu">list</span>(<span class="at">project =</span> <span class="st">"/work/analysis"</span>), <span class="at">details =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="fu">renv3_update</span>(<span class="at">args_update =</span> <span class="fu">list</span>(<span class="at">project =</span> <span class="st">"/work/analysis"</span>), <span class="at">details =</span> <span class="cn">TRUE</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Use <code>lockfile</code> in the same argument lists to select an explicit lockfile. Set <code>project</code> and the library arguments as appropriate for the intended destination. Selecting a lockfile identifies which packages to process.</p>
 </section>
-<section id="start-a-new-project-from-the-cache" class="level2">
-<h2 class="anchored" data-anchor-id="start-a-new-project-from-the-cache">Start a new project from the cache</h2>
-<p>From the new project directory:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>result <span class="ot">&lt;-</span> <span class="fu">renv3_init</span>(<span class="at">details =</span> <span class="cn">TRUE</span>)</span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>status</span>
-<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>snapshot</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><code>renv3_init()</code> discovers the project’s dependencies, prefers packages already in the renv cache and writes a lockfile after installation. Check both the package status and whether the snapshot was written. For a restore, <code>prefer_cache = TRUE</code> prefers a cached locked build before trying a cached version that differs from the lockfile. Check <code>lockfile_match</code> in the package results before relying on exact versions.</p>
+<section id="first-setup" class="level2">
+<h2 class="anchored" data-anchor-id="first-setup">Try setup without a snapshot</h2>
+<p>Work from the project root. Check unfamiliar projects and package sources before running them. Installing or loading packages can execute code.</p>
+<p>Setup initialises renv if needed, tries exact locked versions first, recovers missing packages where possible and discovers dependencies in the project. It then verifies the library. <strong>Starting in v0.17.0, setup also writes a snapshot by default.</strong> For your first run, skip that step. This still installs packages and can create renv startup files.</p>
+<div class="tabset-margin-container"></div><div class="panel-tabset">
+<ul class="nav nav-tabs" role="tablist"><li class="nav-item" role="presentation"><a class="nav-link active" id="tabset-1-1-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-1" role="tab" aria-controls="tabset-1-1" aria-selected="true" href="">Terminal</a></li><li class="nav-item" role="presentation"><a class="nav-link" id="tabset-1-2-tab" data-bs-toggle="tab" data-bs-target="#tabset-1-2" role="tab" aria-controls="tabset-1-2" aria-selected="false" href="">R</a></li></ul>
+<div class="tab-content">
+<div id="tabset-1-1" class="tab-pane active" role="tabpanel" aria-labelledby="tabset-1-1-tab">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ex">renv3</span> setup <span class="at">--no-snapshot</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Check the final report for failed packages and substitutions. Exit code 0 means the requested operation completed, 2 means a partial or failed package result or a policy violation, and 1 means a fatal error. Add <code>--json</code> to get the report as a single JSON object.</p>
+</div>
+<div id="tabset-1-2" class="tab-pane" role="tabpanel" aria-labelledby="tabset-1-2-tab">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>project <span class="ot">&lt;-</span> <span class="fu">getwd</span>()  <span class="co"># Or set this to the full path to the project</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>result <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_setup</span>(<span class="at">project =</span> project, <span class="at">snapshot =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>status</span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>phases<span class="sc">$</span>verify<span class="sc">$</span>unresolved</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>If you run R outside the project, set <code>project</code> to the intended directory before the first call. Keep using that same path in the following steps.</p>
+</div>
+</div>
+</div>
+<p>If a package failed to compile, look for the first compiler error and check for missing system libraries. If renv could not parse a script, fix its syntax so discovery can finish. Rerun the same command to retry. For a package loaded dynamically, try <code>renv3 setup --no-snapshot --extra knitr</code> or <code>renvvv::renv3_setup(project = project, snapshot = FALSE, extra = "knitr")</code>.</p>
+</section>
+<section id="record-the-verified-dependencies" class="level2">
+<h2 class="anchored" data-anchor-id="record-the-verified-dependencies">Record the verified dependencies</h2>
+<p>When you want to create or update <code>renv.lock</code>, run <code>renv3 setup</code> in the terminal or reuse the <code>project</code> path from the first R call.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>result <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_setup</span>(<span class="at">project =</span> project)</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>phases<span class="sc">$</span>snapshot</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>result<span class="sc">$</span>phases<span class="sc">$</span>verify<span class="sc">$</span>unresolved</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><strong>Even a partial run can change the lockfile.</strong> Setup keeps unresolved existing records and follows the project’s snapshot settings for new records. Review the diff before committing. Check these four fields in the R result or the JSON report from <code>renv3 setup --json</code>.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Field</th>
+<th>What to check</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>environment_status</code></td>
+<td>Did the final library pass verification?</td>
+</tr>
+<tr class="even">
+<td><code>lockfile_fidelity</code></td>
+<td>Does it match the original lockfile, before any snapshot?</td>
+</tr>
+<tr class="odd">
+<td><code>policy_compliance</code></td>
+<td>Did it satisfy mandatory package rules?</td>
+</tr>
+<tr class="even">
+<td><code>snapshot_outcome</code></td>
+<td>What happened to the lockfile?</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="test-exact-restoration-in-a-separate-library" class="level2">
+<h2 class="anchored" data-anchor-id="test-exact-restoration-in-a-separate-library">Test exact restoration in a separate library</h2>
+<p>A permitted substitution can leave a working environment that differs from the original lock. Exact restore can downgrade packages. To protect your working library, choose a fresh target and use a checkout with the lockfile you want to reproduce. If setup already changed the lock, use a separate checkout of the original revision.</p>
+<p>From the project directory in a POSIX shell, run</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="va">scratch</span><span class="op">=</span><span class="va">$(</span><span class="fu">mktemp</span> <span class="at">-d</span><span class="va">)</span> <span class="kw">&amp;&amp;</span> <span class="ex">renv3</span> restore <span class="at">--exact</span> <span class="at">--library</span> <span class="st">"</span><span class="va">$scratch</span><span class="st">"</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>In R, reuse the same <code>project</code> path as above or point it at the separate checkout before restoring.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>scratch <span class="ot">&lt;-</span> <span class="fu">tempfile</span>(<span class="st">"renv3-check-"</span>)</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="fu">stopifnot</span>(<span class="fu">dir.create</span>(scratch))</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>locked <span class="ot">&lt;-</span> renvvv<span class="sc">::</span><span class="fu">renv3_restore_exact</span>(<span class="at">project =</span> project, <span class="at">library =</span> scratch)</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>locked<span class="sc">$</span>status</span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>locked<span class="sc">$</span>lockfile_fidelity</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Exact restore requires a lockfile and skips discovery. Review <a href="../articles/provisioning.html#verification-and-limits">verification limits</a> before relying on the result.</p>
+</section>
+<section id="choose-what-to-do-next" class="level2">
+<h2 class="anchored" data-anchor-id="choose-what-to-do-next">Choose what to do next</h2>
+<p>The R examples assume <code>library(renvvv)</code>.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Task</th>
+<th>Terminal</th>
+<th>R</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Compare library and lockfile offline</td>
+<td><code>renv3 status</code></td>
+<td><code>renv3_status()$comparison</code></td>
+</tr>
+<tr class="even">
+<td>Also test namespace loading</td>
+<td><code>renv3 status --load</code></td>
+<td><code>renv3_status(check_load = TRUE)$packages</code></td>
+</tr>
+<tr class="odd">
+<td>Restore only locked packages, allowing recovery</td>
+<td><code>renv3 restore</code></td>
+<td><code>renv3_restore(details = TRUE)</code></td>
+</tr>
+<tr class="even">
+<td>Discover dependencies and accept compatible alternatives immediately</td>
+<td><code>renv3 populate</code></td>
+<td><code>renv3_populate()</code></td>
+</tr>
+<tr class="odd">
+<td>Include broader package updates during setup</td>
+<td><code>renv3 setup --update</code></td>
+<td><code>renv3_setup(update = TRUE)</code></td>
+</tr>
+</tbody>
+</table>
+<p>Restore and populate preserve the lockfile. To change the project’s existing renv pin, use an explicit upgrade. This can change the pin even with <code>setup --no-snapshot</code>. See <a href="../articles/workflows.html">project workflows</a> and <a href="../articles/policy.html">package policies</a> for examples.</p>
+<p>For scripts, request <code>details = TRUE</code> where available. Some functions, including <code>renv3_restore()</code>, return invisible <code>TRUE</code> by default even after recoverable failures. Check the <a href="../articles/reference.html">function reference</a> for return values and options.</p>
+</section>
+<section id="optional-tools" class="level2">
+<h2 class="anchored" data-anchor-id="optional-tools">Optional tools</h2>
+<p>Native renv restoration works without pak. For the isolated worker, install <code>callr</code>, <code>fs</code> and <code>jsonlite</code>. The cache-aware pak backend uses a verified upstream renv. The isolated pak worker requires exactly pak 0.11.2. In-session use accepts pak 0.11.2 or later. Check the reported backend because repositories can supply a different pak version.</p>
+<p>For the CLI, install these tools outside the project in a library visible to <code>Rscript --vanilla</code>. The same command works for R outside renv.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="fu">install.packages</span>(<span class="fu">c</span>(<span class="st">"callr"</span>, <span class="st">"fs"</span>, <span class="st">"jsonlite"</span>, <span class="st">"pak"</span>), <span class="at">repos =</span> <span class="st">"https://cloud.r-project.org"</span>)</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="fu">packageVersion</span>(<span class="st">"pak"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>For R inside an active renv project, use the project library instead.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>renv<span class="sc">::</span><span class="fu">install</span>(<span class="fu">c</span>(<span class="st">"callr"</span>, <span class="st">"fs"</span>, <span class="st">"jsonlite"</span>, <span class="st">"pak"</span>), <span class="at">prompt =</span> <span class="cn">FALSE</span>, <span class="at">lock =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="fu">packageVersion</span>(<span class="st">"pak"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Explicit Bioconductor release migration also requires <code>BiocManager</code>. Git checkouts and branch verification need Git on PATH. See <a href="../articles/providers.html">package sources</a> for source-specific guidance and <a href="../articles/site-runtime.html">site libraries</a> for shared environments.</p>
 
 
 </section>

@@ -46,7 +46,7 @@ ul.task-list li input[type="checkbox"] {
 <link href="../site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="../site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="../site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="../site_libs/bootstrap/bootstrap-45685a071a8e43491ae7fdae2d750d0e.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -76,6 +76,7 @@ ul.task-list li input[type="checkbox"] {
 }</script>
 
 
+<link rel="stylesheet" href="../articles/site.css">
 </head>
 
 <body class="nav-fixed quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">Skip to main content</a>
@@ -95,24 +96,47 @@ ul.task-list li input[type="checkbox"] {
           <div class="collapse navbar-collapse" id="navbarCollapse">
             <ul class="navbar-nav navbar-nav-scroll me-auto">
   <li class="nav-item">
-    <a class="nav-link" href="../index.html"> 
-<span class="menu-text">Home</span></a>
-  </li>  
-  <li class="nav-item">
     <a class="nav-link" href="../articles/getting-started.html"> 
-<span class="menu-text">Get Started</span></a>
+<span class="menu-text">Get started</span></a>
   </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="../articles/provisioning.html"> 
-<span class="menu-text">Provisioning</span></a>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-guides" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Guides</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-guides">    
+        <li>
+    <a class="dropdown-item" href="../articles/workflows.html">
+ <span class="dropdown-text">Projects and profiles</span></a>
   </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/provisioning.html">
+ <span class="dropdown-text">Restore and verify</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/policy.html">
+ <span class="dropdown-text">Package rules and pins</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/sources.html">
+ <span class="dropdown-text">Mirrors and local sources</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/providers.html">
+ <span class="dropdown-text">Binary providers</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/engine.html">
+ <span class="dropdown-text">Backends and shared caches</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="../articles/site-runtime.html">
+ <span class="dropdown-text">Containers and site libraries</span></a>
+  </li>  
+    </ul>
+  </li>
   <li class="nav-item">
     <a class="nav-link active" href="../articles/reference.html" aria-current="page"> 
 <span class="menu-text">Reference</span></a>
-  </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="../articles/providers.html"> 
-<span class="menu-text">Providers</span></a>
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="../articles/compatibility.html"> 
@@ -120,7 +144,7 @@ ul.task-list li input[type="checkbox"] {
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="../NEWS.html"> 
-<span class="menu-text">Release Notes</span></a>
+<span class="menu-text">Release notes</span></a>
   </li>  
 </ul>
             <ul class="navbar-nav navbar-nav-scroll ms-auto">
@@ -141,8 +165,16 @@ ul.task-list li input[type="checkbox"] {
 <div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
 <!-- sidebar -->
 <!-- margin-sidebar -->
-    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar zindex-bottom">
-        
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#prepare-and-inspect-a-project" id="toc-prepare-and-inspect-a-project" class="nav-link active" data-scroll-target="#prepare-and-inspect-a-project">Prepare and inspect a project</a></li>
+  <li><a href="#install-and-update-packages" id="toc-install-and-update-packages" class="nav-link" data-scroll-target="#install-and-update-packages">Install and update packages</a></li>
+  <li><a href="#combine-lockfiles-manage-caches-and-choose-installers" id="toc-combine-lockfiles-manage-caches-and-choose-installers" class="nav-link" data-scroll-target="#combine-lockfiles-manage-caches-and-choose-installers">Combine lockfiles, manage caches and choose installers</a></li>
+  </ul>
+</nav>
     </div>
 <!-- main -->
 <main class="content" id="quarto-document-content" tabindex="-1">
@@ -166,7 +198,9 @@ ul.task-list li input[type="checkbox"] {
 </header>
 
 
-<p>After installing renvvv, open the full argument and return-value reference in R with, for example, <code>help("renv3_unify", package = "renvvv")</code>.</p>
+<p><a href="../articles/getting-started.html">Install renvvv</a> to use these v0.17.0 functions. For arguments and return values, open the corresponding R help page with <code>help("renv3_setup", package = "renvvv")</code>, replacing the function name as needed.</p>
+<section id="prepare-and-inspect-a-project" class="level2">
+<h2 class="anchored" data-anchor-id="prepare-and-inspect-a-project">Prepare and inspect a project</h2>
 <table class="caption-top table">
 <thead>
 <tr class="header">
@@ -176,37 +210,87 @@ ul.task-list li input[type="checkbox"] {
 </thead>
 <tbody>
 <tr class="odd">
+<td><a href="../articles/provisioning.html#report-provisioning-results"><code>renv3_setup()</code></a></td>
+<td>Restore, discover and verify packages. Even partial setup can write a snapshot. Use <code>snapshot = FALSE</code> to skip that step.</td>
+</tr>
+<tr class="even">
+<td><a href="../articles/workflows.html#inspect-a-lock-without-installing"><code>renv3_status()</code></a></td>
+<td>Compare installed packages and lock records offline. Use <code>check_load = TRUE</code> to test trusted packages.</td>
+</tr>
+<tr class="odd">
+<td><a href="../articles/workflows.html#snapshot-an-ordinary-r-project"><code>renv3_snapshot()</code></a></td>
+<td>Record an existing environment. Only a complete snapshot replaces the lockfile.</td>
+</tr>
+<tr class="even">
+<td><a href="../articles/policy.html"><code>renv3_policy()</code></a></td>
+<td>Inspect package selection, version limits and pins without installing packages.</td>
+</tr>
+<tr class="odd">
+<td><code>renv3_upgrade()</code></td>
+<td>Explicitly upgrade the project’s renv pin and activation script.</td>
+</tr>
+<tr class="even">
 <td><code>renv3_populate()</code></td>
 <td>Populate a project and scan for missing dependencies without taking a snapshot.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>renv3_restore_relaxed()</code></td>
 <td>Alias for population. Set <code>scan = FALSE</code> to skip dependency discovery.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>renv3_restore_exact()</code></td>
 <td>Require a lockfile and request its pins without scanning.</td>
 </tr>
-<tr class="even">
+</tbody>
+</table>
+</section>
+<section id="install-and-update-packages" class="level2">
+<h2 class="anchored" data-anchor-id="install-and-update-packages">Install and update packages</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Function</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
 <td><code>renv3_install()</code></td>
 <td>Install package references and retry individual failures.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>renv3_restore()</code></td>
-<td>Restore packages selected by a lockfile.</td>
+<td>Try locked versions first, then recover with compatible alternatives within the lock.</td>
+</tr>
+<tr class="odd">
+<td><code>renv3_update()</code></td>
+<td>Update selected packages. Preview repository candidates with <code>check = TRUE</code>.</td>
 </tr>
 <tr class="even">
-<td><code>renv3_update()</code></td>
-<td>Update packages selected by a lockfile.</td>
-</tr>
-<tr class="odd">
 <td><code>renv3_restore_and_update()</code></td>
 <td>Run restore and update in sequence.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>renv3_init()</code></td>
 <td>Set up a project, install its dependencies from cache where possible, and snapshot.</td>
 </tr>
+</tbody>
+</table>
+</section>
+<section id="combine-lockfiles-manage-caches-and-choose-installers" class="level2">
+<h2 class="anchored" data-anchor-id="combine-lockfiles-manage-caches-and-choose-installers">Combine lockfiles, manage caches and choose installers</h2>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>Function</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
 <tr class="odd">
 <td><code>renv3_unify()</code></td>
 <td>Combine lockfiles and optional extra packages into a usable snapshot, with an optional updated snapshot.</td>
@@ -247,16 +331,14 @@ ul.task-list li input[type="checkbox"] {
 <td><code>renv3_prewarm_github_release_binaries()</code></td>
 <td>Prewarm a cache from original lockfiles using a trusted catalogue.</td>
 </tr>
-<tr class="odd">
-<td><code>provisioning_results</code></td>
-<td>Help topic for the machine-readable result schema.</td>
-</tr>
 </tbody>
 </table>
+<p>See <code>help("provisioning_results", package = "renvvv")</code> for the result schema.</p>
 <p>Each <code>renv3_*</code> function also has an identical <code>renvvv_*</code> alias. For example, <code>renvvv::renv3_init()</code> and <code>renvvv::renvvv_init()</code> share the same arguments, defaults and help page.</p>
 <p>See <a href="../articles/getting-started.html">Get started</a> and <a href="../articles/provisioning.html">Provisioning workflows</a> for examples.</p>
 
 
+</section>
 
 </main> <!-- /main -->
 <script id="quarto-html-after-body" type="application/javascript">

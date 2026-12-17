@@ -1,0 +1,15 @@
+/* Keep long package names, code and table cells inside narrow screens. */
+main :is(td, th, p, li) code:not(pre code) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 575px) {
+  main {
+    overflow-wrap: anywhere;
+  }
+  main table {
+    display: block;
+    overflow-x: auto;
+  }
+}
