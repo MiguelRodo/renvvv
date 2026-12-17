@@ -184,6 +184,9 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       if (isTRUE(details)) result$renv_pin <- pin
     }
     attr(args$lockfile, "renvvv.population") <- list(pin = pin, attempts = worker$attempt_log)
+    for (pkg in names(upgrades)) {
+      upgrades[[pkg]]$constraints <- deps[deps$package == pkg, ]
+    }
     attr(args$lockfile, "renvvv.upgrades") <- upgrades
     additions <- renvvv_restore(
       args_restore = args, binary_policy = "exact_or_newer",
@@ -218,7 +221,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       if (length(changed) && result$status == "failed") result$status <- "partial"
     }
   }
-  if (isTRUE(details) && !length(extra$records) && !is.null(worker)) {
+  if (isTRUE(details) && !length(extra$records) && !length(upgrades) && !is.null(worker)) {
     worker$packages <- list()
     result <- .init_merge(result, worker)
   }
