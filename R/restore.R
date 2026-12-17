@@ -325,10 +325,11 @@ renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
                          renv.config.install.remotes = FALSE)
     on.exit(options(old_scope), add = TRUE)
   }
-  excluded <- skip
+  if (!is.null(scope)) skip <- union(rules$skip, setdiff(skip, scope$required_exclusions))
   input <- lock
   lock <- .policy_apply_pins(lock)
-  lock <- .restore_repositories(lock, .repository_override(args_restore$repos), excluded)
+  lock <- .restore_repositories(lock, .repository_override(args_restore$repos), skip)
+  if (length(rules$identities)) .policy_check_repositories(lock, setdiff(names(lock$Packages), skip))
   local <- .local_sources(args_restore$project, lock, git_sources)
   if (length(local)) {
     if (isTRUE(prefer_cache) || isTRUE(relaxed) || isTRUE(skip_incompatible)) {
@@ -350,7 +351,6 @@ renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
     binary_policy <- NULL
     first <- configured_exact <- FALSE
   }
-  if (!is.null(scope)) skip <- union(rules$skip, setdiff(skip, scope$required_exclusions))
   active <- setdiff(names(lock$Packages), skip)
   release_urls <- any(vapply(lock$Packages[active], .policy_release_url, FALSE))
   pinned <- names(Filter(.policy_archive_pinned, lock$Packages))

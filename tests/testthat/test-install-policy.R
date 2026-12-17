@@ -41,8 +41,19 @@ test_that("explicit install roots and repositories override saved selections but
   opts <- options(renv.config.repos.override = locked)
   on.exit(options(opts), add = TRUE)
   args <- list(project = sb$project, library = sb$library, repos = selected)
-  expect_error(renv3_install(pkg, args_install = args, pins = list(dcMirror = list(source = "locked"))),
-               "source pin")
+  pins <- list(dcMirror = list(source = "locked"))
+  expect_error(renv3_install(pkg, args_install = args, pins = pins), "source pin")
+  downloads <- 0L
+  expect_error(testthat::with_mocked_bindings(
+    renv3_restore(args_restore = args, pins = pins, backend = "native", prefer_binaries = FALSE),
+    .policy_archive_download = function(...) {
+      downloads <<- downloads + 1L
+      stop("unexpected download")
+    }
+  ), "source pin")
+  expect_identical(downloads, 0L)
+  expect_true(renv3_restore(packages = character(), args_restore = args, pins = pins,
+                            backend = "native"))
   expect_length(list.files(sb$library), 0L)
   result <- renv3_install(c(pkg, "dcHeld"), args_install = args, details = TRUE,
                           prefer_binaries = FALSE, backend = "native")

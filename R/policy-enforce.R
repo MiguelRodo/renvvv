@@ -75,16 +75,23 @@
     if (!is.null(pin$source)) {
       source <- .rule_pin(list(source = pin$source))$source
       type <- tolower(source$Source)
-      if (type == "repository") {
-        origin <- .recovery_record_repository(source, .policy_repositories(lock))
+      if (type %in% c("repository", "bioconductor")) {
+        repositories <- .policy_repositories(lock)
+        if (type == "bioconductor") {
+          pin$bioc <- lock$Bioconductor$Version
+          if (is.null(pin$bioc)) fail("Bioconductor release")
+          pin$channels <- .policy_bioc_repos(pin$bioc, repositories)
+          # Annotation and experiment records may identify their channel only by git_url.
+          if (identical(evidence[["source"]], "lockfile")) source$git_url <- record$git_url
+          origin <- .policy_record_repository(source, repositories, pin$bioc)
+        } else {
+          origin <- .recovery_record_repository(source, repositories)
+        }
         if (is.na(origin) || !grepl("^(https?|file)://", origin) || grepl("[?#@[:cntrl:]]", origin) ||
             (!is.null(source$RemoteRepos) && !identical(.recovery_url(source$RemoteRepos), origin))) {
           fail("repository")
         }
         pin$origin <- origin
-      } else if (type == "bioconductor") {
-        if (is.null(lock$Bioconductor$Version)) fail("Bioconductor release")
-        pin$bioc <- lock$Bioconductor$Version
       }
     }
     git <- .policy_git(if (is.null(pin$source)) record else pin$source)
@@ -161,6 +168,22 @@
   lock
 }
 
+# A mirror may rebind a repository label, but a source pin fixes its original URL.
+.policy_check_repositories <- function(lock, packages) {
+  rules <- getOption("renvvv.package.policy")
+  selected <- .policy_repositories(lock)
+  for (pkg in intersect(setdiff(packages, rules$skip), names(rules$identities))) {
+    pin <- rules$identities[[pkg]]
+    if (is.null(pin$origin)) next
+    record <- lock$Packages[[pkg]]
+    if (is.null(record)) record <- pin$source
+    origin <- .policy_record_repository(record, selected, lock$Bioconductor$Version)
+    if (!identical(origin, pin$origin)) {
+      stop("Repository selection conflicts with the source pin for ", pkg, ".", call. = FALSE)
+    }
+  }
+}
+
 .policy_required <- function(bound) !is.null(bound)
 
 .policy_allows <- function(record, version, required = FALSE, policy = getOption("renvvv.package.policy")) {
@@ -208,7 +231,9 @@
     source$Repository <- NULL
     source$RemoteRepos <- NULL
   } else if (type == "bioconductor") {
-    if (!.update_bioc_url(unname(desc["RemoteRepos"]), pin$bioc)) return(FALSE)
+    if (!identical(unname(desc["RemoteRepos"]), pin$origin) ||
+        !.policy_source_matches(desc, c(list(Package = record$Package), source),
+                                pin$origin, pin$bioc, path, pin$channels)) return(FALSE)
   } else if (!identical(tolower(unname(desc["RemoteType"])), type)) return(FALSE)
   all(vapply(setdiff(names(source), "Source"), function(key) {
     identical(unname(desc[key]), source[[key]])

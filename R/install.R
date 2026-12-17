@@ -172,14 +172,7 @@ renv3_install <- function(packages,
     if (!is.null(repos)) {
       lock$Packages <- .policy_records(lock$Packages, rules)
       lock <- .restore_repositories(.policy_apply_pins(lock), repos, rules$skip)
-      selected <- .policy_repositories(lock)
-      # A source pin fixes the URL behind its original repository label.
-      for (pkg in intersect(c(roots, names(lock$Packages)), names(rules$identities))) {
-        pin <- rules$identities[[pkg]]
-        if (!is.null(pin$origin) && !identical(.policy_record_repository(pin$source, selected), pin$origin)) {
-          stop("Repository selection conflicts with the source pin for ", pkg, ".", call. = FALSE)
-        }
-      }
+      .policy_check_repositories(lock, c(roots, names(lock$Packages)))
     }
     target <- list(project = project, library = args$library, lockfile = lock, repos = repos)
     result <- .populate_locked(target, prefer_binaries, ncpus, TRUE, TRUE, NULL, FALSE,

@@ -272,3 +272,30 @@ test_that("an explicit replacement satisfies the request but differs from the or
   expect_identical(row$outcome, "substituted")
   expect_identical(tools::md5sum(path), before)
 })
+
+test_that("Bioconductor source pins verify the original release and private channel", {
+  sb <- .recovery_sandbox()
+  mirror <- "https://private.invalid/packages/3.21/bioc"
+  rec <- list(Package = "privateTool", Version = "1.0", Source = "Bioconductor",
+              Repository = "Bioconductor 3.21")
+  lock <- list(R = list(Repositories = list(BioCsoft = mirror)),
+               Bioconductor = list(Version = "3.21"), Packages = list(privateTool = rec))
+  policy <- list(pins = list(privateTool = list(source = "locked")))
+  rules <- .policy_validate_pins(policy, lock, sb$library)
+  old <- options(renvvv.package.policy = rules)
+  on.exit(options(old))
+  path <- file.path(sb$library, "privateTool")
+  dir.create(path)
+  check <- function(url, release = "3.21") {
+    desc <- c(Package = "privateTool", Version = "1.0", Repository = paste("Bioconductor", release),
+              RemoteType = "bioc", RemoteRepos = url)
+    write.dcf(as.data.frame(as.list(desc)), file.path(path, "DESCRIPTION"))
+    .policy_snapshot_ok("privateTool", sb$library)
+  }
+  expect_true(check(mirror))
+  expect_false(check(mirror, "3.20"))
+  expect_false(check("https://bioconductor.org/packages/3.21/bioc"))
+  expect_false(check("https://bioconductor.org/packages/3.21/data/annotation"))
+  lock$R$Repositories$BioCsoft <- "https://private.invalid/packages/3.20/bioc"
+  expect_error(.policy_validate_pins(policy, lock, sb$library), "repository")
+})
