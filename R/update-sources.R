@@ -36,15 +36,23 @@
   is.null(x) || .update_scalar(x, "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$")
 }
 
+.update_github_host <- function(host) {
+  label <- "[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+  .update_scalar(host, paste0("^", label, "([.]", label, ")*(:[1-9][0-9]{0,4})?$")) &&
+    (!grepl(":", host) || as.integer(sub(".*:", "", host)) <= 65535L)
+}
+
 .update_github_reason <- function(record, public = FALSE) {
+  if (!.update_github_host(record$RemoteHost)) return("cannot verify the GitHub host and port")
   if (!identical(record$Source, "GitHub") ||
       !identical(record$RemoteType, "github") ||
-      !.update_scalar(record$RemoteHost, "^[a-zA-Z0-9.-]+(:[0-9]+)?$") ||
       (public && !identical(record$RemoteHost, "api.github.com"))) return("unsupported or ambiguous remote source")
   if (!.update_scalar(record$RemoteUsername, "^[A-Za-z0-9-]+$") ||
       !.update_scalar(record$RemoteRepo, "^[A-Za-z0-9_.-]+$") ||
+      record$RemoteRepo %in% c(".", "..") ||
       !.update_subdir_valid(record$RemoteSubdir) ||
       !.update_scalar(record$RemoteRef, "^[A-Za-z0-9_][A-Za-z0-9_./-]*$") ||
+      grepl("[.][.]|/[.]|//|[./]$|[.]lock(/|$)", record$RemoteRef) ||
       !.update_scalar(record$RemoteSha, "^[[:xdigit:]]{40}$")) return("incomplete or ambiguous GitHub metadata")
   if (isTRUE(grepl("@[*]", record$RemotePkgRef))) return("ambiguous GitHub release alias")
   if (grepl("^[[:xdigit:]]{7,40}$", record$RemoteRef) &&
@@ -155,19 +163,26 @@
     identical(d$RemoteRef, d$RemoteSha)
 }
 
-# An unqualified Git ref may name either a tag or a branch. Only
-# consult git if the update resolved a different SHA. Do not guess from the name.
+# An unqualified Git ref may name either a tag or a branch. A changed
+# SHA needs Git evidence even after a successful private preflight.
 .update_branch_tip <- function(record, sha) {
   ref <- record$RemoteRef
   if (identical(sha, record$RemoteSha)) return(TRUE)
   if (is.null(ref)) return(FALSE)
   if (identical(ref, "HEAD") || startsWith(ref, "refs/heads/")) return(TRUE)
   if (startsWith(ref, "refs/") || grepl("^[[:xdigit:]]{7,40}$", ref)) return(FALSE)
+  identical(.update_git_tip(record), sha)
+}
+
+.update_git_tip <- function(record) {
+  ref <- record$RemoteRef
   git <- Sys.which("git")
-  if (!nzchar(git)) return(FALSE)
+  if (!nzchar(git)) return(NULL)
   url <- if (identical(record$Source, "GitHub")) {
-    if (!is.null(.update_github_reason(record, public = TRUE))) return(FALSE)
-    paste0("https://github.com/", record$RemoteUsername, "/", record$RemoteRepo, ".git")
+    if (!is.null(.update_github_reason(record))) return(NULL)
+    host <- record$RemoteHost
+    if (identical(host, "api.github.com")) host <- "github.com"
+    paste0("https://", host, "/", record$RemoteUsername, "/", record$RemoteRepo, ".git")
   } else record$RemoteUrl
   head <- paste0("refs/heads/", ref)
   # On Windows system2(env = ...) requires the executable to parse assignments.
@@ -175,9 +190,45 @@
   on.exit(if (is.na(old)) Sys.unsetenv("GIT_TERMINAL_PROMPT") else
     Sys.setenv(GIT_TERMINAL_PROMPT = old), add = TRUE)
   Sys.setenv(GIT_TERMINAL_PROMPT = "0")
-  lines <- tryCatch(suppressWarnings(system2(git, c("ls-remote", "--refs",
-    shQuote(url), shQuote(head), shQuote(paste0("refs/tags/", ref))),
+  tag <- paste0("refs/tags/", ref)
+  lines <- tryCatch(suppressWarnings(system2(git, c(
+    "-c", "http.followRedirects=false", "ls-remote", "--refs",
+    shQuote(url), shQuote(head), shQuote(tag)),
     stdout = TRUE, stderr = FALSE, timeout = 15)),
     error = function(e) character())
-  identical(lines, paste(sha, head, sep = "\t"))
+  if (length(lines) != 1L) return(NULL)
+  if (identical(lines, paste(record$RemoteSha, tag, sep = "\t"))) return(record$RemoteSha)
+  sha <- substr(lines, 1L, 40L)
+  if (.update_scalar(sha, "^[[:xdigit:]]{40}$") &&
+      identical(lines, paste(sha, head, sep = "\t"))) sha
+}
+
+.update_enterprise_reason <- function(record, path) {
+  reason <- .update_github_reason(record)
+  if (!is.null(reason)) return(reason)
+  if (file.exists(path)) {
+    d <- as.list(read.dcf(path)[1L, ])
+    if (!.update_github_location_matches(record, d) ||
+        !identical(d$RemoteRef, record$RemoteRef) || !is.null(d$RemoteUrl)) {
+      return("installed GitHub location or ref does not match the lock")
+    }
+  }
+  if (grepl("^refs/", record$RemoteRef) && !grepl("^refs/(heads|tags)/.", record$RemoteRef)) {
+    return("unsupported GitHub ref")
+  }
+  if (!grepl("^HEAD$|^refs/|^[[:xdigit:]]{7,40}$", record$RemoteRef) &&
+      is.null(.update_git_tip(record))) {
+    return("cannot verify a unique branch or pinned tag on the locked GitHub host")
+  }
+  NULL
+}
+
+# renv 1.3.1 rejects github@host:port:: references. Scope its default
+# to resolution alone so dependencies keep their own configured hosts.
+.update_port_record <- function(record, project) {
+  old <- options(renv.config.github.host = record$RemoteHost)
+  on.exit(options(old))
+  if (!identical(renv::config$github.host(), record$RemoteHost)) return(NULL)
+  spec <- sub("^github@[^:]+:[0-9]+::", "", .recovery_update_reference(record, record$Package))
+  .remote_record(project, spec, record$Package)
 }
