@@ -115,7 +115,7 @@
 # on a direct request. Native renv may only record Repository or git_branch.
 .update_source_matches <- function(path, record, bioc) {
   if (!.update_supported(record)) return(FALSE)
-  if (identical(record$Source, "Repository")) return(TRUE)
+  if (identical(record$Source, "Repository")) return(identical(.recovery_origin(path), "repository"))
   d <- as.list(read.dcf(file.path(path, "DESCRIPTION"))[1L, ])
   if (record$Source %in% c("git", "Git")) {
     return(.update_git_location_matches(record, d) &&
