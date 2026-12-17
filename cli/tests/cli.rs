@@ -611,13 +611,38 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
         }
     }
 
+    let assert_protected = |cmd: &mut Command| {
+        let progress = root.join("protected.log");
+        let result = json(cmd.stderr(fs::File::create(&progress).unwrap()), "complete");
+        assert!(result["provisioner"].is_null(), "{result}");
+        let log = fs::read_to_string(progress).unwrap();
+        assert!(
+            log.contains("worker protects libraries on the search path"),
+            "{log}"
+        );
+    };
+    // Exercise combined delegation without a repository override or a live update lookup.
+    let profile = root.join("project/renv/profiles/empty");
+    fs::create_dir_all(&profile).unwrap();
+    let mut lock: Value =
+        serde_json::from_slice(&fs::read(root.join("project/renv.lock")).unwrap()).unwrap();
+    lock["Packages"] = json!({});
+    fs::write(profile.join("renv.lock"), lock.to_string()).unwrap();
+    let protected = root.join("protected");
+    assert_protected(
+        with_user_library(&protected)
+            .args(["--profile", "empty", "restore", "--update", "--library"])
+            .arg(&protected),
+    );
+
     let user = root.join("user");
     fs::create_dir(&user).unwrap();
-    let nested = json(
-        with_user_library(&user).args(["install", source.as_str(), "--library", "user/dev"]),
-        "complete",
-    );
-    assert!(nested["provisioner"].is_null(), "{nested}");
+    assert_protected(with_user_library(&user).args([
+        "install",
+        source.as_str(),
+        "--library",
+        "user/dev",
+    ]));
     verify_fixture(root, &user.join("dev"));
 
     // The caller has 1.2.3, while the project has a different checkout at 2.3.4.
