@@ -6,10 +6,10 @@
 \title{Restore renv Lockfile Packages}
 \usage{
 renv3_restore(
-  github = TRUE,
-  non_github = TRUE,
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
   biocmanager_install = FALSE,
-  skip = character(0),
   prompt = FALSE,
   transactional = FALSE,
   args_restore = list(),
@@ -25,23 +25,26 @@ renv3_restore(
   split_depth = 3L,
   retain_installed = FALSE,
   binary_policy = NULL,
-  git_sources = NULL
+  git_sources = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 }
 \arguments{
-\item{github}{Logical. Whether to process GitHub packages. Default is \code{TRUE}.}
+\item{packages}{A character vector of packages to install. Can contain CRAN,
+Bioconductor, or GitHub package references (e.g., \code{"dplyr"}, \code{"user/repo@v1"}).}
 
-\item{non_github}{Logical. Whether to process non-GitHub packages
-(CRAN and Bioconductor). Default is \code{TRUE}.}
+\item{exclude}{Roots to leave out. Dependencies may still require them.}
+
+\item{skip}{Packages protected from changes even as dependencies.}
 
 \item{biocmanager_install}{Logical.
 If \code{TRUE}, Bioconductor packages will be installed using
 \code{BiocManager::install}; otherwise,
 \code{renv::install("bioc::<package_name>")} will be used.
 Default is \code{FALSE}.}
-
-\item{skip}{Character vector. Package names to skip during restore.
-Default is \code{character(0)} (no packages skipped).}
 
 \item{prompt}{Logical. Whether to prompt for user confirmation during renv
 operations. Default is \code{FALSE}.}
@@ -124,8 +127,8 @@ with pak (see \code{split_depth}), then package by package with native renv.}
 also accept usable same-repository alternatives (cached or built in a
 disposable library) for records that cannot be restored exactly. Existing
 packages are never replaced. Substitutions and installed but incompatible
-packages are reported and the result is never \code{complete} unless every
-record is exact. Requires a lockfile in the staged restore's scope (see
+packages are reported separately. Verified substitutions count as
+successes. Requires a lockfile in the staged restore's scope (see
 Details). Default is \code{FALSE}.}
 
 \item{skip_incompatible}{Logical. With \code{relaxed = TRUE}, do not link an
@@ -145,9 +148,12 @@ reported, as in a best-effort development environment. A relaxed restore
 always keeps installed packages.}
 
 \item{binary_policy}{Staged policy. The default \code{"exact_then_newer"} first
-attempts the locked set with normal splitting and recovery. Only unresolved
-packages may then use a compatible newer installed, cached or binary
-version from the same origin. \code{"exact"} requires
+attempts the locked set with normal splitting and recovery. Unresolved
+packages may then use compatible newer versions from the same origin.
+When a client needs a higher prerequisite version, recovery stages them
+together and checks working dependants before accepting the change.
+Substitutions include the requested and installed versions and the
+reason for upgrading a prerequisite. \code{"exact"} requires
 locked versions. \code{"exact_or_newer"} permits compatible newer installed,
 cached or binary versions from the same origin. Git pins remain exact.
 With these policies, \code{prefer_binaries = FALSE} skips binary discovery.
@@ -162,6 +168,22 @@ handles pinned archives, retries and compatible alternatives.}
 local checkout directories, relative to the selected project or absolute.
 The origin must match and the full locked commit must be available.
 Only the committed tree is used. No sibling directories are searched.}
+
+\item{policy}{Optional named list of one-off rules. Map operation and
+profile names to rule lists in \code{operations} and \code{profiles}, respectively.}
+
+\item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
+Defaults to minor except for updates and explicit renv upgrades (major).}
+
+\item{limits}{Package-specific caps as a named character vector or list.}
+
+\item{pins}{Named list of package identity constraints. Combine
+\code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
+\code{sha256} (64 hex) and \code{source} (named renv source fields such as
+\code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
+Each field except \code{exact} accepts \code{"locked"} for the original lockfile
+value or an explicit replacement. The preview preserves \code{"locked"}
+until the operation checks the original lock.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package
@@ -183,8 +205,11 @@ The newer-version policies check candidates against the versions selected
 for their dependencies. For example, a newer cached vctrs can use a newer
 rlang selected in the same pass. The planner revisits candidates when a
 prerequisite changes. Publication still requires a compatible, loadable
-dependency set. Exact successes and Git pins stay fixed in the second pass.
-A restore with substitutions has status \code{partial}.
+dependency set. The second pass keeps Git pins and can move a verified
+prerequisite only when needed to repair a blocked request. Strict restoration
+keeps every locked identity.
+Verified, permitted substitutions count toward \code{complete} and change
+\code{lockfile_fidelity} to \code{different} when all pins can be assessed.
 
 Set \code{options(renvvv.restore_policy = "prefer_cache")} or set
 \code{RENVVV_RESTORE_POLICY=prefer_cache} before starting R. The option wins.
@@ -218,7 +243,8 @@ restore runs with the selected backend. Supplying a backend makes that
 standard restore exact as well: packages renv could not restore are not
 installed by name (which would give an unpinned version), and with
 \code{details = TRUE} the status is \code{complete} only if every non-skipped locked
-record is installed at its locked version and, where locked, commit.
+record is installed at its locked version and, where locked, commit,
+except for verified repository alternatives allowed by \code{prefer_cache}.
 Repository labels are not compared (the same build may be recorded as
 \code{CRAN} or \code{RSPM}). Without a backend the legacy best-effort behaviour is
 unchanged. The staged restore:
@@ -228,15 +254,16 @@ defers named failures and their dependents and retries independent work
 together. Pak can partition by repository metadata after solver failure.
 Otherwise unfinished batches are bisected up to \code{split_depth} times per
 branch before individual native recovery.
-\item publishes packages whose staged closure is at the locked
-versions, from the locked repository, dependency-compatible and loadable
+\item publishes packages whose staged closure meets the selected
+version policy, comes from the locked repository and is dependency-compatible and loadable
 in a fresh R process, dependencies first, rolling back on failure;
 \item in exact mode (unless \code{retain_installed = TRUE}) also replaces installed
 packages that are not exact: the old entry is backed up, and the
 publication is rolled back unless the replaced packages, and every
 previously usable package depending on them, are usable afterwards;
-\item otherwise never replaces existing packages; never installs unpinned
-fallback versions in exact mode, and never writes the lockfile;
+\item under a newer-version policy, allows a compatible prerequisite upgrade
+when needed by a requested client and verified with working dependants.
+\item preserves the lockfile and excludes unpinned fallbacks in exact mode.
 \item with \code{details = TRUE}, reports per package the final \code{recovery$state},
 \code{publication} (\code{installed}, \code{replaced}, \code{retained}, \code{skipped}, \code{missing}), \code{origin},
 cached versions, and \code{usability} with separate dependency compatibility,
@@ -259,7 +286,7 @@ report$effective_backends
 renv3_restore_exact()
 
 # Only restore non-GitHub packages
-renv3_restore(github = FALSE)
+renv3_restore(skip = "myData")
 
 # Pass clean = FALSE to renv::restore
 renv3_restore(args_restore = list(clean = FALSE))

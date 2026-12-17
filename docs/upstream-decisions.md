@@ -115,6 +115,11 @@ an upstream pin.
   reproduce them. Reassess worker provisioning when supported releases handle
   cache reuse and the caller's repository, authentication and cache rules.
   Check cold acquisition, an offline repeat and opt-outs in the backend tests.
+  In [#191](https://github.com/MiguelRodo/renvvv/issues/191) the installed
+  0.16.0 CLI forced native prewarming where R used the verified pak worker.
+  Let the R selector decide for install, update, combined restore and update,
+  and prewarm. Expose private tools during worker launch only so native
+  recovery cannot count them as project dependencies.
 - [Project renv](../R/populate-renv.R), [upgrade](../R/upgrade.R) and
   [setup](../R/setup.R) separate the activation version from the installer.
   An available tool namespace cannot prove that a project can load its own
@@ -138,6 +143,16 @@ an upstream pin.
   records lack bounds. Revisit the separate walk when an upstream plan can
   preserve existing pins, ignored roots, shared dependencies and partial
   results. Exercise malformed declarations, version floors and stale locks.
+- [Configured cellar archives](../R/explicit_restore.R) can be the only
+  source on a disconnected machine. With an activation script but no
+  project library, ordinary installation can bring in an unrequested renv.
+  Keep the selected source tarball local through staged verification.
+  For lockless discovery without custom rules or Git requests, renv 1.3.1's
+  internal `renv_cellar_database` supplies configured paths. Check that the
+  helper is available and fall back to normal discovery if it is absent.
+  Recheck this integration when renv exposes an archive lookup API or changes
+  the index format. The offline test in `test-discovery-routing.R` checks
+  both a fresh project and one with an existing activation script.
 - [Version policy](../R/policy.R) and [exact-first restore](../R/restore-first.R)
   separate exact successes, verified substitutions and blocked clients.
   An unrestricted solver update can change unrelated packages

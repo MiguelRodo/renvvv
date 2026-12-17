@@ -29,7 +29,9 @@
   old_wd <- setwd(tmp)
   old_libpaths <- .libPaths()
   vars <- c("RENV_CONFIG_PAK_ENABLED", "RENV_PATHS_LOCKFILE", "RENV_PATHS_ROOT",
-            "RENV_PATHS_CACHE", "RENV_PATHS_SANDBOX")
+            "RENV_PATHS_CACHE", "RENV_PATHS_SANDBOX", "RENV_PROJECT", "RENV_PROFILE",
+            "R_PROFILE", "R_PROFILE_USER", "R_ENVIRON", "R_ENVIRON_USER",
+            "R_LIBS", "R_LIBS_USER", "R_LIBS_SITE")
   old_env <- Sys.getenv(vars, unset = NA)
   # renv's sandbox replaces .Library in the session. The test has a private
   # project and cache already, so keep base R available across fixtures.
@@ -58,12 +60,22 @@
   for (pkg in ctx$pkgs) {
     try(unloadNamespace(pkg), silent = TRUE)
   }
-  setwd(ctx$old_wd)
-  .libPaths(ctx$old_libpaths)
-  Sys.unsetenv(names(ctx$old_env)[is.na(ctx$old_env)])
-  if (any(!is.na(ctx$old_env))) do.call(Sys.setenv, as.list(ctx$old_env[!is.na(ctx$old_env)]))
-  options(ctx$old_options)
-  unlink(ctx$dir, recursive = TRUE)
+  on.exit({
+    setwd(ctx$old_wd)
+    .libPaths(ctx$old_libpaths)
+    Sys.unsetenv(names(ctx$old_env)[is.na(ctx$old_env)])
+    if (any(!is.na(ctx$old_env))) do.call(Sys.setenv, as.list(ctx$old_env[!is.na(ctx$old_env)]))
+    options(ctx$old_options)
+    unlink(ctx$dir, recursive = TRUE)
+  })
+  # Changing directories and restoring RENV_PROJECT leave renv's active project cached.
+  active <- renv::project(default = NULL)
+  if (!is.null(active) && dir.exists(active) && dir.exists(ctx$dir) &&
+      identical(normalizePath(active), normalizePath(ctx$dir))) {
+    # deactivate() can ask RStudio to reopen the disposable project.
+    unload <- if (interactive()) get0("unload", asNamespace("renv"), inherits = FALSE)
+    if (is.function(unload)) unload(project = ctx$dir) else renv::deactivate(project = ctx$dir)
+  }
 }
 
 # Helper to remove a package from the renv project library

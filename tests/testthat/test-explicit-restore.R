@@ -85,6 +85,22 @@ test_that("development scan extends only the in-memory request and reuses cached
   expect_setequal(warm$scan$planned, run$scan$planned)
   expect_identical(.recovery_run_fixture(fresh, "dcProbeUser"), "1.0.0")
   expect_identical(tools::md5sum(path), before)
+
+  unlink(script)
+  lock$Packages <- list()
+  for (bad in list(character(), "malformed DCF")) {
+    target <- tempfile(tmpdir = sb$root)
+    dir.create(file.path(target, "dcInvalid"), recursive = TRUE)
+    file <- file.path(target, "dcInvalid", "DESCRIPTION")
+    writeLines(bad, file)
+    result <- suppressWarnings(renv3_populate(sb$project, target, lockfile = lock,
+      prefer_binaries = FALSE, extra = c("dcInvalid", "dcABefore")))
+    expect_identical(result$status, "partial")
+    expect_true("dcInvalid" %in% names(result$scan$unresolved))
+    expect_identical(readLines(file), bad)
+    expect_identical(.recovery_run_fixture(target, "dcABefore"), "1.0.0")
+    expect_identical(tools::md5sum(path), before)
+  }
 })
 
 test_that("a scan cannot replace Git records, alter pinned dependencies or mask missing records", {
@@ -139,20 +155,25 @@ test_that("relaxed restoration repairs an older library and never downgrades a n
   sb <- .recovery_sandbox()
   lock <- .recovery_fixture()$cases$left
   lock$Packages$dcLeft <- NULL
-  restore <- function(version) {
+  restore <- function(version, limit = NULL) {
     lock$Packages$dcDep$Version <- version
-    renvvv_restore_relaxed(sb$project, sb$library, lock, prefer_binaries = FALSE, scan = FALSE)
+    renvvv_restore_relaxed(sb$project, sb$library, lock, prefer_binaries = FALSE, scan = FALSE,
+                           limit = limit)
   }
   expect_identical(restore("1.0.0")$status, "complete")
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
   expect_identical(restore("2.0.0")$status, "complete")
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
-  expect_identical(restore("1.0.0")$packages[[1L]]$outcome, "substituted")
+  # An existing major difference remains installed. Count it as a permitted
+  # substitution only when the operation allows a major change.
+  expect_false(identical(restore("1.0.0")$status, "complete"))
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
+  expect_identical(restore("1.0.0", "major")$packages[[1L]]$outcome, "substituted")
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
 
   writeLines(c("Package: Example", "Version: 1.0", "Imports: dcDep (== 1.0.0)"),
              file.path(sb$project, "DESCRIPTION"))
-  run <- renv3_populate(sb$project, sb$library, lock, prefer_binaries = FALSE)
+  run <- renv3_populate(sb$project, sb$library, lock, prefer_binaries = FALSE, limit = "major")
   expect_identical(run$status, "partial")
   expect_length(run$scan$stale, 0L)
   expect_match(run$scan$unresolved[["dcDep"]], "requires dcDep == 1.0.0.*installed.*2.0.0")
@@ -192,4 +213,31 @@ test_that("scanned population checks the project renv version after bare init", 
   expect_identical(withVisible(renv3_populate(sb$project, details = FALSE)),
                    list(value = TRUE, visible = FALSE))
   expect_false(file.exists(run$lockfile))
+})
+
+test_that("unresolved mandatory pins fail population and setup within selected scope", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  lock <- .recovery_fixture()$cases$left
+  lock$Packages <- list()
+  renv::lockfile_write(lock, file.path(sb$project, "renv.lock"))
+  pin <- list(version = "1.0")
+  pins <- list(dcGhost = pin, dcOtherGhost = pin, dcSkipped = pin)
+  for (operation in c("populate", "setup")) {
+    run <- if (operation == "populate") {
+      renv3_populate(sb$project, sb$library, packages = c("dcGhost", "dcSkipped"),
+                     skip = "dcSkipped", pins = pins)
+    } else {
+      renv3_setup(sb$project, sb$library, packages = c("dcGhost", "dcSkipped"),
+                  skip = "dcSkipped", pins = pins, snapshot = FALSE)
+    }
+    expect_identical(run$policy_compliance, "violated")
+    expect_identical(run$status, "failed")
+    phase <- if (operation == "populate") run else run$phases$populate
+    expect_identical(names(phase$policy_failures), "dcGhost")
+    expect_match(phase$policy_failures$dcGhost, "identity")
+  }
+  other <- renv3_populate(sb$project, sb$library, packages = "dcMissing", pins = pins)
+  expect_identical(other$policy_compliance, "compliant")
 })

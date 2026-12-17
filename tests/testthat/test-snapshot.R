@@ -21,6 +21,34 @@ test_that("implicit snapshots inspect the selected library and profile offline",
   expect_identical(Sys.getenv("RENV_PROFILE", unset = NA), previous)
 })
 
+test_that("snapshot and status exclude inspected libraries before parsing scripts", {
+  sb <- .snapshot_fixture()
+  targets <- file.path(sb$project, c("target", "target.two"))
+  for (target in targets) dir.create(target)
+  libraries <- c(targets, sb$library)
+  writeLines("library(personalTool)", file.path(targets[1L], "template.R"))
+  writeLines("library(", file.path(targets[2L], "template.R"))
+  ignore <- structure("/ignored[.]R$", asis = TRUE)
+  old <- options(renv.renvignore.exclude = ignore)
+  on.exit(options(old), add = TRUE)
+  writeLines("library(", file.path(sb$project, "ignored.R"))
+
+  snapshot <- renv3_snapshot(sb$project, libraries)
+  expect_identical(snapshot$status, "complete", info = snapshot$snapshot_error)
+  expect_named(snapshot$packages, "cli")
+  status <- renv3_status(sb$project, libraries)
+  discovered <- Filter(function(row) row$discovered, status$packages)
+  expect_identical(vapply(discovered, `[[`, "", "package"), "cli")
+  expect_identical(getOption("renv.renvignore.exclude"), ignore)
+
+  before <- tools::md5sum(snapshot$lockfile)
+  writeLines("library(", file.path(sb$project, "target-analysis.R"))
+  expect_error(renv3_status(sb$project, libraries))
+  expect_identical(renv3_snapshot(sb$project, libraries)$status, "failed")
+  expect_identical(tools::md5sum(snapshot$lockfile), before)
+  expect_identical(getOption("renv.renvignore.exclude"), ignore)
+})
+
 test_that("omissions and missing transitive dependencies preserve the good lock", {
   sb <- .snapshot_fixture()
   lock <- file.path(sb$project, "renv.lock")
@@ -74,6 +102,8 @@ test_that("failed discovery and failed publication cannot empty the lockfile", {
   result <- snapshot(sb$project, sb$library, "cli")
   expect_identical(result$status, "failed")
   expect_match(result$snapshot_error, "Cannot replace")
+  expect_identical(result$policy_compliance, "compliant")
+  expect_length(result$policy_failures, 0L)
   expect_identical(tools::md5sum(lock), before)
   expect_length(list.files(sb$project, pattern = "incomplete"), 0L)
 })
@@ -520,4 +550,53 @@ test_that("an activation hook protects the lock even if the renv directory is lo
   }
   writeLines('# source("renv/activate.R")', profile)
   expect_identical(renv3_snapshot(sb$project, packages = "cli")$status, "complete")
+})
+
+test_that("a newer lock wins if it appears or changes while snapshot is staging", {
+  sb <- .snapshot_fixture()
+  path <- file.path(sb$project, "renv.lock")
+  validate <- .snapshot_validate
+  writer <- function(version) {
+    lock <- list(R = list(Version = as.character(getRversion())),
+                 Packages = list(other = list(Package = "other", Version = version,
+                                               Source = "Repository", Repository = "CRAN")))
+    renv::lockfile_write(lock, path)
+  }
+  local_mocked_bindings(.snapshot_validate = function(file, records) {
+    result <- validate(file, records)
+    writer("3.0.0")
+    result
+  })
+  for (existing in c(FALSE, TRUE)) {
+    if (existing) writer("1.0.0")
+    result <- renv3_snapshot(sb$project, sb$library, packages = "cli")
+    expect_identical(result$status, "failed")
+    expect_match(result$snapshot_error, "changed during snapshot")
+    expect_identical(renv::lockfile_read(path)$Packages$other$Version, "3.0.0")
+    expect_false(dir.exists(paste0(path, ".renvvv-stage")))
+    expect_length(list.files(sb$project, pattern = "incomplete"), 0L)
+  }
+})
+
+test_that("snapshot reports the applied pin independently of publication errors", {
+  sb <- .recovery_sandbox()
+  old <- options(repos = c(CRAN = .empty_repo()))
+  on.exit(options(old), add = TRUE)
+  dir.create(file.path(sb$library, "demo"))
+  writeLines(c("Package: demo", "Version: 2.0.0", "Repository: CRAN"),
+             file.path(sb$library, "demo", "DESCRIPTION"))
+  snapshot <- function(version) {
+    result <- renv3_snapshot(sb$project, sb$library, "demo", pins = list(demo = list(version = version)))
+    expect_identical(result$policy_sources$pins$demo$version, "argument")
+    expect_identical(result$policy_sources$effective$pins$demo$version, version)
+    result
+  }
+  rejected <- snapshot("1.2.0")
+  expect_identical(rejected$policy_compliance, "violated")
+  expect_identical(rejected$policy_failures$demo, rejected$omitted[["demo"]])
+  expect_false(file.exists(rejected$lockfile))
+  matched <- snapshot("2.0.0")
+  expect_identical(matched$status, "complete")
+  expect_identical(matched$policy_compliance, "compliant")
+  expect_length(matched$policy_failures, 0L)
 })

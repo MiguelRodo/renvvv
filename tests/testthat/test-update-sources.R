@@ -66,6 +66,7 @@ test_that("pak update verifies Bioconductor release and same-version GitHub comm
       for (name in names(args$packages)) {
         stopifnot(.recovery_cleanup(file.path(args$library, name)))
       }
+      dir.create(file.path(args$library, "_cache"))
       install(args$library, "dcDep", "2.0.0", b)
       install(args$library, "dcABefore", "1.0.0", g)
       list(package = c("dcDep", "dcABefore"), version = c("2.0.0", "1.0.0"),
@@ -84,6 +85,7 @@ test_that("pak update verifies Bioconductor release and same-version GitHub comm
     result <- renv3_update(backend = "pak", details = TRUE, prefer_binaries = FALSE,
                            args_update = args)
     expect_length(result$attempt_log, 1L)
+    expect_false(dir.exists(file.path(sb$library, "_cache")))
     expect_identical(result$attempt_log[[1]]$backend, "pak")
     for (row in result$packages) expect_identical(row$outcome, outcome)
     expect_identical(.provision_installed("dcABefore", sb$library)$commit, strrep("b", 40))
@@ -108,6 +110,10 @@ test_that("missing project lockfile falls back to native updates only in the tar
                          details = TRUE, prefer_binaries = FALSE)
   expect_identical(result$selected_backend, "native")
   expect_match(result$backend_reason, "no project lockfile")
+  expect_identical(result$status, "complete")
+  expect_identical(result$lockfile_fidelity, "not_applicable")
+  expect_null(result$packages[[1]]$lockfile)
+  expect_null(result$packages[[1]]$lockfile_match)
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
   expect_false(file.exists(file.path(sb$project, "renv.lock")))
 })

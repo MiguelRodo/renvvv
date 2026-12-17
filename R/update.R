@@ -9,16 +9,11 @@
 #' inactive renv project detected in the working directory. Interactive
 #' sessions prompt for confirmation before activation.
 #'
-#' @param github Logical. Whether to process GitHub packages. Default is `TRUE`.
-#' @param non_github Logical. Whether to process non-GitHub packages
-#'   (CRAN and Bioconductor). Default is `TRUE`.
 #' @param biocmanager_install Logical.
 #'   If `TRUE`, Bioconductor packages will be installed using
 #'   `BiocManager::install`; otherwise,
 #'   `renv::install("bioc::<package_name>")` will be used.
 #'   Default is `FALSE`.
-#' @param skip Character vector. Package names to skip during update.
-#'   Default is `character(0)` (no packages skipped).
 #' @param skip_if_dep_unavailable Logical. If `TRUE`, skip installing a
 #'   package when one of its lockfile-listed dependencies previously failed
 #'   to install and is not currently available. Default is `TRUE`.
@@ -150,11 +145,10 @@
 #'
 #' @export
 #' @rdname renvvv_update
+#' @inheritParams renv3_policy
 #' @aliases renvvv_update
-renv3_update <- function(github = TRUE,
-                          non_github = TRUE,
+renv3_update <- function(packages = NULL, exclude = NULL, skip = NULL,
                           biocmanager_install = FALSE,
-                          skip = character(0),
                           skip_if_dep_unavailable = TRUE,
                           prompt = FALSE,
                           transactional = FALSE,
@@ -167,11 +161,14 @@ renv3_update <- function(github = TRUE,
                           details = FALSE,
                           backend = NULL,
                           split_depth = 3L,
-                          check = FALSE) {
+                          check = FALSE,
+                          policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   if (!isTRUE(check) && !isFALSE(check)) stop("check must be TRUE or FALSE.", call. = FALSE)
   args_update <- .update_args(args_update)
   args_install <- .update_args(args_install)
-  skip <- union(skip, c(args_update[["exclude"]], args_install[["exclude"]]))
+  if (is.null(packages)) packages <- args_update[["packages"]]
+  # Preserve the low-level renv exclude contract for pass-through arguments.
+  skip <- unique(c(skip, args_update[["exclude"]], args_install[["exclude"]]))
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   .check_operation_controls("update", transactional, args_update = args_update,
@@ -193,6 +190,7 @@ renv3_update <- function(github = TRUE,
   args_install[c("packages", "prompt")] <- NULL
   if (is.null(args_update$project)) args_update$project <- args_install$project
   if (is.null(args_update$library)) args_update$library <- args_install$library
+  .scope_profile(args_update$project)
   settings <- .update_settings(args_update$project)
   types <- settings$types
   skip <- union(skip, settings$ignored)
@@ -206,7 +204,6 @@ renv3_update <- function(github = TRUE,
   # An explicitly supplied project or lockfile is used as given, not the
   # project in the working directory.
   explicit <- !is.null(lock_args$project) || !is.null(lock_args$lockfile)
-  if (!check && !explicit) .check_renv_activation()
   path <- lock_args$lockfile
   if (is.null(path)) path <- renv::paths$lockfile(project = settings$root)
   missing_lock <- (check || !is.null(backend)) && is.null(lock_args$lockfile) &&
@@ -217,13 +214,25 @@ renv3_update <- function(github = TRUE,
       stop("No lockfile or active project. Specify a project or target library.", call. = FALSE)
     }
   }
+  target_lock <- if (is.list(path)) path else if (file.exists(path)) renv::lockfile_read(path)
+  rules <- .operation_policy("update", settings$root, args_update$library, target_lock,
+                             policy, packages, exclude, skip, limit, pins, limits)
+  old_rules <- options(renvvv.package.policy = rules)
+  on.exit(options(old_rules), add = TRUE)
+  skip <- union(skip, rules$skip)
+  if (.policy_restricted(rules)) {
+    if (prefer_cache || biocmanager_install || transactional) stop("Package constraints require staged update.")
+    if (is.null(backend)) backend <- "native"
+  }
+  if (!is.null(target_lock)) lock_args$lockfile <- .policy_apply_pins(target_lock)
+  if (!check && !explicit) .check_renv_activation()
   if (check) {
     args <- .update_target_args(args_update, args_install)
     worker_repos <- NULL
     if (missing_lock) {
       records <- .update_installed_records(args)
     } else {
-      lock_args$lockfile <- .recovery_lock(list(lockfile = path))
+      lock_args$lockfile <- .recovery_lock(lock_args)
       records <- .update_lock_records(lock_args)
       # A worker may use the lock repositories instead of this session's.
       # Do not load pak or start a provisioner to decide eligibility.
@@ -245,7 +254,7 @@ renv3_update <- function(github = TRUE,
         worker_repos <- unlist(lock_args$lockfile$R$Repositories)
       }
     }
-    return(.update_preview(records, args, skip, types, github, non_github, worker_repos))
+    return(.update_preview(.policy_records(records, rules), args, skip, types, TRUE, TRUE, worker_repos))
   }
   # Check the merged target before replacing the explicit lockfile path with records.
   if (is.character(args_update$lockfile)) args_update <- .provision_target_args(args_update)
@@ -267,15 +276,13 @@ renv3_update <- function(github = TRUE,
   args_update$lockfile <- NULL
   lock_packages <- if (missing_lock) {
     .update_installed_records(args_update)
-  } else if (!is.null(backend) || isTRUE(details) || explicit || file.exists(path)) {
-    if (is.list(path) || file.exists(path)) {
-      lock_args$lockfile <- if (is.list(path)) path else renv::lockfile_read(path)
-    }
+  } else if (!is.null(backend) || isTRUE(details) || explicit || !is.null(target_lock)) {
     .update_lock_records(lock_args)
   } else {
     .renv_lockfile_read_pkgs()
   }
 
+  lock_packages <- .policy_records(lock_packages, rules)
   if (.update_requires_staging(lock_packages, backend, prefer_cache, biocmanager_install,
                                prompt, args_update, args_install)) {
     backend <- if (isTRUE(use_pak)) "pak" else "native"
@@ -296,8 +303,8 @@ renv3_update <- function(github = TRUE,
     if (!isTRUE(prefer_cache) && !isTRUE(biocmanager_install)) {
       return(invisible(.renv_update_recover(
         lock_packages = lock_packages, selection = selection, split_depth = split_depth,
-        github = github, lock = lock_args$lockfile,
-        non_github = non_github, skip = skip, args_update = args_update,
+        github = TRUE, lock = target_lock,
+        non_github = TRUE, skip = skip, args_update = args_update,
         args_install = args_install, prefer_binaries = prefer_binaries,
         ncpus = ncpus, details = details, types = types
       )))
@@ -324,11 +331,11 @@ renv3_update <- function(github = TRUE,
         .provision_begin(
           "update", unlist(package_list, use.names = FALSE), lock_packages,
           library = args_update$library, fallback = args_update$library,
-          use_pak = use_pak
+          use_pak = use_pak, input = lock_args$lockfile
         )
       }
-      selected <- c(if (non_github) c(package_list$regular, package_list$bioc),
-                    if (github) vapply(package_list$gh, .extract_pkg_name, ""))
+      selected <- c(package_list$regular, package_list$bioc,
+                    vapply(package_list$gh, .extract_pkg_name, ""))
       held <- .update_held(lock_packages, setdiff(selected, skip), report, lock_args$lockfile)
       if (length(held)) {
         package_list <- lapply(package_list, function(refs) {
@@ -337,8 +344,8 @@ renv3_update <- function(github = TRUE,
       }
       .renv_restore_or_update_impl(
         package_list = package_list,
-        non_github = non_github,
-        github = github,
+        non_github = TRUE,
+        github = TRUE,
         restore = FALSE,
         biocmanager_install = biocmanager_install,
         skip = skip,
@@ -353,7 +360,7 @@ renv3_update <- function(github = TRUE,
         report = report
       )
       if (is.null(report)) .strategy("Update attempts finished. Reviewed ", length(lock_packages), " records.")
-      if (is.null(report)) TRUE else .provision_result(report)
+      if (is.null(report)) TRUE else .recovery_probe_rows(.provision_result(report), report$libraries)
     }
   ))
   invisible(.backend_record(result, selection))
@@ -522,7 +529,7 @@ renvvv_update <- renv3_update
   all_references <- c(package_list$regular, package_list$bioc, package_list$gh)
   report <- if (isTRUE(details)) {
     .provision_begin("update", all_references, lock_packages, library = library,
-                     fallback = library, use_pak = selection$selected == "pak")
+                     fallback = library, use_pak = selection$selected == "pak", input = lock)
   }
   names <- names(references)
   .provision_note(report, intersect(skip, names), "skipped", "Skipped, excluded or ignored.")
@@ -530,10 +537,11 @@ renvvv_update <- renv3_update
   .provision_note(report, disabled, "skipped", "Source disabled.")
   .provision_note(report, intersect("renv", names), "skipped",
                   "The project renv pin is not updated.")
-  held <- .update_held(lock_packages, setdiff(names, skip), report, lock, staged = TRUE)
+  active <- setdiff(names, c(skip, "renv"))
+  held <- .update_held(lock_packages, active, report, lock, staged = TRUE)
   skip <- union(skip, held)
   review <- NULL
-  if (length(types)) {
+  if (length(types) || .policy_restricted()) {
     review <- .update_review(lock_packages, args, union(skip, c(disabled, "renv")), types)
     for (pkg in names(review$held)) {
       .provision_note(report, pkg, "held_back", review$held[[pkg]])
@@ -556,11 +564,49 @@ renvvv_update <- renv3_update
                      report = report, lockfile_packages = lock_packages, skip = skip, bioc = bioc,
                      review = review)
   )
+  # Holds and unchanged packages bypass staged checks. Verify the final target.
+  # A missing package fails usability. A cap alone cannot be violated
+  # without an installation, whereas a required pin still needs evidence.
+  library <- .provision_library(library)
+  rules <- getOption("renvvv.package.policy")
+  inspect <- active[active %in% names(rules$identities) |
+                    file.exists(file.path(library, active, "DESCRIPTION"))]
+  violations <- inspect[!vapply(inspect, .policy_installed_ok, FALSE, library = library)]
+  blocked <- .update_dependency_failures(active, library)
+  for (pkg in setdiff(names(blocked), violations)) {
+    .provision_note(report, pkg, "policy_failure", blocked[[pkg]])
+  }
+  violations <- union(violations, names(blocked))
+  if (length(violations)) {
+    remaining <- union(remaining, violations)
+    unexplained <- Filter(function(pkg) is.null(report$notes[[pkg]]$policy_failure), violations)
+    .provision_note(report, unexplained, "policy_failure",
+                    "Installed package does not satisfy the required identity or movement limit.")
+    cli::cli_alert_danger("Package policy not satisfied: {.pkg {violations}}")
+  } else if (length(references) && !length(remaining)) {
+    cli::cli_alert_success("All requested packages are installed and current.")
+  }
   if (is.null(report)) {
     .strategy("Update finished. ", length(remaining), " requests still outstanding.")
     return(TRUE)
   }
-  result <- .recovery_probe_rows(.provision_result(report), report$library)
+  result <- .recovery_probe_rows(.provision_result(report), report$libraries)
+  # Keep the usability assessment separate from a retained copy's policy failure.
+  if (length(violations) || length(review$policy_failures)) {
+    result$packages <- lapply(result$packages, function(row) {
+      # A blocked candidate can leave a usable client satisfying all mandatory rules.
+      blocked <- review$policy_failures[[row$package]]
+      if (!is.null(blocked) && (row$package %in% violations ||
+                                !identical(row$usability$loadability, "loadable"))) {
+        row$policy_failure <- blocked
+      }
+      if (row$package %in% violations && row$outcome %in% c("already_current", "update_unavailable")) {
+        row$outcome <- if (is.null(row$after)) "missing" else "failed_retained"
+        row$reason <- row$policy_failure
+      }
+      row
+    })
+  }
   if (length(types) && result$status == "failed" &&
       all(vapply(result$packages, function(row) row$outcome %in% c("held_back", "skipped"), FALSE))) {
     result$status <- "partial"

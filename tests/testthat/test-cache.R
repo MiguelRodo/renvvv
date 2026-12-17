@@ -261,19 +261,21 @@ test_that("independent real cache hits survive an invalid batch offline", {
   Sys.setenv(RENV_PATHS_LOCKFILE = lockfile)
   renv::lockfile_write(list(Packages = list(cacheaadd = list(
     Package = "cacheaadd", Version = "99.0.0",
+    RemoteType = "standard", RemoteSha = "99.0.0",
     Source = "Repository", Repository = "CRAN"
   ))), file = lockfile)
   original_lockfile <- tools::md5sum(lockfile)
   output <- capture.output(
     testthat::with_mocked_bindings(
-      renvvv_restore(
-        github = FALSE, prefer_cache = TRUE, prefer_binaries = FALSE,
+      recovered <- renvvv_restore(
+        prefer_cache = TRUE, prefer_binaries = FALSE, details = TRUE,
         args_restore = list(library = target)
       ),
       .check_renv_activation = function() NULL
     ),
     type = "message"
   )
+  expect_identical(recovered$status, "complete")
   expect_match(paste(output, collapse = "\n"),
                "cacheaadd: version 99.0.0 -> 1.0.0", fixed = TRUE)
   expect_identical(tools::md5sum(lockfile), original_lockfile)
@@ -820,17 +822,17 @@ test_that("Bioconductor cache misses use the explicit target library", {
   )
 
   suppressMessages(renvvv_update(backend = NULL,
-    github = FALSE, biocmanager_install = TRUE, prefer_cache = TRUE,
+    biocmanager_install = TRUE, prefer_cache = TRUE,
     prefer_binaries = FALSE, args_update = list(library = target)
   ))
   unlink(file.path(target, pkg), recursive = TRUE)
   suppressMessages(renvvv_update(backend = NULL,
-    github = FALSE, biocmanager_install = TRUE, prefer_cache = TRUE,
+    biocmanager_install = TRUE, prefer_cache = TRUE,
     prefer_binaries = FALSE, args_install = list(library = target)
   ))
   unlink(file.path(target, pkg), recursive = TRUE)
   suppressMessages(renvvv_restore(backend = NULL,
-    github = FALSE, biocmanager_install = TRUE, prefer_cache = TRUE,
+    biocmanager_install = TRUE, prefer_cache = TRUE,
     prefer_binaries = FALSE, args_restore = list(library = target)
   ))
 
@@ -1171,4 +1173,19 @@ test_that("real renv cache installs over an older target package", {
     as.character(packageVersion("cacheintegration", lib.loc = target)), "2.0.0"
   )
   expect_identical(.libPaths(), old_libpaths)
+})
+
+test_that("explicit init follows only required dependencies of selected roots", {
+  sb <- .recovery_sandbox()
+  write <- function(pkg, fields) {
+    path <- file.path(sb$library, pkg)
+    dir.create(path)
+    writeLines(fields, file.path(path, "DESCRIPTION"))
+  }
+  write("good", c("Package: good", "Imports: needed"))
+  write("unrelated", "not a DCF line")
+  scope <- list(packages = "good", exclude = "needed")
+  expect_identical(.init_missing_deps(sb$library, scope), "needed")
+  write("needed", c("Package: needed", "Imports: deeper"))
+  expect_identical(.init_missing_deps(sb$library, scope), "deeper")
 })

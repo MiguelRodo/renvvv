@@ -46,16 +46,11 @@
 #'   local checkout directories, relative to the selected project or absolute.
 #'   The origin must match and the full locked commit must be available.
 #'   Only the committed tree is used. No sibling directories are searched.
-#' @param github Logical. Whether to process GitHub packages. Default is `TRUE`.
-#' @param non_github Logical. Whether to process non-GitHub packages
-#'   (CRAN and Bioconductor). Default is `TRUE`.
 #' @param biocmanager_install Logical.
 #'   If `TRUE`, Bioconductor packages will be installed using
 #'   `BiocManager::install`; otherwise,
 #'   `renv::install("bioc::<package_name>")` will be used.
 #'   Default is `FALSE`.
-#' @param skip Character vector. Package names to skip during restore.
-#'   Default is `character(0)` (no packages skipped).
 #' @param prompt Logical. Whether to prompt for user confirmation during renv
 #'   operations. Default is `FALSE`.
 #' @param transactional Logical. `TRUE` requests a native transaction for
@@ -80,9 +75,12 @@
 #'   On Linux, use `args_install = list(type = "source")` to request source,
 #'   since the default `pkgType = "source"` also serves Linux binaries.
 #' @param binary_policy Staged policy. The default `"exact_then_newer"` first
-#'   attempts the locked set with normal splitting and recovery. Only unresolved
-#'   packages may then use a compatible newer installed, cached or binary
-#'   version from the same origin. `"exact"` requires
+#'   attempts the locked set with normal splitting and recovery. Unresolved
+#'   packages may then use compatible newer versions from the same origin.
+#'   When a client needs a higher prerequisite version, recovery stages them
+#'   together and checks working dependants before accepting the change.
+#'   Substitutions include the requested and installed versions and the
+#'   reason for upgrading a prerequisite. `"exact"` requires
 #'   locked versions. `"exact_or_newer"` permits compatible newer installed,
 #'   cached or binary versions from the same origin. Git pins remain exact.
 #'   With these policies, `prefer_binaries = FALSE` skips binary discovery.
@@ -103,8 +101,8 @@
 #'   also accept usable same-repository alternatives (cached or built in a
 #'   disposable library) for records that cannot be restored exactly. Existing
 #'   packages are never replaced. Substitutions and installed but incompatible
-#'   packages are reported and the result is never `complete` unless every
-#'   record is exact. Requires a lockfile in the staged restore's scope (see
+#'   packages are reported separately. Verified substitutions count as
+#'   successes. Requires a lockfile in the staged restore's scope (see
 #'   Details). Default is `FALSE`.
 #' @param skip_incompatible Logical. With `relaxed = TRUE`, do not link an
 #'   absent cached package whose hard dependencies are incompatible in the
@@ -136,8 +134,11 @@
 #' for their dependencies. For example, a newer cached vctrs can use a newer
 #' rlang selected in the same pass. The planner revisits candidates when a
 #' prerequisite changes. Publication still requires a compatible, loadable
-#' dependency set. Exact successes and Git pins stay fixed in the second pass.
-#' A restore with substitutions has status `partial`.
+#' dependency set. The second pass keeps Git pins and can move a verified
+#' prerequisite only when needed to repair a blocked request. Strict restoration
+#' keeps every locked identity.
+#' Verified, permitted substitutions count toward `complete` and change
+#' `lockfile_fidelity` to `different` when all pins can be assessed.
 #'
 #' Set `options(renvvv.restore_policy = "prefer_cache")` or set
 #' `RENVVV_RESTORE_POLICY=prefer_cache` before starting R. The option wins.
@@ -169,7 +170,8 @@
 #' standard restore exact as well: packages renv could not restore are not
 #' installed by name (which would give an unpinned version), and with
 #' `details = TRUE` the status is `complete` only if every non-skipped locked
-#' record is installed at its locked version and, where locked, commit.
+#' record is installed at its locked version and, where locked, commit,
+#' except for verified repository alternatives allowed by `prefer_cache`.
 #' Repository labels are not compared (the same build may be recorded as
 #' `CRAN` or `RSPM`). Without a backend the legacy best-effort behaviour is
 #' unchanged. The staged restore:
@@ -179,15 +181,16 @@
 #'   together. Pak can partition by repository metadata after solver failure.
 #'   Otherwise unfinished batches are bisected up to `split_depth` times per
 #'   branch before individual native recovery.
-#' * publishes packages whose staged closure is at the locked
-#'   versions, from the locked repository, dependency-compatible and loadable
+#' * publishes packages whose staged closure meets the selected
+#'   version policy, comes from the locked repository and is dependency-compatible and loadable
 #'   in a fresh R process, dependencies first, rolling back on failure;
 #' * in exact mode (unless `retain_installed = TRUE`) also replaces installed
 #'   packages that are not exact: the old entry is backed up, and the
 #'   publication is rolled back unless the replaced packages, and every
 #'   previously usable package depending on them, are usable afterwards;
-#' * otherwise never replaces existing packages; never installs unpinned
-#'   fallback versions in exact mode, and never writes the lockfile;
+#' * under a newer-version policy, allows a compatible prerequisite upgrade
+#'   when needed by a requested client and verified with working dependants.
+#' * preserves the lockfile and excludes unpinned fallbacks in exact mode.
 #' * with `details = TRUE`, reports per package the final `recovery$state`,
 #'   `publication` (`installed`, `replaced`, `retained`, `skipped`, `missing`), `origin`,
 #'   cached versions, and `usability` with separate dependency compatibility,
@@ -211,7 +214,7 @@
 #' renv3_restore_exact()
 #'
 #' # Only restore non-GitHub packages
-#' renv3_restore(github = FALSE)
+#' renv3_restore(skip = "myData")
 #'
 #' # Pass clean = FALSE to renv::restore
 #' renv3_restore(args_restore = list(clean = FALSE))
@@ -222,11 +225,10 @@
 #'
 #' @export
 #' @rdname renvvv_restore
+#' @inheritParams renv3_policy
 #' @aliases renvvv_restore
-renv3_restore <- function(github = TRUE,
-                           non_github = TRUE,
+renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
                            biocmanager_install = FALSE,
-                           skip = character(0),
                            prompt = FALSE,
                            transactional = FALSE,
                            args_restore = list(),
@@ -241,23 +243,25 @@ renv3_restore <- function(github = TRUE,
                            skip_incompatible = FALSE,
                            split_depth = 3L,
                            retain_installed = FALSE,
-                           binary_policy = NULL, git_sources = NULL) {
-  packages <- args_restore[["packages"]]
+                           binary_policy = NULL, git_sources = NULL,
+                           policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
+  if (is.null(packages)) packages <- args_restore[["packages"]]
+  nested <- !is.null(getOption("renvvv.package.policy"))
   scope <- NULL
   defaults <- missing(binary_policy) && missing(prefer_cache) && missing(relaxed) &&
       !isTRUE(skip_incompatible) && missing(use_pak) && !isTRUE(transactional) && !isTRUE(biocmanager_install) &&
-      isTRUE(non_github) && (missing(backend) || !is.null(backend))
+      (missing(backend) || !is.null(backend))
   if (defaults) {
-    policy <- getOption("renvvv.restore_policy", Sys.getenv("RENVVV_RESTORE_POLICY", "exact_then_newer"))
-    if (identical(policy, "prefer_cache")) {
+    preference <- getOption("renvvv.restore_policy", Sys.getenv("RENVVV_RESTORE_POLICY", "exact_then_newer"))
+    if (identical(preference, "prefer_cache")) {
       prefer_cache <- TRUE
-    } else if (identical(policy, "exact_then_newer")) {
+    } else if (identical(preference, "exact_then_newer")) {
       if (!length(setdiff(names(args_restore), c("project", "library", "lockfile", "repos",
                                                  "packages", if (!is.null(packages)) "exclude"))))
-        binary_policy <- policy
-    } else if (identical(policy, "exact_or_newer")) {
-      binary_policy <- policy
-    } else if (!identical(policy, "exact")) {
+        binary_policy <- preference
+    } else if (identical(preference, "exact_or_newer")) {
+      binary_policy <- preference
+    } else if (!identical(preference, "exact")) {
       stop("renvvv.restore_policy / RENVVV_RESTORE_POLICY must be exact_then_newer, exact, exact_or_newer or prefer_cache.")
     }
   }
@@ -272,14 +276,37 @@ renv3_restore <- function(github = TRUE,
     args_install = args_install, backend = backend, use_pak = use_pak)
   if (!is.null(control_reason) && is.null(backend)) backend <- "native"
   if ((isTRUE(relaxed) || !is.null(binary_policy)) && is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
+  .scope_profile(args_restore$project)
   # Check the caller's path before replacing it with a disposable mirror or
   # release plan. An unreadable explicit lock must never select the default.
   if (is.character(args_restore$lockfile)) args_restore <- .provision_target_args(args_restore)
   lock <- if (!is.null(packages) || !is.null(args_restore$lockfile)) .recovery_lock(args_restore) else
     tryCatch(.recovery_lock(args_restore), error = function(e) NULL)
-  skip <- union(skip, args_restore[["exclude"]])
+  rules <- .operation_policy("restore", args_restore$project, args_restore$library, lock,
+                             policy, packages, exclude, skip, limit, pins, limits,
+                             strict = identical(binary_policy, "exact"))
+  old_rules <- options(renvvv.package.policy = rules)
+  on.exit(options(old_rules), add = TRUE)
+  if (!nested) {
+    packages <- rules$packages
+    if (is.null(packages) && length(rules$exclude)) packages <- setdiff(names(lock$Packages), "renv")
+    exclude <- rules$exclude
+  }
+  skip <- union(skip, rules$skip)
+  # Both ordinary exact recovery and cache-first restore retain project renv.
+  # Its skip alone need not force the binary planner.
+  retained <- if (isTRUE(prefer_cache) || (defaults && identical(preference, "exact"))) "renv"
+  if (.policy_restricted(rules, retained)) {
+    if (isTRUE(transactional) || isTRUE(prefer_cache) || isTRUE(biocmanager_install)) {
+      stop("Package constraints require staged restoration.")
+    }
+    if (is.null(binary_policy)) binary_policy <- "exact"
+    if (is.null(backend)) backend <- "native"
+  }
+  exclude <- union(exclude, args_restore[["exclude"]])
+  if (is.null(packages)) skip <- union(skip, exclude)
   if (!is.null(packages)) {
-    scope <- .restore_subset(lock, packages, skip)
+    scope <- .restore_subset(lock, packages, union(skip, exclude))
     selected <- c(scope$roots, scope$dependencies)
     lock$Packages <- lock$Packages[selected]
     .strategy("Restoring a subset only. ", length(scope$roots), " roots and ",
@@ -291,17 +318,20 @@ renv3_restore <- function(github = TRUE,
       args_restore <- .provision_target_args(args_restore)
       if (!isTRUE(details)) return(invisible(TRUE))
       result <- .provision_result(.provision_begin("restore", character(),
-        library = args_restore$library, use_pak = use_pak))
+        library = args_restore$library, use_pak = use_pak, input = lock))
       result$scope <- scope
-      return(invisible(result))
+      return(invisible(.provision_assess(result)))
     }
     # Keep optional fields and DESCRIPTION Remotes outside the selected lock closure.
     old_scope <- options(renv.settings.package.dependency.fields = .strong_fields,
                          renv.config.install.remotes = FALSE)
     on.exit(options(old_scope), add = TRUE)
   }
-  excluded <- if (isTRUE(non_github)) skip else names(lock$Packages)
-  lock <- .restore_repositories(lock, .repository_override(args_restore$repos), excluded)
+  if (!is.null(scope)) skip <- union(rules$skip, setdiff(skip, scope$required_exclusions))
+  input <- lock
+  lock <- .policy_apply_pins(lock)
+  lock <- .restore_repositories(lock, .repository_override(args_restore$repos), skip)
+  if (length(rules$identities)) .policy_check_repositories(lock, setdiff(names(lock$Packages), skip))
   local <- .local_sources(args_restore$project, lock, git_sources)
   if (length(local)) {
     if (isTRUE(prefer_cache) || isTRUE(relaxed) || isTRUE(skip_incompatible)) {
@@ -314,20 +344,19 @@ renv3_restore <- function(github = TRUE,
   }
   # Keep native support for other original renv sources
   # outside the binary planner. Explicit policies retain their own checks.
-  configured_exact <- defaults && identical(policy, "exact") && identical(backend, "auto")
+  configured_exact <- defaults && identical(preference, "exact") && identical(backend, "auto")
   supported <- length(local) > 0L || !any(vapply(lock$Packages, function(rec) {
     !is.null(rec$Path) || !(isTRUE(rec$Source %in% c("Repository", "Bioconductor")) ||
                             .policy_git(rec) || .policy_release_url(rec))
   }, FALSE))
-  if (defaults && (first || configured_exact) && !supported) {
+  if (defaults && (first || configured_exact) && !supported && !.policy_restricted(rules)) {
     binary_policy <- NULL
     first <- configured_exact <- FALSE
   }
-  if (!is.null(scope)) skip <- setdiff(skip, scope$required_exclusions)
-  active <- if (isTRUE(non_github)) setdiff(names(lock$Packages), skip)
+  active <- setdiff(names(lock$Packages), skip)
   release_urls <- any(vapply(lock$Packages[active], .policy_release_url, FALSE))
   pinned <- names(Filter(.policy_archive_pinned, lock$Packages))
-  checksums <- isTRUE(non_github) && length(pinned) > 0L &&
+  checksums <- length(pinned) > 0L &&
     any(pinned %in% .policy_pending(lock$Packages, skip))
   if (checksums || release_urls) {
     if (isTRUE(prefer_cache) || isTRUE(relaxed) || isTRUE(skip_incompatible)) {
@@ -343,7 +372,7 @@ renv3_restore <- function(github = TRUE,
   # override or type constraint prevents native archive resolution.
   if (is.null(binary_policy) && !is.null(backend) && !isTRUE(transactional) &&
       !isTRUE(relaxed) && !isTRUE(prefer_cache) && !isTRUE(biocmanager_install) &&
-      isTRUE(non_github) && !is.null(lock) &&
+      !is.null(lock) &&
       !length(setdiff(names(args_restore), c("project", "library", "lockfile", "repos",
                                            "packages", "exclude"))) &&
       (!is.null(.repository_override(args_restore$repos)) || !is.null(.provider_type(args_install$type))) &&
@@ -361,7 +390,7 @@ renv3_restore <- function(github = TRUE,
     if (is.null(lock)) "Restoring packages" else
       paste("Restoring", count, if (count == 1L) "package" else "packages"),
     args_restore$project, args_restore$library, args_restore$lockfile,
-    if (first) "Exact first. Only unresolved packages may use compatible newer versions." else
+    if (first) "Exact first. Retry unresolved requests with compatible prerequisites." else
       if (identical(binary_policy, "exact_or_newer")) "Compatible newer versions allowed immediately." else
       if (use_cache) "Prefer cached versions, including older alternatives." else
       if (isTRUE(relaxed)) "Allow compatible alternatives and keep installed packages." else
@@ -370,7 +399,10 @@ renv3_restore <- function(github = TRUE,
     if (is.null(binary_policy)) .strategy_package_type(),
     " Preserve the lockfile.", lock = lock
   )
-  # Only the project's own lock can run in the isolated worker. The
+  # Population builds an in-memory lock including discovered dependencies.
+  pak_population <- identical(binary_policy, "exact_or_newer") &&
+    !is.null(attr(lock, "renvvv.population", exact = TRUE))
+  # Exact restores still require the project's own lock for delegation. The
   # project pak pin itself is restored by native renv, never by the tool.
   pak_exact <- (first || identical(binary_policy, "exact") || configured_exact) &&
     is.null(args_restore$lockfile) &&
@@ -390,7 +422,10 @@ renv3_restore <- function(github = TRUE,
       "the renv cache is disabled"
     } else if (.recovery_copy_cache(args_restore$library)) {
       "renv cache links are disabled"
-    }
+    } else .backend_session_reason(prefer_binaries)
+  }
+  if (pak_population && !is.null(native_reason)) {
+    .strategy("Skipping isolated renv because ", native_reason, ".")
   }
   if (!is.null(backend) && is.null(native_reason)) {
     delegated <- .backend_delegate("restore", backend, environment())
@@ -450,28 +485,25 @@ renv3_restore <- function(github = TRUE,
   selection <- NULL
   if (!is.null(backend)) {
     args_restore <- .provision_target_args(args_restore)
-    if (is.null(scope) && !length(local)) lock <- .recovery_lock(args_restore)
+    if (is.null(scope) && !length(local)) lock <- .policy_apply_pins(.recovery_lock(args_restore))
     lock_packages <- names(lock$Packages)
     selection <- if (!is.null(native_reason)) {
       list(requested = backend, selected = "native", reason = native_reason)
     } else .backend_select(backend, lock_packages)
     if (!is.null(native_reason)) .strategy_backend(selection)
     if (!is.null(binary_policy)) {
-      if (!isTRUE(github)) {
-        skip <- union(skip, names(Filter(.policy_git, lock$Packages)))
-      }
-      if (!(first || pak_exact) || !is.null(getOption("renvvv.provider.type")) ||
+      if (!(first || pak_exact || pak_population) || !is.null(getOption("renvvv.provider.type")) ||
           !is.null(.recovery_blocker(lock, "exact"))) {
         selection <- .policy_backend(selection)
       }
     }
     staged <- .recovery_restore(
       selection, relaxed = relaxed, skip_incompatible = skip_incompatible,
-      split_depth = split_depth, skip = skip, non_github = non_github,
+      split_depth = split_depth, skip = skip, non_github = TRUE,
       prefer_cache = prefer_cache, transactional = transactional,
       args_restore = args_restore, ncpus = ncpus, details = details,
       retain_installed = retain_installed, binary_policy = binary_policy,
-      prefer_binaries = prefer_binaries, lock = lock
+      prefer_binaries = prefer_binaries, lock = lock, input = input
     )
     if (!is.null(staged)) {
       if (is.list(staged)) staged$scope <- scope
@@ -486,6 +518,8 @@ renv3_restore <- function(github = TRUE,
 
   if (checksums) stop("Locked repository checksums require staged restoration.", call. = FALSE)
   .check_standard_pin(lock)
+  # Also protect transitive requests on cache misses and native retries.
+  if ("renv" %in% rules$skip) args_restore$exclude <- union(args_restore$exclude, "renv")
   # Keep the ordinary cache-miss fallback even when renv disables cache lookups.
   prefer_cache <- use_cache
   # Resolve targets the same way with or without details.
@@ -524,13 +558,13 @@ renv3_restore <- function(github = TRUE,
           "restore", unlist(package_list, use.names = FALSE), lockfile_list_pkg,
           library = args_restore$library,
           fallback = args_install$library, use_pak = use_pak,
-          repositories = unlist(lock$R$Repositories)
+          repositories = unlist(lock$R$Repositories), input = input
         )
       }
       .renv_restore_or_update_impl(
         package_list = package_list,
-        non_github = non_github,
-        github = github,
+        non_github = TRUE,
+        github = TRUE,
         restore = TRUE,
         biocmanager_install = biocmanager_install,
         skip = skip,
@@ -549,10 +583,9 @@ renv3_restore <- function(github = TRUE,
       cli::cli_h1("renv environment restoration completed")
       if (is.null(report)) {
         TRUE
-      } else if (is.null(selection)) {
-        .provision_result(report)
       } else {
-        .provision_exact_status(.provision_result(report))
+        checked <- .recovery_probe_rows(.provision_result(report), report$libraries)
+        if (is.null(selection)) checked else .provision_exact_status(checked, prefer_cache)
       }
     }
   ))

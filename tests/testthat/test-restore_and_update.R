@@ -39,7 +39,7 @@ test_that("renvvv_restore_and_update restores then updates a CRAN package", {
   # Run renvvv_restore_and_update
   # This should first restore (install old version), then update (to latest)
   suppressMessages(
-    renvvv_restore_and_update(non_github = TRUE, github = FALSE)
+    renvvv_restore_and_update()
   )
 
   # Verify the package is installed and updated to a newer version
@@ -79,7 +79,7 @@ test_that("renvvv_restore_and_update works with a GitHub package", {
 
   # Run renvvv_restore_and_update
   suppressMessages(
-    renvvv_restore_and_update(non_github = FALSE, github = TRUE)
+    renvvv_restore_and_update()
   )
 
   # Verify praise is installed
@@ -125,7 +125,7 @@ test_that("renvvv_restore_and_update handles corrupted lockfile with invalid pac
 
   # Run renvvv_restore_and_update - should handle the failure gracefully
   suppressMessages(
-    renvvv_restore_and_update(non_github = TRUE, github = FALSE)
+    renvvv_restore_and_update()
   )
 
   # Verify tinytest is restored and updated despite corruptedpkg failure
@@ -172,8 +172,6 @@ test_that("renvvv_restore_and_update skips packages specified in skip parameter"
   # Run renvvv_restore_and_update with skip parameter for tinytest
   suppressMessages(
     renvvv_restore_and_update(
-      non_github = TRUE,
-      github = FALSE,
       skip = "tinytest"
     )
   )

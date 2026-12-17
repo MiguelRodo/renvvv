@@ -19,7 +19,14 @@ renv3_populate(
   scan = TRUE,
   bioc = NULL,
   dev = FALSE,
-  extra = character()
+  extra = character(),
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 
 renv3_restore_relaxed(
@@ -32,7 +39,14 @@ renv3_restore_relaxed(
   scan = TRUE,
   bioc = NULL,
   dev = FALSE,
-  extra = character()
+  extra = character(),
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 
 renv3_restore_exact(
@@ -43,8 +57,13 @@ renv3_restore_exact(
   ncpus = NULL,
   details = TRUE,
   packages = NULL,
-  exclude = character(),
-  git_sources = NULL
+  exclude = NULL,
+  skip = NULL,
+  git_sources = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 
 renvvv_populate(
@@ -57,7 +76,14 @@ renvvv_populate(
   scan = TRUE,
   bioc = NULL,
   dev = FALSE,
-  extra = character()
+  extra = character(),
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 
 renvvv_restore_relaxed(
@@ -70,7 +96,14 @@ renvvv_restore_relaxed(
   scan = TRUE,
   bioc = NULL,
   dev = FALSE,
-  extra = character()
+  extra = character(),
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 
 renvvv_restore_exact(
@@ -81,8 +114,13 @@ renvvv_restore_exact(
   ncpus = NULL,
   details = TRUE,
   packages = NULL,
-  exclude = character(),
-  git_sources = NULL
+  exclude = NULL,
+  skip = NULL,
+  git_sources = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 }
 \arguments{
@@ -119,8 +157,8 @@ repository packages and their hard dependencies are considered in memory
 using installed packages, the renv cache and the lockfile's repository
 indexes. Named Git Remotes are resolved individually with \code{\link[renv:record]{renv::record()}}
 in memory. A failed source blocks its hard dependents. The additional
-pass never replaces an
-installed package, even if its version is incompatible.}
+pass may upgrade a repository prerequisite to meet a project or
+client minimum. A failed replacement leaves working packages intact.}
 
 \item{bioc}{Optional Bioconductor release, for example \code{"3.20"}. Only
 population and its relaxed alias can request an in-memory migration.
@@ -138,6 +176,24 @@ example helpers loaded dynamically. Project exclusions still apply.}
 
 \item{exclude}{Root names to omit from exact restore. Required dependencies
 can still be restored.}
+
+\item{skip}{Packages protected from changes even as dependencies.}
+
+\item{policy}{Optional named list of one-off rules. Map operation and
+profile names to rule lists in \code{operations} and \code{profiles}, respectively.}
+
+\item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
+Defaults to minor except for updates and explicit renv upgrades (major).}
+
+\item{limits}{Package-specific caps as a named character vector or list.}
+
+\item{pins}{Named list of package identity constraints. Combine
+\code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
+\code{sha256} (64 hex) and \code{source} (named renv source fields such as
+\code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
+Each field except \code{exact} accepts \code{"locked"} for the original lockfile
+value or an explicit replacement. The preview preserves \code{"locked"}
+until the operation checks the original lock.}
 
 \item{git_sources}{Optional named character vector mapping Git packages to
 local checkout directories, relative to the selected project or absolute.

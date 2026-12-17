@@ -257,6 +257,10 @@ test_that("bare initialisation preserves a custom renv directory's profile", {
   previous <- Sys.getenv("RENV_PATHS_RENV", unset = NA)
   on.exit(if (is.na(previous)) Sys.unsetenv("RENV_PATHS_RENV") else
     Sys.setenv(RENV_PATHS_RENV = previous), add = TRUE)
+  profile <- Sys.getenv("RENV_PROFILE", unset = NA)
+  on.exit(if (is.na(profile)) Sys.unsetenv("RENV_PROFILE") else
+    Sys.setenv(RENV_PROFILE = profile), add = TRUE)
+  Sys.unsetenv("RENV_PROFILE")
   Sys.setenv(RENV_PATHS_RENV = "custom")
   selector <- file.path(sb$project, "custom/profile")
   dir.create(dirname(selector))
@@ -265,7 +269,9 @@ test_that("bare initialisation preserves a custom renv directory's profile", {
   run <- renv3_setup(sb$project, snapshot = FALSE)
   expect_identical(tools::md5sum(selector), before)
   expect_true(file.exists(file.path(sb$project, "custom/activate.R")))
-  expect_identical(run$phases$verify$checked, 0L)
+  expect_identical(run$profile, "dev")
+  expect_identical(as.character(run$phases$verify$packages_verified), "renv")
+  expect_identical(run$phases$verify$checked, 1L)
   writeLines("library(jsonlite)", file.path(sb$project, "analysis.R"))
   expect_true("jsonlite" %in% .project_dependencies(sb$project)$Package)
 })
@@ -310,6 +316,11 @@ test_that("setup restores from the lock and updates from explicit repositories",
   expect_identical(run$phases$populate$status, "partial")
   expect_match(run$phases$populate$scan$unresolved[["dcUp"]], "1.0.0", fixed = TRUE)
   expect_identical(run$phases$update$packages[[1L]]$outcome, "updated")
+  expect_identical(run$lockfile_fidelity, "different")
+  expect_identical(run$fidelity$package_identity, "different")
+  expect_identical(run$snapshot_outcome, "written")
+  expect_identical(run$environment_status, "complete")
+  expect_identical(run$policy_compliance, "compliant")
   expect_identical(run$phases$verify$status, "complete")
   expect_identical(run$status, "complete")
   expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "2.0.0")
@@ -510,14 +521,18 @@ test_that("setup leaves a failed restore unresolved when the retained version lo
   on.exit(options(old), add = TRUE)
   writeLines("library(dcABefore)", file.path(sb$project, "analysis.R"))
   path <- file.path(sb$project, "renv.lock")
-  renv::lockfile_write(fx$cases$unavailable, path)
+  # Keep the retained installation within the default movement limit so
+  # verification can distinguish the failed restore from a prohibited version.
+  lock <- fx$cases$unavailable
+  lock$Packages$dcABefore$Version <- "1.0.1"
+  renv::lockfile_write(lock, path)
   before <- tools::md5sum(path)
   renv::install("dcABefore", project = sb$project, library = sb$library, repos = repos, prompt = FALSE)
 
   for (update in c(FALSE, TRUE)) {
     run <- .fixture_diagnostics(
       renv3_setup(sb$project, sb$library, update = update, prefer_binaries = FALSE),
-      "could not resolve dependencies for dcABefore 9.0.0; using dependencies from the latest version (1.0.0)"
+      "could not resolve dependencies for dcABefore 1.0.1; using dependencies from the latest version (1.0.0)"
     )
     expect_identical(run$phases$restore$packages[[1L]]$outcome, "failed_retained")
     if (update) expect_identical(run$phases$update$packages[[1L]]$outcome, "already_current")
@@ -753,6 +768,8 @@ test_that("unlocked setup updates installed packages when the branch lockfile is
   run <- renv3_setup(sb$project, repos = c(CRAN = fx$new), update = TRUE, prefer_binaries = FALSE)
   expect_identical(run$status, "complete")
   expect_identical(run$phases$update$packages[[1L]]$outcome, "updated")
+  expect_identical(run$phases$populate$status, "failed")
+  expect_true("dcUp" %in% run$phases$verify$packages_verified)
   expect_identical(.recovery_run_fixture(library, "dcUp"), "2.0.0")
   expect_identical(tools::md5sum(root), before)
   expect_identical(renv::lockfile_read(branch)$Packages$dcUp$Version, "2.0.0")

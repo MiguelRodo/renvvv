@@ -45,16 +45,34 @@ test_that("population privately copies the exact cached renv pin for a runtime d
   repo <- file.path(sb$root, "repo", "src", "contrib")
   dir.create(repo, recursive = TRUE)
   utils::tar(file.path(repo, "pinClient_1.0.0.tar.gz"), "pinClient", compression = "gzip", tar = "internal")
+  dir.create("pinRoot/R", recursive = TRUE)
+  writeLines(c("Package: pinRoot", "Version: 1.0.0", "Title: Root",
+               "Description: Use the locked client.", "Imports: pinClient",
+               "Author: Test", "Maintainer: Test <test@example.invalid>", "License: MIT"),
+             "pinRoot/DESCRIPTION")
+  writeLines("export(fixture)", "pinRoot/NAMESPACE")
+  writeLines("fixture <- function() pinClient::fixture()", "pinRoot/R/f.R")
+  utils::tar(file.path(repo, "pinRoot_1.0.0.tar.gz"), "pinRoot", compression = "gzip", tar = "internal")
   tools::write_PACKAGES(repo, type = "source")
   lock$R$Repositories$fixture <- .recovery_file_url(file.path(sb$root, "repo"))
   path <- file.path(sb$project, "renv.lock")
   renv::lockfile_write(lock, path)
   before <- tools::md5sum(c(path, desc))
+  renv3_populate(sb$project, sb$library, scan = FALSE, skip = "pinClient")
+  expect_length(list.files(sb$library), 0L)
   strict <- renv3_restore_exact(sb$project, sb$library, prefer_binaries = FALSE)
   expect_identical(strict$renv_pin$action, "blocked")
   expect_true("renv" %in% strict$packages[[1L]]$recovery$blocked_by)
   expect_false(dir.exists(file.path(sb$library, "renv")))
-  result <- renv3_populate(sb$project, sb$library, prefer_binaries = FALSE, scan = FALSE)
+  populate <- function(commit) {
+    renv3_populate(sb$project, sb$library, prefer_binaries = FALSE, scan = FALSE,
+                   pins = list(renv = list(commit = commit)))
+  }
+  conflict <- populate(strrep("c", 40L))
+  expect_identical(conflict$renv_pin$action, "blocked")
+  expect_false(conflict$renv_pin$native_attempted)
+  expect_length(list.files(sb$library, all.files = TRUE, no.. = TRUE), 0L)
+  result <- populate(pin$RemoteSha)
   expect_identical(result$renv_pin$action, "copied")
   expect_false(result$renv_pin$native_attempted)
   expect_identical(result$renv_pin$dependents, "pinClient")
@@ -62,6 +80,18 @@ test_that("population privately copies the exact cached renv pin for a runtime d
   expect_identical(.recovery_run_fixture(sb$library, "pinClient"), pin$Version)
   expect_identical(tools::md5sum(c(path, desc)), before)
   expect_identical(.populate_renv(lock, sb$library, sb$project)$action, "present")
+  # A newly selected root reaches a locked client through Imports alone.
+  scoped <- lock
+  scoped$R$Repositories$CRAN <- NULL
+  target <- file.path(sb$root, "scoped")
+  added <- renv3_populate(sb$project, target, scoped, packages = "pinRoot", extra = "pinRoot",
+                          prefer_binaries = FALSE)
+  expect_identical(added$renv_pin$action, "copied")
+  expect_identical(added$renv_pin$dependents, "pinClient")
+  expect_identical(.recovery_run_fixture(target, "pinClient"), pin$Version)
+  expect_identical(.recovery_run_fixture(target, "pinRoot"), pin$Version)
+  expect_identical(tools::md5sum(c(path, desc)), before)
+
   # A dependency found only by the development scan can be the first client of renv.
   scanned <- lock
   scanned$Packages$pinClient <- NULL
@@ -170,6 +200,17 @@ test_that("native acquisition checks exact origin, isolates failures and restore
   expect_identical(.populate_renv(lock, sb$library, sb$project)$action, "blocked")
   expect_false(dir.exists(file.path(sb$library, "renv")))
   lock$Packages$renv <- pin
+  source <- pin[c("Source", "RemoteHost", "RemoteUsername", "RemoteRepo")]
+  source$RemoteRef <- "required-branch"
+  rules <- .operation_policy("populate", sb$project, sb$library, lock,
+                             pins = list(renv = list(source = source)))
+  old <- options(renvvv.package.policy = rules)
+  on.exit(options(old), add = TRUE)
+  missing_ref <- .populate_renv(lock, sb$library, sb$project)
+  expect_true(missing_ref$native_attempted)
+  expect_identical(missing_ref$action, "blocked")
+  expect_false(dir.exists(file.path(sb$library, "renv")))
+  options(old)
   expect_identical(.populate_renv(lock, sb$library, sb$project)$action, "installed")
 })
 
@@ -318,4 +359,120 @@ test_that("matching metadata alone does not satisfy a required renv pin", {
   expect_null(run$scan$version_only)
   expect_identical(tools::md5sum(c(path, desc)), before)
   expect_identical(list.files(target), "DESCRIPTION")
+})
+
+test_that("a hard skip allows a working project renv but prevents copying a matching tool", {
+  sb <- .recovery_sandbox()
+  lock <- .pin_lock()
+  tool <- file.path(sb$root, "tool")
+  dir.create(tool)
+  .pin_copy(tool, lock$Packages$renv)
+  original <- .libPaths()
+  on.exit(.libPaths(original), add = TRUE)
+  .libPaths(c(tool, original))
+  old <- options(renvvv.package.policy = list(skip = "renv"))
+  on.exit(options(old), add = TRUE)
+  check <- function() .populate_renv(lock, sb$library, sb$project)
+  denied <- check()
+  expect_identical(denied$action, "blocked")
+  expect_false(denied$native_attempted)
+  expect_match(denied$reason, "policy")
+  expect_false(dir.exists(file.path(sb$library, "renv")))
+  .pin_copy(sb$library, lock$Packages$renv)
+  expect_identical(check()$action, "present")
+})
+
+test_that("bare initialisation respects a skipped project renv before writing startup files", {
+  skip_if_not_installed("callr")
+  root <- getNamespaceInfo(asNamespace("renvvv"), "path")
+  sb <- .recovery_sandbox()
+  result <- callr::r(function(root, project, repo) {
+    Sys.unsetenv(c("RENV_PROJECT", "RENV_PROFILE", "RENV_PATHS_LIBRARY", "RENV_PATHS_LIBRARY_ROOT",
+                   "RENV_PATHS_LOCKFILE", "RENV_PATHS_RENV"))
+    if (length(list.files(file.path(root, "R"), pattern = "[.]R$"))) {
+      pkgload::load_all(root, quiet = TRUE, helpers = FALSE)
+    } else {
+      loadNamespace("renvvv", lib.loc = dirname(root))
+    }
+    options(repos = c(CRAN = repo), renv.config.pak.enabled = FALSE)
+    library <- renv::paths$library(project = project)
+    stopifnot(startsWith(library, paste0(project, "/")))
+    setup <- function() renvvv::renv3_setup(project, skip = "renv", snapshot = FALSE)
+    calls <- list(setup, function() renvvv::renv3_populate(project, skip = "renv"),
+                  function() renvvv::renv3_init(project, packages = character(), skip = "renv"))
+    errors <- vapply(calls, function(run) {
+      error <- tryCatch(run(), error = conditionMessage)
+      stopifnot(!length(list.files(project, all.files = TRUE, no.. = TRUE)))
+      error
+    }, "")
+
+    dir.create(library, recursive = TRUE)
+    stopifnot(file.copy(find.package("renv"), library, recursive = TRUE))
+    desc <- file.path(library, "renv/DESCRIPTION")
+    cat("X-Fixture: preserve the project copy\n", file = desc, append = TRUE)
+    before <- tools::md5sum(desc)
+    run <- setup()
+    list(errors = errors, status = run$status, unchanged = identical(before, tools::md5sum(desc)),
+         activated = file.exists(file.path(project, "renv/activate.R")))
+  }, list(root, sb$project, .empty_repo()), wd = sb$root, user_profile = FALSE)
+  expect_match(result$errors, "policy prohibits installing")
+  expect_identical(result$status, "complete")
+  expect_true(result$unchanged)
+  expect_true(result$activated)
+})
+
+test_that("bare init checks only the selected renv identity before activation", {
+  sb <- .recovery_sandbox()
+  project <- sb$project
+  library <- renv::paths$library(project = project)
+  stopifnot(startsWith(library, paste0(project, "/")))
+  old <- options(repos = c(local = .empty_repo()), renv.config.cache.enabled = FALSE,
+                 renv.config.pak.enabled = FALSE, renv.tests.running = FALSE)
+  on.exit(options(old), add = TRUE)
+  init <- function(pin) {
+    renv3_init(project, packages = character(), snapshot = FALSE, details = TRUE,
+               pins = list(renv = pin, unused = list(version = "99.0.0")))
+  }
+  expect_error(init(list(version = "99.0.0")), "Cannot verify the renv pin")
+  expect_error(init(list(sha256 = strrep("a", 64L))), "Cannot verify the renv pin")
+  config <- file.path(project, "renvvv.json")
+  writeLines('{"operations":{"init":{"pins":{"renv":{"version":"99.0.0"}}}}}', config)
+  expect_error(renv3_setup(project, snapshot = FALSE), "Cannot verify the renv pin")
+  unlink(config)
+  expect_length(list.files(project, all.files = TRUE, no.. = TRUE), 0L)
+
+  version <- as.character(getNamespaceVersion("renv"))
+  run <- init(list(version = version))
+  expect_identical(run$status, "complete")
+  expect_identical(.pkg_installed_version("renv", library), version)
+  expect_true(.populate_renv_usable(library))
+})
+
+test_that("bare setup validates the retained project copy's origin and checksum", {
+  sb <- .recovery_sandbox()
+  project <- sb$project
+  library <- renv::paths$library(project = project)
+  stopifnot(startsWith(library, paste0(project, "/")))
+  dir.create(library, recursive = TRUE)
+  repo <- .empty_repo()
+  old <- options(repos = c(local = repo), renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  file <- .pin_copy(library, list(Source = "Repository", Repository = "local"))
+  desc <- read.dcf(file)[1L, ]
+  desc["RemoteRepos"] <- repo
+  desc["RemoteArchiveSHA256"] <- strrep("b", 64L)
+  write.dcf(t(desc), file)
+  before <- tools::md5sum(file)
+  pin <- list(version = unname(desc["Version"]), sha256 = strrep("b", 64L),
+              source = list(Source = "Repository", Repository = "local"))
+  setup <- function(pin) renv3_setup(project, pins = list(renv = pin), snapshot = FALSE)
+  bad <- pin
+  bad$sha256 <- strrep("a", 64L)
+  expect_error(setup(bad), "Cannot verify the renv pin")
+  options(repos = c(local = .recovery_file_url(sb$root)))
+  expect_error(setup(pin), "Cannot verify the renv pin")
+  expect_false(any(file.exists(file.path(project, c("renv/activate.R", ".Rprofile")))))
+  options(repos = c(local = repo))
+  expect_identical(setup(pin)$status, "complete")
+  expect_identical(tools::md5sum(file), before)
 })

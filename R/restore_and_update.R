@@ -14,16 +14,11 @@
 #' will be prompted for confirmation before activation. In non-interactive
 #' sessions, activation occurs automatically.
 #'
-#' @param github Logical. Whether to process GitHub packages. Default is `TRUE`.
-#' @param non_github Logical. Whether to process non-GitHub packages
-#'   (CRAN and Bioconductor). Default is `TRUE`.
 #' @param biocmanager_install Logical.
 #'   If `TRUE`, Bioconductor packages will be installed using
 #'   `BiocManager::install`; otherwise,
 #'   `renv::install("bioc::<package_name>")` will be used.
 #'   Default is `FALSE`.
-#' @param skip Character vector. Package names to skip during restore and update.
-#'   Default is `character(0)` (no packages skipped).
 #' @param skip_if_dep_unavailable Logical. Passed to `renv3_update()`. If
 #'   `TRUE`, skip installing a package during the update step when one of its
 #'   lockfile-listed dependencies previously failed to install and is not
@@ -69,11 +64,10 @@
 #'
 #' @export
 #' @rdname renvvv_restore_and_update
+#' @inheritParams renv3_policy
 #' @aliases renvvv_restore_and_update
-renv3_restore_and_update <- function(github = TRUE,
-                                      non_github = TRUE,
+renv3_restore_and_update <- function(packages = NULL, exclude = NULL, skip = NULL,
                                       biocmanager_install = FALSE,
-                                      skip = character(0),
                                       skip_if_dep_unavailable = TRUE,
                                       prompt = FALSE,
                                       transactional = FALSE,
@@ -87,7 +81,8 @@ renv3_restore_and_update <- function(github = TRUE,
                                       details = FALSE,
                                       backend = NULL,
                                       split_depth = 3L,
-                                      retain_installed = FALSE) {
+                                      retain_installed = FALSE,
+                                      policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   args_update <- .update_args(args_update)
   args_install <- .update_args(args_install)
   .check_operation_controls("restore_and_update", transactional, args_restore,
@@ -97,22 +92,40 @@ renv3_restore_and_update <- function(github = TRUE,
   }
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  update <- args_update
+  if (is.null(update$project)) update$project <- args_install$project
+  if (is.null(update$library)) update$library <- args_install$library
+  # Read both saved selectors before either phase overrides the caller's profile.
+  project <- args_restore$project
+  if (is.null(project)) project <- renv::project(default = getwd())
+  update_project <- update$project
+  if (is.null(update_project)) update_project <- renv::project(default = getwd())
+  update_profile <- .provision_profile(update_project, NULL)
+  restore_profile <- .scope_profile(project)
+  restore_path <- renv::paths$lockfile(project = args_restore$project)
   .strategy_start("Restore and update", args_restore$project, args_restore$library, args_restore$lockfile,
     "Restore first, then check for updates even if some packages could not be restored.",
     if (isTRUE(prefer_cache) && .recovery_cache_enabled(args_restore$project))
       " Prefer cached packages in both phases.")
-  update <- args_update
-  if (is.null(update$project)) update$project <- args_install$project
-  if (is.null(update$library)) update$library <- args_install$library
+  .set_profile(update_profile)
   settings <- .update_settings(update$project)
   .check_update_controls(settings, args_update, args_install, backend,
                          prefer_cache, biocmanager_install, skip)
-  .check_combined_targets(args_restore, update, args_install, backend, prefer_cache)
-  records <- .combined_update_records(update, settings$root)
+  .check_combined_targets(args_restore, update, args_install, backend, prefer_cache,
+                          restore_path, restore_profile)
+  update_lock <- .combined_update_lock(update, settings$root)
+  records <- if (!is.null(update_lock)) {
+    update$lockfile <- update_lock
+    .update_lock_records(update)
+  }
   .update_requires_staging(records, backend, prefer_cache, biocmanager_install,
                            prompt, args_update, args_install)
   # A combined worker has just one skip list shared by both phases.
-  if (!is.null(backend) && !length(settings$types) && !length(settings$ignored)) {
+  separate <- !is.null(policy) || length(skip) || length(pins) || length(limits) ||
+    !is.null(limit) || !is.null(packages) || length(exclude) ||
+    any(file.exists(file.path(c(project, settings$root), "renvvv.json")))
+  if (identical(project, update_project) && !separate && !is.null(backend) &&
+      !length(settings$types) && !length(settings$ignored)) {
     delegated <- .backend_delegate("restore_and_update", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }
@@ -135,11 +148,36 @@ renv3_restore_and_update <- function(github = TRUE,
       args_install$library <- args_restore$library
     }
   }
+  restore_packages <- packages
+  restore_exclude <- exclude
+  if (separate) {
+    # Resolve both sets of pins and movement limits before restore changes the library.
+    roots <- if (is.null(packages)) update[["packages"]] else packages
+    holds <- unique(c(skip, update[["exclude"]], args_install[["exclude"]], settings$ignored))
+    update_rules <- .operation_policy("update", settings$root, update$library, update_lock,
+                                      policy, roots, exclude, holds, limit, pins, limits)
+    if (.policy_restricted(update_rules) && (prefer_cache || biocmanager_install || transactional)) {
+      stop("Package constraints require staged update.")
+    }
+  }
+  .set_profile(restore_profile)
+  if (separate) {
+    restore_lock <- .recovery_lock(args_restore)
+    restore_rules <- .operation_policy("restore", project, args_restore$library, restore_lock,
+                                       policy, packages, exclude, skip, limit, pins, limits)
+    old_rules <- options(renvvv.package.policy = restore_rules)
+    on.exit(options(old_rules), add = TRUE)
+    # Nested restore takes its selection from the caller.
+    restore_packages <- restore_rules$packages
+    restore_exclude <- restore_rules$exclude
+    if (is.null(restore_packages) && length(restore_exclude)) {
+      restore_packages <- setdiff(names(restore_lock$Packages), "renv")
+    }
+  }
   restored <- do.call(renvvv_restore, c(list(
-    github = github,
-    non_github = non_github,
+    packages = restore_packages, exclude = restore_exclude, skip = skip,
+    policy = policy, limit = limit, limits = limits, pins = pins,
     biocmanager_install = biocmanager_install,
-    skip = skip,
     prompt = prompt,
     transactional = transactional,
     args_restore = args_restore,
@@ -149,11 +187,12 @@ renv3_restore_and_update <- function(github = TRUE,
     prefer_cache = prefer_cache,
     details = details
   ), selector, if (!is.null(backend)) list(retain_installed = retain_installed)))
+  .set_profile(update_profile)
+  if (separate) options(renvvv.package.policy = update_rules)
   result <- do.call(renvvv_update, c(list(
-    github = github,
-    non_github = non_github,
+    packages = packages, exclude = exclude, skip = skip,
+    policy = policy, limit = limit, limits = limits, pins = pins,
     biocmanager_install = biocmanager_install,
-    skip = skip,
     skip_if_dep_unavailable = skip_if_dep_unavailable,
     prompt = prompt,
     transactional = transactional,
@@ -164,19 +203,35 @@ renv3_restore_and_update <- function(github = TRUE,
     prefer_cache = prefer_cache,
     details = details
   ), selector))
+  if (separate) options(old_rules)
   if (!isTRUE(details)) {
     .strategy("Restore and update attempts finished. Review each phase for outstanding requests.")
     return(invisible(TRUE))
   }
   .strategy("Restore ", restored$status, ". Update ", result$status, ".")
   phases <- list(restore = restored, update = result)
+  # Only an update in the same library can repair a failed restore.
+  key <- function(row) paste(row$library, row$package, sep = "/")
+  prior <- Filter(function(row) row$outcome != "skipped", restored$packages)
+  index <- match(vapply(prior, key, ""), vapply(result$packages, key, ""))
+  for (j in which(!is.na(index))) {
+    i <- index[[j]]
+    current <- result$packages[[i]]
+    if (current$outcome == "skipped" ||
+        (current$outcome %in% c("already_current", "update_unavailable", "held_back") &&
+         .provision_status(list(prior[[j]])) == "failed")) {
+      result$packages[[i]] <- prior[[j]]
+    }
+  }
+  result$packages <- c(result$packages, prior[is.na(index)])
+  if (length(prior)) result$status <- .provision_status(result$packages)
   result$operation <- "restore_and_update"
   result$phases <- phases
-  result$effective_backends <- I(union(restored$effective_backends, result$effective_backends))
+  result$effective_backends <- I(as.character(union(restored$effective_backends, result$effective_backends)))
   result$attempts <- restored$attempts + result$attempts
   result$attempt_log <- c(restored$attempt_log, result$attempt_log)
   result$elapsed <- restored$elapsed + result$elapsed
-  invisible(result)
+  invisible(.provision_assess(result))
 }
 
 #' @export
@@ -184,20 +239,20 @@ renvvv_restore_and_update <- renv3_restore_and_update
 
 # Inspect the update lock before restore. Without a project lock, installed
 # records can only be determined after restore.
-.combined_update_records <- function(update, root) {
+.combined_update_lock <- function(update, root) {
   path <- update$lockfile
   if (is.null(path)) {
     path <- renv::paths$lockfile(project = root)
-    if (!nzchar(Sys.getenv("RENV_PATHS_LOCKFILE")) && !file.exists(path)) return(list())
+    if (!nzchar(Sys.getenv("RENV_PATHS_LOCKFILE")) && !file.exists(path)) return(NULL)
   }
-  update$lockfile <- .recovery_lock(list(lockfile = path))
-  .update_lock_records(update)
+  .recovery_lock(list(lockfile = path))
 }
 
 # Either phase can replace a package directory containing the other phase's lock.
-.check_combined_targets <- function(restore, update, install, backend, prefer_cache) {
+.check_combined_targets <- function(restore, update, install, backend, prefer_cache,
+                                    restore_path, restore_profile) {
   update_lock <- renv::paths$lockfile(project = update$project)
-  locks <- unique(c(renv::paths$lockfile(project = restore$project), update_lock,
+  locks <- unique(c(restore_path, update_lock,
                     if (is.character(restore$lockfile)) restore$lockfile,
                     if (is.character(update$lockfile)) update$lockfile))
   protected <- .provision_file_dirs(locks)
@@ -218,16 +273,21 @@ renvvv_restore_and_update <- renv3_restore_and_update
     is.null(args$library) && is.null(args$project) && is.null(args$lockfile)
   }
   active <- renv::project(default = NULL)
-  if (!is.null(active) && dir.exists(active) && !is.null(backend)) {
+  worker <- !is.null(active) && dir.exists(active) && !is.null(backend)
+  if (worker) {
     # An isolated worker defaults to the project instead of .libPaths()[1].
-    if (backend != "native" && (implicit(restore) || implicit(update))) {
+    if (backend != "native" && implicit(update)) {
       check(list(project = active))
     }
     if (implicit(update) && !nzchar(Sys.getenv("RENV_PATHS_LOCKFILE")) && !file.exists(update_lock)) {
       update$project <- active
     }
   }
-  check(restore)
   check(update)
+  if (!is.null(install$project) || !is.null(install$library)) check(install)
+
+  .scope_profile(restore$project, restore_profile)
+  if (worker && backend != "native" && implicit(restore)) check(list(project = active))
+  check(restore)
   if (!is.null(install$project) || !is.null(install$library)) check(install)
 }

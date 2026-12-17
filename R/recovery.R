@@ -315,33 +315,52 @@
   all(vapply(paths, writable, FALSE))
 }
 
-# Same-origin cache entries named by their real versions: candidates, not verified builds.
-.recovery_cache_entries <- function(record, repository, matches = NULL) {
-  if (!renv::config$cache.enabled()) return(stats::setNames(character(), character()))
+# A broken candidate must not hide independent packages or later cache roots.
+.recovery_description <- function(path, pkg) {
+  file <- file.path(path, "DESCRIPTION")
+  if (!utils::file_test("-f", file)) return(NULL)
+  metadata <- tryCatch(read.dcf(file), error = function(e) NULL, warning = function(w) NULL)
+  if (is.null(metadata) || nrow(metadata) != 1L) return(NULL)
+  desc <- metadata[1L, ]
+  if (!identical(unname(desc["Package"]), unname(pkg)) ||
+      !grepl("^[0-9]+([.-][0-9]+)+$", desc["Version"])) return(NULL)
+  desc
+}
+
+# Read each candidate once for this planning pass. Never retain these
+# descriptions across acquisition, staging or verification.
+.recovery_cache_candidates <- function(record) {
+  if (!renv::config$cache.enabled()) return(stats::setNames(list(), character()))
   pkg <- record$Package
   caches <- renv::paths$cache()
   caches <- normalizePath(caches[dir.exists(caches)], winslash = "/", mustWork = TRUE)
-  paths <- unlist(lapply(caches, function(cache) {
+  paths <- unlist(lapply(unique(caches), function(cache) {
     paths <- Sys.glob(file.path(cache, pkg, "*", "*", pkg))
     paths[normalizePath(paths, winslash = "/", mustWork = TRUE) == paths &
             grepl("^[0-9a-f]{32}$", basename(dirname(paths)))]
   }), use.names = FALSE)
-  versions <- vapply(paths, function(path) {
-    desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+  candidates <- lapply(paths, function(path) {
+    desc <- .recovery_description(path, pkg)
+    if (is.null(desc)) return(NULL)
     v <- unname(desc["Version"])
-    verified <- if (is.null(matches)) .recovery_same_origin(desc, pkg, repository) else matches(desc, pkg, path)
-    if (!verified ||
-        !grepl("^[0-9]+([.-][0-9]+)+$", v) ||
-        basename(dirname(dirname(path))) != v ||
+    if (basename(dirname(dirname(path))) != v ||
         (v == record$Version && !is.null(record$Hash) && basename(dirname(path)) != record$Hash)) {
-      return(NA_character_)
+      return(NULL)
     }
-    v
-  }, "")
-  valid <- !is.na(versions)
-  paths <- stats::setNames(as.character(paths[valid]), versions[valid])
-  if (!length(paths)) return(paths)
-  paths[order(names(paths) == record$Version, numeric_version(names(paths)), decreasing = TRUE)]
+    list(path = path, desc = desc)
+  })
+  candidates <- Filter(Negate(is.null), candidates)
+  versions <- vapply(candidates, function(entry) unname(entry$desc["Version"]), "")
+  names(candidates) <- versions
+  candidates[order(versions == record$Version, numeric_version(versions), decreasing = TRUE)]
+}
+
+# Same-origin paths named by version for callers that need no metadata.
+.recovery_cache_entries <- function(record, repository, matches = NULL) {
+  if (is.null(matches)) matches <- function(desc, pkg, path) .recovery_same_origin(desc, pkg, repository)
+  entries <- Filter(function(entry) matches(entry$desc, record$Package, entry$path),
+                    .recovery_cache_candidates(record))
+  vapply(entries, "[[", "", "path")
 }
 
 # Repositories (named, normalised URLs) when the lockfile is in the engine's
@@ -640,6 +659,19 @@
   .recovery_absent(path)
 }
 
+# An installer can bring its own renv, including a cache link. Linking onto
+# that directory would create renv/renv inside the installer's copy.
+.recovery_stage_renv <- function(stage, pin) {
+  if (!dir.exists(stage) || .recovery_is_link(dirname(stage)) || .recovery_is_link(stage)) {
+    stop("Unsafe recovery staging library.", call. = FALSE)
+  }
+  path <- file.path(stage, "renv")
+  if (!.recovery_remove(path) ||
+      (!is.null(pin) && (!dir.exists(pin) || !.recovery_link(pin, path)))) {
+    stop("Cannot stage the project renv dependency.", call. = FALSE)
+  }
+}
+
 # Remove `dir`. A link (symlink or junction) is removed without following
 # it, whether it is `dir` itself or below it; a link's referent is never
 # traversed or deleted. If a link cannot be removed, nothing is deleted
@@ -812,8 +844,9 @@
   eligible <- Filter(function(p) {
     rec <- plan$requested[[p]]
     plan$acquisition[[p]] == "source" && identical(rec$Source, "Repository") &&
-      is.null(rec$Path) && !any(startsWith(names(rec), "Remote")) &&
+      is.null(rec$Path) && !.policy_archive_pinned(rec) && !any(startsWith(names(rec), "Remote")) &&
       !startsWith(plan$repo_of[[p]], "https://bioconductor.org/packages/") &&
+      !.policy_is_bioc(rec, plan$repo_of[[p]], plan$bioc, plan$repositories) &&
       plan$repo_of[[p]] %in% plan$repositories
   }, setdiff(names(plan$records), "pak"))
   base <- setdiff(c(.recovery_base_packages(), "R"), names(plan$records))
@@ -846,6 +879,7 @@
   use_pak <- backend == "pak"
   .recovery_check_args(split_depth, mode, skip_incompatible, replace)
   policy <- plan
+  rules <- getOption("renvvv.package.policy")
   repositories <- if (is.null(policy)) .recovery_scope(lock, required = TRUE) else policy$repositories
   if (use_pak && !requireNamespace("pak", quietly = TRUE)) {
     stop("The pak backend requires the pak package.", call. = FALSE)
@@ -897,6 +931,8 @@
   probe <- .recovery_probe_script(guard)
   # Installed entries an exact restore may still replace, and those replaced.
   replaceable <- replaced <- character()
+  blocked_upgrades <- policy$blocked_upgrades
+  if (is.null(blocked_upgrades)) blocked_upgrades <- list()
   if (is.null(project)) {
     project <- file.path(guard, "project")
     dir.create(project)
@@ -1004,7 +1040,11 @@
       }
       record <- tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
       if (is.null(record)) return("unusable")
-      if (!same_origin(record, pkg, dirname(path))) return("unverified")
+      if (!same_origin(record, pkg, dirname(path)) ||
+          !.policy_pin_matches(records[[pkg]], record, dirname(path)) ||
+          !.policy_allows(records[[pkg]], unname(record["Version"]), .policy_required(policy$upgrades[[pkg]]))) {
+        return("unverified")
+      }
       allowed <- c(closure(pkg), if (!is.null(policy$pin)) "renv")
       compatible <- .recovery_deps_ok(pkg, lib, allowed, base, origin = same_origin)
       if (is.na(compatible) || !attr(compatible, "verified")) return("unverified")
@@ -1020,16 +1060,36 @@
     }
     values
   }
+  # A missing hard skip cannot be repaired in the staging library. Exclude
+  # its clients from both the installer and the relaxed cache fallback.
+  unavailable <- policy$blocked
+  if (!prewarm && length(rules$skip)) {
+    protected <- intersect(packages, rules$skip)
+    unavailable <- union(unavailable, protected[.recovery_absent(file.path(library, protected))])
+  }
+  eligible_roots <- function(roots) {
+    if (!length(unavailable)) return(roots)
+    Filter(function(pkg) !any(closure(pkg) %in% unavailable), roots)
+  }
   attempt <- function(roots, pak, plan = NULL, strategy = "batch") {
     alternative <- !is.null(plan)
     warming <- prewarm || alternative
+    retained <- character()
+    if (!warming && !pak && length(policy$upgrades)) {
+      # Stage selected installed clients with their repairs, even when only
+      # the prerequisite is pending. Never publish a link back to the client.
+      installed <- names(policy$acquisition)[policy$acquisition == "installed"]
+      for (pkg in intersect(closure(roots), names(policy$upgrades))) {
+        clients <- names(.upgrade_requests(policy$upgrades[[pkg]]))
+        retained <- union(retained, intersect(clients, intersect(installed, packages)))
+      }
+      roots <- union(roots, retained)
+    }
     if (is.null(plan)) {
       # renv resolves dependencies before applying exclude. Keep blocked
       # closures out of both its package requests and the disposable lock.
-      if (length(policy$blocked)) {
-        roots <- Filter(function(pkg) !any(closure(pkg) %in% policy$blocked), roots)
-        if (!length(roots)) return(NULL)
-      }
+      roots <- eligible_roots(roots)
+      if (!length(roots)) return(NULL)
       roots <- closure(roots)
       plan <- lock
     } else {
@@ -1051,7 +1111,7 @@
     if (!dir.create(stage, mode = "0700")) {
       stop("Cannot create a staging library for recovery.", call. = FALSE)
     }
-    on.exit(.recovery_cleanup(stage), add = TRUE)
+    on.exit(if (!.recovery_is_link(guard)) .recovery_cleanup(stage), add = TRUE)
     native <- !pak && !alternative
     reuse <- if (native) intersect(roots, names(reuse_paths)) else character()
     # Lazy loading stops at the first missing namespace. A late attempt can
@@ -1154,6 +1214,8 @@
       }
       intersect(roots, incompatible)
     })
+    # Expose the verified project dependency only after the installer exits.
+    .recovery_stage_renv(stage, policy$pin)
     # Native renv can copy cache hits directly, bypassing stage_packages().
     if (copy_cache && !warming && .Platform$OS.type == "unix") {
       copies <- file.path(stage, needed)
@@ -1161,11 +1223,6 @@
       if (!.recovery_writable_copies(copies)) stop("Cannot prepare staged package copies.")
     }
     attempted[key] <<- list(conflicts)
-    # Only expose the verified pin after the installer has finished. Never
-    # give it a writable path through the staging library to the project pin.
-    if (!is.null(policy$pin) && !.recovery_link(policy$pin, file.path(stage, "renv"))) {
-      stop("Cannot stage the project renv dependency.", call. = FALSE)
-    }
     staged <- state(roots, stage, plan$Packages, imports, "Verifying staged packages and dependencies")
     if (!is.null(imports) && staged[1L] == "exact") {
       # Carry only namespaces loaded by the isolated probe into later
@@ -1203,10 +1260,24 @@
     }
     live <- state(roots)
     open <- stats::setNames(live == "missing" | names(live) %in% replaceable, names(live))
+    open[intersect(names(open), rules$skip)] <- FALSE
     candidates <- Filter(function(pkg) {
       deps <- closure(pkg)
-      all(staged[deps] == "exact") && all(live[deps] == "exact" | open[deps])
-    }, names(staged)[staged == "exact" & open])
+      all(staged[deps] == "exact") && all(live[deps] == "exact" | open[deps] | deps %in% retained)
+    }, names(staged)[staged == "exact" & (open | names(staged) %in% retained)])
+    # Never publish a prerequisite alone after its client failed or was
+    # split into a separate batch. Independent successes can still commit.
+    repeat {
+      withheld <- Filter(function(pkg) {
+        !any(vapply(.upgrade_requests(policy$upgrades[[pkg]]), function(request) {
+          identical(request$client, "DESCRIPTION") ||
+            (request$client %in% candidates &&
+             identical(records[[request$client]]$Version, request$candidate))
+        }, FALSE))
+      }, intersect(candidates, names(policy$upgrades)))
+      if (!length(withheld)) break
+      candidates <- Filter(function(pkg) !any(closure(pkg) %in% withheld), candidates)
+    }
     ordered <- character()
     ready <- names(live)[live == "exact"]
     while (length(candidates)) {
@@ -1220,19 +1291,44 @@
       ready <- union(ready, next_packages)
       candidates <- setdiff(candidates, next_packages)
     }
-    if (length(ordered)) {
+    # Rollback removes moved stage entries. Isolate independent upgrades
+    # before moving them, keeping shared prerequisites with all their clients.
+    groups <- list(ordered)
+    if (any(ordered %in% intersect(replaceable, names(policy$upgrades)))) {
+      edges <- requirements[ordered]
+      for (pkg in ordered) {
+        for (dep in intersect(requirements[[pkg]], ordered)) {
+          edges[[dep]] <- union(edges[[dep]], pkg)
+        }
+      }
+      groups <- list()
+      remaining <- ordered
+      while (length(remaining)) {
+        group <- intersect(remaining, closure(remaining[1L], edges))
+        groups[[length(groups) + 1L]] <- group
+        remaining <- setdiff(remaining, group)
+      }
+    }
+    for (group in groups) {
+      ordered <- setdiff(group, retained)
+      if (!length(ordered)) next
       replacing <- intersect(ordered, replaceable)
       backup <- verify <- NULL
-      if (length(replacing)) {
+      if (length(replacing) || any(group %in% retained)) {
         backup <- tempfile("backup-", tmpdir = guard)
         stopifnot(dir.create(backup))
         dependents <- setdiff(.recovery_dependents(library, replacing), ordered)
         usable <- Filter(function(p) .recovery_usable(p, library, character(), probe), dependents)
         verify <- function() {
           broken <- Filter(function(p) !.recovery_usable(p, library, character(), probe), usable)
-          if (all(state(ordered) == "exact") && !length(broken)) return(TRUE)
+          if (all(state(group) == "exact") && !length(broken)) return(TRUE)
           why <- if (length(broken)) paste("would break", paste(broken, collapse = ", ")) else
             "not verified in the target library"
+          for (pkg in intersect(replacing, names(policy$upgrades))) {
+            for (client in names(.upgrade_requests(policy$upgrades[[pkg]]))) {
+              blocked_upgrades[[client]] <<- list(package = pkg, reason = why)
+            }
+          }
           cli::cli_alert_warning("Rolled back replacement of {.pkg {replacing}}: {why}")
           FALSE
         }
@@ -1315,12 +1411,13 @@
   # Publish absent packages from same-origin cache entries; never replace an
   # existing entry. Returns the cached candidates it rejected.
   publish_cached <- function(include_incompatible) {
-    pending <- missing(packages)
+    absent <- missing(packages)
+    pending <- eligible_roots(setdiff(absent, rules$skip))
     if (!length(pending)) return(character())
     preview <- tempfile("preview-", tmpdir = guard)
     stopifnot(dir.create(preview))
     on.exit(unlink(preview, recursive = TRUE))
-    present <- setdiff(packages, pending)
+    present <- setdiff(packages, absent)
     if (length(present)) {
       stopifnot(all(.recovery_link(file.path(library, present), file.path(preview, present))))
     }
@@ -1353,13 +1450,20 @@
   }
 
   preexisting <- if (!prewarm) packages[!.recovery_absent(file.path(library, packages))]
-  if (replace && length(preexisting)) {
-    current <- state(preexisting)
+  eligible <- if (replace) preexisting else {
+    requested <- union(names(attr(lock, "renvvv.upgrades", exact = TRUE)),
+                       attr(lock, "renvvv.discovery", exact = TRUE)$roots)
+    intersect(preexisting, intersect(names(policy$upgrades), closure(requested)))
+  }
+  # Never replace an installed entry with its own temporary link. Verify
+  # these packages once in the final library, after dependency repairs.
+  if (!is.null(policy)) {
+    eligible <- setdiff(eligible, names(policy$acquisition)[policy$acquisition == "installed"])
+  }
+  if (length(eligible)) {
+    current <- state(eligible)
     replaceable <- names(current)[current != "exact"]
     if (!is.null(policy)) {
-      # Do not publish an installed entry's own temporary link over itself.
-      # Missing dependencies can be repaired independently.
-      replaceable <- setdiff(replaceable, names(policy$acquisition)[policy$acquisition == "installed"])
       for (pkg in replaceable) {
         before <- .pkg_installed_version(pkg, library)
         after <- records[[pkg]]$Version
@@ -1395,6 +1499,9 @@
       hints <- attempt(batch, TRUE)
       split_batch(batch, split_depth, hints)
       pending <- missing(packages)
+    }
+    if (isTRUE(policy$pak_only)) {
+      return(list(published = sources$published, replaced = replaced))
     }
     if (length(pending)) {
       .strategy("Using native renv for remaining pins, selected archives and recovery.")
@@ -1513,7 +1620,9 @@
   if (!is.null(policy)) {
     for (pkg in packages) {
       actual <- records[[pkg]]$Version
-      if (states[[pkg]] == "exact" && actual != policy$requested[[pkg]]$Version) {
+      if (identical(states[[pkg]], paste0("different@", policy$requested[[pkg]]$Version))) {
+        states[[pkg]] <- "exact"
+      } else if (states[[pkg]] == "exact" && actual != policy$requested[[pkg]]$Version) {
         states[[pkg]] <- paste0(if (prewarm) "substituted@" else "different@", actual)
       }
     }
@@ -1532,6 +1641,7 @@
     ))
   }
   list(states = states, rows = rows, variants = variants, repositories = repositories, checks = checks,
+       blocked_upgrades = blocked_upgrades,
        diagnostics = report$diagnostics,
        source_failures = union(names(sources$failed), intersect(native_failed, names(states)[states == "missing"])),
        closures = lapply(stats::setNames(packages, packages), closure))
@@ -1639,6 +1749,7 @@
   for (pkg in missing) {
     if (length(intersect(setdiff(run$closures[[pkg]], pkg), missing))) outcomes[pkg] <- "blocked"
   }
+  outcomes[intersect(missing, names(run$blocked_upgrades))] <- "blocked"
   outcomes[states == "dependency-mismatch"] <- "blocked"
   outcomes
 }
@@ -1686,7 +1797,12 @@
         "No verified candidate could be installed."
       }
     }
-    if (length(row$recovery$blocked_by)) {
+    conflict <- run$blocked_upgrades[[row$package]]
+    if (!is.null(conflict) && state == "missing") {
+      row$outcome <- "dependency_blocked"
+      row$recovery$blocked_by <- conflict$package
+      row$reason <- paste("Blocked because upgrading", conflict$package, conflict$reason)
+    } else if (length(row$recovery$blocked_by)) {
       row$reason <- paste("Blocked by failed source:", paste(row$recovery$blocked_by, collapse = ", "))
     } else if (state == "missing" && run$outcomes[[row$package]] == "blocked") {
       row$recovery$blocked_by <- intersect(deps, names(run$states)[run$states == "missing"])
@@ -1711,7 +1827,9 @@
         row$request_match <- "unverified"
       } else if (identical(run$outcomes[[row$package]], "substituted")) {
         row$outcome <- "substituted"
-        row$reason <- "Verified against the requested Bioconductor release."
+        row$reason <- if (row$package %in% run$replacements) {
+          "Verified against the replacement requested by package policy."
+        } else "Verified against the requested Bioconductor release."
       }
     }
     row
@@ -1721,7 +1839,7 @@
     vapply(result$packages, function(row) identical(row$recovery$state, "exact"), FALSE)
   counted <- outcomes != "skipped"
   usable <- exact | outcomes == "substituted"
-  result$status <- if (all(exact[counted])) "complete" else if (any(usable[counted])) "partial" else "failed"
+  result$status <- if (all(usable[counted])) "complete" else if (any(usable[counted])) "partial" else "failed"
   result$recovery <- list(
     mode = mode,
     cache = list(
@@ -1766,7 +1884,7 @@
                               non_github, prefer_cache, transactional, args_restore,
                               ncpus, details, retain_installed = FALSE,
                               binary_policy = NULL, prefer_binaries = TRUE,
-                              lock = .recovery_lock(args_restore)) {
+                              lock = .recovery_lock(args_restore), input = lock) {
   mode <- if (isTRUE(relaxed)) "relaxed" else "exact"
   if (!is.logical(retain_installed) || length(retain_installed) != 1L || is.na(retain_installed)) {
     stop("retain_installed must be TRUE or FALSE.", call. = FALSE)
@@ -1791,7 +1909,8 @@
     if (length(attr(lock, "renvvv.local", exact = TRUE))) {
       stop("Local sources require staged recovery: ", blocker, call. = FALSE)
     }
-    if ((!first && !is.null(binary_policy)) || identical(getOption("renvvv.provider.type"), "binary")) {
+    if (.policy_restricted(retained = if (isTRUE(prefer_cache)) "renv") ||
+        (!first && !is.null(binary_policy)) || identical(getOption("renvvv.provider.type"), "binary")) {
       stop("Cannot apply binary_policy: ", blocker, call. = FALSE)
     }
     if (mode == "relaxed") stop("A relaxed restore is unavailable: ", blocker, call. = FALSE)
@@ -1822,9 +1941,10 @@
     .strategy("Skipping the project renv pin. Check it separately in an isolated target library.")
   }
   # Without details track backend calls only, with no extra library inspection.
-  report <- .provision_begin("restore", if (isTRUE(details)) references else character(),
+  if (!is.null(population$input)) input <- population$input
+  report <- .provision_begin("restore", if (isTRUE(details)) references else character(), input = input,
                              lock$Packages, library = library, use_pak = selection$selected == "pak")
-  .provision_note(report, intersect(skip, references), "skipped", "Listed in skip.")
+  if (length(population$attempts)) report$events <- population$attempts
   # Full lockfiles can carry DESCRIPTION fields instead of Requirements.
   # Include these edges when choosing and verifying a pak batch.
   if (first && selection$selected == "pak") {
@@ -1837,7 +1957,9 @@
   # Plan the project's exact pass even for a plain repository lock to preserve
   # installed, cached and bundled packages and enforce allowed origins.
   policy <- !is.null(binary_policy) &&
-    (!first || is.null(args_restore$lockfile) || selection$selected == "native" ||
+    (!first || length(getOption("renvvv.package.policy")$pins) ||
+       length(getOption("renvvv.package.policy")$skip) || is.null(args_restore$lockfile) ||
+       selection$selected == "native" ||
        !is.null(getOption("renvvv.provision.allowed_repos")) ||
        !is.null(.recovery_blocker(lock)))
   run <- .with_fast_options(prefer_binaries = FALSE, ncpus = ncpus, code = {
@@ -1855,7 +1977,7 @@
   })
   if (first && any(run$states != "exact")) {
     initial <- run
-    .strategy("Keeping ", sum(run$states == "exact"), " exact, checking compatible newer versions for ",
+    .strategy("Checking compatible newer versions and required prerequisites for ",
               sum(run$states != "exact"), " unresolved requests with native renv.")
     run <- .with_fast_options(prefer_binaries = FALSE, ncpus = ncpus,
       code = .with_backend("native", .policy_run(lock, library, project, "exact_or_newer",
@@ -1870,20 +1992,56 @@
     run$outcomes[blocked] <- "blocked"
   }
   run$original <- population$original
+  run$replacements <- intersect(getOption("renvvv.package.policy")$replacements, names(input$Packages))
+  if (length(run$replacements)) run$original[run$replacements] <- input$Packages[run$replacements]
   run$unavailable <- population$unavailable
   migrated <- intersect(names(run$original), names(run$outcomes)[run$outcomes == "exact"])
   run$outcomes[migrated] <- "substituted"
+  # Discovery skips locked roots, but may have replaced nested prerequisites.
+  if (!is.null(population)) {
+    published <- Filter(function(pkg) {
+      run$rows[[pkg]]$publication %in% c("installed", "replaced")
+    }, intersect(names(run$upgrades), names(run$rows)))
+    skip <- setdiff(skip, published)
+  }
+  .provision_note(report, intersect(skip, references), "skipped", "Listed in skip.")
   outcomes <- run$outcomes[!names(run$outcomes) %in% skip]
   summarize <- function(items) {
     paste0(paste(utils::head(items, 4L), collapse = ", "),
            if (length(items) > 4L) paste0(" and ", length(items) - 4L, " more"))
+  }
+  verified <- names(run$outcomes)[run$outcomes %in% c("exact", "substituted")]
+  for (pkg in intersect(verified, names(run$upgrades))) {
+    row <- run$rows[[pkg]]
+    bound <- run$upgrades[[pkg]]
+    # The client that first raised a shared minimum may have failed to load.
+    if (length(bound$requests) > 1L) {
+      clients <- Filter(function(request) {
+        identical(request$client, "DESCRIPTION") ||
+          (request$client %in% verified &&
+           identical(run$rows[[request$client]]$version, request$candidate))
+      }, bound$requests)
+      if (length(clients)) {
+        repair <- Reduce(.upgrade_bound, clients, init = NULL)
+        repair$before <- bound$before
+        run$upgrades[[pkg]] <- bound <- repair
+      }
+    }
+    if (run$outcomes[[pkg]] == "exact" && identical(row$publication, "replaced") &&
+        !is.na(bound$before)) {
+      .strategy("Repaired ", pkg, " ", bound$before, " -> ", row$version, " (",
+                bound$client, " requires ", pkg, " ", bound$operator, " ", bound$version, ").")
+    }
   }
   changed <- names(outcomes)[outcomes == "substituted"]
   if (length(changed) && !.strategy_quiet()) {
     changes <- vapply(changed, function(pkg) {
       row <- run$rows[[pkg]]
       version <- if (pkg %in% names(run$original)) run$original[[pkg]]$Version else row$requested
-      paste0(pkg, " ", version, " -> ", row$version)
+      bound <- run$upgrades[[pkg]]
+      reason <- if (!is.null(bound)) paste0(" (", bound$client, " requires ",
+        if (bound$operator == ">=") "at least " else "more than ", bound$version, ")")
+      paste0(pkg, " ", version, " -> ", row$version, reason)
     }, "")
     .strategy("Substituted ", summarize(changes), ".")
   }
@@ -1988,6 +2146,7 @@ renv3_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
   .check_renv()
   .ensure_cli()
   backend <- .backend_args(backend, FALSE, FALSE)
+  .scope_profile(project)
   provider_opts <- .provider_options(list(project = project), staged = TRUE)
   on.exit(options(provider_opts), add = TRUE)
   .strategy_start("Prewarming the cache", project, "temporary", lockfile,
@@ -2159,6 +2318,8 @@ renvvv_prewarm <- renv3_prewarm
                              report, lockfile_packages, skip = character(), bioc = NULL,
                              review = NULL, windows = .Platform$OS.type == "windows") {
   .recovery_check_args(split_depth, "exact", FALSE)
+  rules <- getOption("renvvv.package.policy")
+  skip <- union(skip, rules$skip)
   # Named references (package names) keep remote specs unambiguous.
   names <- names(references)
   if (is.null(names)) names <- vapply(references, .extract_pkg_name, "")
@@ -2231,6 +2392,8 @@ renvvv_prewarm <- renv3_prewarm
   }
   changes <- function() {
     entries <- list.files(stage)
+    # pak also creates a _cache directory in the staging library.
+    entries <- entries[file.exists(file.path(stage, entries, "DESCRIPTION"))]
     entries[!vapply(entries, same, FALSE)]
   }
   # Put the installed entry back in the stage. If that fails, stop before
@@ -2439,6 +2602,19 @@ renvvv_prewarm <- renv3_prewarm
   }
 
   revert(intersect(changes(), c(skip, "renv")), "skipped packages and the renv pin are not changed")
+  # Verify solver-added dependencies too, including packages absent from
+  # the index used for preview. Revert before probing clients for breakage.
+  if (!is.null(rules)) for (p in changes()) {
+    rec <- lockfile_packages[[p]]
+    rec$Package <- p
+    path <- file.path(stage, p)
+    desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+    if (!.policy_allows(rec, unname(desc["Version"])) || !.policy_pin_matches(rec, desc, path)) {
+      reason <- "Staged package does not satisfy the required identity or movement limit."
+      revert(p, reason)
+      .provision_note(report, p, "policy_failure", reason)
+    }
+  }
   for (p in intersect(changes(), names(lockfile_packages))) {
     if (!.update_source_matches(file.path(stage, p), lockfile_packages[[p]], bioc)) {
       revert(p, "could not verify the recorded remote or Bioconductor release")
@@ -2467,6 +2643,12 @@ renvvv_prewarm <- renv3_prewarm
   repeat {
     changed <- changes()
     if (!length(changed)) break
+    # Recheck after rollbacks, which can restore a different dependency version.
+    blocked <- .update_dependency_failures(changed, stage)
+    if (length(blocked)) {
+      for (p in names(blocked)) revert(p, blocked[[p]])
+      next
+    }
     broken <- Filter(function(p) !.recovery_usable(p, stage, others, probe), changed)
     dependents <- intersect(.recovery_dependents(stage, changed), installed)
     broken_dependents <- Filter(function(p) {
@@ -2497,7 +2679,6 @@ renvvv_prewarm <- renv3_prewarm
       remaining <- union(remaining, unknown)
     }
   }
-  if (!length(remaining)) cli::cli_alert_success("All requested packages are installed and current.")
   invisible(remaining)
 }
 
@@ -2529,11 +2710,14 @@ renvvv_prewarm <- renv3_prewarm
 }
 
 # Only the root can request fields beyond hard dependencies.
-.recovery_dependents_of <- function(lib, pkg, include_missing = FALSE, fields = .strong_fields) {
+.recovery_dependents_of <- function(lib, pkg, include_missing = FALSE, fields = .strong_fields,
+                                    on_error = stop) {
   closure <- character()
   queue <- pkg
   while (length(queue)) {
-    deps <- unique(unlist(lapply(queue, function(p) .recovery_dep_names(file.path(lib, p), fields))))
+    deps <- unique(unlist(lapply(queue, function(p) {
+      tryCatch(.recovery_dep_names(file.path(lib, p), fields), error = on_error)
+    })))
     fields <- .strong_fields
     if (!include_missing) {
       deps <- Filter(function(p) any(file.exists(file.path(lib, p, "DESCRIPTION"))), deps)
@@ -2546,21 +2730,25 @@ renvvv_prewarm <- renv3_prewarm
 }
 
 # Namespace loadability of installed rows, in a fresh R process per package.
-.recovery_probe_rows <- function(result, library) {
+.recovery_probe_rows <- function(result, libraries) {
   dir <- tempfile("renvvv-probe-")
   dir.create(dir)
   on.exit(unlink(dir, recursive = TRUE))
   script <- .recovery_probe_script(dir)
-  libraries <- unique(c(library, .libPaths()))
+  path <- paste(unique(libraries), collapse = .Platform$path.sep)
   result$packages <- lapply(result$packages, function(row) {
+    if (identical(row$outcome, "skipped")) return(row)
     if (is.null(row$after)) {
       row$usability$loadability <- "not-installed"
-    } else if (identical(row$usability$dependencies, "compatible")) {
-      row$usability$loadability <- if (.recovery_loadable(
-        row$package, paste(libraries, collapse = .Platform$path.sep), script
-      )) "loadable" else "unloadable"
+    } else if (identical(row$usability$dependencies, "compatible") &&
+               identical(row$usability$loadability, "unverified") &&
+               (!result$operation %in% c("install", "restore") ||
+                row$outcome %in% c("installed", "updated", "already_satisfied"))) {
+      loadable <- .recovery_loadable(row$package, path, script)
+      row$usability$loadability <- if (loadable) "loadable" else "unloadable"
     }
     row
   })
+  result$status <- .provision_status(result$packages)
   result
 }

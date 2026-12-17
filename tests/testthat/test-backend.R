@@ -82,7 +82,9 @@ test_that("automatic tools are scoped to the operation, including errors", {
   skip_if_not_installed("fs")
   skip_if_not_installed("jsonlite")
   sb <- .recovery_sandbox()
-  old <- options(renvvv.provision_renv = NULL, renv.config.pak.enabled = NULL, renv.consent = NULL)
+  ambient <- .libPaths()
+  old <- options(renvvv.provision_renv = NULL, renv.config.pak.enabled = NULL, renv.consent = NULL,
+                 renvvv.cli.tools = sb$library)
   on.exit(options(old), add = TRUE)
   previous <- Sys.getenv("RENVVV_PROVISION_RENV", unset = NA)
   Sys.unsetenv("RENVVV_PROVISION_RENV")
@@ -92,6 +94,7 @@ test_that("automatic tools are scoped to the operation, including errors", {
   testthat::local_mocked_bindings(
     .backend_pak_problem = function(renv_only = FALSE) "no cache support",
     .backend_engine = function(scratch) {
+      expect_identical(.libPaths()[1L], sb$library)
       path <<- scratch
       dir.create(path)
       list(library = path, version = "1.3.1.9000", commit = "fixture", backend = "pak")
@@ -105,9 +108,11 @@ test_that("automatic tools are scoped to the operation, including errors", {
   run <- function() renvvv_install("fixture", args_install = list(project = sb$project),
                                     details = TRUE)
   expect_identical(run()$requested_backend, "auto")
+  expect_identical(.libPaths(), ambient)
   expect_false(dir.exists(path))
   fail <- TRUE
   expect_error(run(), "worker interrupted")
+  expect_identical(.libPaths(), ambient)
   expect_false(dir.exists(path))
   options(renvvv.provision_renv = FALSE)
   expect_null(.backend_delegate("restore", "auto", .backend_test_env("auto", list())))
@@ -470,6 +475,9 @@ test_that("automatic exact restore uses warm cache and installed packages withou
     }
   }
   restore_plain()
+  expect_error(renv3_restore(args_restore = list(project = sb$project, library = target),
+                             prefer_cache = TRUE, skip = c("renv", "dcABefore")),
+               "constraints require staged restoration")
 
   # A warm cache must not conceal a missing project pin check.
   testthat::local_mocked_bindings(.policy_plan = function(...) stop("unexpected cache probe"))
@@ -531,7 +539,8 @@ test_that("the worker uses the caller's profile and protects search path librari
     options(old)
     if (is.na(profile)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = profile)
   }, add = TRUE)
-  Sys.unsetenv("RENV_PROFILE")
+  # The portable default profile selects the root despite the saved dev profile.
+  Sys.setenv(RENV_PROFILE = "default")
   dir.create(file.path(sb$project, "renv/profiles/dev"), recursive = TRUE)
   writeLines("dev", file.path(sb$project, "renv/profile"))
   lock <- list(R = list(Version = as.character(getRversion()),
@@ -616,6 +625,9 @@ test_that("automatic restores keep custom profile locks and cache opt-outs", {
   }
   result <- renv3_restore_exact(sb$project, prefer_binaries = FALSE)
   expect_identical(result$status, "complete")
+  expect_error(renv3_prewarm(project = sb$project, backend = "pak"), "default renv directory")
+  warm <- renv3_prewarm(project = sb$project, prefer_binaries = FALSE)
+  expect_identical(vapply(warm$packages, `[[`, "", "package", USE.NAMES = FALSE), "dcABefore")
   target <- renv::paths$library(project = sb$project)
   expect_identical(.recovery_run_fixture(target, "dcABefore"), "1.0.0")
 })
@@ -654,6 +666,52 @@ test_that("automatic exact restores respect project cache and symlink settings c
   expect_true(renv::config$cache.enabled())
 })
 
+test_that("automatic installs keep project Remotes for indirect dependencies", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  remote <- .recovery_git_fixture()
+  commit <- remote$advance("dcProbe")
+  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
+                 repos = c(CRAN = fx$repo), renv.config.repos.override = NULL)
+  on.exit(options(old), add = TRUE)
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) "no cache integration",
+    .backend_engine = function(...) stop("unexpected bootstrap")
+  )
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcProbeUser",
+               paste0("Remotes: dcProbe=git::", remote$url, "@", commit)),
+             file.path(sb$project, "DESCRIPTION"))
+  target <- list(project = sb$project, library = sb$library)
+  result <- renv3_install("dcProbeUser", args_install = target, details = TRUE)
+  expect_identical(result$selected_backend, "native")
+  expect_identical(.provision_installed("dcProbe", sb$library)$commit, commit)
+  expect_identical(.recovery_run_fixture(sb$library, "dcProbe"), "B")
+  expect_identical(.recovery_run_fixture(sb$library, "dcProbeUser"), "1.0.0")
+})
+
+test_that("automatic installs can use a project cellar as their only source", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
+                 repos = c(CRAN = .empty_repo()), renv.config.repos.override = NULL)
+  on.exit(options(old), add = TRUE)
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) "no cache integration",
+    .backend_engine = function(...) stop("unexpected bootstrap")
+  )
+  wd <- setwd(sb$project)
+  on.exit(setwd(wd), add = TRUE, after = FALSE)
+  dir.create("renv/cellar", recursive = TRUE)
+  archive <- file.path(.recovery_fixture()$workspace, "repo/src/contrib/dcABefore_1.0.0.tar.gz")
+  expect_true(file.copy(archive, "renv/cellar"))
+  target <- list(project = sb$project, library = sb$library)
+  result <- renv3_install("dcABefore", args_install = target, details = TRUE)
+  expect_identical(result$selected_backend, "native")
+  expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+})
+
 test_that("automatic installs respect cache opt-out and copy settings before bootstrap", {
   sb <- .recovery_sandbox()
   old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
@@ -675,15 +733,15 @@ test_that("automatic installs respect cache opt-out and copy settings before boo
 test_that("automatic unlocked setup uses a warm cache without bootstrap", {
   skip_on_cran()
   sb <- .recovery_sandbox()
-  cached <- renv::paths$cache("dcABefore", "1.0.0", "testhash")
-  dir.create(cached, recursive = TRUE)
-  utils::install.packages("dcABefore", lib = cached, repos = c(CRAN = .recovery_fixture()$repo),
-                          type = "source", quiet = TRUE)
-  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
+  repos <- c(CRAN = .recovery_fixture()$repo)
+  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = FALSE,
                  renvvv.provision.keep_repos = FALSE, renv.config.cache.enabled = TRUE,
                  renv.settings.use.cache = TRUE, renv.config.cache.symlinks = NULL,
-                 repos = c(CRAN = .empty_repo()))
+                 repos = repos, renv.config.repos.override = NULL, renv.cache.linkable = TRUE)
   on.exit(options(old), add = TRUE)
+  # Seed the real cache with repository metadata so setup can verify the snapshot.
+  renv::install("dcABefore", project = sb$project, library = sb$library, repos = repos, prompt = FALSE)
+  options(renv.config.pak.enabled = NULL)
   testthat::local_mocked_bindings(
     .backend_pak_problem = function(...) "no cache integration",
     .backend_engine = function(...) stop("unexpected bootstrap")
@@ -692,10 +750,11 @@ test_that("automatic unlocked setup uses a warm cache without bootstrap", {
   run <- renv3_setup(sb$project, prefer_binaries = FALSE)
   expect_identical(run$status, "complete")
   expect_identical(.recovery_run_fixture(run$library, "dcABefore"), "1.0.0")
-  expect_true(file.exists(run$lockfile))
+  expect_true("renv-cache" %in% run$effective_backends)
+  expect_identical(renv::lockfile_read(run$lockfile)$Packages$dcABefore$Version, "1.0.0")
 })
 
-test_that("automatic updates recheck the target renv pin and cache settings", {
+test_that("automatic installs and updates recheck the target renv pin and cache settings", {
   sb <- .recovery_sandbox()
   old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
                  renv.config.cache.enabled = TRUE, renv.config.cache.symlinks = NULL)
@@ -716,11 +775,29 @@ test_that("automatic updates recheck the target renv pin and cache settings", {
   path <- file.path(sb$project, "renv.lock")
   target <- list(project = sb$project, library = sb$library)
   update <- function() renv3_update(args_update = target, args_install = target, skip = "renv")
+  check_worker <- function(expected) {
+    for (operation in c("install", "restore_and_update")) {
+      args <- list(args_install = target)
+      if (operation == "install") args$packages <- "example" else {
+        args$args_restore <- args$args_update <- target
+      }
+      delegated <- .backend_delegate(operation, "auto", list(), args)
+      expect_identical(delegated$selected_backend, expected, info = operation)
+    }
+  }
   renv::lockfile_write(lock, path)
   expect_identical(update()$selected_backend, "native")
+  check_worker(NULL)
   lock$Packages$renv$Version <- installed
   renv::lockfile_write(lock, path)
   expect_identical(update()$selected_backend, "pak")
+  check_worker("pak")
+  cellar <- lock
+  cellar$Packages$example$Source <- "Cellar"
+  renv::lockfile_write(cellar, path)
+  args <- list(args_install = target, args_restore = target, args_update = target)
+  expect_null(.backend_delegate("restore_and_update", "auto", list(), args))
+  renv::lockfile_write(lock, path)
   override <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA)
   on.exit(if (is.na(override)) Sys.unsetenv("RENV_PATHS_LOCKFILE") else
             Sys.setenv(RENV_PATHS_LOCKFILE = override), add = TRUE)

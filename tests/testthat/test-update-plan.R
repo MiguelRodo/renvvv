@@ -23,6 +23,11 @@ test_that("metadata preview never activates a project, delegates or installs", {
   expect_identical(rows$dcUp$outcome, "would_update")
   expect_identical(rows$dcUp$candidate, "2.0.0")
   expect_identical(rows$dcStay$outcome, "already_current")
+  pinned <- renv3_update(check = TRUE, backend = "native", args_update = args,
+                         packages = "dcStay", pins = list(dcStay = list(exact = TRUE)))
+  expect_identical(pinned$attempts, 0L)
+  expect_identical(pinned$packages[[1L]]$outcome, "held_back")
+  expect_match(pinned$packages[[1L]]$reason, "pinned identity")
   expect_identical(rows$dcSkipped$outcome, "skipped")
   expect_identical(rows$dcAbsent$outcome, "skipped")
   expect_identical(rows$dcWant$outcome, "held_back")
@@ -190,6 +195,11 @@ test_that("a lockfile-only preview uses the native library and merged repositori
   expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "2.0.0")
   expect_identical(getOption("repos"), c(CRAN = fx$old))
   expect_identical(getOption("renv.config.repos.override"), fx$old)
+
+  mismatch <- renv3_update(args_update = args, backend = "native", details = TRUE,
+                           prefer_binaries = FALSE, pins = list(dcUp = list(version = "locked")))
+  expect_identical(mismatch$policy_compliance, "violated")
+  expect_identical(mismatch$packages[[1L]]$outcome, "failed_retained")
 })
 
 test_that("session holds reach delegated updates without skipping restoration", {
@@ -267,6 +277,8 @@ test_that("a local lock previews the current library and a missing lock requires
   ))), path)
   activated <- FALSE
   testthat::local_mocked_bindings(.check_renv_activation = function() activated <<- TRUE)
+  expect_error(renv3_update(limit = "invalid", backend = "native"), "Invalid movement limit")
+  expect_false(activated)
   preview <- renv3_update(check = TRUE, backend = "native")
   expect_false(activated)
   update <- renv3_update(backend = "native", details = TRUE, prefer_binaries = FALSE)

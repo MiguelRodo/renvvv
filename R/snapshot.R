@@ -25,7 +25,10 @@
 #'   and other attached non-base packages), `omitted` (named reasons),
 #'   `unresolved` (missing or incompatible dependencies by package
 #'   or under `DESCRIPTION` for the project)
-#'   and `snapshot_error` (NULL or diagnostic).
+#'   and `snapshot_error` (NULL or diagnostic). `policy_sources` records the
+#'   effective rules and their origins. `policy_compliance` is `violated` when
+#'   any required identity or movement check fails, otherwise `compliant`.
+#'   `policy_failures` gives the reason for each affected package.
 #' @examples
 #' \dontrun{
 #' result <- renv3_snapshot()
@@ -33,36 +36,41 @@
 #' result$packages$cli$Version
 #' result$locations$cli
 #' }
+#' @inheritParams renv3_policy
 #' @export
 renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
-                           profile = NULL) {
+                           profile = NULL,
+                            exclude = NULL, skip = NULL,
+                            policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   loaded <- loadedNamespaces()
   attached <- sub("^package:", "", grep("^package:", search(), value = TRUE))
   .provision_project(project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
-  profile <- .provision_profile(project, profile)
-  old <- Sys.getenv("RENV_PROFILE", unset = NA)
-  on.exit(if (is.na(old)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = old))
-  Sys.setenv(RENV_PROFILE = profile)
+  profile <- .scope_profile(project, profile)
   target <- renv::paths$lockfile(project = project)
   default <- renv::paths$library(project = project)
-  managed <- nzchar(profile) || identical(project, renv::project()) ||
-    nzchar(Sys.getenv("RENV_PATHS_LIBRARY")) || !.recovery_absent(default) ||
-    !.recovery_absent(dirname(renv::paths$settings(project = project))) ||
-    .snapshot_activation(project)
+  managed <- .project_managed(project, profile, default)
   use_system <- managed && is.null(library)
   if (is.null(library)) library <- if (managed) default else .libPaths()
   .unify_validate_strings(library, "Library")
   if (!length(library) || any(!dir.exists(library))) stop("Expected existing snapshot libraries.")
   library <- unique(normalizePath(library, winslash = "/", mustWork = TRUE))
-  if (dir.exists(target) || .recovery_is_link(target)) stop("Unsafe lockfile destination.")
+  original <- .setup_lock_state(target)
+  baseline <- if (file.exists(target)) renv::lockfile_read(target)
+  rules <- .operation_policy("snapshot", project, library, baseline, policy, packages,
+                             exclude, skip, limit, pins, limits)
+  old_rules <- options(renvvv.package.policy = rules)
+  on.exit(options(old_rules), add = TRUE)
+  packages <- rules$packages
+  guarded <- length(rules$exclude) > 0L || .policy_restricted(rules)
   .strategy_start("Snapshot", project, library, target, profile = profile,
     "Validate a staged snapshot before replacing the lockfile.",
     if (!managed) " Use a temporary project to avoid creating renv infrastructure.")
   result <- list(status = "failed", lockfile = target, candidate = NULL,
                  libraries = library, locations = list(),
                  packages = list(), omitted = character(), unresolved = list(),
-                 snapshot_error = NULL)
+                 policy_sources = rules$sources, policy_compliance = "compliant",
+                 policy_failures = list(), snapshot_error = NULL)
   path <- tempfile("renv-incomplete-", dirname(target), ".lock")
   on.exit(if (is.null(result$candidate)) unlink(path), add = TRUE)
   tryCatch({
@@ -76,7 +84,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     if (is.null(packages) && managed && any(dir.exists(file.path(library, "renv")))) {
       requested <- c(requested, "renv")
     }
-    requested <- setdiff(requested, c(names(base), ignored))
+    requested <- .policy_roots(setdiff(requested, c(names(base), ignored)))
     # "all" selects project packages only. Resolve their dependencies afterwards.
     if (use_system) {
       library <- result$libraries <- unique(c(library, .Library))
@@ -84,11 +92,11 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       # Unnamed remotes may supply a package unrelated to the repository
       # name. A read-only snapshot cannot resolve that identity online.
       recommended <- if (!any(names(remotes) == "")) setdiff(.snapshot_recommended(), names(remotes))
-      previous_lock <- if (file.exists(target)) renv::lockfile_read(target)
     }
     dependencies <- list()
     if (type %in% c("explicit", "implicit", "packrat") && length(desc)) {
-      dependencies$DESCRIPTION <- .project_description_deps(desc, profile, dev)
+      direct <- .project_description_deps(desc, profile, dev)
+      dependencies$DESCRIPTION <- direct[!direct$package %in% c(rules$exclude, rules$skip), , drop = FALSE]
     }
     # renv preserves platform-specific records from the previous lockfile.
     if (file.exists(target) && !file.copy(target, path, copy.mode = FALSE)) {
@@ -124,15 +132,24 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     for (pkg in reported) {
       location <- .snapshot_location(pkg, library, loaded, attached)
       result$locations[[pkg]] <- location
+      if (pkg %in% rules$skip) next
+      if (is.null(snapshot$Packages[[pkg]]) && !pkg %in% requested) next
+      if (!.policy_snapshot_ok(pkg, location$library)) {
+        result$policy_compliance <- "violated"
+        result$policy_failures[[pkg]] <- "Installed identity does not satisfy the package policy."
+        result$omitted[pkg] <- result$policy_failures[[pkg]]
+        next
+      }
       if (is.null(snapshot$Packages[[pkg]])) next
       if (use_system && identical(location$library, .Library) && !.Library %in% default) {
         bundled <- TRUE
-        if (pkg %in% recommended) snapshot <- .snapshot_bundled(snapshot, pkg, previous_lock)
+        if (pkg %in% recommended) snapshot <- .snapshot_bundled(snapshot, pkg, baseline)
         if (!pkg %in% recommended || is.null(snapshot$Packages[[pkg]])) {
           result$omitted[pkg] <- "System package cannot supply the requested source."
           next
         }
       }
+      snapshot$Packages[[pkg]] <- .snapshot_checksums(snapshot$Packages[[pkg]], rules$identities[[pkg]])
       deps <- tryCatch(.snapshot_dependencies(pkg, snapshot$Packages[[pkg]], library),
                        error = identity)
       if (inherits(deps, "error")) {
@@ -142,12 +159,28 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       }
     }
     snapshot$Packages[names(result$omitted)] <- NULL
+    keep <- character()
+    if (guarded) {
+      snapshot$Packages[rules$skip] <- NULL
+      protected <- union(c(rules$skip, rules$exclude), names(rules$pins))
+      # A freshly selected dependency brings its own closure. For the rest,
+      # follow the locked records, even if they are absent from the library.
+      absent <- setdiff(names(baseline$Packages), names(snapshot$Packages))
+      keep <- .policy_pending(baseline$Packages[absent], setdiff(absent, protected))
+      if (length(keep)) {
+        snapshot <- .snapshot_retain(snapshot, baseline, keep)
+        for (pkg in keep) {
+          record <- baseline$Packages[[pkg]]
+          dependencies[[pkg]] <- .snapshot_locked_deps(record)
+        }
+      }
+    }
     records <- snapshot$Packages
     missing <- setdiff(requested, c(names(records), names(result$omitted)))
     if (length(missing)) result$omitted[missing] <- "No installed record found"
     versions <- c(base, vapply(records, `[[`, character(1), "Version"))
     for (pkg in names(dependencies)) {
-      problems <- .snapshot_unresolved(dependencies[[pkg]], versions, ignored)
+      problems <- .snapshot_unresolved(dependencies[[pkg]], versions, if (!pkg %in% keep) ignored)
       if (length(problems)) result$unresolved[[pkg]] <- problems
     }
     incomplete <- length(result$omitted) || length(result$unresolved) ||
@@ -157,7 +190,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       return(invisible(result))
     }
 
-    if (incomplete || bundled) renv::lockfile_write(snapshot, path)
+    if (incomplete || guarded || bundled) renv::lockfile_write(snapshot, path)
     result$packages <- .snapshot_validate(path, records)
     if (incomplete) {
       result$status <- "partial"
@@ -165,6 +198,11 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       .strategy("Partial snapshot saved separately. Lockfile unchanged. Omitted ",
                 length(result$omitted), ", unresolved dependency groups ", length(result$unresolved), ".")
     } else {
+      # Serialize the final comparison and replacement with setup writers.
+      stage <- paste0(target, ".renvvv-stage")
+      if (!dir.create(stage, mode = "0700", showWarnings = FALSE)) stop("Cannot stage the project lockfile.")
+      on.exit(unlink(stage, recursive = TRUE), add = TRUE)
+      if (!identical(.setup_lock_state(target), original)) stop("Lockfile changed during snapshot.")
       if (!file.rename(path, target)) stop("Cannot replace the project lockfile.")
       result$status <- "complete"
       result$candidate <- target
@@ -183,8 +221,77 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
 #' @export
 renvvv_snapshot <- renv3_snapshot
 
+# Keep protected records verbatim. When repository names collide, give
+# the fresh records a distinct label for their own repository.
+.snapshot_retain <- function(snapshot, baseline, keep) {
+  retained <- baseline$Packages[keep]
+  locked <- vapply(unlist(baseline$R$Repositories), .recovery_url, "")
+  fresh <- vapply(unlist(snapshot$R$Repositories), .recovery_url, "")
+  is_bioc <- function(record) identical(record$Source, "Bioconductor")
+  bioc <- Filter(is_bioc, retained)
+  if (length(bioc)) {
+    release <- baseline$Bioconductor$Version
+    if (is.null(release) || (!is.null(snapshot$Bioconductor$Version) &&
+        !identical(snapshot$Bioconductor$Version, release))) {
+      stop("Cannot preserve the locked Bioconductor release.")
+    }
+    # Release labels resolve through channel names such as BioCsoft.
+    # Renaming a channel would silently redirect a retained record.
+    channels <- intersect(names(.policy_bioc_repos(release)), names(locked))
+    common <- intersect(channels, names(fresh))
+    if (any(fresh[common] != locked[common])) stop("Conflicting Bioconductor repositories.")
+    fresh[channels] <- locked[channels]
+    snapshot$Bioconductor <- baseline$Bioconductor
+  }
+  for (record in retained) {
+    if (!identical(record$Source, "Repository")) next
+    url <- .recovery_record_repository(record, locked)
+    if (is.na(url) || (!is.null(record$RemoteRepos) &&
+        !identical(.recovery_url(record$RemoteRepos), url))) {
+      stop("Cannot preserve the locked repository for ", record$Package, ".")
+    }
+    label <- record$Repository
+    if (!label %in% names(locked)) label <- names(locked)[match(url, locked)]
+    if (label %in% names(fresh) && !identical(fresh[[label]], url)) {
+      alias <- utils::tail(make.unique(c(names(fresh), names(locked), label)), 1L)
+      fresh[alias] <- fresh[[label]]
+      for (pkg in names(snapshot$Packages)) {
+        if (identical(snapshot$Packages[[pkg]]$Repository, label)) {
+          snapshot$Packages[[pkg]]$Repository <- alias
+        }
+      }
+    }
+    fresh[label] <- url
+  }
+  if (length(bioc)) {
+    # Also protect implicit public defaults on either side of the merge.
+    check_origin <- function(record, repos) {
+      origin <- .policy_record_repository(record, repos, release)
+      if (is.na(origin) || !identical(origin, .policy_record_repository(record, fresh, release))) {
+        stop("Cannot preserve the Bioconductor repository for ", record$Package, ".")
+      }
+    }
+    for (record in bioc) check_origin(record, locked)
+    for (record in Filter(is_bioc, snapshot$Packages)) {
+      check_origin(record, unlist(snapshot$R$Repositories))
+    }
+  }
+  snapshot$R$Repositories <- as.list(fresh)
+  if (length(fresh)) .recovery_scope(list(R = snapshot$R), required = TRUE)
+  snapshot$Packages[keep] <- retained
+  snapshot
+}
+
 # A checkout may retain the startup hook but lack its renv directory.
 # Never source project code to decide which library to use.
+# A standalone lock and shared container storage defaults do not activate a project.
+.project_managed <- function(project, profile, default) {
+  nzchar(profile) || identical(project, renv::project()) ||
+    nzchar(Sys.getenv("RENV_PATHS_LIBRARY")) || !.recovery_absent(default) ||
+    !.recovery_absent(dirname(renv::paths$settings(project = project))) ||
+    .snapshot_activation(project)
+}
+
 .snapshot_activation <- function(project) {
   path <- file.path(project, ".Rprofile")
   if (!file.exists(path)) return(FALSE)
@@ -274,7 +381,7 @@ renvvv_snapshot <- renv3_snapshot
       implicit = , packrat = , explicit = {
         path <- if (type == "explicit") file.path(project, "DESCRIPTION") else project
         if (!file.exists(path)) stop("Missing project DESCRIPTION.")
-        deps <- .scan_dependencies(path, root = project, errors = "fatal", dev = dev)
+        deps <- .scan_dependencies(path, root = project, library = library, errors = "fatal", dev = dev)
         # A lockfile itself adds a synthetic renv dependency on a second scan.
         # Keep explicit uses and avoid dropping an existing project pin.
         synthetic <- deps$Package == "renv" & basename(deps$Source) == "renv.lock"
@@ -329,7 +436,7 @@ renvvv_snapshot <- renv3_snapshot
 
 .project_description_fields <- function(profile, dev = FALSE) {
   c("Depends", "Imports", "LinkingTo", if (dev) "Suggests",
-    if (nzchar(profile)) paste0("Config/renv/profiles/", profile, "/dependencies"))
+    if (!profile %in% c("", "default")) paste0("Config/renv/profiles/", profile, "/dependencies"))
 }
 
 .project_description_deps <- function(desc, profile, dev = FALSE) {
@@ -355,6 +462,10 @@ renvvv_snapshot <- renv3_snapshot
   .recovery_hard_deps(fields[1L, ])
 }
 
+.snapshot_locked_deps <- function(record) {
+  rbind(.policy_deps(record), .recovery_hard_deps(.locked_requirements(record)))
+}
+
 .snapshot_unresolved <- function(deps, versions, ignored) {
   problems <- character()
   for (i in seq_len(nrow(deps))) {
@@ -375,13 +486,22 @@ renvvv_snapshot <- renv3_snapshot
   unique(problems)
 }
 
+# renv can omit verified archive evidence when regenerating a record.
+.snapshot_checksums <- function(record, pin) {
+  if (!is.null(pin$sha256)) record$SHA256 <- pin$sha256
+  if (!is.null(pin$md5)) record$MD5sum <- pin$md5
+  record
+}
+
 .snapshot_validate <- function(path, records) {
   candidate <- renv::lockfile_read(path)
   valid <- function(pkg) {
     row <- candidate$Packages[[pkg]]
     identical(row$Package, pkg) && is.character(row$Version) &&
       nzchar(row$Version) && identical(row$Version, records[[pkg]]$Version) &&
-      identical(row$Source, records[[pkg]]$Source)
+      identical(row$Source, records[[pkg]]$Source) &&
+      identical(row$SHA256, records[[pkg]]$SHA256) &&
+      identical(row$MD5sum, records[[pkg]]$MD5sum)
   }
   if (!is.character(candidate$R$Version) || !nzchar(candidate$R$Version) ||
       !is.list(candidate$Packages) || !setequal(names(candidate$Packages), names(records)) ||

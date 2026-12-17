@@ -8,7 +8,9 @@
 #'
 #' If the project has neither a lockfile nor `renv/activate.R`, it is set up
 #' with `renv::init(bare = TRUE)`. A new library receives a copy of the
-#' loaded renv. If a working project renv is already installed, initialisation
+#' loaded renv. Bare initialisation stops before writing startup files if
+#' the required copy is skipped or the selected renv cannot satisfy its pin.
+#' If a working project renv is already installed, initialisation
 #' preserves it and configures activation for that version. Initialisation
 #' stops if the existing installation cannot be verified. An existing project, including
 #' its lockfile and renv version, is used as it is. The current session's
@@ -66,9 +68,12 @@
 #' }
 #' @export
 #' @rdname renvvv_init
+#' @inheritParams renv3_policy
 #' @aliases renvvv_init
 renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
-                        snapshot = TRUE, details = FALSE, ..., dev = FALSE, extra = character()) {
+                        snapshot = TRUE, details = FALSE, ..., dev = FALSE, extra = character(),
+                        exclude = NULL, skip = NULL,
+                        policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   started <- proc.time()[["elapsed"]]
   .check_discovery(dev, extra, is.null(packages))
   .check_renv()
@@ -83,9 +88,23 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   if (!dir.exists(project)) stop("Project directory not found: ", project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
 
+  .scope_profile(project)
   old <- options(renv.config.auto.snapshot = FALSE)
   on.exit(options(old), add = TRUE)
   lockfile <- renv::paths$lockfile(project = project)
+  library <- renv::paths$library(project = project)
+  roots <- if (!is.null(packages)) unname(vapply(packages, .extract_pkg_name, ""))
+  rules <- .operation_policy("init", project, library, NULL, policy, roots,
+                             exclude, skip, limit, pins, limits)
+  old_rules <- options(renvvv.package.policy = rules)
+  on.exit(options(old_rules), add = TRUE)
+  # Explicit requests already select the roots. Keep their install references
+  # and cache options unless we need a staged plan to enforce constraints.
+  constrained <- (.policy_restricted() || (is.null(packages) && .policy_scoped(rules))) &&
+    (is.null(packages) || length(packages))
+  if (constrained && !is.null(packages) && any(packages != roots)) {
+    stop("Constrained initialisation requires package names. Supply identities as pins.")
+  }
   prefer_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(project)
   .strategy_start("Initialise", project, NULL, lockfile,
     if (is.null(packages)) "Discover dependencies and retain versions meeting project requirements." else
@@ -109,23 +128,25 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   library <- renv::paths$library(project = project)
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
 
+  discovery <- is.null(packages) && !file.exists(lockfile)
   planned_result <- NULL
   desc <- if (is.null(packages)) tryCatch(.snapshot_description(project, "explicit"), error = identity)
-  needs_plan <- inherits(desc, "error") || length(.project_remotes(desc))
+  needs_plan <- constrained || inherits(desc, "error") || length(.project_remotes(desc))
   if (is.null(packages) && !needs_plan) {
     scan <- .discover_dependencies(project, dev = dev, extra = extra)
-    needs_plan <- length(scan$rejected) > 0L
+    # A transitive renv install must be rolled back in a disposable library.
+    needs_plan <- length(scan$rejected) > 0L ||
+      (discovery && file.exists(file.path(root, "activate.R")) &&
+       is.na(.pkg_installed_version("renv", library)) &&
+       (any(scan$deps$Package != "renv") || file.exists(file.path(library, "renv", "DESCRIPTION"))))
   }
   if (needs_plan) {
     # Native dependency resolution by name could select a public namesake
     # or pull a rejected requirement back in through an otherwise valid client.
     args <- list(...)
     lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile) else {
-      repos <- getOption("repos")
-      repos[repos == "@CRAN@"] <- "https://cloud.r-project.org"
+      plan <- .init_empty_lock()
       # Only this synthetic discovery plan may use an unpinned bootstrap.
-      plan <- list(R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
-                   Packages = list())
       attr(plan, "renvvv.lockless") <- .recovery_absent(lockfile)
       plan
     }
@@ -133,7 +154,9 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     # before either phase so the scan cannot query a superseded repository.
     target <- list(project = project, library = library, lockfile = .restore_repositories(lock))
     planned_result <- .populate_locked(target, !identical(args$prefer_binaries, FALSE),
-                                      args$ncpus, TRUE, TRUE, NULL, dev, extra)
+                                      args$ncpus, TRUE, TRUE, NULL, dev, extra,
+                                      backend = if ("backend" %in% names(args)) args$backend else "auto",
+                                      input = lock)
     packages <- character()
   }
   selected <- NULL
@@ -173,7 +196,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
         retained <- c(retained, "renv")
       }
       attr(packages, "init_constraints") <- list(
-        project = project, bounds = bounds, retained = retained
+        project = project, bounds = bounds, retained = retained, discovery = discovery, dev = dev
       )
     }
     previous <- options(renvvv.strategy.started = TRUE)
@@ -195,15 +218,26 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   # project library, or the project cannot load them and the snapshot fails.
   attempted <- character()
   while (check_dependencies) {
-    missing <- setdiff(.init_missing_deps(library), attempted)
+    missing <- setdiff(.init_missing_deps(library, rules), attempted)
     if (!length(missing)) break
     attempted <- c(attempted, missing)
     .strategy("Adding ", length(missing), " dependencies missing from the project library.")
-    result <- .init_merge(result, install(missing))
+    # A root selection must not filter out those roots' required dependencies.
+    deps_policy <- rules
+    deps_policy$packages <- deps_policy$exclude <- NULL
+    opts <- options(renvvv.package.policy = deps_policy)
+    addition <- tryCatch(install(missing), finally = options(opts))
+    result <- .init_merge(result, addition)
   }
 
   if (length(retained) && isTRUE(details)) {
-    result <- .init_merge(result, .provision_result(existing))
+    # Discovery may already have verified a retained root as a dependency.
+    reported <- vapply(result$packages, `[[`, "", "package")
+    existing$packages <- Filter(function(row) !row$package %in% reported, existing$packages)
+    if (length(existing$packages)) result <- .init_merge(result, .provision_result(existing))
+  }
+  if (discovery && is.null(planned_result) && isTRUE(details)) {
+    result <- .recovery_probe_rows(result, c(library, .Library))
   }
   invalid <- intersect(names(bounds), c(packages, retained, attempted))
   invalid <- intersect(invalid, list.files(library))
@@ -226,17 +260,23 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     }
   }
 
-  if (is.null(planned_result) && !is.null(scan_issue) && isTRUE(details)) {
-    result$scan <- list(discovery_issues = list(scan = scan_issue))
-    if (identical(result$status, "complete")) result$status <- "partial"
+  if (isTRUE(details) && is.null(planned_result)) {
+    if (!is.null(scan_issue)) result$scan$discovery_issues$scan <- scan_issue
+    # Merging retained successes recomputes status from package rows alone.
+    if (length(result$scan$unresolved)) scan_issue <- "Dependency population was incomplete."
+    if (!is.null(scan_issue) && identical(result$status, "complete")) result$status <- "partial"
   }
+  environment <- if (isTRUE(details)) result$status
   written <- FALSE
   snapshot_error <- NULL
   if (isTRUE(snapshot)) {
     written <- tryCatch({
       if (!is.null(scan_issue)) stop(scan_issue, call. = FALSE)
       if (length(invalid)) stop("Unmet version requirements for ", paste(invalid, collapse = ", "))
-      renv::snapshot(project = project, library = library, prompt = FALSE)
+      if (.policy_restricted() || .policy_scoped(rules)) {
+        published <- renv3_snapshot(project, library)
+        if (!identical(published$status, "complete")) stop("Incomplete constrained snapshot.")
+      } else renv::snapshot(project = project, library = library, prompt = FALSE)
       TRUE
     }, error = function(e) {
       snapshot_error <<- .condition_message(e)
@@ -263,7 +303,36 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   result$lockfile <- lockfile
   result$snapshot <- written
   result["snapshot_error"] <- list(snapshot_error)
-  invisible(result)
+  invisible(.provision_assess(result, environment, snapshot = if (written) "written" else
+    if (is.null(snapshot_error)) "skipped" else "failed"))
+}
+
+.init_empty_lock <- function() {
+  repos <- getOption("repos")
+  repos[repos == "@CRAN@"] <- "https://cloud.r-project.org"
+  list(R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
+       Packages = list())
+}
+
+# Only delegate cache misses. Even a working renv can be replaced by a
+# transitive upgrade, so validate the worker's proposal outside the target.
+.init_worker <- function(packages, args, constraints, prefer_binaries, ncpus, split_depth) {
+  args$lockfile <- .init_empty_lock()
+  attr(args$lockfile, "renvvv.lockless") <- .recovery_absent(renv::paths$lockfile(project = args$project))
+  repos <- .recovery_scope(args$lockfile)
+  if (identical(repos, FALSE)) return(NULL)
+  deps <- data.frame(Package = packages, Require = "", Version = "", stringsAsFactors = FALSE)
+  bounds <- constraints$bounds
+  for (pkg in intersect(packages, names(bounds))) deps <- rbind(deps, bounds[[pkg]])
+  # Initialisation has already removed compatible system recommendations when allowed.
+  plan <- list(requested = packages, repos = repos,
+               discovered = list(deps = deps, project_packages = packages))
+  requirements <- .populate_requirements(args$project, NULL, constraints$dev)
+  empty <- .provision_result(.provision_begin("install", character(), library = args$library, use_pak = FALSE))
+  empty$renv_pin <- .populate_renv(args$lockfile, args$library, args$project,
+                                  project_requires = requirements$renv)
+  .populate_discover(args, requirements, empty$renv_pin, empty, prefer_binaries, ncpus, TRUE,
+                     init_plan = plan, split_depth = split_depth)
 }
 
 .init_bounds <- function(deps, lockfile, dev = FALSE) {
@@ -294,10 +363,11 @@ renvvv_init <- renv3_init
 
 # Hard dependencies of the packages in `library` that it does not contain,
 # except base packages and recommendations provided by setup.
-.init_missing_deps <- function(library) {
+.init_missing_deps <- function(library, rules = NULL) {
   installed <- list.files(library)
   installed <- installed[file.exists(file.path(library, installed, "DESCRIPTION"))]
-  deps <- unique(unlist(lapply(file.path(library, installed), .recovery_dep_names)))
+  roots <- .policy_roots(installed, rules)
+  deps <- .recovery_dependents_of(library, roots, include_missing = TRUE)
   base <- rownames(utils::installed.packages(lib.loc = .Library, priority = "base"))
   setdiff(deps, c(installed, base, getOption("renvvv.setup.recommended")))
 }
@@ -305,6 +375,12 @@ renvvv_init <- renv3_init
 # Combine the results of successive installations into one.
 .init_merge <- function(result, extra) {
   if (!is.list(result) || !is.list(extra)) return(result)
+  if (!is.null(extra$provisioner) || is.null(result$selected_backend)) {
+    fields <- c("provisioner", "selected_backend", "requested_backend", "backend_reason", "versions")
+    fields <- intersect(fields, names(extra))
+    result[fields] <- extra[fields]
+  }
+  result$policy_failures <- c(result$policy_failures, extra$policy_failures)
   result$packages <- c(result$packages, extra$packages)
   result$attempt_log <- c(result$attempt_log, extra$attempt_log)
   result$attempts <- result$attempts + extra$attempts
@@ -319,12 +395,28 @@ renvvv_init <- renv3_init
   if ("load" %in% names(formals(renv::init))) args$load <- FALSE
   library <- renv::paths$library(project = project)
   path <- file.path(library, "renv")
-  if (.recovery_absent(path)) return(do.call(renv::init, args))
-
-  # Bare init copies the running renv, even over a working project installation.
-  # Redirect that copy and point the generated bootstrap at the original pin.
-  file <- file.path(path, "DESCRIPTION")
+  missing <- .recovery_absent(path)
+  rules <- getOption("renvvv.package.policy")
+  if (missing && "renv" %in% rules$skip) {
+    stop("Bare initialisation requires project renv, but package policy prohibits installing it.",
+         call. = FALSE)
+  }
+  # Bare init copies the loaded namespace, which may be outside .libPaths().
+  candidate <- if (missing) getNamespaceInfo("renv", "path") else path
+  file <- file.path(candidate, "DESCRIPTION")
   desc <- if (file.exists(file)) tryCatch(read.dcf(file)[1L, ], error = function(e) NULL)
+  if (!.policy_pin_matches(list(Package = "renv"), desc, candidate)) {
+    stop("Cannot verify the renv pin before bare initialisation.", call. = FALSE)
+  }
+  if (missing) {
+    do.call(renv::init, args)
+    if (!is.null(rules$identities[["renv"]]) && !.policy_snapshot_ok("renv", library)) {
+      stop("Cannot verify the installed project renv against its pin.", call. = FALSE)
+    }
+    return(invisible(project))
+  }
+
+  # Redirect the bootstrap copy and keep the existing project installation.
   version <- unname(desc["Version"])
   sha <- if (isTRUE(grepl("^[[:xdigit:]]{40}$", desc["RemoteSha"]))) unname(desc["RemoteSha"])
   if (!identical(unname(desc["Package"]), "renv") ||
@@ -363,12 +455,28 @@ renvvv_init <- renv3_init
   if (grepl("^([~/\\\\]|[[:alpha:]]:[/\\\\])", root)) path.expand(root) else file.path(project, root)
 }
 
-.scan_dependencies <- function(path, ...) {
+.scan_dependencies <- function(path, ..., root = NULL, library = NULL) {
+  if (length(library)) {
+    project <- normalizePath(path, winslash = "/")
+    library <- unique(library[startsWith(library, paste0(project, "/"))])
+  }
+  if (length(library)) {
+    # Keep renv's project root and user patterns, including custom roots and raw regexes.
+    find_root <- get0("renv_dependencies_root", asNamespace("renv"), inherits = FALSE)
+    patterns <- get0("renv_renvignore_pattern_extra", asNamespace("renv"), inherits = FALSE)
+    if (is.null(root) && is.function(find_root)) root <- find_root(path)
+    if (is.null(root)) root <- project
+    if (is.function(patterns)) {
+      exclude <- c(patterns("exclude", root), paste0("^\\Q", library, "/\\E$"))
+      previous <- options(renv.renvignore.exclude = structure(exclude, asis = TRUE))
+      on.exit(options(previous), add = TRUE)
+    }
+  }
   # Cached file results omit parse problems on subsequent scans in this session.
   old <- options(renv.config.filebacked.cache = FALSE)
-  on.exit(options(old))
+  on.exit(options(old), add = TRUE)
   # renv prints source excerpts before signalling discovery problems.
-  utils::capture.output(deps <- renv::dependencies(path, progress = FALSE, ...))
+  utils::capture.output(deps <- renv::dependencies(path, root = root, progress = FALSE, ...))
   deps
 }
 
@@ -387,7 +495,7 @@ renvvv_init <- renv3_init
   }
 }
 
-.discover_dependencies <- function(project, ...) {
+.discover_dependencies <- function(project, ..., rules = getOption("renvvv.package.policy")) {
   progress <- .strategy_timer()
   progress("Discovering project dependencies")
   issue <- NULL
@@ -396,6 +504,13 @@ renvvv_init <- renv3_init
       issue <<- "Dependency discovery was incomplete."
     }
   )
+  if (.policy_scoped(rules) || length(rules$skip)) {
+    selected <- .policy_roots(union(deps$Package, rules$packages), rules)
+    deps <- deps[deps$Package %in% selected, , drop = FALSE]
+    add <- setdiff(selected, deps$Package)
+    if (length(add)) deps <- rbind(deps, data.frame(Type = "packages", Source = "", Package = add,
+                                                     Require = "", Version = "", Dev = FALSE))
+  }
   # Native discovery can return a malformed DESCRIPTION operator verbatim.
   # Never turn a rejected constraint into an unconstrained install.
   bounded <- !is.na(deps$Require) & nzchar(deps$Require)
@@ -425,6 +540,8 @@ renvvv_init <- renv3_init
   args <- list(path = if (explicit) path else project, root = if (explicit) project else root, ...)
   if (dev) args$dev <- TRUE
   deps <- do.call(.scan_dependencies, args)
+  # renv 1.3.1 omits Type for scans without DESCRIPTION dependencies.
+  if (!"Type" %in% names(deps)) deps$Type <- rep(NA_character_, nrow(deps))
   if (length(extra)) {
     deps <- rbind(deps, data.frame(Type = "extra", Source = "", Package = unique(unname(extra)),
                                   Require = "", Version = "", Dev = FALSE))

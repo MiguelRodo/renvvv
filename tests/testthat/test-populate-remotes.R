@@ -73,6 +73,62 @@ test_that("named private Git dependencies are isolated from repository namesakes
     expect_match(rows$dcDep$reason, "package=owner")
     if (locked) expect_identical(tools::md5sum(path), before) else expect_false(file.exists(path))
   }
+
+  # Exercise publication separately. Discovery withholds a conflicting locked source.
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcProbe",
+               paste0("Remotes: dcProbe=git::", url, ":dcProbe@", sha)),
+             file.path(sb$project, "DESCRIPTION"))
+  lock$Packages <- fx$cases$policy$Packages["dcProbe"]
+  renv::lockfile_write(lock, path)
+  expect_identical(lock$Packages$dcProbe$Version, unname(desc["Version"]))
+  verify <- run$phases$verify
+  verify$packages_verified <- intersect(verify$packages_verified, "dcProbe")
+  verify$unresolved <- list()
+  fidelity <- .setup_fidelity(lock, list(verify = verify), sb$library)
+  expect_identical(fidelity$summary, "different")
+  repos <- c(CRAN = fx$repo)
+  published <- .setup_snapshot(sb$project, sb$library, path, .setup_lock_state(path),
+                               lock, verify, repos)
+  expect_true(published$written, info = published$reason)
+  saved <- renv::lockfile_read(path)$Packages$dcProbe
+  expect_true(.policy_git(saved))
+  expect_identical(saved$RemoteUrl, url)
+  expect_identical(saved$RemoteSubdir, "dcProbe")
+  expect_identical(saved$RemoteSha, sha)
+
+  before <- tools::md5sum(path)
+  for (snapshot in c(FALSE, TRUE)) {
+    again <- renv3_setup(sb$project, sb$library, snapshot = snapshot, repos = repos,
+                         prefer_binaries = FALSE)
+    expect_identical(again$environment_status, "complete")
+    expect_identical(again$snapshot_outcome, if (snapshot) "unchanged" else "skipped")
+    expect_identical(again$phases$restore$attempts, 0L)
+    expect_identical(tools::md5sum(path), before)
+    expect_identical(.recovery_run_fixture(sb$library, "dcProbe"), "private")
+  }
+
+  # Only the client is requested. Its private dependency has a public namesake.
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcProbeUser"),
+             file.path(sb$project, "DESCRIPTION"))
+  lock$Packages <- list(dcProbe = saved, dcABefore = fx$cases$consistent$Packages$dcABefore)
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  for (operation in c("populate", "setup")) {
+    target <- file.path(sb$root, operation)
+    dir.create(target)
+    run <- if (operation == "populate") {
+      renv3_populate(sb$project, target, packages = "dcProbeUser", prefer_binaries = FALSE)
+    } else {
+      renv3_setup(sb$project, target, packages = "dcProbeUser", prefer_binaries = FALSE,
+                  snapshot = FALSE)
+    }
+    expect_identical(run$status, "complete")
+    expect_identical(.recovery_run_fixture(target, "dcProbeUser"), "1.0.0")
+    expect_identical(.recovery_run_fixture(target, "dcProbe"), "private")
+    expect_identical(read.dcf(file.path(target, "dcProbe", "DESCRIPTION"))[1L, "RemoteSha"][[1L]], sha)
+    expect_false(dir.exists(file.path(target, "dcABefore")))
+    expect_identical(tools::md5sum(path), before)
+  }
 })
 
 test_that("reading requirements does not try to resolve unlabelled remotes", {
@@ -223,4 +279,30 @@ test_that("init and unlocked population discover Remotes dependencies only throu
     expect_identical(unname(desc[1L, "RemoteRepos"]), fx$repo)
     if (locked) expect_identical(tools::md5sum(path), before) else expect_false(file.exists(path))
   }
+})
+
+test_that("population reports locked remote conflicts only for reached dependencies", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  lock <- .recovery_fixture()$cases$policy
+  lock$Packages <- lock$Packages[c("dcProbe", "dcDep", "dcRight")]
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcProbe, dcDep",
+               "Remotes: dcProbe=team/private, dcDep=team/other"),
+             file.path(sb$project, "DESCRIPTION"))
+  populate <- function(roots) {
+    renv3_populate(sb$project, sb$library, lock, packages = roots, prefer_binaries = FALSE)
+  }
+  empty <- populate(character())
+  expect_identical(empty$status, "complete")
+  expect_length(empty$packages, 0L)
+  expect_length(empty$scan$unresolved, 0L)
+  run <- populate(c("dcProbeUser", "dcABefore"))
+  expect_identical(run$status, "partial")
+  expect_setequal(names(run$scan$unresolved), c("dcProbe", "dcProbeUser"))
+  rows <- stats::setNames(run$packages, vapply(run$packages, `[[`, "", "package"))
+  expect_identical(rows$dcProbe$outcome, "failed")
+  expect_identical(rows$dcProbeUser$outcome, "dependency_blocked")
+  expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+  expect_false(any(dir.exists(file.path(sb$library, c("dcProbe", "dcProbeUser", "dcDep", "dcRight")))))
 })

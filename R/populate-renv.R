@@ -5,15 +5,19 @@
   .recovery_usable("renv", library, character(), .recovery_probe_script(dir))
 }
 
+.populate_renv_clients <- function(records) {
+  names(Filter(function(rec) {
+    "renv" %in% .deps_from_requirements_pkg(rec) || "renv" %in% .policy_deps(rec)$package
+  }, records))
+}
+
 # The project pin is a runtime dependency, separate from the provisioning tool.
 # Only population may add it, and only to an empty destination.
 .populate_renv <- function(lock, library, project, recover = TRUE, skip = character(),
                            project_requires = FALSE) {
   library <- .provision_library(library)
   records <- lock$Packages[setdiff(names(lock$Packages), c("renv", skip))]
-  dependents <- names(Filter(function(rec) {
-    "renv" %in% .deps_from_requirements_pkg(rec) || "renv" %in% .policy_deps(rec)$package
-  }, records))
+  dependents <- .populate_renv_clients(records)
   if (project_requires) dependents <- c(dependents, "project DESCRIPTION")
   if (!length(dependents)) return(NULL)
 
@@ -32,9 +36,14 @@
     version <- NA_character_
     path <- file.path(library, "renv")
     installed <- .pkg_installed_version("renv", library)
-    if (!.recovery_package_destination(path, "renv") ||
-        !isTRUE(grepl("^[0-9]+([.-][0-9]+)+$", installed)) ||
-        !.policy_built(read.dcf(file.path(path, "DESCRIPTION"))[1L, ], .policy_installed_files(path)) ||
+    desc <- if (.recovery_package_destination(path, "renv")) {
+      read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+    }
+    if (!.policy_pin_matches(list(Package = "renv"), desc, path)) {
+      return(result("blocked", "Project renv does not satisfy the required identity."))
+    }
+    if (is.null(desc) || !isTRUE(grepl("^[0-9]+([.-][0-9]+)+$", installed)) ||
+        !.policy_built(desc, .policy_installed_files(path)) ||
         !.populate_renv_usable(library)) {
       return(result("blocked", "Missing or unusable unpinned renv in the project library."))
     }
@@ -45,6 +54,10 @@
       !isTRUE(grepl("^[0-9]+([.-][0-9]+)+$", version))) {
     version <- NA_character_
     return(result("blocked", "Supply a lockfile with an explicit renv pin."))
+  }
+  rules <- getOption("renvvv.package.policy")
+  if (recover && "renv" %in% rules$replacements) {
+    return(result("blocked", "The required identity conflicts with the locked project renv."))
   }
   repos <- .policy_repositories(lock)
   match_pin <- function(lib) .policy_project_renv(pin, lib, repos)
@@ -57,6 +70,9 @@
   if (!is.null(match_pin(library))) {
     if (!.populate_renv_usable(library)) return(blocked("Existing renv is unusable and was left unchanged."))
     return(result("present", "Project pin already present."))
+  }
+  if ("renv" %in% rules$skip) {
+    return(blocked("Package policy prohibits installing project renv."))
   }
   target <- file.path(library, "renv")
   if (!.recovery_absent(target)) return(blocked("Existing renv left unchanged."))

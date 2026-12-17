@@ -16,7 +16,14 @@ renv3_setup(
   ncpus = NULL,
   dev = FALSE,
   extra = character(),
-  snapshot = TRUE
+  snapshot = TRUE,
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 }
 \arguments{
@@ -53,17 +60,48 @@ otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 \item{extra}{Additional package names to request during discovery, for
 example helpers loaded dynamically. Project exclusions still apply.}
 
-\item{snapshot}{Write verified packages to the selected lockfile by default.
+\item{snapshot}{Write verified project packages to the selected lockfile by default.
+Setup installs and verifies \code{dev} and \code{extra} requests. New records follow
+the project's renv snapshot type and \code{snapshot.dev} setting. An implicit
+snapshot includes project dependencies and their required dependencies.
+A tool requested only as an extra stays out of that snapshot.
 Preserve unresolved records and report outstanding requirements even
 when a partial setup writes a lockfile. A partial result does not
 guarantee a reproducible restore. Set to \code{FALSE} to skip this step.}
+
+\item{packages}{Optional locked root names for exact restore. See
+\code{\link[=renv3_restore]{renv3_restore()}} for subset scope and dependency handling.}
+
+\item{exclude}{Root names to omit from exact restore. Required dependencies
+can still be restored.}
+
+\item{skip}{Packages protected from changes even as dependencies.}
+
+\item{policy}{Optional named list of one-off rules. Map operation and
+profile names to rule lists in \code{operations} and \code{profiles}, respectively.}
+
+\item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
+Defaults to minor except for updates and explicit renv upgrades (major).}
+
+\item{limits}{Package-specific caps as a named character vector or list.}
+
+\item{pins}{Named list of package identity constraints. Combine
+\code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
+\code{sha256} (64 hex) and \code{source} (named renv source fields such as
+\code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
+Each field except \code{exact} accepts \code{"locked"} for the original lockfile
+value or an explicit replacement. The preview preserves \code{"locked"}
+until the operation checks the original lock.}
 }
 \value{
 Invisibly, the overall status, selected paths, named \code{phases} and
 effective backends. Check \code{phases$verify} for outstanding requirements.
 If an update resolves the only version shortfall, the population phase
 retains that history and setup can finish with status \code{"complete"}.
-A substitution leaves the restore phase and overall result partial.
+Permitted substitutions can succeed. \code{environment_status} reflects final
+verification. \code{lockfile_fidelity} compares with the input pins before
+any upgrade or snapshot. See \link{provisioning_results} for \code{policy_compliance}
+and \code{snapshot_outcome}.
 \code{snapshot} indicates that verified records were written or already
 current. See \code{phases$snapshot} for the write flag and reason.
 With \code{details = FALSE}, returns invisible \code{TRUE} after the attempt

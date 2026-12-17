@@ -124,6 +124,9 @@ renv3_provision <- function(engine, operation, project, library, ...,
         !"packages" %in% names(formals(get("renv3_restore_exact", ns)))) {
       stop("The worker requires an installed renvvv with subset restore support.")
     }
+    if (!is.null(engine$population) && !exists(".policy_pak_first", ns, inherits = FALSE)) {
+      stop("The worker requires an installed renvvv with population support.")
+    }
     get(".provision_execute", ns)(engine, operation, project, library, cache, profile,
                                   repos, args, protected, getwd(),
                                   getOption("renvvv.provision.original_root"))
@@ -229,7 +232,7 @@ renvvv_provision <- renv3_provision
   force(scratch)
   setwd(project)
   profile <- .provision_profile(project, profile)
-  Sys.setenv(RENV_PROFILE = profile)
+  .set_profile(profile)
   lockfile <- renv::paths$lockfile(project = project)
   lockfile <- .provision_path(lockfile)
   if (!startsWith(lockfile, paste0(project, "/"))) {
@@ -241,7 +244,16 @@ renvvv_provision <- renv3_provision
   if (length(external)) {
     stop("Project external libraries are not supported by the isolated worker.")
   }
-  lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile)
+  # Keep population metadata in memory. The scratch lock is for activation only.
+  population <- isTRUE(args$.staged) && !is.null(engine$population)
+  discovery <- population && operation == "install"
+  if (population && operation %in% c("restore", "install")) {
+    lock <- engine$population
+    if (!discovery) args$args_restore$lockfile <- lock
+    engine$population <- NULL
+  } else {
+    lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile)
+  }
   if (is.null(lock) && operation != "install") stop("No lockfile found at ", lockfile)
   pin <- lock$Packages[["renv"]]$Version
   .strategy_start(operation, project, library, lockfile, profile = profile, lock = lock)
@@ -386,9 +398,15 @@ renvvv_provision <- renv3_provision
     args$project <- scratch
     return(invisible(list(engine = engine, result = do.call(renvvv_prewarm, args))))
   }
-  result <- .provision_keep_renv(library, pin, {
+  result <- tryCatch(.provision_keep_renv(library, pin, {
     fun <- get(paste0("renvvv_", operation))
-    do.call(fun, args)
+    # The pin guard may signal during on.exit, after the install completed.
+    attempt <- do.call(fun, args)
+  }), renvvv_pin_rollback = function(e) {
+    # Only disposable discovery may retry natively after a successful rollback.
+    if (!discovery) stop(e)
+    attempt$pin_rollback <- TRUE
+    attempt
   })
   invisible(list(engine = engine, result = result))
 }
@@ -502,7 +520,8 @@ renvvv_provision <- renv3_provision
              ". The project renv was restored from a private copy.", original)
       }
       if (!unchanged && is.null(failure)) {
-        stop("Provisioning attempted to change the project's renv; the change was rolled back.")
+        stop(errorCondition("Provisioning attempted to change the project's renv; the change was rolled back.",
+                            class = "renvvv_pin_rollback"))
       }
     }
   }, add = TRUE, after = FALSE)
@@ -518,13 +537,34 @@ renvvv_provision <- renv3_provision
   }, error = function(e) failure <<- e)
 }
 
+# On Windows an empty value unsets the variable. renv's "default" selects
+# the root portably and prevents nested calls from reading the saved profile.
+.set_profile <- function(profile) {
+  Sys.setenv(RENV_PROFILE = if (nzchar(profile)) profile else "default")
+}
+
+# renv path helpers read RENV_PROFILE directly. Keep the same selection for
+# settings, policy, worker handoff and verification, including on early exits.
+.scope_profile <- function(project, profile = NULL) {
+  if (is.null(project)) project <- renv::project(default = getwd())
+  profile <- .provision_profile(project, profile)
+  previous <- Sys.getenv("RENV_PROFILE", unset = NA)
+  restore <- if (is.na(previous)) quote(Sys.unsetenv("RENV_PROFILE")) else
+    substitute(Sys.setenv(RENV_PROFILE = value), list(value = previous))
+  do.call(on.exit, list(restore, add = TRUE), envir = parent.frame())
+  .set_profile(profile)
+  profile
+}
+
 .provision_profile <- function(project, profile) {
   if (is.null(profile)) {
-    profile <- Sys.getenv("RENV_PROFILE")
-    path <- file.path(.project_renv_root(project), "profile")
-    if (!nzchar(profile) && file.exists(path)) profile <- readLines(path, n = 1L, warn = FALSE)
+    profile <- Sys.getenv("RENV_PROFILE", unset = NA)
+    if (is.na(profile)) {
+      path <- file.path(.project_renv_root(project), "profile")
+      profile <- if (file.exists(path)) readLines(path, n = 1L, warn = FALSE) else ""
+    }
   }
-  if (length(profile) == 0L) profile <- ""
+  if (length(profile) == 0L || identical(profile, "default")) profile <- ""
   if (length(profile) != 1L || is.na(profile) || !grepl("^[a-zA-Z0-9_-]*$", profile)) {
     stop("Invalid renv profile name.")
   }

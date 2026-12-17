@@ -21,6 +21,31 @@
   path
 }
 
+test_that("install results distinguish caller-local sources from GitHub references", {
+  root <- .result_tempdir()
+  old <- setwd(root)
+  on.exit({
+    setwd(old)
+    unlink(root, recursive = TRUE)
+  })
+  dir.create("owner/demo", recursive = TRUE)
+  dir.create("demo")
+  writeLines(c("Package: demo", "Version: 1.2.3"), "demo/DESCRIPTION")
+  archive <- "owner/demo_1.2.3.tar.gz"
+  utils::tar(archive, "demo", compression = "gzip", tar = "internal")
+  for (path in c("./demo", normalizePath("demo", winslash = "/"), archive)) {
+    expect_identical(.extract_pkg_name(path), "demo")
+    expect_identical(.provision_request(path)$source, paste("local", path))
+    expect_identical(.provision_request(path)$version, "1.2.3")
+  }
+  expect_identical(.provision_request("local::owner/demo")$source, "local owner/demo")
+  expect_identical(.provision_request("owner/demo")$source, "github owner/demo")
+  sha <- strrep("a", 40L)
+  github <- .provision_request(paste0("github::owner/demo@", sha))
+  expect_identical(github$source, "github owner/demo")
+  expect_identical(github$commit, sha)
+})
+
 test_that("install records each attempt but verifies only the target library", {
   skip_if_not_installed("testthat", "3.1.7")
   target <- .result_tempdir()
@@ -136,10 +161,13 @@ test_that("restore reports skips and blocked dependencies without changing the l
     .package = "renv"
   )
 
+  # Exercise legacy renv exclusion and its separate fallback library. A hard
+  # skip instead requires staged installation to protect transitive requests.
   result <- suppressMessages(renvvv_restore(backend = NULL,
-    args_restore = list(project = project, library = target, lockfile = lock),
+    args_restore = list(project = project, library = target, lockfile = lock,
+                        exclude = "resultskip"),
     args_install = list(library = fallback), prefer_binaries = FALSE,
-    skip = "resultskip", details = TRUE
+    details = TRUE
   ))
   rows <- .result_rows(result)
   expect_identical(result$status, "partial")
@@ -233,7 +261,7 @@ test_that("combined results retain both phases, git changes, and failed updates"
   expect_identical(tools::md5sum(lock), original)
 
   unavailable <- suppressMessages(renvvv_update(backend = NULL,
-    args_update = list(library = target), skip = setdiff(packages, "resultgone"),
+    args_update = list(library = target), packages = "resultgone",
     prefer_binaries = FALSE, details = TRUE
   ))
   gone <- .result_rows(unavailable)$resultgone
@@ -452,14 +480,15 @@ test_that("updates ignore repository labels but still require the candidate vers
     },
     .package = "renv"
   )
-  update <- function(skip) suppressMessages(renvvv_update(backend = NULL,
-    args_update = list(library = target), skip = skip,
+  # These legacy installer fixtures select roots. Hard skips require staging.
+  update <- function(roots) suppressMessages(renvvv_update(backend = NULL,
+    args_update = list(library = target), packages = roots,
     prefer_binaries = FALSE, details = TRUE
   ))
 
   # The requested version installed under another repository label, and a
   # package without a candidate in a readable index: both succeed.
-  ok <- update(c("labelstuck", "labelgithub"))
+  ok <- update(c("labelmoved", "labelgone"))
   rows <- .result_rows(ok)
   expect_identical(rows$labelmoved$outcome, "updated")
   expect_identical(rows$labelmoved$after$version, "2.0")
@@ -468,7 +497,7 @@ test_that("updates ignore repository labels but still require the candidate vers
   expect_identical(ok$status, "complete")
 
   # Same version under another label is not an update; another source fails.
-  bad <- update(c("labelmoved", "labelgone"))
+  bad <- update(c("labelstuck", "labelgithub"))
   rows <- .result_rows(bad)
   expect_identical(rows$labelstuck$outcome, "failed")
   expect_identical(rows$labelstuck$reason,
@@ -492,7 +521,7 @@ test_that("updates ignore repository labels but still require the candidate vers
     },
     .package = "renv"
   )
-  relabelled <- suppressWarnings(update(setdiff(packages, "labelstuck")))
+  relabelled <- suppressWarnings(update("labelstuck"))
   row <- .result_rows(relabelled)$labelstuck
   expect_identical(row$after$source, "RSPM")
   expect_false(row$outcome %in% c("updated", "failed"))
@@ -531,4 +560,23 @@ test_that("an unreadable repository index does not count as no candidate", {
   expect_identical(row$repository_candidate, "unverified")
   expect_false(identical(row$outcome, "update_unavailable"))
   expect_false(identical(result$status, "complete"))
+})
+
+test_that("matching installed versions must load even after an installer error", {
+  skip_on_cran()
+  skip_if_not_installed("testthat", "3.1.7")
+  sb <- .recovery_sandbox()
+  packages <- c("dcStay", "dcUp")
+  utils::install.packages(packages, lib = sb$library, repos = c(CRAN = .recovery_update_fixture()$old),
+                          type = "source", quiet = TRUE)
+  writeLines('stop("broken")', file.path(sb$library, "dcStay", "R", "dcStay"))
+  testthat::local_mocked_bindings(.install_request = function(...) stop("installer output error"))
+  result <- suppressMessages(renv3_install(paste0(packages, "@1.0.0"), backend = "native",
+    details = TRUE, args_install = list(project = sb$project, library = sb$library)))
+  rows <- .result_rows(result)
+  expect_identical(rows$dcStay$outcome, "already_satisfied")
+  expect_identical(rows$dcStay$usability$loadability, "unloadable")
+  expect_identical(rows$dcUp$usability$loadability, "loadable")
+  expect_identical(result$status, "partial")
+  expect_identical(result$environment_status, "partial")
 })

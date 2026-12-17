@@ -8,12 +8,15 @@
 #' @param library Existing library directories in search order. By default,
 #'   inspect the renv restore target even if absent, including for a standalone
 #'   lockfile. Use \code{.libPaths()} by default only when there is no lockfile,
-#'   profile, library path configuration, target directory or renv directory.
+#'   profile, explicit project library, activation or renv infrastructure.
 #' @param check_load If TRUE, probe installed locked or discovered packages
 #'   in separate R processes. Use this only with trusted packages. Their load
 #'   hooks can execute arbitrary code. Defaults to FALSE.
 #' @return Invisibly a list with inspection status, R versions, comparison
-#'   evidence per package and unresolved issues. Source availability is
+#'   evidence per package and unresolved issues. `library_context` distinguishes
+#'   the restore target, explicit and ordinary libraries. For a standalone lock
+#'   each row's `ambient` shows the first matching ordinary installation. This
+#'   is inventory evidence only. Use `library = .libPaths()` to check it. Source availability is
 #'   untested. The overall comparison can be unverified, incomplete or no_lock.
 #' @examples
 #' \dontrun{
@@ -26,23 +29,30 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
                          check_load = FALSE) {
   .provision_project(project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
-  profile <- .provision_profile(project, profile)
-  old <- Sys.getenv("RENV_PROFILE", unset = NA)
-  on.exit(if (is.na(old)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = old))
-  Sys.setenv(RENV_PROFILE = profile)
+  profile <- .scope_profile(project, profile)
   if (!isTRUE(check_load) && !isFALSE(check_load)) stop("check_load must be TRUE or FALSE.")
   file <- renv::paths$lockfile(project = project)
   lock <- if (file.exists(file)) renv::lockfile_read(file)
   target <- renv::paths$library(project = project)
   if (is.null(library)) {
-    configured <- any(nzchar(Sys.getenv(c("RENV_PATHS_LIBRARY", "RENV_PATHS_LIBRARY_ROOT",
-                                          "RENV_PATHS_RENV"))))
-    library <- if (!configured && !nzchar(profile) && is.null(lock) && !dir.exists(target) &&
-                   !dir.exists(file.path(project, "renv"))) .libPaths() else target
+    managed <- .project_managed(project, profile, target)
+    context <- if (managed) "project" else if (is.null(lock)) "ambient" else "standalone_lock"
+    library <- if (context == "ambient") .libPaths() else target
   } else {
+    context <- "explicit"
     .unify_validate_strings(library, "library")
     if (!length(library) || any(!dir.exists(library))) stop("Expected existing status libraries.")
     library <- unique(normalizePath(library, winslash = "/", mustWork = TRUE))
+  }
+  # A lock alone cannot distinguish a copied project from a standalone
+  # snapshot. Report both views without mixing their dependency checks.
+  ambient <- if (context == "standalone_lock") .libPaths() else character()
+  available <- function(pkg) {
+    if (!length(ambient) || !grepl("^[A-Za-z][A-Za-z0-9.]*$", pkg)) return(NULL)
+    path <- find.package(pkg, lib.loc = ambient, quiet = TRUE)
+    if (!length(path)) return(NULL)
+    lib <- dirname(path[1L])
+    list(library = lib, version = .pkg_installed_version(pkg, lib))
   }
   installed <- utils::installed.packages(lib.loc = library, noCache = TRUE)
   in_inventory <- function(desc, pkg, path) {
@@ -52,10 +62,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
       identical(unname(desc["Version"]), unname(installed[i, "Version"])) &&
       !is.na(numeric_version(desc["Version"], strict = FALSE))
   }
-  deps <- .project_dependencies(project, errors = "fatal")
-  for (lib in unique(c(library, target))) {
-    deps <- deps[!startsWith(deps$Source, paste0(lib, "/")), , drop = FALSE]
-  }
+  deps <- .project_dependencies(project, library = c(library, target, .libPaths()), errors = "fatal")
   records <- lock$Packages
   if (is.null(records[["renv"]])) {
     # As in .snapshot_requests(), keep explicit imports but ignore the lockfile itself.
@@ -118,7 +125,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
         load <- if (loaded) "loadable" else "failed"
       }
     }
-    list(package = pkg, installed = version, locked = rec$Version,
+    list(package = pkg, installed = version, locked = rec$Version, ambient = available(pkg),
          discovered = pkg %in% discovered,
          version_match = .status_version(version, rec$Version, !is.null(rec)),
          source_match = source, requirements = dependencies, blocked_by = I(blockers),
@@ -136,6 +143,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   comparison <- if (is.null(lock)) "no_lock" else if (length(issues) || any(failed) ||
     (!is.null(r) && !identical(r, current))) "incomplete" else "unverified"
   invisible(list(status = "complete", comparison = comparison, libraries = I(library),
+                 library_context = context, restore_target = target, ambient_libraries = I(ambient),
                  lockfile = if (!is.null(lock)) file, profile = profile, packages = rows,
                  r = list(current = current, locked = r), issues = issues))
 }
@@ -173,15 +181,16 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   if (versions[1L] > versions[2L]) "newer" else "older"
 }
 
-.status_source <- function(path, rec, lock) {
+.status_source <- function(path, rec, lock, desc = NULL, identity_only = FALSE) {
   tryCatch({
-    desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+    if (is.null(desc)) desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+    if (!identical(unname(desc["Package"]), rec$Package)) return("different")
     bioc <- lock$Bioconductor$Version
     repositories <- vapply(unlist(lock$R$Repositories), .recovery_url, "")
     repo <- .policy_record_repository(rec, repositories, bioc)
     type <- tolower(unname(desc["RemoteType"]))
     git <- .policy_git(rec)
-    if (isFALSE(.policy_archive_identity(desc, rec))) return("different")
+    if (!identity_only && isFALSE(.policy_archive_identity(desc, rec))) return("different")
     if (git && .policy_git_conflict(desc, rec)) return("different")
     release <- identical(rec$Source, "URL")
     binary <- c("X-Binary-Source", "X-Binary-Revision", "X-Binary-Source-SHA256")
@@ -196,7 +205,8 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
     }
     if (.policy_is_bioc(rec, repo, bioc, repositories) &&
         isFALSE(.policy_bioc_identity(desc, rec, bioc))) return("different")
-    if (.policy_origin(desc, rec, repo, bioc, path, repositories)) return("match")
+    matches <- if (identity_only) .policy_source_matches else .policy_origin
+    if (matches(desc, rec, repo, bioc, path, repositories)) return("match")
     repository <- isTRUE(rec$Source %in% c("Repository", "Bioconductor"))
     if (repository && !is.na(type) && !type %in% c("standard", "cran", "bioc")) return("different")
     origin <- unname(desc["RemoteRepos"])

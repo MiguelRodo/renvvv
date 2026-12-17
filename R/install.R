@@ -107,6 +107,7 @@
 #'
 #' @export
 #' @rdname renvvv_install
+#' @inheritParams renv3_policy
 #' @aliases renvvv_install
 renv3_install <- function(packages,
                            prompt = FALSE,
@@ -117,9 +118,68 @@ renv3_install <- function(packages,
                            prefer_cache = FALSE,
                            details = FALSE,
                            backend = NULL,
-                           split_depth = 3L) {
+                           split_depth = 3L,
+                           exclude = NULL, skip = NULL,
+                           policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  project <- args_install$project
+  if (is.null(project)) project <- renv::project(default = getwd())
+  .scope_profile(project)
+  rules <- .operation_policy("install", project, args_install$library, NULL,
+                             policy, NULL, exclude, skip, limit, pins, limits)
+  constrained <- .policy_restricted(rules)
+  if (.policy_scoped(rules) || constrained) {
+    if (!isTRUE(use_pak) && !isFALSE(use_pak)) stop("use_pak must be TRUE or FALSE.")
+    if (constrained && (identical(backend, "pak") || isTRUE(use_pak))) {
+      stop("Forced pak cannot enforce package pins, skips or movement limits. Use auto or native.",
+           call. = FALSE)
+    }
+    package_names <- vapply(packages, .extract_pkg_name, "")
+    # Direct install requests override saved roots, but nested calls keep
+    # the parent operation's scope.
+    if (is.null(getOption("renvvv.package.policy"))) {
+      rules$packages <- unname(package_names)
+      rules$sources$packages <- "argument"
+    }
+    roots <- .policy_roots(package_names, rules)
+    keep <- package_names %in% roots
+    if (!all(keep)) {
+      constraints <- attr(packages, "init_constraints")
+      packages <- packages[keep]
+      attr(packages, "init_constraints") <- constraints
+    }
+    rules$packages <- unname(roots)
+    rules$sources$effective$packages <- I(rules$packages)
+    # The worker receives selected references. Do not filter its dependencies again.
+    if (!constrained) rules$packages <- rules$exclude <- NULL
+    old_rules <- options(renvvv.package.policy = rules)
+    on.exit(options(old_rules), add = TRUE)
+  }
+  if (constrained) {
+    if (any(!packages %in% roots) || isTRUE(prompt) ||
+        length(setdiff(names(args_install), c("project", "library", "repos")))) {
+      stop("Constrained installation requires package names and a project, library or repositories.")
+    }
+    args <- .provision_target_args(args_install)
+    repos <- .repository_override(args$repos)
+    path <- renv::paths$lockfile(project = project)
+    input <- if (file.exists(path)) renv::lockfile_read(path) else {
+      list(R = list(Repositories = as.list(getOption("repos"))), Packages = list())
+    }
+    attr(input, "renvvv.lockless") <- !file.exists(path)
+    lock <- input
+    if (!is.null(repos)) {
+      lock$Packages <- .policy_records(lock$Packages, rules)
+      lock <- .restore_repositories(.policy_apply_pins(lock), repos, rules$skip)
+      .policy_check_repositories(lock, c(roots, names(lock$Packages)))
+    }
+    target <- list(project = project, library = args$library, lockfile = lock, repos = repos)
+    result <- .populate_locked(target, prefer_binaries, ncpus, TRUE, TRUE, NULL, FALSE,
+                               unname(roots), backend = "native", input = input)
+    result$operation <- "install"
+    return(invisible(if (details) result else TRUE))
+  }
   native_reason <- .check_operation_controls("install", args_install = args_install,
                                              backend = backend, use_pak = use_pak)
   if (!is.null(native_reason) && is.null(backend)) backend <- "native"
@@ -127,6 +187,12 @@ renv3_install <- function(packages,
     .check_cache_options(args_install = args_install)
     args_install$project <- attr(packages, "init_constraints")$project
     prefer_cache <- .recovery_cache_enabled(args_install$project)
+  }
+  if (!length(packages)) {
+    args <- .provision_target_args(args_install)
+    if (!isTRUE(details)) return(invisible(TRUE))
+    report <- .provision_begin("install", character(), library = args$library, use_pak = use_pak)
+    return(invisible(.backend_record(.provision_result(report), NULL)))
   }
   provider_opts <- .provider_options(args_install, packages = packages)
   on.exit(options(provider_opts), add = TRUE)
@@ -144,7 +210,15 @@ renv3_install <- function(packages,
     if (!is.null(native_reason) && !identical(getOption("renvvv.provider.type"), "source"))
       " Bypass the installed-package cache during native rebuilds.",
     if (isTRUE(args_install$lock)) " Allow renv to update the lockfile." else " No snapshot requested.")
-  if (!is.null(backend) && is.null(native_reason)) {
+  if (identical(backend, "auto") && is.null(native_reason)) {
+    native_reason <- .backend_session_reason(prefer_binaries)
+    if (is.null(native_reason)) {
+      native_reason <- .install_project_reason(args_install$project, packages)
+    }
+  }
+  discovery <- isTRUE(attr(packages, "init_constraints")$discovery) &&
+    identical(backend, "auto") && isTRUE(prefer_cache) && is.null(native_reason)
+  if (!discovery && !is.null(backend) && is.null(native_reason)) {
     delegated <- .backend_delegate("install", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }
@@ -157,7 +231,7 @@ renv3_install <- function(packages,
   selection <- if (!is.null(native_reason)) {
     requested <- if (!is.null(backend)) backend else if (isTRUE(use_pak)) "pak" else "renv"
     list(requested = requested, selected = "native", reason = native_reason)
-  } else if (!is.null(backend)) {
+  } else if (!is.null(backend) && !discovery) {
     .backend_select(backend, vapply(packages, .extract_pkg_name, character(1)))
   }
 
@@ -171,6 +245,7 @@ renv3_install <- function(packages,
                      fallback = args_install$library, use_pak = use_pak)
   }
   if (isTRUE(prefer_cache)) {
+    constraints <- attr(packages, "init_constraints")
     requested <- vapply(packages, .extract_pkg_name, character(1))
     cached <- .renv_install_cached(
       packages, library = args_install$library, prompt = prompt, report = report
@@ -181,6 +256,46 @@ renv3_install <- function(packages,
     if (length(packages)) .strategy("Trying the remaining requests after checking the cache.")
   }
 
+  if (discovery && length(packages)) {
+    delegated <- if (!isTRUE(prompt)) {
+      .init_worker(packages, args_install, constraints, prefer_binaries, ncpus, split_depth)
+    }
+    if (!is.null(delegated)) {
+      .check_cache_final(requested, args_install$library, report, cached)
+      if (!isTRUE(details)) return(invisible(TRUE))
+      if (!length(cached) && !length(report$events)) return(invisible(delegated))
+      # Cache attempts precede discovery. Keep the verified target rows,
+      # including failed sources, blocked clients and discovered dependencies.
+      for (event in delegated$attempt_log) {
+        event$id <- paste0("discovery:", event$id)
+        report$events[[length(report$events) + 1L]] <- event
+      }
+      result <- .backend_record(.provision_result(report), list(
+        requested = backend, selected = delegated$selected_backend, reason = delegated$backend_reason
+      ))
+      original <- vapply(result$packages, `[[`, "", "package")
+      caller <- c("before", "cache", "attempts", "attempt_ids", "backends")
+      for (row in delegated$packages) {
+        i <- match(row$package, original)
+        if (is.na(i)) {
+          if (length(row$attempt_ids)) row$attempt_ids <- I(paste0("discovery:", row$attempt_ids))
+          i <- length(result$packages) + 1L
+        } else {
+          row[caller] <- result$packages[[i]][caller]
+        }
+        result$packages[[i]] <- row
+      }
+      result$status <- .provision_status(result$packages)
+      result$versions <- delegated$versions
+      result$provisioner <- delegated$provisioner
+      result$renv_pin <- delegated$renv_pin
+      result$scan <- delegated$scan
+      return(invisible(result))
+    }
+  } else if (discovery) {
+    .strategy("Skipping isolated renv because the cache satisfied all requests.")
+  }
+  if (discovery) selection <- .backend_select(backend)
   if (length(packages) == 0L) {
     if (isTRUE(prefer_cache)) {
       .check_cache_final(requested, library = args_install$library, report = report,
@@ -211,8 +326,9 @@ renv3_install <- function(packages,
     .check_cache_final(requested, library = args_install$library, report = report,
                          cached = cached)
   }
-  invisible(if (is.null(report)) result else
-    .backend_record(.provision_result(report), selection))
+  if (is.null(report)) return(invisible(result))
+  result <- .recovery_probe_rows(.provision_result(report), report$libraries)
+  invisible(.backend_record(result, selection))
 }
 
 #' @export

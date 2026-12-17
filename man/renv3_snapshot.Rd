@@ -9,14 +9,26 @@ renv3_snapshot(
   project = getwd(),
   library = NULL,
   packages = NULL,
-  profile = NULL
+  profile = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 
 renvvv_snapshot(
   project = getwd(),
   library = NULL,
   packages = NULL,
-  profile = NULL
+  profile = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 }
 \arguments{
@@ -35,6 +47,26 @@ with their dependencies. Defaults to the project's snapshot strategy.}
 
 \item{profile}{Profile name. \code{NULL} uses \code{RENV_PROFILE} or the project's
 \code{renv/profile} file, if present.}
+
+\item{exclude}{Roots to leave out. Dependencies may still require them.}
+
+\item{skip}{Packages protected from changes even as dependencies.}
+
+\item{policy}{Optional named list of one-off rules. Map operation and
+profile names to rule lists in \code{operations} and \code{profiles}, respectively.}
+
+\item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
+Defaults to minor except for updates and explicit renv upgrades (major).}
+
+\item{limits}{Package-specific caps as a named character vector or list.}
+
+\item{pins}{Named list of package identity constraints. Combine
+\code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
+\code{sha256} (64 hex) and \code{source} (named renv source fields such as
+\code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
+Each field except \code{exact} accepts \code{"locked"} for the original lockfile
+value or an explicit replacement. The preview preserves \code{"locked"}
+until the operation checks the original lock.}
 }
 \value{
 Invisibly, a list with \code{status} (\code{complete}, \code{partial} or \code{failed}),
@@ -45,7 +77,10 @@ loaded version and path, and attachment status for selected packages
 and other attached non-base packages), \code{omitted} (named reasons),
 \code{unresolved} (missing or incompatible dependencies by package
 or under \code{DESCRIPTION} for the project)
-and \code{snapshot_error} (NULL or diagnostic).
+and \code{snapshot_error} (NULL or diagnostic). \code{policy_sources} records the
+effective rules and their origins. \code{policy_compliance} is \code{violated} when
+any required identity or movement check fails, otherwise \code{compliant}.
+\code{policy_failures} gives the reason for each affected package.
 }
 \description{
 Only a complete snapshot replaces the active lockfile. Inspect partial

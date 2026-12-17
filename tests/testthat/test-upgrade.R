@@ -1,3 +1,21 @@
+.upgrade_fixture <- function() {
+  repo <- tempfile()
+  contrib <- file.path(repo, "src/contrib")
+  dir.create(contrib, recursive = TRUE)
+  old <- setwd(repo)
+  on.exit(setwd(old))
+  dir.create("renv")
+  writeLines(c("Package: renv", "Version: 9.8.7", "Title: Test Fixture",
+               "Description: Upgrade fixture.", "Author: Fixture",
+               "Maintainer: Fixture <fixture@example.invalid>", "License: CC0"),
+             "renv/DESCRIPTION")
+  file.create("renv/NAMESPACE")
+  utils::tar(file.path(contrib, "renv_9.8.7.tar.gz"), "renv", compression = "gzip")
+  # Windows defaults to indexing .zip binaries, leaving this source repository empty.
+  expect_equal(tools::write_PACKAGES(contrib, type = "source"), 1L)
+  repo
+}
+
 test_that("upgrade targets the selected project and keeps unrelated pins", {
   ctx <- .setup_renv_project()
   on.exit(.teardown_renv_project(ctx))
@@ -60,30 +78,52 @@ test_that("upgrade targets the selected project and keeps unrelated pins", {
   expect_true(file.exists("renv/activate.R"))
 })
 
+test_that("explicit upgrades respect the original lock, saved rules and setup phases", {
+  sb <- .recovery_sandbox()
+  project <- sb$project
+  repos <- c(local = .recovery_file_url(.upgrade_fixture()))
+  lock <- renv::paths$lockfile(project = project)
+  library <- renv::paths$library(project = project)
+  record <- list(Package = "renv", Version = "9.7.0", Source = "Repository", Repository = "local")
+  renv::lockfile_write(list(R = list(Version = as.character(getRversion()), Repositories = repos),
+                            Packages = list(renv = record)), lock)
+  before <- tools::md5sum(lock)
+  config <- file.path(project, "renvvv.json")
+  writeLines('{"operations":{"upgrade":{"limits":{"renv":"patch"}}}}', config)
+  expect_error(renvvv_upgrade(project, "9.8.7", repos), "movement limit")
+  expect_error(renv3_setup(project, upgrade = TRUE, repos = repos, snapshot = FALSE), "movement limit")
+  writeLines('{"skip":["renv"]}', config)
+  expect_error(renv3_upgrade(project, "main", repos), "protects project renv")
+  unlink(config)
+  expect_error(renv3_upgrade(project, "9.8.7", repos, pins = list(renv = list(version = "locked"))),
+               "protects project renv")
+  expect_error(renv3_setup(project, upgrade = "9.8.7", repos = repos, update = TRUE,
+                           policy = list(operations = list(update = list(limit = "exact")))),
+               "movement limit")
+  expect_identical(tools::md5sum(lock), before)
+  expect_false(file.exists(file.path(project, "renv/activate.R")))
+  expect_false(dir.exists(library))
+})
+
+test_that("setup checks the installed renv before bare activation", {
+  sb <- .recovery_sandbox()
+  project <- sb$project
+  library <- renv::paths$library(project = project)
+  stopifnot(startsWith(library, paste0(project, "/")))
+  dir.create(library, recursive = TRUE)
+  stopifnot(file.copy(find.package("renv"), library, recursive = TRUE))
+  repos <- c(local = .recovery_file_url(.upgrade_fixture()))
+  expect_error(renv3_setup(project, upgrade = TRUE, repos = repos, limit = "exact"), "movement limit")
+  expect_false(file.exists(file.path(project, "renv/activate.R")))
+  expect_false(file.exists(renv::paths$lockfile(project = project)))
+})
+
 test_that("upgrade refuses unsafe targets and arbitrary Git refs", {
   expect_error(renv3_upgrade(version = "fork/renv"), "exact renv version")
   ctx <- .setup_renv_project()
   on.exit(.teardown_renv_project(ctx))
   expect_error(renv3_upgrade(), "safe project-local")
 })
-
-.upgrade_fixture <- function() {
-  repo <- tempfile()
-  contrib <- file.path(repo, "src/contrib")
-  dir.create(contrib, recursive = TRUE)
-  old <- setwd(repo)
-  on.exit(setwd(old))
-  dir.create("renv")
-  writeLines(c("Package: renv", "Version: 9.8.7", "Title: Test Fixture",
-               "Description: Upgrade fixture.", "Author: Fixture",
-               "Maintainer: Fixture <fixture@example.invalid>", "License: CC0"),
-             "renv/DESCRIPTION")
-  file.create("renv/NAMESPACE")
-  utils::tar(file.path(contrib, "renv_9.8.7.tar.gz"), "renv", compression = "gzip")
-  # Windows defaults to indexing .zip binaries, leaving this source repository empty.
-  expect_equal(tools::write_PACKAGES(contrib, type = "source"), 1L)
-  repo
-}
 
 test_that("locked upgrades preserve unrelated files at the project renv destination", {
   sb <- .recovery_sandbox()
@@ -213,6 +253,12 @@ test_that("release and main select the installed version and source independentl
     0L
   })
   on.exit(options(old), add = TRUE)
+  prior <- renv::lockfile_read(lock)
+  prior$Packages$renv$Version <- "9.7.0"
+  renv::lockfile_write(prior, lock)
+  saved <- tools::md5sum(files)
+  expect_error(renv3_upgrade(project, "main", repos, limit = "patch"), "movement limit")
+  expect_identical(tools::md5sum(files), saved)
   newer <- renv::lockfile_read(lock)
   newer$Packages$renv$Version <- "9.8.8"
   renv::lockfile_write(newer, lock)
@@ -221,7 +267,7 @@ test_that("release and main select the installed version and source independentl
     expect_error(renv3_upgrade(project, target, repos), "older than the installed or locked")
     expect_identical(tools::md5sum(files), saved)
   }
-  expect_true(renv3_upgrade(project, "9.8.7", repos)$changed)
+  expect_true(renv3_upgrade(project, "9.8.7", repos, limit = "exact", limits = c(renv = "patch"))$changed)
   expect_identical(renv::lockfile_read(lock)$Packages$renv$Version, "9.8.7")
 
   main <- renv3_upgrade(project, "main", repos)
@@ -310,4 +356,39 @@ test_that("an archived renv release keeps its repository ahead of a later index"
   desc <- read.dcf(file.path(result$library, "renv/DESCRIPTION"))
   expect_identical(unname(desc[1L, "Version"]), "9.8.7")
   expect_identical(unname(desc[1L, "RemoteRepos"]), unname(repos["first"]))
+})
+
+test_that("upgrade rolls back when another writer changes or creates the lock", {
+  ctx <- .setup_renv_project()
+  on.exit(.teardown_renv_project(ctx))
+  Sys.unsetenv("RENV_PATHS_LOCKFILE")
+  project <- getwd()
+  lock <- renv::paths$lockfile(project = project)
+  library <- renv::paths$library(project = project)
+  files <- c("renv/activate.R", file.path(library, "renv/DESCRIPTION"))
+  saved <- tools::md5sum(files)
+  repos <- c(local = .recovery_file_url(.upgrade_fixture()))
+  other <- list(Package = "example", Version = "1.0.0", Source = "Repository", Repository = "local")
+  input <- list(R = list(Version = as.character(getRversion()), Repositories = repos),
+                Packages = list(example = other))
+  concurrent <- input
+  concurrent$Packages$example$Version <- "3.0.0"
+  stage <- paste0(lock, ".renvvv-stage")
+  for (existing in c(TRUE, FALSE)) {
+    if (existing) renv::lockfile_write(input, lock) else unlink(lock)
+    expect_error(testthat::with_mocked_bindings(
+      renv3_upgrade(project, "9.8.7", repos),
+      .recovery_loadable = function(...) {
+        renv::lockfile_write(concurrent, lock)
+        TRUE
+      }
+    ), "Lockfile changed during upgrade")
+    expect_equal(renv::lockfile_read(lock)$Packages, concurrent$Packages)
+    expect_identical(tools::md5sum(files), saved)
+    expect_false(dir.exists(stage))
+  }
+  dir.create(stage)
+  expect_error(renv3_upgrade(project, "9.8.7", repos), "Cannot stage the project lockfile")
+  expect_true(dir.exists(stage))
+  expect_identical(tools::md5sum(files), saved)
 })

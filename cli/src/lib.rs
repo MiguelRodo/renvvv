@@ -26,6 +26,41 @@ fn command() -> Command {
         .value_name("PACKAGE")
         .num_args(1..)
         .value_parser(NonEmptyStringValueParser::new());
+    let rules = || {
+        let repeated = |name, help| option(name, help).global(false).action(ArgAction::Append);
+        [
+            repeated("roots", "Select package roots (repeatable)")
+                .long("packages")
+                .value_name("PACKAGE")
+                .value_delimiter(',')
+                .num_args(1..),
+            repeated(
+                "exclude",
+                "Omit a root unless needed as a dependency (repeatable)",
+            )
+            .value_name("PACKAGE")
+            .value_delimiter(','),
+            repeated(
+                "skip",
+                "Protect a package even as a dependency (repeatable)",
+            )
+            .value_name("PACKAGE")
+            .value_delimiter(','),
+            repeated(
+                "limit",
+                "Cap movement at exact, patch, minor or major (repeatable)",
+            )
+            .value_name("[PACKAGE=]LIMIT"),
+            repeated(
+                "pin",
+                "Require exact, a version, or FIELD:VALUE (commit, sha256, source or version). Use locked for original evidence",
+            )
+            .value_name("PACKAGE=VERSION|exact|FIELD:VALUE"),
+            option("policy", "Read one-off rules from a JSON file")
+                .global(false)
+                .value_name("FILE"),
+        ]
+    };
     let backend = Arg::new("backend")
         .long("backend")
         .value_parser(["native", "auto", "pak"])
@@ -76,19 +111,19 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("snapshot")
+                .args(rules())
                 .arg(library.clone())
                 .about("Snapshot installed packages into the project lockfile")
-                .arg(packages.clone()),
+                .arg(packages.clone().conflicts_with("roots")),
         )
         .subcommand(
             Command::new("restore")
+                .args(rules())
                 .arg(library.clone())
-                .about("Restore from a required lockfile, trying compatible newer versions only for unresolved pins by default")
+                .about("Try exact pins first, then repair unresolved packages and their required prerequisites")
                 .after_help("Plain restore honors RENVVV_RESTORE_POLICY (default exact_then_newer).")
                 .arg(repo.clone().conflicts_with_all(["relaxed", "update"]))
-                .arg(packages.clone().conflicts_with_all(["relaxed", "update"]).help("Restore only these roots and their locked dependencies"))
-                .arg(option("exclude", "Omit a root unless required as a dependency (repeatable)")
-                    .global(false).action(ArgAction::Append).requires("packages"))
+                .arg(packages.clone().conflicts_with("roots").help("Restore only these roots and their dependencies"))
                 .arg(Arg::new("git-source")
                     .long("git-source")
                     .value_name("PACKAGE=PATH")
@@ -96,7 +131,7 @@ fn command() -> Command {
                     .conflicts_with_all(["relaxed", "update"])
                     .help("Read the locked commit from a matching local checkout (repeatable)"))
                 .arg(clap::arg!(--exact "Restore only exact lockfile pins"))
-                .arg(clap::arg!(--relaxed "Allow compatible alternatives and discover dependencies even without a lockfile"))
+                .arg(clap::arg!(--relaxed "Discover dependencies and allow compatible upgrades to meet minimum versions"))
                 .arg(clap::arg!(--update "Run restore and update"))
                 .arg(dev.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
                 .arg(extra.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
@@ -105,14 +140,16 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("install")
+                .args(rules())
                 .arg(library.clone())
                 .about("Install requested packages")
-                .arg(packages.clone().required(true))
+                .arg(packages.clone().required_unless_present("roots").conflicts_with("roots"))
                 .arg(backend.clone())
                 .arg(repo.clone()),
         )
         .subcommand(
             Command::new("populate")
+                .args(rules())
                 .arg(dev.clone())
                 .arg(extra.clone())
                 .arg(bioc)
@@ -121,6 +158,7 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("update")
+                .args(rules())
                 .arg(library.clone())
                 .about("Update project packages")
                 .arg(clap::arg!(--check "Review repository candidates without installing packages"))
@@ -134,6 +172,7 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("init")
+                .args(rules())
                 .about("Initialize the project")
                 .arg(clap::arg!(--snapshot "Also snapshot the project")),
         )
@@ -155,6 +194,7 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("setup")
+                .args(rules())
                 .arg(dev)
                 .arg(extra)
                 .about("Initialize, restore, populate and snapshot verified packages even on partial success")
@@ -166,6 +206,7 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("upgrade")
+                .args(rules().into_iter().filter(|arg| !matches!(arg.get_id().as_str(), "roots" | "exclude")))
                 .arg(upgrade.default_value("stable"))
                 .arg(repo)
                 .about("Upgrade the project renv pin, lockfile and activation script"),
@@ -307,11 +348,58 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
         data["check"] = json!(true);
     }
     let leaf = cmd.subcommand().map_or(cmd, |(_, sub)| sub);
-    if let Ok(Some(packages)) = leaf.try_get_many::<String>("packages") {
-        data["packages"] = json!(packages.collect::<Vec<_>>());
+    for key in ["packages", "roots", "exclude", "skip"] {
+        if let Ok(Some(values)) = leaf.try_get_many::<String>(key) {
+            let field = if key == "roots" { "packages" } else { key };
+            data[field] = json!(values.collect::<Vec<_>>());
+        }
     }
-    if let Ok(Some(exclude)) = leaf.try_get_many::<String>("exclude") {
-        data["exclude"] = json!(exclude.collect::<Vec<_>>());
+    if let Ok(Some(path)) = cmd.try_get_one("policy") {
+        data["policy"] = json!(absolute(path)?);
+    }
+    for (key, field) in [("limit", "limits"), ("pin", "pins")] {
+        if let Ok(Some(values)) = cmd.try_get_many::<String>(key) {
+            let mut rules = serde_json::Map::new();
+            for value in values {
+                if let Some((pkg, bound)) = value.split_once('=') {
+                    if pkg.is_empty() || bound.is_empty() {
+                        return Err("Expected a package and nonempty value for each rule.");
+                    }
+                    if key == "limit" {
+                        if rules.insert(pkg.to_owned(), json!(bound)).is_some() {
+                            return Err("Duplicate package limit.");
+                        }
+                        continue;
+                    }
+                    let (field, identity) = match bound {
+                        "exact" => ("exact", Value::Bool(true)),
+                        _ => match bound.split_once(':') {
+                            Some((field @ ("version" | "source" | "commit" | "sha256"), value))
+                                if !value.is_empty() =>
+                            {
+                                (field, json!(value))
+                            }
+                            Some(_) => return Err("Unknown or empty pin field."),
+                            None => ("version", json!(bound)),
+                        },
+                    };
+                    let pin = rules.entry(pkg).or_insert_with(|| json!({}));
+                    if !pin[field].is_null() {
+                        return Err("Duplicate package pin field.");
+                    }
+                    pin[field] = identity;
+                } else if key == "limit" && data["limit"].is_null() {
+                    data["limit"] = json!(value);
+                } else {
+                    return Err(
+                        "Expected at most one global limit and PACKAGE=VALUE for other rules.",
+                    );
+                }
+            }
+            if !rules.is_empty() {
+                data[field] = Value::Object(rules);
+            }
+        }
     }
     Ok(data)
 }
@@ -622,6 +710,11 @@ fn package_lines(rows: &[Value]) -> Vec<String> {
         } else if !row["blocked_by"].is_null() {
             line.push_str(&format!("  blocked by {}", human(&row["blocked_by"])));
         }
+        for key in ["source", "checksum", "cache_hash", "platform"] {
+            if let Some(state @ ("different" | "unverified")) = row["fidelity"][key].as_str() {
+                line.push_str(&format!("  {key}={state}"));
+            }
+        }
         if let Some(error) = row["recovery"]["error"].as_str() {
             line.push_str(&format!("  {error}"));
         }
@@ -682,6 +775,10 @@ fn summary(result: &Value) -> String {
         lines.push(line);
     }
     for key in [
+        "environment_status",
+        "lockfile_fidelity",
+        "policy_compliance",
+        "snapshot_outcome",
         "project",
         "profile",
         "libraries",
@@ -709,6 +806,12 @@ fn summary(result: &Value) -> String {
         let text = human(value);
         if !text.is_empty() {
             lines.push(format!("{key}  {text}"));
+        }
+    }
+    for key in ["package_identity", "r_version", "bioconductor", "platform"] {
+        let detail = &result["fidelity"][key];
+        if !detail.is_null() {
+            lines.push(format!("fidelity {key}  {}", human(detail)));
         }
     }
     let bioc = &result["bioconductor"];
@@ -751,6 +854,14 @@ fn summary(result: &Value) -> String {
         lines.push(format!("{} records", records.len()));
     } else if let Some(rows) = result["packages"].as_array() {
         if operation == "status" {
+            if result["library_context"] == "standalone_lock" {
+                lines.push("Checking the restore target. Ordinary R libraries are shown separately. Use --library DIR to check one.".into());
+            }
+            if let Some(target) = result["restore_target"].as_str()
+                && result["libraries"][0].as_str() != Some(target)
+            {
+                lines.push(format!("Default restore target  {target}"));
+            }
             if let Some(comparison) = result["comparison"].as_str() {
                 lines.push(format!(
                     "Comparison  {comparison}  R {}  locked {}  source availability not checked",
@@ -777,6 +888,12 @@ fn summary(result: &Value) -> String {
                         "no"
                     }
                 );
+                if let Some(version) = row["ambient"]["version"].as_str() {
+                    line.push_str(&format!(
+                        "  ordinary R {version} in {}",
+                        human(&row["ambient"]["library"])
+                    ));
+                }
                 if let Some(version) = row["version_match"].as_str() {
                     line.push_str(&format!(
                         "  {version}  source {}  dependencies {}  load {}",
@@ -867,6 +984,55 @@ mod tests {
     }
 
     #[test]
+    fn package_rules_are_shared_by_provisioning_commands() {
+        for cmd in [
+            "restore", "install", "update", "populate", "setup", "snapshot", "init",
+        ] {
+            let req = parse(&[
+                cmd,
+                "--packages",
+                "a,b",
+                "--exclude",
+                "b",
+                "--skip",
+                "c",
+                "--limit",
+                "minor",
+                "--limit",
+                "a=patch",
+                "--pin",
+                "a=1.2",
+                "--pin",
+                "c=exact",
+                "--policy",
+                "rules.json",
+            ])
+            .unwrap();
+            assert_eq!(req["packages"], json!(["a", "b"]));
+            assert_eq!(req["exclude"], json!(["b"]));
+            assert_eq!(req["skip"], json!(["c"]));
+            assert_eq!(req["limit"], "minor");
+            assert_eq!(req["limits"], json!({"a":"patch"}));
+            assert_eq!(
+                req["pins"],
+                json!({"a":{"version":"1.2"},"c":{"exact":true}})
+            );
+            assert!(path::Path::new(req["policy"].as_str().unwrap()).is_absolute());
+        }
+        assert!(parse(&["install", "a", "--packages", "b"]).is_err());
+        let request =
+            parse(&["setup", "--pin", "data=commit:locked", "--pin", "data=1.2"]).unwrap();
+        assert_eq!(
+            request["pins"]["data"],
+            json!({"commit":"locked","version":"1.2"})
+        );
+        assert!(parse(&["snapshot", "--pin", "x"]).is_err());
+        assert!(parse(&["restore", "--pin", "a=1.0", "--pin", "a=2.0"]).is_err());
+        assert!(parse(&["restore", "--limit", "minor", "--limit", "major"]).is_err());
+        assert!(parse(&["prewarm", "--skip", "a"]).is_err());
+    }
+
+    #[test]
     fn git_checkout_remains_relative_to_the_selected_project() {
         let request =
             parse(&["restore", "--exact", "--git-source", "pkg=vendor/checkout"]).unwrap();
@@ -874,6 +1040,17 @@ mod tests {
         assert!(parse(&["restore", "--git-source", "pkg"]).is_err());
         assert!(parse(&["restore", "--git-source", "pkg=x", "--git-source", "pkg=y"]).is_err());
         assert!(parse(&["restore", "--relaxed", "--git-source", "pkg=x"]).is_err());
+    }
+
+    #[test]
+    fn summary_separates_runtime_and_package_evidence() {
+        let result = json!({"operation":"restore", "status":"complete",
+            "fidelity":{"r_version":{"status":"different"},"package_identity":"unverified"},
+            "packages":[{"package":"a","outcome":"installed","fidelity":{"checksum":"unverified"}}]});
+        let text = summary(&result);
+        assert!(text.contains("fidelity r_version  status=different"));
+        assert!(text.contains("fidelity package_identity  unverified"));
+        assert!(text.contains("checksum=unverified"));
     }
 
     #[test]
@@ -1015,9 +1192,18 @@ mod tests {
         let subset = parse(&["restore", "--exact", "a", "b", "--exclude", "b"]).unwrap();
         assert_eq!(subset["packages"], json!(["a", "b"]));
         assert_eq!(subset["exclude"], json!(["b"]));
-        assert!(parse(&["restore", "--relaxed", "a"]).is_err());
-        assert!(parse(&["restore", "--update", "a"]).is_err());
-        assert!(parse(&["restore", "--exclude", "a"]).is_err());
+        assert_eq!(
+            parse(&["restore", "--relaxed", "a"]).unwrap()["packages"],
+            json!(["a"])
+        );
+        assert_eq!(
+            parse(&["restore", "--update", "a"]).unwrap()["packages"],
+            json!(["a"])
+        );
+        assert_eq!(
+            parse(&["restore", "--exclude", "a"]).unwrap()["exclude"],
+            json!(["a"])
+        );
         assert!(parse(&["restore", ""]).is_err());
         assert!(parse(&["restore", "--exact", "--relaxed"]).is_err());
         assert!(parse(&["restore", "--exact", "--update"]).is_err());
@@ -1076,6 +1262,14 @@ mod tests {
             assert!(parse(&["restore", flag, "--extra", "a"]).is_err());
             assert!(parse(&["restore", flag, "--dev"]).is_err());
         }
+    }
+
+    #[test]
+    fn upgrade_accepts_protections_for_its_fixed_target() {
+        let req = parse(&["upgrade", "main", "--limit", "renv=patch", "--skip", "renv"]).unwrap();
+        assert_eq!(req["limits"]["renv"], "patch");
+        assert_eq!(req["skip"], json!(["renv"]));
+        assert!(parse(&["upgrade", "--packages", "other"]).is_err());
     }
 
     #[test]

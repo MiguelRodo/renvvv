@@ -1196,9 +1196,36 @@
   return(lockfile_path)
 }
 
+# Native renv resolves explicit paths in the caller's working directory.
+# An unqualified owner/repo remains a GitHub reference even if it exists.
+.install_local_record <- function(reference) {
+  spec <- sub("^[A-Za-z][A-Za-z0-9.]*=", "", reference)
+  if (!grepl("^([./~]|[A-Za-z]:[/\\\\]|local::)|[.](tar[.]gz|tgz|zip)$", spec)) return(NULL)
+  path <- sub("/+$", "", sub("^local::", "", spec))
+  if (!file.exists(path)) return(NULL)
+  record <- list(Package = basename(path), RemoteType = "local", RemoteUrl = path)
+  if (dir.exists(path)) {
+    desc <- file.path(path, "DESCRIPTION")
+    if (file.exists(desc)) {
+      fields <- tryCatch(read.dcf(desc, c("Package", "Version"))[1L, ], error = function(e) NULL)
+      if (!is.null(fields) && !anyNA(fields)) record[names(fields)] <- as.list(fields)
+    }
+  } else {
+    pattern <- "^([A-Za-z][A-Za-z0-9.]*)_([0-9]+([.-][0-9]+)*)[.](tar[.]gz|tgz|zip)$"
+    parts <- regmatches(record$Package, regexec(pattern, record$Package))[[1L]]
+    if (length(parts)) {
+      record$Package <- parts[2L]
+      record$Version <- parts[3L]
+    }
+  }
+  record
+}
+
 # Robust package name extraction
 .extract_pkg_name <- function(x) {
   if (!is.character(x) || length(x) == 0 || is.na(x)) return("")
+  local <- .install_local_record(x)
+  if (!is.null(local)) return(local$Package)
   x <- sub("^[[:alnum:]]+::", "", x)
   # Remove trailing slashes and branches
   x <- sub("/+$", "", x)
@@ -1500,9 +1527,13 @@
   .recovery_hard_deps(field_val)$package
 }
 
+.locked_requirements <- function(record) {
+  reqs <- record$Requirements
+  if (is.character(reqs) && !is.null(names(reqs))) as.list(reqs) else reqs
+}
+
 .deps_from_requirements_pkg <- function(pkg_info) {
-  reqs <- pkg_info$Requirements
-  if (is.character(reqs) && !is.null(names(reqs))) reqs <- as.list(reqs)
+  reqs <- .locked_requirements(pkg_info)
   if (!is.character(reqs) && !is.list(reqs)) return(character())
   if (is.character(reqs) && all(grepl("^[A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]$|^[A-Za-z]$", reqs))) {
     return(unique(unname(reqs)))

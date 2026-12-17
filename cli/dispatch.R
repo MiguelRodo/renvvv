@@ -207,7 +207,12 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
           renvvv.cli.progress = if (!isTRUE(req$quiet)) file.path(dirname(paths[[1L]]), "progress"))
   locked <- req$operation %in% c("restore", "restore_exact")
   setup <- req$operation == "setup"
-  if (!locked && !setup) options(renvvv.provision_renv = FALSE)
+  worker <- locked || setup || req$operation %in% c("populate", "restore_relaxed")
+  if (req$operation %in% c("install", "update", "prewarm", "restore_and_update")) {
+    options(renvvv.cli.tools = tools)
+    # Cache path eligibility can need fs before the worker is selected.
+    if (!isTRUE(req$check)) requireNamespace("fs", quietly = TRUE)
+  } else if (!worker) options(renvvv.provision_renv = FALSE)
   repos <- unlist(req$repos)
   if (!is.null(repos)) {
     Sys.unsetenv("RENV_CONFIG_REPOS_OVERRIDE")
@@ -234,8 +239,12 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
       stop("This renvvv tool library cannot find saved profiles under RENV_PATHS_RENV. ",
            "Install the matching tool library or specify --profile.")
     }
-    profile <- renvvv:::.provision_profile(project, req$profile)
-    Sys.setenv(RENV_PROFILE = profile)
+    if (exists(".scope_profile", asNamespace("renvvv"), inherits = FALSE)) {
+      profile <- renvvv:::.scope_profile(project, req$profile)
+    } else {
+      profile <- renvvv:::.provision_profile(project, req$profile)
+      Sys.setenv(RENV_PROFILE = profile)
+    }
   }
   if ((setup || req$operation == "upgrade") &&
       !paste0("renv3_", req$operation) %in% getNamespaceExports("renvvv")) {
@@ -277,9 +286,8 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
       on.exit(if (!file.exists(selector)) writeBin(saved, selector), add = TRUE)
     }
   }
-  # The isolated restore worker needs the installed copy of renvvv. Other
-  # operations, including snapshots, inspect only the ambient libraries.
-  if (!locked && !setup) .libPaths(ambient)
+  # Keep private tools out of native package resolution and inventory.
+  if (!worker) .libPaths(ambient)
   library <- req$library
   target <- list(project = project, library = library)
   if (setup_snapshot) target$snapshot <- snapshot
@@ -289,6 +297,24 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
     if (length(req$extra)) target$extra <- as.character(req$extra)
   }
   backend <- if (is.null(req$backend)) "auto" else req$backend
+  # Leave policy validation and precedence to R. Never silently discard a
+  # requested constraint when the selected tool library predates its API.
+  rules <- req[intersect(c("packages", "exclude", "skip", "limit", "limits", "pins"), names(req))]
+  if (!is.null(req$policy)) {
+    if (!utils::file_test("-f", req$policy)) stop("Expected an existing --policy JSON file.")
+    policy <- tryCatch(jsonlite::read_json(req$policy, simplifyVector = FALSE),
+                       error = function(e) stop("Cannot parse the --policy JSON file."))
+    if (!is.list(policy) || is.null(names(policy))) stop("Expected a JSON object in --policy.")
+    rules$policy <- policy
+  }
+  invoke <- function(fun, args) {
+    if (length(setdiff(names(rules), names(formals(fun)))) ||
+        (!"policy" %in% names(formals(fun)) &&
+         (!is.null(rules$skip) || file.exists(file.path(project, "renvvv.json"))))) {
+      stop("Install a matching renvvv tool library for these package rules.")
+    }
+    do.call(fun, c(args, rules))
+  }
   result <- switch(req$operation,
     doctor = {
       versions <- lapply(c(renv = "renv", renvvv = "renvvv", jsonlite = "jsonlite", pak = "pak"),
@@ -312,7 +338,7 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
     status = .inventory(project, library, profile, isTRUE(req$check_load), ambient),
     cache_list = list(status = "complete", entries = renvvv::renv3_cache_list(req$packages)),
     snapshot = {
-      result <- renvvv::renv3_snapshot(project, library, req$packages, profile)
+      result <- invoke(renvvv::renv3_snapshot, c(target, list(profile = profile)))
       result$libraries <- I(result$libraries)
       result$omitted <- as.list(result$omitted)
       result
@@ -322,20 +348,13 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
       lock <- renv::paths$lockfile(project = project)
       if (!utils::file_test("-f", lock)) stop("Restore requires a lockfile: ", lock)
       pin <- renv::lockfile_read(lock)$Packages[["renv"]]
-      if (!is.null(req$packages)) {
-        if (!"packages" %in% names(formals(renvvv::renv3_restore_exact))) {
-          stop("Install a matching renvvv tool library for subset restore.")
-        }
-        target$packages <- req$packages
-        target$exclude <- req$exclude
-      }
       result <- if (req$operation == "restore_exact") {
         target$git_sources <- unlist(req$git_sources)
-        do.call(renvvv::renv3_restore_exact, target)
+        invoke(renvvv::renv3_restore_exact, target)
       } else {
-        args <- list(args_restore = target, skip = "renv", details = TRUE)
+        args <- list(args_restore = target, details = TRUE)
         args$git_sources <- unlist(req$git_sources)
-        do.call(renvvv::renv3_restore, args)
+        invoke(renvvv::renv3_restore, args)
       }
       result$lockfile <- lock
       if (!is.null(pin) && is.null(result$renv_pin)) {
@@ -347,25 +366,28 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
     populate = {
       target$details <- TRUE
       target$bioc <- req$bioc
-      do.call(renvvv::renv3_populate, target)
+      invoke(renvvv::renv3_populate, target)
     },
-    restore_and_update = renvvv::renv3_restore_and_update(
+    restore_and_update = invoke(renvvv::renv3_restore_and_update, list(
       args_restore = target, args_update = target, args_install = target, details = TRUE
-    ),
-    install = renvvv::renv3_install(req$packages, args_install = target,
-                                    backend = backend, details = TRUE),
-    update = if (isTRUE(req$check)) {
-      renvvv::renv3_update(args_update = target, backend = backend, check = TRUE)
-    } else {
-      renvvv::renv3_update(args_update = target, args_install = target,
-                           backend = backend, details = TRUE)
+    )),
+    install = invoke(renvvv::renv3_install, list(args_install = target, backend = backend, details = TRUE)),
+    update = {
+      args <- list(args_update = target, backend = backend)
+      if (isTRUE(req$check)) args$check <- TRUE else {
+        args$args_install <- target
+        args$details <- TRUE
+      }
+      invoke(renvvv::renv3_update, args)
     },
     prewarm = renvvv::renv3_prewarm(project = project, backend = backend),
-    init = renvvv::renv3_init(project, snapshot = isTRUE(req$snapshot), details = TRUE),
-    setup = do.call(renvvv::renv3_setup, c(target, list(
+    init = invoke(renvvv::renv3_init, list(project = project, snapshot = isTRUE(req$snapshot), details = TRUE)),
+    setup = invoke(renvvv::renv3_setup, c(target, list(
       upgrade = req$upgrade, update = isTRUE(req$update), repos = repos, details = TRUE
     ))),
-    upgrade = renvvv::renv3_upgrade(project, version = req$upgrade, repos = repos, details = TRUE),
+    upgrade = invoke(renvvv::renv3_upgrade, list(
+      project = project, version = req$upgrade, repos = repos, details = TRUE
+    )),
     stop("Unsupported operation.")
   )
   if (setup) {

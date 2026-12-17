@@ -461,7 +461,7 @@ test_that("excluding Git leaves pins skipped without consulting the remote", {
                                              Source = "GitHub", RemoteType = "github",
                                              RemoteUsername = "org", RemoteRepo = "locked",
                                              RemoteSha = strrep("a", 40))))
-  result <- renvvv_restore(github = FALSE, binary_policy = "exact", details = TRUE,
+  result <- renvvv_restore(skip = "locked", binary_policy = "exact", details = TRUE,
                            args_restore = list(project = sb$project, library = sb$library, lockfile = lock))
   expect_identical(result$packages[[1L]]$acquisition, "skipped")
   expect_identical(result$attempts, 0L)
