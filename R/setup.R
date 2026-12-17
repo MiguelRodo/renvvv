@@ -395,9 +395,12 @@ renvvv_setup <- renv3_setup
     changed <- Filter(function(pkg) {
       old <- original$Packages[[pkg]]
       if (is.null(old)) return(TRUE)
-      installed <- .provision_installed(pkg, source(pkg))
-      !identical(old$Version, installed$version) ||
-        (.policy_git(old) && !identical(.provision_identity(old)$commit, installed$commit))
+      desc <- .provision_description(pkg, source(pkg))
+      if (!identical(old$Version, desc$Version)) return(TRUE)
+      if (.policy_git(old) &&
+          !identical(.provision_identity(old)$commit, .provision_identity(desc)$commit)) return(TRUE)
+      .status_source(file.path(source(pkg), pkg), old, original, unlist(desc),
+                     identity_only = TRUE) == "different"
     }, packages)
     if (!identical(.setup_lock_state(path), baseline)) stop("Lockfile changed during setup.")
     status <- if (length(verify$unresolved)) "partial" else "complete"
