@@ -694,6 +694,10 @@
             .binary_providers(repositories, bioc, explicit = !is.null(override))
           })
           providers <- discover()
+          # Keep every version and the original order for retries and ties.
+          providers$indexes <- lapply(providers$indexes, function(index) {
+            index[index[, "Package"] %in% names(records), , drop = FALSE]
+          })
         }
         selected <- providers
       }
