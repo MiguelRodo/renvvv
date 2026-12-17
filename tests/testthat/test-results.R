@@ -233,7 +233,7 @@ test_that("combined results retain both phases, git changes, and failed updates"
   expect_identical(tools::md5sum(lock), original)
 
   unavailable <- suppressMessages(renvvv_update(backend = NULL,
-    args_update = list(library = target), skip = setdiff(packages, "resultgone"),
+    args_update = list(library = target), packages = "resultgone",
     prefer_binaries = FALSE, details = TRUE
   ))
   gone <- .result_rows(unavailable)$resultgone
@@ -452,14 +452,15 @@ test_that("updates ignore repository labels but still require the candidate vers
     },
     .package = "renv"
   )
-  update <- function(skip) suppressMessages(renvvv_update(backend = NULL,
-    args_update = list(library = target), skip = skip,
+  # These legacy installer fixtures select roots. Hard skips require staging.
+  update <- function(roots) suppressMessages(renvvv_update(backend = NULL,
+    args_update = list(library = target), packages = roots,
     prefer_binaries = FALSE, details = TRUE
   ))
 
   # The requested version installed under another repository label, and a
   # package without a candidate in a readable index: both succeed.
-  ok <- update(c("labelstuck", "labelgithub"))
+  ok <- update(c("labelmoved", "labelgone"))
   rows <- .result_rows(ok)
   expect_identical(rows$labelmoved$outcome, "updated")
   expect_identical(rows$labelmoved$after$version, "2.0")
@@ -468,7 +469,7 @@ test_that("updates ignore repository labels but still require the candidate vers
   expect_identical(ok$status, "complete")
 
   # Same version under another label is not an update; another source fails.
-  bad <- update(c("labelmoved", "labelgone"))
+  bad <- update(c("labelstuck", "labelgithub"))
   rows <- .result_rows(bad)
   expect_identical(rows$labelstuck$outcome, "failed")
   expect_identical(rows$labelstuck$reason,
@@ -492,7 +493,7 @@ test_that("updates ignore repository labels but still require the candidate vers
     },
     .package = "renv"
   )
-  relabelled <- suppressWarnings(update(setdiff(packages, "labelstuck")))
+  relabelled <- suppressWarnings(update("labelstuck"))
   row <- .result_rows(relabelled)$labelstuck
   expect_identical(row$after$source, "RSPM")
   expect_false(row$outcome %in% c("updated", "failed"))

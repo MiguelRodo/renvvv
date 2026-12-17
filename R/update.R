@@ -225,14 +225,14 @@ renv3_update <- function(packages = NULL, exclude = NULL, skip = NULL,
     if (prefer_cache || biocmanager_install || transactional) stop("Package constraints require staged update.")
     if (is.null(backend)) backend <- "native"
   }
-  if (!is.null(target_lock)) path <- .policy_apply_pins(target_lock)
+  if (!is.null(target_lock)) lock_args$lockfile <- .policy_apply_pins(target_lock)
   if (check) {
     args <- .update_target_args(args_update, args_install)
     worker_repos <- NULL
     if (missing_lock) {
       records <- .update_installed_records(args)
     } else {
-      lock_args$lockfile <- .recovery_lock(list(lockfile = path))
+      lock_args$lockfile <- .recovery_lock(lock_args)
       records <- .update_lock_records(lock_args)
       # A worker may use the lock repositories instead of this session's.
       # Do not load pak or start a provisioner to decide eligibility.
@@ -276,10 +276,7 @@ renv3_update <- function(packages = NULL, exclude = NULL, skip = NULL,
   args_update$lockfile <- NULL
   lock_packages <- if (missing_lock) {
     .update_installed_records(args_update)
-  } else if (!is.null(backend) || isTRUE(details) || explicit || file.exists(path)) {
-    if (is.list(path) || file.exists(path)) {
-      lock_args$lockfile <- if (is.list(path)) path else renv::lockfile_read(path)
-    }
+  } else if (!is.null(backend) || isTRUE(details) || explicit || !is.null(target_lock)) {
     .update_lock_records(lock_args)
   } else {
     .renv_lockfile_read_pkgs()
