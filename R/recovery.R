@@ -2292,7 +2292,8 @@ renvvv_prewarm <- renv3_prewarm
         confirmed <<- union(confirmed, name)
         # Private named refs have Git evidence and commit pins match in full.
         if (completed && same(name) && .update_enterprise(record) &&
-            !identical(record$RemoteRef, "HEAD")) {
+            (!identical(record$RemoteRef, "HEAD") ||
+             read.dcf(file.path(stage, name, "DESCRIPTION"), fields = "RemoteRef")[1L, 1L] != "HEAD")) {
           .provision_note(report, name, "current", TRUE)
         }
       } else {
