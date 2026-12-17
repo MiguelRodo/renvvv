@@ -531,9 +531,7 @@ renvvv_setup <- renv3_setup
     fresh <- .snapshot_origins(fresh, library, verify$system)
     candidate <- if (is.null(original)) fresh else original
     for (pkg in safe) {
-      record <- fresh$Packages[[pkg]]
-      pin <- rules$identities[[pkg]]
-      if (!is.null(pin$sha256)) record$SHA256 <- pin$sha256
+      record <- .snapshot_checksums(fresh$Packages[[pkg]], rules$identities[[pkg]])
       # A new mirror must not redirect a retained record sharing its label.
       if (identical(record$Source, "Repository")) {
         url <- .recovery_record_repository(record, unlist(fresh$R$Repositories))

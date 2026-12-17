@@ -144,6 +144,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
           next
         }
       }
+      snapshot$Packages[[pkg]] <- .snapshot_checksums(snapshot$Packages[[pkg]], rules$identities[[pkg]])
       deps <- tryCatch(.snapshot_dependencies(pkg, snapshot$Packages[[pkg]], library),
                        error = identity)
       if (inherits(deps, "error")) {
@@ -476,13 +477,22 @@ renvvv_snapshot <- renv3_snapshot
   unique(problems)
 }
 
+# renv can omit verified archive evidence when regenerating a record.
+.snapshot_checksums <- function(record, pin) {
+  if (!is.null(pin$sha256)) record$SHA256 <- pin$sha256
+  if (!is.null(pin$md5)) record$MD5sum <- pin$md5
+  record
+}
+
 .snapshot_validate <- function(path, records) {
   candidate <- renv::lockfile_read(path)
   valid <- function(pkg) {
     row <- candidate$Packages[[pkg]]
     identical(row$Package, pkg) && is.character(row$Version) &&
       nzchar(row$Version) && identical(row$Version, records[[pkg]]$Version) &&
-      identical(row$Source, records[[pkg]]$Source)
+      identical(row$Source, records[[pkg]]$Source) &&
+      identical(row$SHA256, records[[pkg]]$SHA256) &&
+      identical(row$MD5sum, records[[pkg]]$MD5sum)
   }
   if (!is.character(candidate$R$Version) || !nzchar(candidate$R$Version) ||
       !is.list(candidate$Packages) || !setequal(names(candidate$Packages), names(records)) ||

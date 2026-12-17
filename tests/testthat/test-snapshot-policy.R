@@ -128,3 +128,35 @@ test_that("snapshot retains the resolved private Bioconductor channel of skipped
   fresh$R$Repositories$BioCsoft <- "https://other.invalid/packages/3.21/bioc"
   expect_error(.snapshot_retain(fresh, lock, "privateTool"), "Conflicting Bioconductor")
 })
+
+test_that("standalone publication retains verified archive checksums for the next exact request", {
+  sb <- .recovery_sandbox()
+  repo <- .empty_repo()
+  old <- options(repos = c(CRAN = repo))
+  on.exit(options(old), add = TRUE)
+  sha <- strrep("a", 64)
+  md5 <- strrep("b", 32)
+  record <- list(Package = "demo", Version = "1.0.0", Source = "Repository",
+                 Repository = "CRAN", SHA256 = sha, MD5sum = md5)
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = repo)),
+               Packages = list(demo = record))
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  dir.create(file.path(sb$library, "demo"))
+  desc <- file.path(sb$library, "demo", "DESCRIPTION")
+  writeLines(c("Package: demo", "Version: 1.0.0", "Repository: CRAN", "RemoteType: standard",
+               paste("RemoteRepos:", repo), paste("RemoteArchiveSHA256:", sha),
+               paste("RemoteArchiveMD5sum:", md5)), desc)
+  run <- function() renv3_snapshot(sb$project, sb$library, "demo", pins = list(demo = list(exact = TRUE)))
+  for (i in 1:2) {
+    result <- run()
+    expect_identical(result$status, "complete", info = result$snapshot_error)
+    saved <- renv::lockfile_read(path)$Packages$demo
+    expect_identical(saved$SHA256, sha)
+    expect_identical(saved$MD5sum, md5)
+  }
+  before <- tools::md5sum(path)
+  writeLines(sub(sha, strrep("c", 64), readLines(desc), fixed = TRUE), desc)
+  expect_false(identical(run()$status, "complete"))
+  expect_identical(tools::md5sum(path), before)
+})
