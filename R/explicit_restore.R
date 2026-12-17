@@ -434,9 +434,8 @@ renvvv_restore_exact <- renv3_restore_exact
   } else discovered
   deps <- scan$deps
   issues <- if (!is.null(scan$issue)) c(scan = scan$issue)
-  # Lockless projects without a usable renv reach discovery before .init_worker().
   # A bundled recommendation can only satisfy a compatible project bound.
-  if (is.null(scan$project_packages) && isTRUE(attr(lock, "renvvv.lockless"))) {
+  if (is.null(scan$project_packages)) {
     bounded <- deps[nzchar(deps$Require), , drop = FALSE]
     scan$project_packages <- Filter(function(pkg) {
       !.init_satisfies(.pkg_installed_version(pkg, .Library),
@@ -490,6 +489,14 @@ renvvv_restore_exact <- renv3_restore_exact
       }, FALSE))) {
     return(c(finish(), list(discovered = scan, repos = repos)))
   }
+  # The isolated worker cannot see configured archives. Keep them local
+  # through the same staged restore that protects the project renv.
+  cellar <- NULL
+  if (isTRUE(attr(lock, "renvvv.lockless")) && !.policy_restricted() &&
+      !length(remotes$specs) && any(nzchar(Sys.getenv(c("RENV_PATHS_CELLAR", "RENV_PATHS_LOCAL"))))) {
+    database <- get0("renv_cellar_database", asNamespace("renv"), inherits = FALSE)
+    if (is.function(database)) cellar <- tryCatch(database(project), error = function(e) NULL)
+  }
   index <- NULL
   records <- list()
   pending <- requested
@@ -519,6 +526,9 @@ renvvv_restore_exact <- renv3_restore_exact
       candidate <- list(desc = record)
     } else {
       candidate <- .scan_cached(pkg, library, repos, lock$Bioconductor$Version, acceptable)
+      if (is.null(candidate) && pkg %in% cellar$Package) {
+        candidate <- .scan_cellar(pkg, cellar, acceptable)
+      }
     }
     if (is.null(candidate)) {
       if (is.null(index)) {
@@ -576,7 +586,9 @@ renvvv_restore_exact <- renv3_restore_exact
       unresolved[pkg] <- paste("Incompatible or missing locked dependency", required[conflicts[1L]])
       next
     }
-    if (!remote) {
+    if (!is.null(candidate$path)) {
+      record <- list(Package = pkg, Version = version, Source = "Local", Path = candidate$path)
+    } else if (!remote) {
       record <- list(Package = pkg, Version = version, Source = "Repository", Repository = candidate$repo)
     }
     record$Requirements <- required
@@ -597,6 +609,20 @@ renvvv_restore_exact <- renv3_restore_exact
     result$upgrades[[pkg]] <- .upgrade_bound(result$upgrades[[pkg]], request)
   }
   result
+}
+
+.scan_cellar <- function(pkg, cellar, acceptable) {
+  entries <- cellar[cellar$Package == pkg & endsWith(cellar$Path, ".tar.gz"), , drop = FALSE]
+  versions <- numeric_version(entries$Version, strict = FALSE)
+  for (i in order(versions, decreasing = TRUE, na.last = NA)) {
+    if (!acceptable(entries$Version[i])) next
+    tmp <- tempfile("renvvv-cellar-")
+    if (!dir.create(tmp, mode = "0700")) stop("Cannot stage cellar metadata.")
+    path <- normalizePath(entries$Path[i], winslash = "/")
+    desc <- tryCatch(.source_description(path, pkg, tmp), error = function(e) NULL,
+                     finally = unlink(tmp, recursive = TRUE))
+    if (identical(unname(desc["Version"]), entries$Version[i])) return(list(desc = desc, path = path))
+  }
 }
 
 .scan_cached <- function(pkg, library, repos, bioc, acceptable) {

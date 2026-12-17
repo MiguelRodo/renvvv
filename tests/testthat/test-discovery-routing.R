@@ -124,13 +124,22 @@ test_that("configured cellar archives remain available after a cache miss", {
     .backend_pak_problem = function(...) "no cache integration",
     .backend_engine = function(...) stop("unexpected bootstrap")
   )
-  writeLines("library(dcCellar)", file.path(sb$project, "analysis.R"))
-  result <- renv3_init(sb$project, snapshot = FALSE, details = TRUE, ncpus = 1L)
-  expect_identical(result$status, "complete")
-  expect_identical(result$selected_backend, "native")
-  lib <- renv::paths$library(project = sb$project)
-  expect_identical(.pkg_installed_version("dcCellar", lib), "1.0.0")
-  expect_identical(.recovery_run_fixture(lib, "dcCellar"), "cellar")
+  for (activated in c(TRUE, FALSE)) {
+    sb <- .recovery_sandbox()
+    writeLines("library(dcCellar)", file.path(sb$project, "analysis.R"))
+    if (activated) {
+      dir.create(file.path(sb$project, "renv"))
+      writeLines("# existing project", file.path(sb$project, "renv/activate.R"))
+    }
+    result <- renv3_init(sb$project, snapshot = FALSE, details = TRUE, ncpus = 1L)
+    expect_identical(result$status, "complete")
+    expect_identical(result$selected_backend, "native")
+    lib <- renv::paths$library(project = sb$project)
+    expect_identical(.pkg_installed_version("dcCellar", lib), "1.0.0")
+    expect_identical(.recovery_run_fixture(lib, "dcCellar"), "cellar")
+    expect_false(file.exists(file.path(lib, "renv")))
+    expect_false(file.exists(file.path(sb$project, "renv.lock")))
+  }
 })
 
 test_that("named Bioconductor mirrors and their clients stay out of pak batches", {

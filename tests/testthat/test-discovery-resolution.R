@@ -162,6 +162,12 @@ test_that("a worker solves shared dependencies before the caller reads an index"
     expect_identical(.pkg_installed_version("MASS", target), "99.0")
     expect_identical(.recovery_run_fixture(target, "MASS"), "99.0")
     expect_false(file.exists(file.path(cold$project, "renv.lock")))
+
+    writeLines(c("Type: Project", "Imports: MASS (>= 99.0)"), file.path(sb$project, "DESCRIPTION"))
+    stale <- renv3_populate(sb$project, sb$library, ncpus = 1L)
+    expect_true("MASS" %in% stale$scan$planned)
+    expect_identical(.recovery_run_fixture(sb$library, "MASS"), "99.0")
+    expect_identical(tools::md5sum(path), before)
   }
 
   # Keep the older tarball out of the index used by the cold worker.
@@ -292,7 +298,7 @@ test_that("a staged dependency cannot displace pins or bypass project constraint
   expect_null(check())
 })
 
-test_that("lockless discovery requests recommendations outside the bundled version", {
+test_that("discovery requests recommendations outside the bundled version", {
   skip_if_not("MASS" %in% .snapshot_recommended())
   skip_if(utils::packageVersion("MASS", lib.loc = .Library) >= "99.0")
   sb <- .recovery_sandbox()
@@ -309,4 +315,16 @@ test_that("lockless discovery requests recommendations outside the bundled versi
   }
   expect_length(scan("1.0")$requested, 0L)
   expect_identical(scan("99.0")$records$MASS$Version, "99.0")
+  attr(lock, "renvvv.lockless") <- NULL
+  lock$Packages$other <- list(Package = "other", Version = "1.0", Source = "Repository",
+                              Repository = "CRAN")
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  expect_length(scan("1.0")$requested, 0L)
+  expect_identical(scan("99.0")$records$MASS$Version, "99.0")
+  expect_identical(tools::md5sum(path), before)
+  lock$Packages$MASS <- list(Package = "MASS", Version = "1.0", Source = "Repository",
+                             Repository = "CRAN")
+  expect_length(scan("99.0")$requested, 0L)
 })
