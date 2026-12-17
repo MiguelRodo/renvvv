@@ -1220,10 +1220,11 @@
     # split into a separate batch. Independent successes can still commit.
     repeat {
       withheld <- Filter(function(pkg) {
-        bound <- policy$upgrades[[pkg]]
-        !identical(bound$client, "DESCRIPTION") &&
-          (!bound$client %in% candidates ||
-           !identical(records[[bound$client]]$Version, bound$candidate))
+        !any(vapply(.upgrade_requests(policy$upgrades[[pkg]]), function(request) {
+          identical(request$client, "DESCRIPTION") ||
+            (request$client %in% candidates &&
+             identical(records[[request$client]]$Version, request$candidate))
+        }, FALSE))
       }, intersect(candidates, names(policy$upgrades)))
       if (!length(withheld)) break
       candidates <- Filter(function(pkg) !any(closure(pkg) %in% withheld), candidates)
@@ -1255,8 +1256,9 @@
           why <- if (length(broken)) paste("would break", paste(broken, collapse = ", ")) else
             "not verified in the target library"
           for (pkg in intersect(replacing, names(policy$upgrades))) {
-            client <- policy$upgrades[[pkg]]$client
-            blocked_upgrades[[client]] <<- list(package = pkg, reason = why)
+            for (client in names(.upgrade_requests(policy$upgrades[[pkg]]))) {
+              blocked_upgrades[[client]] <<- list(package = pkg, reason = why)
+            }
           }
           cli::cli_alert_warning("Rolled back replacement of {.pkg {replacing}}: {why}")
           FALSE
@@ -1379,8 +1381,8 @@
 
   preexisting <- if (!prewarm) packages[!.recovery_absent(file.path(library, packages))]
   eligible <- if (replace) preexisting else {
-    intersect(preexisting, intersect(names(policy$upgrades),
-                                    names(attr(lock, "renvvv.upgrades", exact = TRUE))))
+    requested <- names(attr(lock, "renvvv.upgrades", exact = TRUE))
+    intersect(preexisting, intersect(names(policy$upgrades), closure(requested)))
   }
   if (length(eligible)) {
     current <- state(eligible)
