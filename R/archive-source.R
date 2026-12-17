@@ -113,6 +113,7 @@
     }
     if ((!verify_sources && !pinned) || plan$acquisition[[pkg]] != "source" ||
         .policy_git(record) || !is.null(rec$Path)) next
+    if (pkg %in% names(plan$upgrades)) record <- rec
     origin <- plan$repo_of[[pkg]]
     valid <- function(desc, pkg, path) {
       identical(unname(desc["Package"]), pkg) && identical(unname(desc["Version"]), record$Version) &&

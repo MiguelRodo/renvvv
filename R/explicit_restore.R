@@ -38,8 +38,8 @@
 #'   using installed packages, the renv cache and the lockfile's repository
 #'   indexes. Named Git Remotes are resolved individually with [renv::record()]
 #'   in memory. A failed source blocks its hard dependents. The additional
-#'   pass never replaces an
-#'   installed package, even if its version is incompatible.
+#'   pass may upgrade a repository prerequisite to meet a project or
+#'   client minimum. A failed replacement leaves working packages intact.
 #' @param bioc Optional Bioconductor release, for example `"3.20"`. Only
 #'   population and its relaxed alias can request an in-memory migration.
 #'   By default the locked release is preserved. An explicit change requires
@@ -126,17 +126,28 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
 .populate_discover <- function(args, requirements, pin, result, prefer_binaries, ncpus, details,
                                dev = FALSE, extra = character(), backend = "auto") {
   # Isolate the locked restore from solver repairs triggered by new packages.
-  # Never publish replacements in the second pass, even for transitive deps.
+  # Only a verified minimum can authorise a prerequisite replacement.
   project <- args$project
   lock <- args$lockfile
   if (!.recovery_cache_enabled(project)) {
     old <- options(renv.config.cache.enabled = FALSE)
     on.exit(options(old), add = TRUE)
   }
-  .strategy("Scanning for missing dependencies without replacing installed packages.")
+  .strategy("Scanning for missing dependencies and unmet version requirements.")
   extra <- tryCatch(.restore_scan(project, lock, args$library, dev, extra, requirements$remotes),
                     error = function(e) list(unresolved = c(scan = conditionMessage(e))))
-  if (length(extra$records)) {
+  upgrades <- extra$upgrades
+  deps <- requirements$constraints
+  for (i in which(deps$operator %in% c(">=", ">"))) {
+    pkg <- deps$package[i]
+    if (pkg %in% requirements$remotes$held || !.upgradeable(lock$Packages[[pkg]])) next
+    have <- .pkg_installed_version(pkg, args$library)
+    if (!is.na(have) && !.recovery_version_ok(have, deps$operator[i], deps$version[i])) {
+      upgrades[[pkg]] <- list(package = pkg, client = "DESCRIPTION",
+                              operator = deps$operator[i], version = deps$version[i])
+    }
+  }
+  if (length(extra$records) || length(upgrades)) {
     .strategy("Adding ", length(extra$records), " development requests without snapshotting.")
     args$lockfile$Packages <- c(lock$Packages, extra$records)
     # A newly discovered client can be the first package to require project renv.
@@ -151,18 +162,24 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       if (isTRUE(details)) result$renv_pin <- pin
     }
     attr(args$lockfile, "renvvv.population") <- list(pin = pin)
+    attr(args$lockfile, "renvvv.upgrades") <- upgrades
     additions <- renvvv_restore(
-      args_restore = args, binary_policy = "exact_or_newer", skip = names(lock$Packages),
+      args_restore = args, binary_policy = "exact_or_newer",
+      skip = setdiff(names(lock$Packages), names(upgrades)),
       backend = backend, retain_installed = TRUE,
       prefer_binaries = prefer_binaries, ncpus = ncpus, details = details
     )
     if (isTRUE(details)) {
-      additions$packages <- Filter(function(row) row$package %in% names(extra$records),
-                                    additions$packages)
+      additions$packages <- Filter(function(row) {
+        row$package %in% names(extra$records) ||
+          (row$package %in% names(upgrades) && row$outcome == "substituted")
+      }, additions$packages)
+      changed <- intersect(names(upgrades), vapply(additions$packages, `[[`, "", "package"))
+      result$packages <- Filter(function(row) !row$package %in% changed, result$packages)
       # Provisional requests are not lockfile matches. Keep their attempt
       # identifiers distinct from those of the locked restore.
       additions$packages <- lapply(additions$packages, function(row) {
-        row[c("lockfile", "lockfile_match")] <- list(NULL, NULL)
+        if (!row$package %in% changed) row[c("lockfile", "lockfile_match")] <- list(NULL, NULL)
         if (length(row$attempt_ids)) row$attempt_ids <- I(paste0("scan:", row$attempt_ids))
         row
       })
@@ -171,6 +188,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
         event
       })
       result <- .init_merge(result, additions)
+      if (length(changed) && result$status == "failed") result$status <- "partial"
     }
   }
   if (isTRUE(details)) result <- .remote_failures(result, extra, args$library)
@@ -341,6 +359,7 @@ renvvv_restore_exact <- renv3_restore_exact
   index <- NULL
   records <- list()
   pending <- requested
+  upgrades <- list()
   while (length(pending)) {
     pkg <- pending[1L]
     pending <- pending[-1L]
@@ -397,7 +416,15 @@ renvvv_restore_exact <- renv3_restore_exact
       is.na(have) || (nzchar(hard$operator[i]) &&
         !.recovery_version_ok(have, hard$operator[i], hard$version[i]))
     }, which(required %in% setdiff(names(lock$Packages), "renv")))
-    if (length(conflicts)) {
+    if (length(conflicts) && !remote && all(vapply(conflicts, function(i) {
+      hard$operator[i] %in% c(">=", ">") && .upgradeable(lock$Packages[[required[i]]]) &&
+        !is.na(.pkg_installed_version(required[i], library)) && !required[i] %in% remotes$held
+    }, FALSE))) {
+      for (i in conflicts) {
+        upgrades[[required[i]]] <- list(package = required[i], client = pkg, candidate = version,
+                                         operator = hard$operator[i], version = hard$version[i])
+      }
+    } else if (length(conflicts)) {
       if (any(required[conflicts] %in% remotes$held)) blocked <- union(blocked, pkg)
       unresolved[pkg] <- paste("Incompatible or missing locked dependency", required[conflicts[1L]])
       next
@@ -416,7 +443,9 @@ renvvv_restore_exact <- renv3_restore_exact
     unresolved[clients] <- "Unresolved hard dependency."
     records[clients] <- NULL
   }
-  finish(records)
+  result <- finish(records)
+  result$upgrades <- Filter(function(bound) bound$client %in% names(records), upgrades)
+  result
 }
 
 .scan_cached <- function(pkg, library, repos, bioc, acceptable) {

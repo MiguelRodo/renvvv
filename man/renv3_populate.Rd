@@ -119,8 +119,8 @@ repository packages and their hard dependencies are considered in memory
 using installed packages, the renv cache and the lockfile's repository
 indexes. Named Git Remotes are resolved individually with \code{\link[renv:record]{renv::record()}}
 in memory. A failed source blocks its hard dependents. The additional
-pass never replaces an
-installed package, even if its version is incompatible.}
+pass may upgrade a repository prerequisite to meet a project or
+client minimum. A failed replacement leaves working packages intact.}
 
 \item{bioc}{Optional Bioconductor release, for example \code{"3.20"}. Only
 population and its relaxed alias can request an in-memory migration.

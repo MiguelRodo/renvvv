@@ -82,7 +82,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   if (!is.null(lock)) {
     # A locked runtime dependency on renv must be met by the project, never by the worker.
     pin <- .populate_renv(lock, library, project, project_requires = requirements$renv)
-    .strategy("Restoring locked packages. Only unresolved requests may use compatible newer versions.")
+    .strategy("Restoring locked packages. Retry unresolved requests with compatible prerequisites.")
     phases$restore <- renv3_restore(args_restore = target, skip = c("renv", requirements$remotes$held),
                                    details = TRUE,
                                    prefer_binaries = prefer_binaries, ncpus = ncpus)
