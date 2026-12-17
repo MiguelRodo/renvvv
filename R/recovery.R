@@ -2326,8 +2326,7 @@ renvvv_prewarm <- renv3_prewarm
       if (length(call_args$include) && !batch %in% call_args$include) return(invisible())
       call_args$include <- batch
       record <- lockfile_packages[[batch]]
-      if (.update_enterprise(record) &&
-          (grepl(":", record$RemoteHost) || !identical(record$RemoteRef, "HEAD"))) {
+      if (.update_enterprise(record)) {
         resolved <- .update_enterprise_record(record, args$project)
         if (is.null(resolved) || !.update_github_record_matches(record, resolved)) {
           held[[batch]] <<- "cannot verify the GitHub host, package or ref"

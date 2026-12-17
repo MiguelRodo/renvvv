@@ -284,9 +284,21 @@ test_that("GitHub updates keep the locked host across legacy, pak and native ret
   expect_identical(unique(updates), "owner/dcABefore")
   updates <- installs <- character()
   gh$RemoteHost <- "private.example.org"
+  resolved <- utils::modifyList(gh, list(RemoteRef = "main"))
+  testthat::local_mocked_bindings(
+    .update_git_tip = function(record, ...) gh$RemoteSha,
+    .remote_record = function(project, spec, package) {
+      expect_identical(spec, "github@private.example.org::owner/dcABefore")
+      resolved
+    }
+  )
   run("pak")
   expect_length(updates, 0L)
-  expect_identical(installs, "github@private.example.org::owner/dcABefore@HEAD")
+  expect_identical(installs, list(resolved))
+  installs <- character()
+  resolved$RemoteHost <- "api.github.com"
+  expect_identical(run("native")$packages[[1L]]$outcome, "held_back")
+  expect_length(installs, 0L)
 
   # Native update uses the installed DESCRIPTION, even when the lock disagrees.
   path <- file.path(sb$library, gh$Package)
