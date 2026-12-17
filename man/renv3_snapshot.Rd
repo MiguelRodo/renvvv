@@ -64,7 +64,9 @@ Defaults to minor except for updates (major).}
 \code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
 \code{sha256} (64 hex) and \code{source} (named renv source fields such as
 \code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
-Explicit values can be supplied without a lock.}
+Each field except \code{exact} accepts \code{"locked"} for the original lockfile
+value or an explicit replacement. The preview preserves \code{"locked"}
+until the operation checks the original lock.}
 }
 \value{
 Invisibly, a list with \code{status} (\code{complete}, \code{partial} or \code{failed}),
