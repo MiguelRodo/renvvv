@@ -328,7 +328,13 @@
             grepl("^[0-9a-f]{32}$", basename(dirname(paths)))]
   }), use.names = FALSE)
   candidates <- lapply(paths, function(path) {
-    desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+    # An interrupted cache write must not hide later entries or roots.
+    file <- file.path(path, "DESCRIPTION")
+    if (!file.exists(file)) return(NULL)
+    metadata <- tryCatch(read.dcf(file), error = function(e) NULL, warning = function(w) NULL)
+    if (is.null(metadata) || nrow(metadata) != 1L) return(NULL)
+    desc <- metadata[1L, ]
+    if (!identical(unname(desc["Package"]), unname(pkg))) return(NULL)
     v <- unname(desc["Version"])
     if (!grepl("^[0-9]+([.-][0-9]+)+$", v) ||
         basename(dirname(dirname(path))) != v ||
