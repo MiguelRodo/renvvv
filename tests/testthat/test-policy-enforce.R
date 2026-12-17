@@ -299,3 +299,37 @@ test_that("Bioconductor source pins verify the original release and private chan
   lock$R$Repositories$BioCsoft <- "https://private.invalid/packages/3.20/bioc"
   expect_error(.policy_validate_pins(policy, lock, sb$library), "repository")
 })
+
+test_that("a new dependency edge can reach a verified skipped copy in the target", {
+  sb <- .recovery_sandbox()
+  repo <- .recovery_file_url(sb$root)
+  record <- function(pkg) list(Package = pkg, Version = "1.0", Source = "Repository", Repository = "CRAN")
+  lock <- list(R = list(Repositories = list(CRAN = repo)),
+               Packages = list(dcClient = record("dcClient"), dcDep = record("dcDep")))
+  rules <- .operation_policy("populate", sb$project, sb$library, lock, skip = "dcDep")
+  old <- options(renvvv.package.policy = rules)
+  on.exit(options(old), add = TRUE)
+  add <- function(lib, pkg, version, imports = NULL) {
+    dir.create(file.path(lib, pkg), recursive = TRUE, showWarnings = FALSE)
+    writeLines(c(paste("Package:", pkg), paste("Version:", version), paste("RemoteRepos:", repo),
+                 paste("Built:", paste(paste("R", getRversion()), R.version$platform,
+                                       "today", .Platform$OS.type, sep = "; ")),
+                 if (!is.null(imports)) paste("Imports:", imports)),
+               file.path(lib, pkg, "DESCRIPTION"))
+  }
+  add(file.path(renv::paths$cache(), "dcClient", "1.1", strrep("b", 32)), "dcClient", "1.1",
+      "dcDep (>= 1.0)")
+  plan <- function() .policy_plan(lock, sb$library, "exact_or_newer", FALSE, "dcDep", sb$root)
+  expect_true("dcDep" %in% plan()$blocked)
+  add(sb$library, "dcDep", "1.0")
+  before <- tools::md5sum(file.path(sb$library, "dcDep", "DESCRIPTION"))
+  result <- plan()
+  expect_identical(result$acquisition[["dcDep"]], "installed")
+  expect_identical(result$acquisition[["dcClient"]], "cache")
+  expect_length(result$blocked, 0L)
+  expect_identical(tools::md5sum(names(before)), before)
+  add(sb$library, "dcDep", "0.8")
+  incompatible <- plan()
+  expect_false(identical(incompatible$acquisition[["dcClient"]], "cache"))
+  expect_identical(incompatible$conflicts$dcClient, "dcDep")
+})

@@ -555,6 +555,11 @@
       union(.deps_from_requirements_pkg(records[[pkg]]), deps[[pkg]]$package)
     })
     pending <- pending[.order_by_deps(pending, stats::setNames(edges, names(records)))]
+    # A newer client can introduce a dependency absent from its locked
+    # record. Inspect the target copies first, without acquiring skipped roots.
+    if (length(pending) && !is.null(library)) {
+      pending <- union(intersect(names(records), rules$skip), pending)
+    }
   }
   progress <- .strategy_timer()
   total <- length(pending)
