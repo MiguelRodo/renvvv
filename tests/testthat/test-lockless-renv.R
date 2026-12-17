@@ -7,7 +7,8 @@ test_that("lockless setup verifies project renv for a discovered Git client", {
   writeLines(c("Package: unrelated", "Version: 1.0", "NeedsCompilation: no"),
              file.path(sb$root, "src/contrib/PACKAGES"))
   repos <- c(CRAN = .recovery_file_url(sb$root))
-  remote <- .recovery_git_fixture(imports = "renv (>= 0.17.0)",
+  version <- paste0(utils::packageVersion("renv"), ".9000")
+  remote <- .recovery_git_fixture(imports = paste0("renv (>= ", version, ")"),
                                   namespace = "importFrom(renv, project)")
   old <- Sys.getenv(c("GIT_ALLOW_PROTOCOL", "RENV_PATHS_LIBRARY"), unset = NA)
   on.exit({
@@ -15,16 +16,31 @@ test_that("lockless setup verifies project renv for a discovered Git client", {
     if (any(!is.na(old))) do.call(Sys.setenv, as.list(old[!is.na(old)]))
   }, add = TRUE)
   Sys.setenv(GIT_ALLOW_PROTOCOL = "file", RENV_PATHS_LIBRARY = sb$library)
+  library <- renv::paths$library(project = sb$project)
+  dir.create(library, recursive = TRUE, showWarnings = FALSE)
+  expect_true(file.copy(normalizePath(find.package("renv")), library, recursive = TRUE))
+  desc <- file.path(library, "renv", "DESCRIPTION")
+  writeLines(sub("^Version: .*", paste("Version:", version), readLines(desc)), desc)
+  metadata <- file.path(library, "renv", "Meta", "package.rds")
+  info <- readRDS(metadata)
+  info$DESCRIPTION["Version"] <- version
+  saveRDS(info, metadata)
+  setup <- function(project) {
+    args <- list(project = project, repos = repos, prefer_binaries = FALSE)
+    if ("snapshot" %in% names(formals(renv3_setup))) args$snapshot <- FALSE
+    do.call(renv3_setup, args)
+  }
   writeLines(c("Package: demo", "Version: 1.0", "Imports: dcRemote",
                paste0("Remotes: dcRemote=git::", remote$url, "@", remote$first)),
              file.path(sb$project, "DESCRIPTION"))
-  run <- renv3_setup(sb$project, repos = repos, prefer_binaries = FALSE)
+  run <- setup(sb$project)
   pin <- run$phases$populate$renv_pin
   expect_identical(run$status, "complete", info = paste(unlist(run$phases$verify$unresolved)))
   expect_identical(run$phases$verify$status, "complete")
   expect_identical(pin$action, "present")
   expect_true(is.na(pin$locked))
   expect_match(pin$reason, "unpinned")
+  expect_identical(pin$installed, version)
   expect_identical(pin$installed, .pkg_installed_version("renv", run$library))
   expect_identical(pin$dependents, "dcRemote")
   expect_identical(.recovery_run_fixture(run$library, "dcRemote"), "A")
@@ -34,7 +50,7 @@ test_that("lockless setup verifies project renv for a discovered Git client", {
 
   desc <- file.path(sb$project, "DESCRIPTION")
   writeLines(sub("Imports: dcRemote", "Imports: dcRemote, renv (>= 999.0)", readLines(desc)), desc)
-  failed <- renv3_setup(sb$project, repos = repos, prefer_binaries = FALSE)
+  failed <- setup(sb$project)
   expect_false(failed$status == "complete")
   expect_match(failed$phases$verify$unresolved$renv, "999.0")
   expect_false(file.exists(path))
@@ -48,7 +64,7 @@ test_that("lockless setup verifies project renv for a discovered Git client", {
   writeLines(c("Package: demo", "Version: 1.0", "Imports: dcRemote",
                paste0("Remotes: dcRemote=git::", bad$url, "@", bad$first)),
              file.path(project, "DESCRIPTION"))
-  blocked <- renv3_setup(project, repos = repos, prefer_binaries = FALSE)
+  blocked <- setup(project)
   expect_false(blocked$status == "complete")
   expect_true("dcRemote" %in% names(blocked$phases$verify$unresolved))
   expect_false(dir.exists(file.path(blocked$library, "dcRemote")))
@@ -80,4 +96,30 @@ test_that("an unpinned runtime must be installed and loadable in the target itse
   unlink(file.path(path, "Meta", "nsInfo.rds"))
   writeLines("import(renvvvNonexistentDependency)", file.path(path, "NAMESPACE"))
   expect_identical(check()$action, "blocked")
+})
+
+test_that("a worker rechecks its private copy of a linked project runtime", {
+  skip_if_not_installed("fs")
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  expect_true(file.copy(normalizePath(find.package("renv")), sb$cache, recursive = TRUE))
+  target <- file.path(sb$library, "renv")
+  if (!.recovery_link(file.path(sb$cache, "renv"), target)) skip("Cannot link renv")
+  lock <- list(Packages = list(client = list(Requirements = "renv")))
+  attr(lock, "renvvv.lockless") <- TRUE
+  pin <- .populate_renv(lock, sb$library, sb$project)
+  attr(lock, "renvvv.population") <- list(pin = pin)
+  testthat::local_mocked_bindings(.policy_run = function(lock, ...) {
+    expect_identical(attr(lock, "renvvv.bootstrap")$path, normalizePath(target, winslash = "/"))
+    stop("reached planner")
+  })
+  .provision_keep_renv(sb$library, pin$installed, {
+    expect_false(.recovery_is_link(target))
+    expect_error(.recovery_restore(
+      list(selected = "native"), FALSE, FALSE, 1L, character(), TRUE, FALSE, FALSE,
+      list(library = sb$library, project = sb$project), 1L, FALSE,
+      binary_policy = "exact_or_newer", lock = lock
+    ), "reached planner")
+  })
+  expect_true(.recovery_is_link(target))
 })
