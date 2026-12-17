@@ -399,7 +399,13 @@ in order. A package already loaded in R can differ from the first installation
 on that path. Attaching a package alone adds it to the report without making
 it a project dependency. Only a complete snapshot replaces `renv.lock`.
 Inspect `result$candidate`, `result$omitted` and `result$unresolved` for a
-partial snapshot. A configured renv project still uses its own library.
+partial snapshot.
+
+In a managed project, snapshot and setup prefer the project installation.
+When a required recommended package such as MASS is missing there, they
+can record the copy bundled with R from `.Library`. Version requirements
+still apply. The `all` strategy selects project packages and their dependencies.
+Specify `library` explicitly to restrict snapshot lookup to those paths.
 
 ### Inspect a lock without installing
 

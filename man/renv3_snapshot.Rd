@@ -23,7 +23,8 @@ renvvv_snapshot(
 \item{project}{Existing project directory.}
 
 \item{library}{Existing libraries in search order. Defaults to the selected
-renv library. Ordinary projects without renv setup use \code{.libPaths()}.
+renv library, then R's system library for required recommended packages.
+Explicit paths restrict the search. Ordinary projects use \code{.libPaths()}.
 A lockfile alone does not initialise renv. A configured project with a
 missing library requires an explicit library. The startup check recognises
 standard activation calls and literal renv activation paths without running

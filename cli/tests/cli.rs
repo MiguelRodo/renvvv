@@ -1266,3 +1266,55 @@ fn status_reads_a_relative_branch_lock_with_an_empty_saved_profile() {
         "sibling lock"
     );
 }
+
+#[test]
+fn managed_snapshots_include_only_required_system_recommendations() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("project");
+    fs::create_dir(&path).unwrap();
+    let libraries = root.join("libraries");
+    let fixture = r#"
+        .libPaths(c(commandArgs(TRUE)[1], .libPaths()))
+        stopifnot(file.exists(file.path(.Library, "MASS", "DESCRIPTION")))
+        project <- normalizePath("project", winslash = "/")
+        writeLines(c("Package: demo", "Version: 1.0", "Imports: MASS"), "project/DESCRIPTION")
+        renv::settings$snapshot.type("explicit", project = project)
+        dir.create(renv::paths$library(project = project), recursive = TRUE)
+        cat(read.dcf(file.path(.Library, "MASS", "DESCRIPTION"), "Version")[1, 1])
+    "#;
+    let version = run(
+        isolated(&mut Command::new("Rscript"), root)
+            .env("RENV_PATHS_LIBRARY_ROOT", &libraries)
+            .args(["--vanilla", "-e", fixture])
+            .arg(env::var_os("RENV3_TEST_TOOL_LIBRARY").unwrap()),
+        0,
+    );
+    let snapshot = || {
+        let mut cmd = project(MAIN, root);
+        cmd.env("RENV_PATHS_LIBRARY_ROOT", &libraries)
+            .arg("snapshot");
+        cmd
+    };
+    let first = json(&mut snapshot(), "complete");
+    assert_eq!(first["packages"]["MASS"]["Version"], version.trim());
+    let lock = path.join("renv.lock");
+    let before = fs::read(&lock).unwrap();
+    let second = json(&mut snapshot(), "complete");
+    assert_eq!(first["packages"], second["packages"]);
+    assert_eq!(fs::read(&lock).unwrap(), before);
+    assert!(!fs::read_dir(&path).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("renv-incomplete-")
+    }));
+    json(
+        snapshot()
+            .arg("--library")
+            .arg(first["libraries"][0].as_str().unwrap()),
+        "failed",
+    );
+    assert_eq!(fs::read(&lock).unwrap(), before);
+}
