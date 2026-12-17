@@ -102,7 +102,9 @@ movement limits preserve pins.
 Only an explicit upgrade can change an existing project renv pin.
 A skip or identity pin on renv blocks both standalone and setup upgrades.
 To allow only a patch change, use `renv3 upgrade stable --limit renv=patch`
-or `renvvv::renv3_upgrade(limits = c(renv = "patch"))`. Setup checks
+or `renvvv::renv3_upgrade(limits = c(renv = "patch"))`. If the latest
+stable release is outside that limit, the upgrade can stop. Specify a
+permitted release explicitly to select an older patch. Setup checks
 renv protections across all requested phases before upgrading.
 
 ## Save project and profile rules

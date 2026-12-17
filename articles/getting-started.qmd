@@ -200,12 +200,34 @@ the R result or the JSON report from `renv3 setup --json`.
 | `policy_compliance` | Did it satisfy mandatory package rules? |
 | `snapshot_outcome` | What happened to the lockfile? |
 
-A permitted substitution can give you a working environment with
-different versions. To reproduce a locked analysis, run
-`renv3 restore --exact` or `renvvv::renv3_restore_exact()` in a separate
-library and review the [verification limits](provisioning.qmd#verification-and-limits).
-Exact restore requires a lockfile, skips discovery and can downgrade
-installed packages.
+## Test exact restoration in a separate library
+
+A permitted substitution can leave a working environment that differs from
+the original lock. Exact restore can downgrade packages. To protect your
+working library, choose a fresh target and use a checkout with the lockfile
+you want to reproduce. If setup already changed the lock, use a separate
+checkout of the original revision.
+
+From the project directory in a POSIX shell, run
+
+```sh
+scratch=$(mktemp -d) && renv3 restore --exact --library "$scratch"
+```
+
+In R, reuse the same `project` path as above or point it at the separate
+checkout before restoring.
+
+```r
+scratch <- tempfile("renv3-check-")
+stopifnot(dir.create(scratch))
+locked <- renvvv::renv3_restore_exact(project = project, library = scratch)
+locked$status
+locked$lockfile_fidelity
+```
+
+Exact restore requires a lockfile and skips discovery. Review
+[verification limits](provisioning.qmd#verification-and-limits) before
+relying on the result.
 
 ## Choose what to do next
 

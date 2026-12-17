@@ -36,8 +36,20 @@ writers can publish different code with the same DESCRIPTION hash.
 After a failed source install, a public repository package can have the
 same name and version as a pinned Git dependency. Check each requested
 package's final `outcome` and `reason` in `packages`, then inspect
-`attempt_log` for earlier errors. To verify a Git pin, replace
-`owner/repo@ref` with your Git reference and request a source install in R.
+`attempt_log` for earlier errors.
+
+If a Git commit is recorded in your lockfile, use
+`renvvv::renv3_restore_exact(packages = "privateTools")` with the locked
+package name. See [testing in a separate library](getting-started.qmd#test-exact-restoration-in-a-separate-library)
+to protect your working installation.
+
+The direct Git example below is for an install without skips, hard pins
+or explicit movement limits. Even a saved `"limit": "minor"` applies.
+With those restrictions, direct installation requires package names
+and rejects Git references and the explicit `type` argument before
+installing anything. Keep your protections and use the locked package
+route when applicable. For an unconstrained install, replace
+`owner/repo@ref` with the trusted Git reference.
 
 ```r
 result <- renvvv::renv3_install(
