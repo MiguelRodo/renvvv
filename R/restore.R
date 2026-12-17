@@ -134,7 +134,9 @@
 #' for their dependencies. For example, a newer cached vctrs can use a newer
 #' rlang selected in the same pass. The planner revisits candidates when a
 #' prerequisite changes. Publication still requires a compatible, loadable
-#' dependency set. Exact successes and Git pins stay fixed in the second pass.
+#' dependency set. The second pass keeps Git pins and can move a verified
+#' prerequisite only when needed to repair a blocked request. Strict restoration
+#' keeps every locked identity.
 #' Verified, permitted substitutions count toward `complete` and change
 #' `lockfile_fidelity` to `different` when all pins can be assessed.
 #'

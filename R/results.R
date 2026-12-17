@@ -268,6 +268,9 @@ NULL
     source <- NA_character_
   }
   commit <- field("RemoteSha")
+  # renv can put the package version in RemoteSha for repository records.
+  if (identical(commit, field("Version")) &&
+      tolower(field("RemoteType")) %in% c("standard", "repository")) commit <- NA_character_
   if (is.na(commit)) commit <- field("GithubSHA1")
   list(version = field("Version"), source = source, commit = commit)
 }

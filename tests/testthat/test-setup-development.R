@@ -138,3 +138,26 @@ test_that("snapshot.dev verifies and records installed suggestions without reque
   }
   expect_setequal(names(renv::lockfile_read(path)$Packages), c("dcABefore", "dcZAfter"))
 })
+
+test_that("a failing custom snapshot selector does not prevent setup verification", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.pak.enabled = FALSE,
+                 renv.snapshot.filter = function(project) stop("cannot discover"))
+  on.exit(options(old), add = TRUE)
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  renv::settings$snapshot.type("custom", project = sb$project)
+  for (snapshot in c(FALSE, TRUE)) {
+    result <- renv3_setup(sb$project, sb$library, prefer_binaries = FALSE,
+                          snapshot = snapshot, details = TRUE)
+    expect_identical(result$phases$verify$status, "complete")
+    expect_true("dcABefore" %in% result$phases$verify$packages_verified)
+    if (snapshot) expect_identical(result$phases$snapshot$status, "failed")
+    else expect_identical(result$status, "complete")
+    expect_identical(tools::md5sum(path), before)
+  }
+})

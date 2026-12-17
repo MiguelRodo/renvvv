@@ -261,19 +261,21 @@ test_that("independent real cache hits survive an invalid batch offline", {
   Sys.setenv(RENV_PATHS_LOCKFILE = lockfile)
   renv::lockfile_write(list(Packages = list(cacheaadd = list(
     Package = "cacheaadd", Version = "99.0.0",
+    RemoteType = "standard", RemoteSha = "99.0.0",
     Source = "Repository", Repository = "CRAN"
   ))), file = lockfile)
   original_lockfile <- tools::md5sum(lockfile)
   output <- capture.output(
     testthat::with_mocked_bindings(
-      renvvv_restore(
-        prefer_cache = TRUE, prefer_binaries = FALSE,
+      recovered <- renvvv_restore(
+        prefer_cache = TRUE, prefer_binaries = FALSE, details = TRUE,
         args_restore = list(library = target)
       ),
       .check_renv_activation = function() NULL
     ),
     type = "message"
   )
+  expect_identical(recovered$status, "complete")
   expect_match(paste(output, collapse = "\n"),
                "cacheaadd: version 99.0.0 -> 1.0.0", fixed = TRUE)
   expect_identical(tools::md5sum(lockfile), original_lockfile)

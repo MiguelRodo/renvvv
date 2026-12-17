@@ -359,7 +359,6 @@ test_that("a standalone snapshot distinguishes the current library from a restor
   expect_identical(row$ambient$version, snap$packages$cli$Version)
   expect_identical(row$ambient$library, .libPaths()[1L])
   expect_identical(renv3_status(sb$project, sb$library)$library_context, "explicit")
-  unlink(template)
   expect_identical(renv3_status(sb$project, profile = "work")$library_context, "project")
   expect_identical(tools::md5sum(snap$lockfile), lock)
   expect_false(dir.exists(status$restore_target))

@@ -227,9 +227,8 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   snapshot_dev <- is.function(renv::settings$snapshot.dev) && renv::settings$snapshot.dev(project = project)
   if (dir.exists(library) && (snapshot_dev || type %in% c("all", "custom"))) {
     snapshot_roots <- tryCatch(.setup_snapshot_roots(project, library, type, snapshot_dev), error = identity)
-    if (inherits(snapshot_roots, "error")) {
-      if (!snapshot) stop(snapshot_roots)
-    } else {
+    # A selection error belongs to publication. Still verify the requested environment.
+    if (!inherits(snapshot_roots, "error")) {
       installed <- if (type == "all") snapshot_roots else {
         intersect(snapshot_roots, .snapshot_requests(project, library, NULL, "all", FALSE))
       }
