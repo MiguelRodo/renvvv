@@ -825,6 +825,9 @@ fn summary(result: &Value) -> String {
         lines.push(format!("{} records", records.len()));
     } else if let Some(rows) = result["packages"].as_array() {
         if operation == "status" {
+            if result["library_context"] == "standalone_lock" {
+                lines.push("Checking the restore target. Ordinary R libraries are shown separately. Use --library DIR to check one.".into());
+            }
             if let Some(comparison) = result["comparison"].as_str() {
                 lines.push(format!(
                     "Comparison  {comparison}  R {}  locked {}  source availability not checked",
@@ -851,6 +854,12 @@ fn summary(result: &Value) -> String {
                         "no"
                     }
                 );
+                if let Some(version) = row["ambient"]["version"].as_str() {
+                    line.push_str(&format!(
+                        "  ordinary R {version} in {}",
+                        human(&row["ambient"]["library"])
+                    ));
+                }
                 if let Some(version) = row["version_match"].as_str() {
                     line.push_str(&format!(
                         "  {version}  source {}  dependencies {}  load {}",

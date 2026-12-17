@@ -49,10 +49,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   Sys.setenv(RENV_PROFILE = profile)
   target <- renv::paths$lockfile(project = project)
   default <- renv::paths$library(project = project)
-  managed <- nzchar(profile) || identical(project, renv::project()) ||
-    nzchar(Sys.getenv("RENV_PATHS_LIBRARY")) || !.recovery_absent(default) ||
-    !.recovery_absent(dirname(renv::paths$settings(project = project))) ||
-    .snapshot_activation(project)
+  managed <- .project_managed(project, profile, default)
   use_system <- managed && is.null(library)
   if (is.null(library)) library <- if (managed) default else .libPaths()
   .unify_validate_strings(library, "Library")
@@ -201,6 +198,14 @@ renvvv_snapshot <- renv3_snapshot
 
 # A checkout may retain the startup hook but lack its renv directory.
 # Never source project code to decide which library to use.
+# A standalone lock and shared container storage defaults do not activate a project.
+.project_managed <- function(project, profile, default) {
+  nzchar(profile) || identical(project, renv::project()) ||
+    nzchar(Sys.getenv("RENV_PATHS_LIBRARY")) || !.recovery_absent(default) ||
+    !.recovery_absent(dirname(renv::paths$settings(project = project))) ||
+    .snapshot_activation(project)
+}
+
 .snapshot_activation <- function(project) {
   path <- file.path(project, ".Rprofile")
   if (!file.exists(path)) return(FALSE)

@@ -1459,3 +1459,37 @@ fn managed_snapshots_include_only_required_system_recommendations() {
     );
     assert_eq!(fs::read(&lock).unwrap(), before);
 }
+
+#[test]
+fn standalone_status_separates_ambient_packages_from_the_restore_target() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let ambient = root.join("ordinary");
+    json(
+        project(MAIN, root)
+            .args(["restore", "--exact", "--library"])
+            .arg(&ambient),
+        "complete",
+    );
+    let path = root.join("project");
+    fs::remove_file(path.join("renv.lock")).unwrap();
+    fs::write(path.join("analysis.R"), "library(cliFixture)").unwrap();
+    let command = || {
+        let mut cmd = project(MAIN, root);
+        cmd.env("R_LIBS", &ambient);
+        cmd
+    };
+    json(command().arg("snapshot"), "complete");
+    let lock = fs::read(path.join("renv.lock")).unwrap();
+    let result = json(command().arg("status"), "complete");
+    assert_eq!(result["library_context"], "standalone_lock", "{result}");
+    let row = &result["packages"][0];
+    assert_eq!(row["package"], "cliFixture");
+    assert_eq!(row["version_match"], "missing");
+    assert_eq!(row["ambient"]["version"], "1.2.3");
+    let text = run(command().arg("status"), 0);
+    assert!(text.contains("ordinary R 1.2.3"), "{text}");
+    assert_eq!(fs::read(path.join("renv.lock")).unwrap(), lock);
+    assert!(!path.join("renv").exists());
+}

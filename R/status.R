@@ -8,12 +8,15 @@
 #' @param library Existing library directories in search order. By default,
 #'   inspect the renv restore target even if absent, including for a standalone
 #'   lockfile. Use \code{.libPaths()} by default only when there is no lockfile,
-#'   profile, library path configuration, target directory or renv directory.
+#'   profile, explicit project library, activation or renv infrastructure.
 #' @param check_load If TRUE, probe installed locked or discovered packages
 #'   in separate R processes. Use this only with trusted packages. Their load
 #'   hooks can execute arbitrary code. Defaults to FALSE.
 #' @return Invisibly a list with inspection status, R versions, comparison
-#'   evidence per package and unresolved issues. Source availability is
+#'   evidence per package and unresolved issues. `library_context` distinguishes
+#'   the restore target, explicit and ordinary libraries. For a standalone lock
+#'   each row's `ambient` shows the first matching ordinary installation. This
+#'   is inventory evidence only. Use `library = .libPaths()` to check it. Source availability is
 #'   untested. The overall comparison can be unverified, incomplete or no_lock.
 #' @examples
 #' \dontrun{
@@ -35,14 +38,24 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   lock <- if (file.exists(file)) renv::lockfile_read(file)
   target <- renv::paths$library(project = project)
   if (is.null(library)) {
-    configured <- any(nzchar(Sys.getenv(c("RENV_PATHS_LIBRARY", "RENV_PATHS_LIBRARY_ROOT",
-                                          "RENV_PATHS_RENV"))))
-    library <- if (!configured && !nzchar(profile) && is.null(lock) && !dir.exists(target) &&
-                   !dir.exists(file.path(project, "renv"))) .libPaths() else target
+    managed <- .project_managed(project, profile, target)
+    context <- if (managed) "project" else if (is.null(lock)) "ambient" else "standalone_lock"
+    library <- if (context == "ambient") .libPaths() else target
   } else {
+    context <- "explicit"
     .unify_validate_strings(library, "library")
     if (!length(library) || any(!dir.exists(library))) stop("Expected existing status libraries.")
     library <- unique(normalizePath(library, winslash = "/", mustWork = TRUE))
+  }
+  # A lock alone cannot distinguish a copied project from a standalone
+  # snapshot. Report both views without mixing their dependency checks.
+  ambient <- if (context == "standalone_lock") .libPaths()
+  available <- function(pkg) {
+    if (!length(ambient) || !grepl("^[A-Za-z][A-Za-z0-9.]*$", pkg)) return(NULL)
+    path <- find.package(pkg, lib.loc = ambient, quiet = TRUE)
+    if (!length(path)) return(NULL)
+    lib <- dirname(path[1L])
+    list(library = lib, version = .pkg_installed_version(pkg, lib))
   }
   installed <- utils::installed.packages(lib.loc = library, noCache = TRUE)
   in_inventory <- function(desc, pkg, path) {
@@ -118,7 +131,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
         load <- if (loaded) "loadable" else "failed"
       }
     }
-    list(package = pkg, installed = version, locked = rec$Version,
+    list(package = pkg, installed = version, locked = rec$Version, ambient = available(pkg),
          discovered = pkg %in% discovered,
          version_match = .status_version(version, rec$Version, !is.null(rec)),
          source_match = source, requirements = dependencies, blocked_by = I(blockers),
@@ -136,6 +149,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   comparison <- if (is.null(lock)) "no_lock" else if (length(issues) || any(failed) ||
     (!is.null(r) && !identical(r, current))) "incomplete" else "unverified"
   invisible(list(status = "complete", comparison = comparison, libraries = I(library),
+                 library_context = context, restore_target = target, ambient_libraries = I(ambient),
                  lockfile = if (!is.null(lock)) file, profile = profile, packages = rows,
                  r = list(current = current, locked = r), issues = issues))
 }

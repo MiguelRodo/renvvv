@@ -493,6 +493,12 @@ source availability. For trusted packages use
 separate processes. See the [disposable restore recipe](cli/README.md#check-a-collaborators-environment)
 for cold and warm verification without changing the working library.
 
+In the development build a standalone lock reports both the restore target
+and the first ordinary installation of each requested package. A missing
+target stays visible on a clean checkout. Use
+`renv3_status(project, library = .libPaths())` to assess the same search path
+as a standalone snapshot.
+
 ### Install a binary and record it for later
 
 Use a trusted publisher with a schema 1 `releases.json` on its default
