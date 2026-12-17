@@ -292,7 +292,11 @@ fn status_and_doctor_leave_the_project_untouched() {
     );
     json(project(MAIN, root).arg("restore"), "error");
     json(project(MAIN, root).args(["restore", "--exact"]), "error");
-    for args in [&["populate"][..], &["restore", "--relaxed"]] {
+    for args in [
+        &["populate"][..],
+        &["populate", "--packages", "cliFixture"],
+        &["restore", "--relaxed"],
+    ] {
         let err = json(
             project(MAIN, root).args(args).args(["--bioc", "3.20"]),
             "error",
@@ -377,7 +381,11 @@ fn discovery_commands_use_verified_pak_engine() {
         eprintln!("Skipping pak discovery without RENVVV_TEST_PAK_ENGINE");
         return;
     };
-    for args in [&["populate"][..], &["restore", "--relaxed"]] {
+    for args in [
+        &["populate"][..],
+        &["populate", "--packages", "cliFixture"],
+        &["restore", "--relaxed"],
+    ] {
         let dir = tempdir().unwrap();
         let root = dir.path();
         restore_fixture(root, &["discovery"]);
