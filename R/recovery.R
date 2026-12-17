@@ -2200,6 +2200,17 @@ renvvv_prewarm <- renv3_prewarm
       }
       if (length(call_args$include) && !batch %in% call_args$include) return(invisible())
       call_args$include <- batch
+      record <- lockfile_packages[[batch]]
+      if (.update_enterprise(record) &&
+          (grepl(":", record$RemoteHost) || !identical(record$RemoteRef, "HEAD"))) {
+        resolved <- .update_enterprise_record(record, args$project)
+        if (is.null(resolved) || !.update_github_record_matches(record, resolved)) {
+          held[[batch]] <<- "cannot verify the GitHub host, package or ref"
+          cli::cli_alert_warning("Held back: {.pkg {batch}} ({held[[batch]]})")
+          return(invisible())
+        }
+        call_args$packages <- stats::setNames(list(resolved), batch)
+      }
     }
     before <- vapply(batch, commit, "")
     if (!is.null(report)) {
@@ -2276,8 +2287,14 @@ renvvv_prewarm <- renv3_prewarm
     changed <- remote[!mapply(identical, vapply(remote, commit, ""), before[remote])]
     checked <- if (completed) remote[vapply(remote, present, FALSE)] else changed
     for (name in checked) {
-      if (.update_source_matches(file.path(stage, name), lockfile_packages[[name]], bioc)) {
+      record <- lockfile_packages[[name]]
+      if (.update_source_matches(file.path(stage, name), record, bioc)) {
         confirmed <<- union(confirmed, name)
+        # Private named refs have Git evidence and commit pins match in full.
+        if (completed && same(name) && .update_enterprise(record) &&
+            !identical(record$RemoteRef, "HEAD")) {
+          .provision_note(report, name, "current", TRUE)
+        }
       } else {
         held[[name]] <<- "native update could not verify the recorded source"
       }
@@ -2300,6 +2317,17 @@ renvvv_prewarm <- renv3_prewarm
     matches
   }, batch)
 
+  # Verify private branches before either solver can look up the package.
+  for (name in outstanding(names)) {
+    record <- lockfile_packages[[name]]
+    if (!.update_enterprise(record)) next
+    reason <- .update_enterprise_reason(record, file.path(stage, name, "DESCRIPTION"))
+    if (!is.null(reason)) {
+      held[[name]] <- reason
+      skip <- union(skip, name)
+      cli::cli_alert_warning("Held back: {.pkg {name}} ({reason})")
+    }
+  }
   if (selection$selected == "pak") {
     eligible <- Filter(function(name) {
       reason <- .update_pak_reason(lockfile_packages[[name]], name, bioc)
@@ -2390,7 +2418,7 @@ renvvv_prewarm <- renv3_prewarm
     cli::cli_alert_success("Published updates: {.pkg {changed}}")
   }
   for (p in names(held)) .provision_note(report, p, "held_back", held[[p]])
-  remaining <- outstanding(names, library)
+  remaining <- union(outstanding(names, library), intersect(names(held), names))
   if (length(remaining)) {
     cli::cli_alert_danger("Not updated: {.pkg {remaining}}")
   }
