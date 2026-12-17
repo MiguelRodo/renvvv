@@ -214,7 +214,7 @@ renv3_restore_and_update <- function(packages = NULL, exclude = NULL, skip = NUL
   if (length(prior)) result$status <- .provision_status(result$packages)
   result$operation <- "restore_and_update"
   result$phases <- phases
-  result$effective_backends <- I(union(restored$effective_backends, result$effective_backends))
+  result$effective_backends <- I(as.character(union(restored$effective_backends, result$effective_backends)))
   result$attempts <- restored$attempts + result$attempts
   result$attempt_log <- c(restored$attempt_log, result$attempt_log)
   result$elapsed <- restored$elapsed + result$elapsed
