@@ -356,7 +356,7 @@
     target_path <- .provision_library(library)
     # R omits configured libraries from .libPaths() until they exist.
     configured <- .provision_paths(Sys.getenv(c("R_LIBS_USER", "R_LIBS", "R_LIBS_SITE")))
-    if (target_path %in% c(.libPaths(), configured)) {
+    if (.provision_overlaps(target_path, c(.libPaths(), configured))) {
       if (!.provision_active_library(normalizePath(project, winslash = "/"), target_path)) {
         return(give_up("the worker protects libraries on the search path"))
       }
