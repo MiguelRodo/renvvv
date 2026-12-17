@@ -102,6 +102,50 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
     expect_identical(tools::md5sum(path), before)
   }
 
+  # Only the alternative client is cached. Its prerequisite is available
+  # only as a source package, and exceeds the implicit minor limit.
+  cache_build <- function(pkg, version, origin) {
+    entry <- file.path(renv::paths$cache(), pkg, version, strrep("a", 32))
+    dir.create(entry, recursive = TRUE)
+    expect_true(file.copy(file.path("builder", pkg), entry, recursive = TRUE))
+    cat("RemoteRepos:", origin, "\n", file = file.path(entry, pkg, "DESCRIPTION"), append = TRUE)
+  }
+  source_dir <- file.path("source", "src", "contrib")
+  dir.create(source_dir, recursive = TRUE)
+  utils::tar(file.path(source_dir, "dcRlang_1.3.0.tar.gz"), "dcRlang", compression = "gzip", tar = "internal")
+  tools::write_PACKAGES(source_dir, type = "source")
+  source_lock <- lock
+  source_lock$R$Repositories$CRAN <- .recovery_file_url("source")
+  source_lock$Packages <- lock$Packages[c("dcVctrs", "dcRlang")]
+  source_lock$Packages$dcRlang$Version <- "0.1.4"
+  restore_source <- function(policy, capped = FALSE) {
+    target <- .recovery_sandbox()
+    cache_build("dcVctrs", "0.7.3", source_lock$R$Repositories$CRAN)
+    args <- list(project = target$project, library = target$library, lockfile = source_lock)
+    call <- list(args_restore = args, binary_policy = policy, backend = "native",
+                 prefer_binaries = FALSE, details = TRUE)
+    if (capped) call$limit <- "minor"
+    run <- suppressWarnings(do.call(renv3_restore, call))
+    if (capped) {
+      expect_false(dir.exists(file.path(target$library, "dcRlang")))
+      expect_false(dir.exists(file.path(target$library, "dcVctrs")))
+    } else {
+      rows <- stats::setNames(run$packages, vapply(run$packages, `[[`, "", "package"))
+      expect_identical(rows$dcRlang$acquisition, "source")
+      expect_identical(rows$dcVctrs$acquisition, "cache")
+      expect_identical(.recovery_run_fixture(target$library, "dcRlang"), "1.3.0")
+      expect_identical(.recovery_run_fixture(target$library, "dcVctrs"), "0.7.3")
+    }
+  }
+  for (policy in c("exact_then_newer", "exact_or_newer")) {
+    restore_source(policy)
+    if ("limit" %in% names(formals(renv3_restore))) restore_source(policy, TRUE)
+  }
+
+  # Build a client whose only usable prerequisite will be unavailable offline.
+  build("dcPs", "2.0.0")
+  build("dcHigher", "1.0.0", "dcPs (> 1.9.3)")
+  cache_build("dcHigher", "1.0.0", repo)
   # The last run warmed this private cache. No network or index can help.
   expect_true(file.rename(contrib, paste0(contrib, "-offline")))
   testthat::local_mocked_bindings(available.packages = function(...) stop("offline"),
@@ -118,6 +162,15 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
     expect_true(all(file.copy(file.path("exact", c("dcRlang", "dcPs")), lib, recursive = TRUE)))
     lib
   }
+  stale <- reduced
+  stale$Packages$dcRlang <- NULL
+  renv::lockfile_write(stale, path)
+  stale_before <- tools::md5sum(path)
+  lib <- prepare()
+  renv3_populate(sb$project, lib, prefer_binaries = FALSE)
+  expect_identical(.recovery_run_fixture(lib, "dcRlang"), "1.3.0")
+  expect_identical(tools::md5sum(path), stale_before)
+  renv::lockfile_write(reduced, path)
   lib <- prepare()
   strict <- renv3_restore_exact(sb$project, lib, prefer_binaries = FALSE)
   expect_identical(strict$status, "complete")
@@ -175,6 +228,21 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   expect_identical(.recovery_run_fixture(lib, "dcRlang"), "1.1.4")
   expect_identical(tools::md5sum(path), before)
   file.remove("fail-load")
+
+  for (imports in c("dcProcessx, dcHigher", "dcHigher, dcProcessx")) {
+    writeLines(c("Package: demo", "Version: 1.0", paste("Imports:", imports)),
+               file.path(sb$project, "DESCRIPTION"))
+    lib <- prepare()
+    shared <- suppressWarnings(renv3_populate(sb$project, lib, prefer_binaries = FALSE))
+    rows <- stats::setNames(shared$packages, vapply(shared$packages, `[[`, "", "package"))
+    expect_identical(.recovery_run_fixture(lib, "dcPs"), "1.9.3")
+    expect_identical(.recovery_run_fixture(lib, "dcProcessx"), "3.9.0")
+    expect_false(dir.exists(file.path(lib, "dcHigher")))
+    expect_identical(rows$dcHigher$outcome, "dependency_blocked")
+    expect_identical(rows$dcHigher$recovery$blocked_by, "dcPs")
+    expect_match(rows$dcPs$reason, "dcProcessx requires dcPs >= 1.9.3", fixed = TRUE)
+    expect_identical(tools::md5sum(path), before)
+  }
 
   pair <- lock
   pair$Packages <- pair$Packages[c("dcProcessx", "dcPs")]
