@@ -129,8 +129,42 @@ the pins. Repeat `--exclude NAME` to omit roots. Dependencies of remaining
 roots still take precedence, and `scope.required_exclusions` in JSON lists
 those cases. Check `scope.roots` and `scope.dependencies` for coverage.
 Exit 0 covers that selection only. An unknown root is an error. Omit all
-names for the full lockfile. Subsets cannot be combined with `--relaxed`
-or `--update`.
+names for the full lockfile unless project rules select a subset.
+
+### Package rules in the development CLI
+
+With a matching development build of renvvv, `restore` (including
+`--relaxed` and `--update`), `setup`, `populate`, `init`, `install`, `update`
+and `snapshot` accept the same package controls.
+
+```sh
+renv3 restore --packages knitr rmarkdown --skip digest
+renv3 setup --exclude testthat --limit minor --limit knitr=patch
+renv3 update --check --pin digest=exact
+renv3 restore --policy team.json --pin knitr=1.50
+```
+
+Use `--packages` or the existing positional names on `restore`, `install`
+and `snapshot`. Repeat `--exclude` to omit roots, which can still be
+required as dependencies. Repeat `--skip` to protect packages even as
+dependencies. All three selection flags accept comma-separated names.
+
+Movement limits are `exact`, `patch`, `minor` and `major`. Supply one
+global limit and optional package-specific limits. Use `--pin NAME=exact`
+to require the lock record or `--pin NAME=VERSION` for a specific version.
+For commit, archive or source constraints, use a JSON object in a local
+file. For example, `team.json` could contain
+
+```json
+{"limit":"minor","pins":{"digest":{"exact":true}},"skip":["localTools"]}
+```
+
+The CLI resolves `--policy` relative to the calling directory. R applies
+the project's `renvvv.json`, then the one-off policy file, then direct
+flags. Skips accumulate. Explicit caps can only tighten and conflicting
+pins are errors. See `?renvvv::renv3_policy` for profiles and operation rules.
+
+### Restore defaults
 
 Plain `restore` was exact-only in v0.14.0.
 Plain `restore` honors the R package's `RENVVV_RESTORE_POLICY` setting.

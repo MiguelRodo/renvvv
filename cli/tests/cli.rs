@@ -553,11 +553,24 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
         }
     }
 
+    let rules = root.join("one off.json");
+    fs::write(
+        &rules,
+        r#"{"limit":"minor","pins":{"cliFixture":{"version":"1.2.3"}}}"#,
+    )
+    .unwrap();
     let subset = json(
         project(MAIN, root).args([
             "restore",
+            "--policy",
+            "one off.json",
+            "--packages",
             "cliFixture",
             "cliMissing",
+            "--limit",
+            "cliFixture=minor",
+            "--pin",
+            "cliFixture=1.2.3",
             "--exclude",
             "cliMissing",
             "--library",
@@ -575,6 +588,19 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
     assert_eq!(subset["packages"][0]["restore_outcome"], "substituted");
     verify_fixture(root, &root.join("subset"));
     assert!(!root.join("subset/cliExact").exists());
+    fs::write(&rules, r#"{"bad": "fake-secret""#).unwrap();
+    let invalid = json(
+        project(MAIN, root).args([
+            "restore",
+            "--policy",
+            "one off.json",
+            "--library",
+            "invalid",
+        ]),
+        "error",
+    );
+    assert!(invalid["message"].as_str().unwrap().contains("--policy"));
+    assert!(!invalid.to_string().contains("fake-secret"));
     json(
         project(MAIN, root).args(["restore", "--exact", "absent", "--library", "invalid"]),
         "error",
