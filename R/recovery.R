@@ -2400,10 +2400,7 @@ renvvv_prewarm <- renv3_prewarm
       record <- lockfile_packages[[name]]
       if (.update_source_matches(file.path(stage, name), record, bioc)) {
         confirmed <<- union(confirmed, name)
-        # Private named refs have Git evidence and commit pins match in full.
-        if (completed && same(name) && .update_enterprise(record) &&
-            (!identical(record$RemoteRef, "HEAD") ||
-             read.dcf(file.path(stage, name, "DESCRIPTION"), fields = "RemoteRef")[1L, 1L] != "HEAD")) {
+        if (completed && same(name) && .update_enterprise(record)) {
           .provision_note(report, name, "current", TRUE)
         }
       } else {
