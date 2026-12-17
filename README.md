@@ -564,6 +564,14 @@ a complete environment, different versions from the original lockfile,
 policy compliance and a written snapshot. Writing the lockfile leaves
 the original fidelity assessment intact.
 
+When evaluating package rules, resolve `"locked"` against the original
+lockfile once. The resolved policy records the evidence for each field in
+`sources$evidence`. Replacements change the in-memory request only. Missing
+locked fields and conflicts with strict exact restoration are errors.
+During population and setup, a required DESCRIPTION minimum may cross
+a major version under the implicit minor default. Explicit caps, skips
+and pins still apply. Ordinary restores remain scoped to the lockfile.
+
 Both newer-version policies evaluate dependencies together. A newer cached
 vctrs that requires rlang 1.1.7 can use rlang 1.3.0 selected in the same
 pass, even if rlang 1.1.4 was restored successfully. The planner keeps

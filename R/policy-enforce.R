@@ -17,87 +17,128 @@
     fail <- function(field) {
       stop("Missing or conflicting ", field, " evidence for package pin ", pkg, ".", call. = FALSE)
     }
-    if (isTRUE(pin$exact)) {
+    exact <- isTRUE(pin$exact)
+    strict <- isTRUE(policy$strict)
+    fields <- c("Source", "Repository", "RemoteType", "RemoteHost", "RemoteUsername",
+                "RemoteRepo", "RemoteSubdir", "RemoteUrl", "RemoteRepos")
+    source <- record[intersect(fields, names(record))]
+    locked <- list(version = record$Version, source = source, commit = record$RemoteSha,
+                   sha256 = record$SHA256)
+    layers <- policy$sources$pins[[pkg]]
+    if (exact) {
       if (is.null(record$Version) || !identical(record$Package, pkg)) fail("locked version")
       if (is.null(record$Source)) fail("locked source")
-      if (.policy_git(record) && !.update_scalar(record$RemoteSha, "^[[:xdigit:]]{40}$")) fail("commit")
-      pin$version <- if (is.null(pin$version)) record$Version else pin$version
-      if (.policy_git(record) && is.null(pin$commit)) pin$commit <- tolower(record$RemoteSha)
-      if (is.null(pin$sha256)) pin$sha256 <- record$SHA256
+      required <- c("version", "source", if (.policy_git(record)) "commit",
+                    if (!is.null(record$SHA256)) "sha256")
+      for (field in required) if (is.null(pin[[field]])) pin[[field]] <- "locked"
       if (!is.null(record$MD5sum)) pin$md5 <- tolower(record$MD5sum)
-      fields <- c("Source", "Repository", "RemoteHost", "RemoteUsername", "RemoteRepo",
-                  "RemoteSubdir", "RemoteUrl", "RemoteRepos")
-      mandatory <- record[intersect(fields, names(record))]
-      pin$source <- c(pin$source, mandatory[setdiff(names(mandatory), names(pin$source))])
     }
-    if (!is.null(pin$version) && !is.null(record) &&
-        !identical(pin$version, record$Version)) fail("version")
-    if (!is.null(pin$commit)) {
-      if (!is.null(record) && (!.policy_git(record) ||
-          !identical(tolower(record$RemoteSha), pin$commit))) fail("commit")
-      if (is.null(record) && is.null(pin$source)) fail("Git source")
+    evidence <- character()
+    for (field in intersect(names(locked), names(pin))) {
+      value <- locked[[field]]
+      if (field == "commit" && !.policy_git(record)) value <- NULL
+      if (field %in% c("commit", "sha256") && !is.null(value)) value <- tolower(value)
+      if (identical(pin[[field]], "locked")) {
+        if (!identical(record$Package, pkg) || !length(value)) fail(field)
+        pin[[field]] <- value
+        evidence[field] <- "lockfile"
+      } else {
+        layer <- if (field %in% names(layers)) layers[[field]] else "explicit"
+        evidence[field] <- layer
+        # A one-off field can override a saved exact identity. Fields
+        # supplied together with exact must agree with the lock.
+        override <- field %in% names(layers) && !startsWith(layer, "renvvv.json") &&
+          !identical(layer, unname(layers["exact"]))
+        if (strict || (exact && !override)) {
+          if (field == "source") {
+            if (any(!vapply(names(pin$source), function(key) {
+              identical(pin$source[[key]], value[[key]])
+            }, FALSE))) fail(field)
+            pin$source <- value
+          } else if (!(field == "sha256" && is.null(value)) &&
+                     !identical(pin[[field]], value)) fail(field)
+        }
+      }
     }
-    if (!is.null(pin$sha256)) {
-      if (!is.null(record$SHA256) &&
-          !identical(tolower(record$SHA256), tolower(pin$sha256))) fail("SHA256")
-      if (.policy_git(record) || .policy_git(pin$source) || !is.null(pin$commit)) fail("archive")
-      pin$sha256 <- tolower(pin$sha256)
-    }
-    source <- pin$source
-    if (!is.null(source)) {
+    if (!is.null(pin$commit) && !.update_scalar(pin$commit, "^[[:xdigit:]]{40}$")) fail("commit")
+    if (!is.null(pin$sha256) && !.update_scalar(pin$sha256, "^[[:xdigit:]]{64}$")) fail("SHA256")
+    if (!is.null(pin$version) && !.update_scalar(pin$version, "^[0-9]+([.-][0-9]+)+$")) fail("version")
+    if (!is.null(pin$source)) {
+      source <- .rule_pin(list(source = pin$source))$source
       type <- tolower(source$Source)
-      if (!is.null(record) && !identical(tolower(record$Source), type)) fail("source")
       if (type == "repository") {
-        repos <- .policy_repositories(lock)
-        origin <- .recovery_record_repository(source, repos)
-        if (is.na(origin) || !grepl("^(https?|file)://", origin) ||
-            (!is.null(record) && !identical(.policy_record_repository(record, repos), origin)) ||
+        origin <- .recovery_record_repository(source, .policy_repositories(lock))
+        if (is.na(origin) || !grepl("^(https?|file)://", origin) || grepl("[?#@[:cntrl:]]", origin) ||
             (!is.null(source$RemoteRepos) && !identical(.recovery_url(source$RemoteRepos), origin))) {
           fail("repository")
         }
-        source$Repository <- NULL
-        source$RemoteRepos <- origin
+        pin$origin <- origin
       } else if (type == "bioconductor") {
         if (is.null(lock$Bioconductor$Version)) fail("Bioconductor release")
         pin$bioc <- lock$Bioconductor$Version
-      } else if (type %in% c("github", "gitlab", "bitbucket")) {
-        if (any(!c("RemoteHost", "RemoteUsername", "RemoteRepo") %in% names(source))) fail("Git source")
-      } else if (!type %in% c("git", "url") || is.null(source$RemoteUrl)) fail("source")
-      for (key in setdiff(names(source), "Source")) {
-        if (!is.null(record[[key]]) && !identical(source[[key]], record[[key]])) fail(key)
       }
-      pin$source <- source
     }
+    git <- .policy_git(if (is.null(pin$source)) record else pin$source)
+    if (!is.null(pin$commit) && !git) fail("Git source")
+    if (!is.null(pin$commit) && .update_scalar(pin$source$RemoteRef, "^[[:xdigit:]]{7,40}$") &&
+        !startsWith(pin$commit, tolower(pin$source$RemoteRef))) fail("commit")
+    if (!is.null(pin$sha256) && git) fail("archive")
+    policy$sources$evidence[[pkg]] <- evidence
     policy$identities[[pkg]] <- pin
+    if (!is.null(pin$version) && !.policy_allows(list(Package = pkg), pin$version, policy = policy)) {
+      fail("movement limit")
+    }
   }
   policy
 }
 
-# Only change in-memory request records, including lockless discovery records.
+# Apply only to disposable request records. Remove stale transport and cache
+# metadata when a replacement changes the requested identity.
 .policy_apply_pins <- function(lock) {
   pins <- getOption("renvvv.package.policy")$identities
   for (pkg in intersect(names(lock$Packages), names(pins))) {
     pin <- pins[[pkg]]
     rec <- lock$Packages[[pkg]]
+    source <- pin$source
+    if (!is.null(source) && any(!vapply(names(source), function(key) {
+      identical(source[[key]], rec[[key]])
+    }, FALSE))) {
+      sha <- if (.policy_git(rec)) rec$RemoteSha
+      rec <- rec[!grepl("^(Remote|git_|X-Binary-|Source$|Repository$|Path$)", names(rec))]
+      rec[names(source)] <- source
+      if (.policy_git(rec)) {
+        if (is.null(rec$RemoteType)) rec$RemoteType <- tolower(rec$Source)
+        rec$RemoteSha <- sha
+        if (is.null(rec$RemoteRef) && !is.null(sha)) rec$RemoteRef <- sha
+      } else if (identical(rec$Source, "URL")) {
+        rec$RemoteType <- "url"
+        rec$RemotePkgRef <- paste0("url::", rec$RemoteUrl)
+      }
+    }
     if (!is.null(pin$version) && !identical(rec$Version, pin$version)) {
+      if (identical(rec$RemoteSha, rec$Version)) rec$RemoteSha <- NULL
       rec$Version <- pin$version
-      rec$Hash <- NULL
     }
     if (!is.null(pin$commit) && !identical(tolower(rec$RemoteSha), pin$commit)) {
-      stop("Cannot verify requested Git commit for ", pkg, ".", call. = FALSE)
+      if (!.policy_git(rec)) stop("Cannot establish Git origin for ", pkg, ".")
+      rec$RemoteSha <- pin$commit
+      if (is.null(source$RemoteRef)) rec$RemoteRef <- pin$commit
+      rec$RemotePkgRef <- NULL
+    }
+    if (!identical(rec, lock$Packages[[pkg]]) ||
+        (!is.null(pin$sha256) && !identical(tolower(rec$SHA256), pin$sha256))) {
+      rec$Hash <- rec$SHA256 <- rec$MD5sum <- NULL
     }
     if (!is.null(pin$sha256)) rec$SHA256 <- pin$sha256
+    if (!is.null(pin$md5)) rec$MD5sum <- pin$md5
     lock$Packages[[pkg]] <- rec
   }
   lock
 }
 
-.policy_required <- function(bound) {
-  !is.null(bound) && !identical(bound$client, "DESCRIPTION")
-}
+.policy_required <- function(bound) !is.null(bound)
 
-.policy_allows <- function(record, version, required = FALSE) {
-  policy <- getOption("renvvv.package.policy")
+.policy_allows <- function(record, version, required = FALSE, policy = getOption("renvvv.package.policy")) {
   if (is.null(policy)) return(TRUE)
   pkg <- record$Package
   pin <- policy$identities[[pkg]]
@@ -111,6 +152,7 @@
   # an incoming edge, provided it has the required identity.
   if (pkg %in% policy$skip) return(TRUE)
   specific <- pkg %in% names(policy$limits)
+  if (!is.null(pin$version) && !specific && !isTRUE(policy$explicit_limit)) return(TRUE)
   cap <- if (specific) policy$limits[[pkg]] else policy$limit
   if (identical(cap, "major")) return(TRUE)
   if (identical(cap, "exact")) return(FALSE)
@@ -136,7 +178,8 @@
   if (is.null(source)) return(TRUE)
   type <- tolower(source$Source)
   if (type == "repository") {
-    if (!.recovery_same_origin(desc, record$Package, source$RemoteRepos)) return(FALSE)
+    if (!.recovery_same_origin(desc, record$Package, pin$origin)) return(FALSE)
+    source$Repository <- NULL
     source$RemoteRepos <- NULL
   } else if (type == "bioconductor") {
     if (!.update_bioc_url(unname(desc["RemoteRepos"]), pin$bioc)) return(FALSE)
