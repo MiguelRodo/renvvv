@@ -330,7 +330,7 @@
   if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
     return(give_up("the worker uses the default renv directory"))
   }
-  if (!explicit && (operation %in% c("restore", "update") || init_misses)) {
+  if (!explicit && project_settings) {
     target_path <- .provision_library(library)
     if (target_path %in% .libPaths()) {
       if (!.provision_active_library(normalizePath(project, winslash = "/"), target_path)) {
