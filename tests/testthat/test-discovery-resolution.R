@@ -12,18 +12,18 @@ test_that("a worker solves shared dependencies before the caller reads an index"
   on.exit(setwd(previous), add = TRUE, after = FALSE)
   contrib <- file.path(sb$root, "src", "contrib")
   dir.create(contrib, recursive = TRUE)
-  make <- function(package, dependency = NULL, broken = FALSE) {
+  make <- function(package, dependency = NULL, broken = FALSE, version = "1.2.0") {
     dir.create(file.path(package, "R"), recursive = TRUE)
-    writeLines(c(paste("Package:", package), "Version: 1.2.0", "Title: Local Test",
+    writeLines(c(paste("Package:", package), paste("Version:", version), "Title: Local Test",
                  "Description: Local development dependency.",
                  "Author: Test", "Maintainer: Test <test@example.invalid>", "License: MIT",
                  if (length(dependency)) paste0("Imports: ", dependency, " (>= 1.1.0)")),
                file.path(package, "DESCRIPTION"))
     writeLines(c("export(fixture)", if (length(dependency)) paste0("import(", dependency, ")")),
                file.path(package, "NAMESPACE"))
-    writeLines(if (broken) "stop('broken')" else "fixture <- function() '1.2.0'",
+    writeLines(if (broken) "stop('broken')" else sprintf("fixture <- function() '%s'", version),
                file.path(package, "R", "fixture.R"))
-    utils::tar(file.path(contrib, paste0(package, "_1.2.0.tar.gz")), package,
+    utils::tar(file.path(contrib, paste0(package, "_", version, ".tar.gz")), package,
                compression = "gzip", tar = "internal")
     unlink(package, recursive = TRUE)
   }
@@ -113,20 +113,38 @@ test_that("a worker solves shared dependencies before the caller reads an index"
   expect_false(any(dir.exists(file.path(sb$library, c("renv", "ddNeedsRenv")))))
   expect_identical(tools::md5sum(path), before)
 
-  cold <- .recovery_sandbox()
-  dir.create(file.path(cold$project, "renv"))
-  activate <- file.path(cold$project, "renv", "activate.R")
-  writeLines("# existing project", activate)
-  target <- renv::paths$library(project = cold$project)
-  lockless <- renv3_populate(cold$project, ncpus = 1L,
-                             extra = c("ddNeedsRenv", "ddIndependent"))
-  expect_identical(lockless$status, "partial")
-  expect_identical(lockless$renv_pin$action, "blocked")
-  expect_true("pak" %in% lockless$effective_backends)
-  expect_identical(.recovery_run_fixture(target, "ddIndependent"), "1.2.0")
-  expect_false(any(dir.exists(file.path(target, c("renv", "ddNeedsRenv")))))
-  expect_identical(readLines(activate), "# existing project")
-  expect_false(file.exists(file.path(cold$project, "renv.lock")))
+  # Keep the older tarball out of the index used by the cold worker.
+  make("renv", version = "1.0.0")
+  for (installed in c(FALSE, TRUE)) {
+    cold <- .recovery_sandbox()
+    dir.create(file.path(cold$project, "renv"))
+    activate <- file.path(cold$project, "renv", "activate.R")
+    writeLines("# existing project", activate)
+    target <- renv::paths$library(project = cold$project)
+    if (installed) {
+      dir.create(target, recursive = TRUE)
+      utils::install.packages(file.path(contrib, "renv_1.0.0.tar.gz"), lib = target,
+                              repos = NULL, type = "source", quiet = TRUE)
+      expect_identical(.recovery_run_fixture(target, "renv"), "1.0.0")
+      description <- file.path(target, "renv", "DESCRIPTION")
+      before <- tools::md5sum(description)
+    }
+    lockless <- renv3_populate(cold$project, ncpus = 1L,
+                               extra = c("ddNeedsRenv", "ddIndependent"))
+    expect_identical(lockless$status, "partial")
+    expect_identical(lockless$renv_pin$action, "blocked")
+    expect_true("pak" %in% lockless$effective_backends)
+    expect_identical(.recovery_run_fixture(target, "ddIndependent"), "1.2.0")
+    expect_false(dir.exists(file.path(target, "ddNeedsRenv")))
+    if (installed) {
+      expect_identical(tools::md5sum(description), before)
+      expect_identical(.recovery_run_fixture(target, "renv"), "1.0.0")
+    } else {
+      expect_false(dir.exists(file.path(target, "renv")))
+    }
+    expect_identical(readLines(activate), "# existing project")
+    expect_false(file.exists(file.path(cold$project, "renv.lock")))
+  }
 })
 
 test_that("a staged dependency cannot displace pins or bypass project constraints", {
