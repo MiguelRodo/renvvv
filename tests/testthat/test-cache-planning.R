@@ -27,6 +27,19 @@ test_that("discovery searches both cache roots once and keeps repository precede
   selected <- plan()
   expect_equal(selected$reuse[["dcPlan"]], paths[2L])
 
+  target <- file.path(sb$library, "dcPlan")
+  dir.create(target)
+  description <- file.path(paths[1L], "DESCRIPTION")
+  for (bad in list(NULL, character(), "malformed DCF", "Package: dcPlan")) {
+    if (is.null(bad)) unlink(description) else writeLines(bad, description)
+    if (!is.null(bad)) writeLines(bad, file.path(target, "DESCRIPTION"))
+    expect_equal(plan()$reuse[["dcPlan"]], paths[2L])
+    found <- .scan_cached("dcPlan", sb$library, repos, NULL, function(version) TRUE)
+    expect_equal(found$repo, "second")
+  }
+  write_entry(paths[1L], repos[["second"]])
+
+  unlink(target, recursive = TRUE)
   # A changed entry must be rejected even with a plan that previously selected it.
   write_entry(paths[2L], repos[["third"]])
   testthat::local_mocked_bindings(

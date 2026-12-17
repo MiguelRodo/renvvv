@@ -176,6 +176,7 @@ renv3_install <- function(packages,
                      fallback = args_install$library, use_pak = use_pak)
   }
   if (isTRUE(prefer_cache)) {
+    constraints <- attr(packages, "init_constraints")
     requested <- vapply(packages, .extract_pkg_name, character(1))
     cached <- .renv_install_cached(
       packages, library = args_install$library, prompt = prompt, report = report
@@ -186,14 +187,14 @@ renv3_install <- function(packages,
     if (length(packages)) .strategy("Trying the remaining requests after checking the cache.")
   }
 
-  init_misses <- discovery && length(packages) > 0L
-  if (init_misses) {
-    delegated <- .backend_delegate("install", backend, environment())
+  if (discovery && length(packages)) {
+    delegated <- if (!isTRUE(prompt)) {
+      .init_worker(packages, args_install, constraints, prefer_binaries, ncpus, split_depth)
+    }
     if (!is.null(delegated)) {
       .check_cache_final(requested, args_install$library, report, cached)
-      if (!is.list(delegated) || (!length(cached) && !length(report$events))) {
-        return(invisible(delegated))
-      }
+      if (!isTRUE(details)) return(invisible(TRUE))
+      if (!length(cached) && !length(report$events)) return(invisible(delegated))
       # Retain the caller's before-state and cache events for mixed batches.
       for (event in delegated$attempt_log) {
         event$id <- paste0("install:", length(report$events) + 1L)
@@ -204,6 +205,7 @@ renv3_install <- function(packages,
       ))
       result$versions <- delegated$versions
       result$provisioner <- delegated$provisioner
+      result$renv_pin <- delegated$renv_pin
       return(invisible(result))
     }
   } else if (discovery) {

@@ -295,6 +295,18 @@
   all(vapply(paths, writable, FALSE))
 }
 
+# A broken candidate must not hide independent packages or later cache roots.
+.recovery_description <- function(path, pkg) {
+  file <- file.path(path, "DESCRIPTION")
+  if (!utils::file_test("-f", file)) return(NULL)
+  metadata <- tryCatch(read.dcf(file), error = function(e) NULL, warning = function(w) NULL)
+  if (is.null(metadata) || nrow(metadata) != 1L) return(NULL)
+  desc <- metadata[1L, ]
+  if (!identical(unname(desc["Package"]), unname(pkg)) ||
+      !grepl("^[0-9]+([.-][0-9]+)+$", desc["Version"])) return(NULL)
+  desc
+}
+
 # Read each candidate once for this planning pass. Never retain these
 # descriptions across acquisition, staging or verification.
 .recovery_cache_candidates <- function(record) {
@@ -308,10 +320,10 @@
             grepl("^[0-9a-f]{32}$", basename(dirname(paths)))]
   }), use.names = FALSE)
   candidates <- lapply(paths, function(path) {
-    desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+    desc <- .recovery_description(path, pkg)
+    if (is.null(desc)) return(NULL)
     v <- unname(desc["Version"])
-    if (!grepl("^[0-9]+([.-][0-9]+)+$", v) ||
-        basename(dirname(dirname(path))) != v ||
+    if (basename(dirname(dirname(path))) != v ||
         (v == record$Version && !is.null(record$Hash) && basename(dirname(path)) != record$Hash)) {
       return(NULL)
     }
