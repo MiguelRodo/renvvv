@@ -34,6 +34,16 @@ test_that("setup reuses published probes only through read-only discovery", {
   expect_gt(timings$backend, 0)
   expect_identical(.recovery_run_fixture(sb$library, "dcRight"), "1.0.0")
 
+  before <- tools::md5sum(run$lockfile)
+  calls <- character()
+  again <- renv3_setup(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_identical(again$status, "complete")
+  expect_identical(again$phases$restore$attempts, 0L)
+  expect_identical(again$phases$verify$reused, 2L)
+  expect_identical(sum(calls == sb$library), 2L)
+  expect_identical(again$snapshot_outcome, "unchanged")
+  expect_identical(tools::md5sum(run$lockfile), before)
+
   requirements <- .populate_requirements(sb$project, lock, FALSE)
   evidence <- list(identity = .setup_identity(sb$library, .recovery_base_packages()),
                    packages = names(lock$Packages))

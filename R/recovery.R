@@ -1377,13 +1377,15 @@
     intersect(preexisting, intersect(names(policy$upgrades),
                                     names(attr(lock, "renvvv.upgrades", exact = TRUE))))
   }
+  # Never replace an installed entry with its own temporary link. Verify
+  # these packages once in the final library, after dependency repairs.
+  if (!is.null(policy)) {
+    eligible <- setdiff(eligible, names(policy$acquisition)[policy$acquisition == "installed"])
+  }
   if (length(eligible)) {
     current <- state(eligible)
     replaceable <- names(current)[current != "exact"]
     if (!is.null(policy)) {
-      # Do not publish an installed entry's own temporary link over itself.
-      # Missing dependencies can be repaired independently.
-      replaceable <- setdiff(replaceable, names(policy$acquisition)[policy$acquisition == "installed"])
       for (pkg in replaceable) {
         before <- .pkg_installed_version(pkg, library)
         after <- records[[pkg]]$Version

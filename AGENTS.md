@@ -36,6 +36,12 @@ devtools::check()                  # package-level verification
 
 For non-trivial behaviour, add a regression that would fail without the fix. Use temporary projects, libraries, cache paths and small deterministic local packages. Test actual installed version/source, dependency availability and package loadability, not just existence or a TRUE return. Test a broken package alongside independent successful ones. Test cold/warm and offline cache paths where relevant; distinguish cache hits from downloads. Run Windows/Linux CI for changes to links, paths, cache or rollback. Avoid real credentials and shared user libraries in tests.
 
+Check setup twice in separate processes for acquisition or verification
+changes. For unchanged satisfied pins, assert zero installation attempts,
+avoidable downloads and lockfile rewrites. Compare installed identities and
+links. Retry unresolved requests and recheck changed inputs and loadability.
+Record timings separately from deterministic assertions.
+
 Consult the current R-CMD-check and coverage workflows for the CI matrix. Report actual R/renv/pak versions, commands, failures, warnings and skips. Do not mark a check successful when it was not run or skipped. Instructions-only changes do not require regenerating package docs or running an unrelated full package check; validate any changed workflow.
 
 ## Changes and releases
