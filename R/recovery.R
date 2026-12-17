@@ -165,10 +165,15 @@
   fields <- .dependency_entries(fields)
   entries <- trimws(unlist(strsplit(fields[!is.na(fields)], ",", fixed = TRUE)))
   entries <- entries[nzchar(entries)]
-  utils::strcapture(
+  parsed <- utils::strcapture(
     "^([A-Za-z](?:[A-Za-z0-9.]*[A-Za-z0-9])?)([[:space:]]*\\([[:space:]]*(>=|<=|==|!=|>|<)[[:space:]]*([0-9]+(?:[.-][0-9]+)*)[[:space:]]*\\))?$",
     entries, list(package = "", condition = "", operator = "", version = ""), perl = TRUE
   )
+  if (anyNA(parsed$package)) {
+    bad <- sub("[[:space:](<>=!].*$", "", entries[is.na(parsed$package)])
+    attr(parsed, "rejected") <- bad[grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", bad)]
+  }
+  parsed
 }
 
 # Hard-dependency compatibility: TRUE, FALSE (a known version/absence conflict)
@@ -2311,8 +2316,7 @@ renvvv_prewarm <- renv3_prewarm
       if (length(call_args$include) && !batch %in% call_args$include) return(invisible())
       call_args$include <- batch
       record <- lockfile_packages[[batch]]
-      if (.update_enterprise(record) &&
-          (grepl(":", record$RemoteHost) || !identical(record$RemoteRef, "HEAD"))) {
+      if (.update_enterprise(record)) {
         resolved <- .update_enterprise_record(record, args$project)
         if (is.null(resolved) || !.update_github_record_matches(record, resolved)) {
           held[[batch]] <<- "cannot verify the GitHub host, package or ref"
