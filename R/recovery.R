@@ -467,7 +467,15 @@
     "a <- commandArgs(TRUE)",
     "lib <- strsplit(a[1], .Platform$path.sep, fixed = TRUE)[[1L]]",
     ".libPaths(lib)",
-    "tryCatch(loadNamespace(a[2], lib.loc = lib), error = function(e) quit(status = 2L))",
+    "tryCatch({",
+    "  ns <- loadNamespace(a[2], lib.loc = lib)",
+    "  if (a[2] == 'renv') {",
+    "    path <- file.path(lib[1L], 'renv')",
+    "    version <- read.dcf(file.path(path, 'DESCRIPTION'), 'Version')[1L, 1L]",
+    "    stopifnot(identical(normalizePath(getNamespaceInfo(ns, 'path')), normalizePath(path)),",
+    "              package_version(getNamespaceVersion(ns)) == package_version(version))",
+    "  }",
+    "}, error = function(e) quit(status = 2L))",
     "if (length(a) == 3L) writeLines(loadedNamespaces(), a[3])"
   ), script)
   script
@@ -903,6 +911,17 @@
     stop("Cannot isolate the recovery tools.", call. = FALSE)
   }
 
+  # Native builds must see the verified runtime without write access to the pin.
+  runtime <- NULL
+  if (!is.null(policy$pin)) {
+    runtime <- file.path(guard, "runtime")
+    if (!dir.create(runtime) || !file.copy(policy$pin, runtime, recursive = TRUE) ||
+        (basename(policy$pin) != "renv" &&
+         !file.rename(file.path(runtime, basename(policy$pin)), file.path(runtime, "renv")))) {
+      stop("Cannot isolate the project renv dependency.", call. = FALSE)
+    }
+  }
+
   mirror <- if ("CRAN" %in% names(repositories)) repositories[["CRAN"]] else repositories[[1L]]
   restrict <- !is.null(.repository_override())
   options_old <- options(
@@ -1080,11 +1099,12 @@
       }
       # A new attempt supersedes evidence from a previous version or build.
       if (!is.null(report)) report$diagnostics[needed] <- NULL
+      if (length(needed)) .strategy("Installing with ", label, ". Batch size ", length(needed), ".")
       if (length(needed)) .recovery_install_log(.provision_attempt(
         report, needed, if (prewarm) stage else library, if (pak) "pak" else "renv",
         "restore", strategy = if (alternative) "relaxed" else strategy,
         renv::restore(project = project, lockfile = plan, repos = repositories,
-                      library = c(stage, if (!"pak" %in% roots) bootstrap),
+                      library = c(stage, if (!pak) runtime, if (!"pak" %in% roots) bootstrap),
                       packages = needed, exclude = c(reuse, policy$blocked), strict = TRUE, retry = FALSE,
                       transactional = FALSE, prompt = FALSE)
       ), log)
@@ -1137,6 +1157,7 @@
     if (!is.null(policy$pin) && !.recovery_link(policy$pin, file.path(stage, "renv"))) {
       stop("Cannot stage the project renv dependency.", call. = FALSE)
     }
+    .strategy("Verifying staged packages and dependencies. Batch size ", length(roots), ".")
     staged <- state(roots, stage, plan$Packages, imports)
     if (!is.null(imports) && staged[1L] == "exact") {
       # Carry only namespaces loaded by the isolated probe into later
@@ -1822,6 +1843,13 @@
   }
   references <- setdiff(names(lock$Packages), "renv")
   pin <- population$pin
+  if (isTRUE(attr(lock, "renvvv.lockless", exact = TRUE)) && !is.null(pin$installed)) {
+    # The worker replaces a cache link with a private copy before recovery.
+    if (!identical(pin$path, normalizePath(file.path(library, "renv"), winslash = "/"))) {
+      pin <- .populate_renv(lock, library, project, skip = skip)
+    }
+    attr(lock, "renvvv.bootstrap") <- pin
+  }
   if (is.null(population) && !is.null(binary_policy)) {
     pin <- .populate_renv(lock, library, project, recover = FALSE, skip = skip)
   }

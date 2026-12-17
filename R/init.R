@@ -124,7 +124,12 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     # Native dependency resolution by name could select a public namesake
     # or pull a rejected requirement back in through an otherwise valid client.
     args <- list(...)
-    lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile) else .init_empty_lock()
+    lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile) else {
+      plan <- .init_empty_lock()
+      # Only this synthetic discovery plan may use an unpinned bootstrap.
+      attr(plan, "renvvv.lockless") <- .recovery_absent(lockfile)
+      plan
+    }
     # Discovery uses this same lock again after restore. Select the mirror
     # before either phase so the scan cannot query a superseded repository.
     target <- list(project = project, library = library, lockfile = .restore_repositories(lock))
@@ -268,6 +273,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
 # transitive upgrade, so validate the worker's proposal outside the target.
 .init_worker <- function(packages, args, constraints, prefer_binaries, ncpus, split_depth) {
   args$lockfile <- .init_empty_lock()
+  attr(args$lockfile, "renvvv.lockless") <- .recovery_absent(renv::paths$lockfile(project = args$project))
   repos <- .recovery_scope(args$lockfile)
   if (identical(repos, FALSE)) return(NULL)
   deps <- data.frame(Package = packages, Require = "", Version = "", stringsAsFactors = FALSE)
@@ -404,6 +410,8 @@ renvvv_init <- renv3_init
 }
 
 .discover_dependencies <- function(project, ...) {
+  progress <- .strategy_timer()
+  progress("Discovering project dependencies")
   issue <- NULL
   deps <- withCallingHandlers(.project_dependencies(project, errors = "reported", ...),
     renv.dependencies.problems = function(cnd) {
@@ -422,6 +430,7 @@ renvvv_init <- renv3_init
   }
   reason <- ifelse(is.na(deps$Type), basename(deps$Source), deps$Type)
   selected <- lapply(split(reason, deps$Package), unique)
+  progress("Discovered ", length(selected), " project dependencies", force = TRUE)
   list(deps = deps, issue = issue, selected = selected, rejected = rejected)
 }
 

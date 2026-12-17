@@ -273,7 +273,8 @@
 # (https://fixture.invalid/org/ -> file://...). dcRemote 1.0.0 starts at
 # commit `first` (fixture() returns "A"); `advance()` pushes a second commit
 # at the same version (returning "B") and returns its SHA.
-.recovery_git_fixture <- function(env = parent.frame(), subdir = NULL, imports = NULL) {
+.recovery_git_fixture <- function(env = parent.frame(), subdir = NULL, imports = NULL,
+                                  namespace = character()) {
   if (!nzchar(Sys.which("git"))) testthat::skip("git is required for the remote fixture")
   workspace <- normalizePath(tempfile("renvvv-git-"), winslash = "/", mustWork = FALSE)
   src <- file.path(workspace, "src")
@@ -284,7 +285,7 @@
                "Description: Synthetic remote fixture.", "Author: Fixture Author",
                "Maintainer: Fixture Author <fixture@example.invalid>", "License: CC0"),
              file.path(pkg, "DESCRIPTION"))
-  writeLines("export(fixture)", file.path(pkg, "NAMESPACE"))
+  writeLines(c(namespace, "export(fixture)"), file.path(pkg, "NAMESPACE"))
   git <- function(...) {
     out <- system2("git", c("-C", shQuote(src), "-c", "user.email=f@example.invalid",
                             "-c", "user.name=fixture", ...), stdout = TRUE, stderr = TRUE)

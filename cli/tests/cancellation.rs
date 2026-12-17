@@ -29,7 +29,8 @@ echo "$3" > request
 echo 'https://user:secret@host/' >&2
 echo 'token=secret'
 echo '1 restore pak 12' > "$(dirname "$3")/progress"
-sleep 15
+echo 'token=secret' >> "$(dirname "$3")/progress"
+sleep 25
 exit 1
 "#,
         )
@@ -45,18 +46,23 @@ exit 1
             .spawn()
             .unwrap();
         let start = Instant::now();
+        let (event, timeout) = if signal == Signal::TERM {
+            ("Last update: attempt 1  restore 12 packages via pak", 20)
+        } else {
+            ("restore 12 packages via pak", 5)
+        };
         let request = loop {
             if let Ok(path) = fs::read_to_string(root.join("request"))
                 && !path.trim().is_empty()
                 && fs::read_to_string(root.join("stderr"))
                     .unwrap()
-                    .contains("restore 12 packages via pak")
+                    .contains(event)
             {
                 break PathBuf::from(path.trim());
             }
             assert!(
-                start.elapsed() < Duration::from_secs(5),
-                "No live progress before cancellation"
+                start.elapsed() < Duration::from_secs(timeout),
+                "Missing progress before cancellation: {event}"
             );
             thread::sleep(Duration::from_millis(20));
         };
@@ -88,6 +94,10 @@ exit 1
         let progress = fs::read_to_string(root.join("stderr")).unwrap();
         assert!(progress.contains("starting restore"));
         assert!(!progress.contains("secret"));
+        if signal == Signal::TERM {
+            assert!(progress.contains("restore still running"));
+            assert!(progress.matches("restore 12 packages via pak").count() >= 2);
+        }
         assert_eq!(output.status.code(), Some(1));
         let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(json["status"], "error");

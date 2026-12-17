@@ -104,6 +104,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   old <- options(renvvv.strategy.started = TRUE)
   on.exit(options(old), add = TRUE)
   requirements <- if (scan) .populate_requirements(project, args$lockfile, dev, resolve_remotes = TRUE)
+  if ("renv" %in% names(requirements$remotes$specs)) attr(args$lockfile, "renvvv.lockless") <- NULL
   release <- .populate_bioc(args$lockfile, bioc)
   unavailable <- release$report$unavailable
   original <- args$lockfile$Packages[c(names(release$report$substitutions), names(unavailable))]
@@ -143,6 +144,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   worker <- NULL
   plan <- if (is.null(init_plan)) scan(identical(backend, "auto")) else init_plan
   if (!is.null(plan$discovered)) {
+    worker_requests <- plan$requested
     stage <- tempfile("renvvv-discovery-")
     on.exit(.recovery_cleanup(stage), add = TRUE)
     worker <- .backend_delegate("install", "auto", list(init_misses = TRUE, lock = lock), list(
@@ -232,7 +234,12 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     worker$packages <- list()
     result <- .init_merge(result, worker)
   }
-  if (isTRUE(details)) result <- .remote_failures(result, extra, args$library)
+  if (isTRUE(details)) {
+    # A worker's rows describe its disposable library. Report unresolved
+    # requests against the target so later merges and load checks see them.
+    if (!is.null(worker)) extra$missing <- setdiff(worker_requests, names(extra$records))
+    result <- .remote_failures(result, extra, args$library)
+  }
   if (requirements$renv && identical(pin$action, "blocked")) extra$unresolved["renv"] <- pin$reason
   .populate_finish(result, details, requirements, args$library, extra)
 }

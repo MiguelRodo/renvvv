@@ -190,6 +190,19 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     };
     let mut data =
         json!({"operation":operation, "project":absolute(args.get_one("project").unwrap())?});
+    // --vanilla clears R_ENVIRON. Preserve explicit opt-outs and avoid project-relative files.
+    if let Some(site) = std::env::var_os("R_ENVIRON") {
+        let path = path::Path::new(&site);
+        data["site"] = if path.is_absolute() && path.is_file() {
+            json!(path.to_str().ok_or("The site path must be UTF-8.")?)
+        } else {
+            json!("")
+        };
+    }
+    // --vanilla also clears R_PROFILE. Only R's own site path is eligible.
+    if let Some(profile) = std::env::var_os("R_PROFILE") {
+        data["site_profile"] = json!(profile.to_str().unwrap_or_default());
+    }
     data["quiet"] = json!(args.get_flag("quiet"));
     for key in ["tool-library", "cache"] {
         if let Some(value) = args.get_one(key) {
@@ -418,6 +431,7 @@ fn wait_for_r(
         );
     let start = Instant::now();
     let mut last = start;
+    let mut latest = String::new();
     let mut offset = 0;
     let mut poll = start;
     // A closed stderr must not abandon a running installer.
@@ -448,12 +462,13 @@ fn wait_for_r(
             poll = Instant::now() + Duration::from_millis(200);
             progress_messages(progress, &mut offset, |message| {
                 let _ = writeln!(stderr, "renv3: {message}");
+                latest = format!(". Last update: {message}");
                 last = Instant::now();
             });
-            if status.is_none() && last.elapsed() >= Duration::from_secs(15) {
+            if status.is_none() && last.elapsed() >= Duration::from_secs(10) {
                 let _ = writeln!(
                     stderr,
-                    "renv3: {operation} still running ({}s elapsed)",
+                    "renv3: {operation} still running ({}s elapsed){latest}",
                     start.elapsed().as_secs()
                 );
                 last = Instant::now();
@@ -716,7 +731,7 @@ fn summary(result: &Value) -> String {
         lines.push(format!("verified  {verified} of {checked} packages"));
     }
     if operation == "doctor" {
-        for key in ["versions", "cache"] {
+        for key in ["versions", "root", "sandbox", "cache_access"] {
             lines.push(format!("{key}  {}", human(&result[key])));
         }
     }

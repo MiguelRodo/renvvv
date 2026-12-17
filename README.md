@@ -205,6 +205,11 @@ Git commit can still be too old. An unmet constraint leaves the result
 incomplete. If a package imports renv and the target has no project renv,
 population can copy or install the verified exact pin. It leaves any
 existing project renv alone. Check `result$renv_pin` for the outcome.
+Without a lockfile, a discovered Git client can use the unpinned renv
+already installed in the project library. Population verifies the build,
+dependency versions and loadability there. In this case, `renv_pin` reports
+`action = "present"`, `locked = NA` and the installed version. A real lockfile
+must still provide a matching renv pin when required.
 When DESCRIPTION directly requires renv, a missing or unusable project
 copy appears in `result$scan$unresolved`, even without a lockfile.
 

@@ -137,6 +137,16 @@ test_that("a worker solves shared dependencies before the caller reads an index"
     expect_identical(.recovery_run_fixture(target, "ddIndependent"), "1.2.0")
     expect_false(dir.exists(file.path(target, "ddNeedsRenv")))
     if (installed) {
+      retry <- renv3_populate(cold$project, ncpus = 1L,
+                              extra = c("ddIndependent", "ddAbsent"))
+      expect_identical(retry$status, "partial")
+      expect_true("ddAbsent" %in% names(retry$scan$unresolved))
+      missing <- Filter(function(row) row$package == "ddAbsent", retry$packages)
+      expect_length(missing, 1L)
+      expect_identical(missing[[1L]]$outcome, "missing")
+      expect_identical(missing[[1L]]$library, normalizePath(target, winslash = "/"))
+      expect_null(missing[[1L]]$after)
+      expect_identical(.recovery_run_fixture(target, "ddIndependent"), "1.2.0")
       expect_identical(tools::md5sum(description), before)
       expect_identical(.recovery_run_fixture(target, "renv"), "1.0.0")
     } else {
