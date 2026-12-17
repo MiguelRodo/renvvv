@@ -374,7 +374,9 @@ renvvv_setup <- renv3_setup
   packages <- union(packages, c(selected, inventory))
   if (length(packages)) {
     paths <- c(library, if (allow_system) .Library)
-    transitive <- .recovery_dependents_of(paths, packages)
+    # Verify unreadable entries below without losing other roots' dependencies.
+    transitive <- .recovery_dependents_of(paths, packages, include_missing = TRUE,
+                                          on_error = function(e) character())
     packages <- union(packages, setdiff(transitive, c(setdiff(base, recommended), "renv")))
   }
   system <- if (allow_system) intersect(packages, recommended) else character()
@@ -394,12 +396,16 @@ renvvv_setup <- renv3_setup
   if (!dir.create(dir, mode = "0700")) stop("Could not create a verification directory.")
   on.exit(unlink(dir, recursive = TRUE))
   probe <- .recovery_probe_script(dir)
+  available <- if (allow_system) base else setdiff(base, recommended)
+  # Earlier probes may have resolved recommendations from the system library.
+  recheck <- !allow_system && any(packages %in% recommended)
   for (i in seq_along(packages)) {
     progress("Verifying the target library and project requirements. Checked ", i - 1L,
              " of ", length(packages), ", reused ", reused)
     pkg <- packages[[i]]
     row <- rows[[pkg]]
     source <- if (pkg %in% system) .Library else library
+    reuse <- pkg %in% reusable && identical(row$usability$loadability, "loadable")
     if (pkg == "renv" && identical(pin$action, "blocked")) {
       issues[[pkg]] <- pin$reason
     } else if (!is.null(row) && row$outcome %in% failures) {
@@ -407,9 +413,14 @@ renvvv_setup <- renv3_setup
     } else if (pkg %in% remotes && (!isTRUE(grepl("^[[:xdigit:]]{40}$", row$requested$commit)) ||
                                     !identical(.provision_installed(pkg, library)$commit, row$requested$commit))) {
       issues[[pkg]] <- "Could not verify the declared Git commit in the final library."
-    } else if (pkg %in% reusable && identical(row$usability$loadability, "loadable")) {
+    } else if ((!reuse || recheck) && !tryCatch(
+      isTRUE(as.vector(.recovery_deps_ok(pkg, source, NULL, available))),
+      error = function(e) FALSE
+    )) {
+      issues[[pkg]] <- "Missing or unusable in the final library."
+    } else if (reuse) {
       reused <- reused + 1L
-    } else if (!.recovery_usable(pkg, source, character(), probe, base)) {
+    } else if (!.recovery_loadable(pkg, source, probe)) {
       issues[[pkg]] <- "Missing or unusable in the final library."
     }
   }

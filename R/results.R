@@ -56,9 +56,9 @@
 #'   `usability`, `attempts`, `attempt_ids` and `backends`. The dependency
 #'   check reports `compatible`, `incompatible`, `missing` or `unverified`.
 #'   `usability$reason` contains a dependency-inspection error when available.
-#'   Namespace loadability is `unverified` unless a staged restore or an
-#'   update with an explicit `backend` loaded the namespace in a fresh R
-#'   process (`loadable`, `unloadable` or `not-installed`). A package published
+#'   Detailed installs, staged restores and updates with an explicit
+#'   `backend` check namespace loadability in a fresh R process. Results are
+#'   `loadable`, `unloadable`, `not-installed` or `unverified`. A package published
 #'   from the cache by `prefer_cache` is also loaded in a fresh R process from
 #'   the target libraries; if it does not load, its outcome is
 #'   `dependency_blocked` and it does not count as complete. Compatibility uses

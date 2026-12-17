@@ -506,7 +506,11 @@ renvvv_restore_exact <- renv3_restore_exact
     }
     if (is.null(candidate)) {
       if (is.null(index)) {
-        index <- utils::available.packages(repos = repos, type = "source")
+        index <- tryCatch(utils::available.packages(repos = repos, type = "source"),
+                          error = function(e) {
+                            .strategy("Source index unavailable. Continuing with local candidates.")
+                            matrix(character(), 0L, 0L)
+                          })
       }
       if (pkg %in% rownames(index)) {
         row <- index[pkg, ]

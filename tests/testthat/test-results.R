@@ -532,3 +532,22 @@ test_that("an unreadable repository index does not count as no candidate", {
   expect_false(identical(row$outcome, "update_unavailable"))
   expect_false(identical(result$status, "complete"))
 })
+
+test_that("matching installed versions must load even after an installer error", {
+  skip_on_cran()
+  skip_if_not_installed("testthat", "3.1.7")
+  sb <- .recovery_sandbox()
+  packages <- c("dcStay", "dcUp")
+  utils::install.packages(packages, lib = sb$library, repos = c(CRAN = .recovery_update_fixture()$old),
+                          type = "source", quiet = TRUE)
+  writeLines('stop("broken")', file.path(sb$library, "dcStay", "R", "dcStay"))
+  testthat::local_mocked_bindings(.install_request = function(...) stop("installer output error"))
+  result <- suppressMessages(renv3_install(paste0(packages, "@1.0.0"), backend = "native",
+    details = TRUE, args_install = list(project = sb$project, library = sb$library)))
+  rows <- .result_rows(result)
+  expect_identical(rows$dcStay$outcome, "already_satisfied")
+  expect_identical(rows$dcStay$usability$loadability, "unloadable")
+  expect_identical(rows$dcUp$usability$loadability, "loadable")
+  expect_identical(result$status, "partial")
+  expect_identical(result$environment_status, "partial")
+})
