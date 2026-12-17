@@ -1,5 +1,9 @@
 # renvvv (development version)
 
+* Installation instructions cover the CLI on Linux, macOS and Windows,
+  the R package inside and outside renv projects, and optional tools.
+* Restore verifies pinned archive checksums. Updates check GitHub hosts,
+  repositories, subdirectories and refs before accepting staged packages.
 * Selective restores with `prefer_cache` skip cached alternatives that
   would replace packages outside the selection and its locked dependencies.
 * When `renv3_update()` cannot verify a locked Bioconductor release or

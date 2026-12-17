@@ -8,6 +8,8 @@ can run third-party code, so check unfamiliar projects and sources first.
 
 ## Install
 
+For copyable download and install commands, see the [installation guide](../README.md#install-the-renv3-cli).
+
 Install R and put Rscript on PATH. Choose a [release](https://github.com/MiguelRodo/renvvv/releases)
 containing a CLI archive for your system. Versions through v0.13.0 have
 only the R package. The release targets are Linux x86-64 (including WSL),
@@ -36,7 +38,7 @@ Conflicting command names and modified installations are refused.
 
 ## Set up a development project
 
-The development CLI has a single command for preparing a working library.
+The CLI has a single command for preparing a working library.
 
 ```sh
 renv3 setup
@@ -94,7 +96,7 @@ renv3 --project "../another analysis" restore --profile work --json
 | `restore --exact` | Require exact pins. Failed pins stay unresolved. | The selected lockfile is required. |
 | `populate` or `restore --relaxed` | Accept compatible newer versions immediately. | Also discover missing dependencies. Without a lock, this can create renv startup files. |
 
-In the development CLI, `renv3 restore knitr rmarkdown` restores the named
+In v0.16.0, `renv3 restore knitr rmarkdown` restores the named
 roots and their transitive locked dependencies. Add `--exact` to require
 the pins. Repeat `--exclude NAME` to omit roots. Dependencies of remaining
 roots still take precedence, and `scope.required_exclusions` in JSON lists
@@ -103,7 +105,7 @@ Exit 0 covers that selection only. An unknown root is an error. Omit all
 names for the full lockfile. Subsets cannot be combined with `--relaxed`
 or `--update`.
 
-These are the development commands. In v0.14.0 plain `restore` is exact-only.
+Plain `restore` was exact-only in v0.14.0.
 Plain `restore` honors the R package's `RENVVV_RESTORE_POLICY` setting.
 Choose `exact_then_newer` (default), `exact`, `exact_or_newer` or `prefer_cache`.
 The `--exact` and `--relaxed` flags take precedence.
@@ -191,7 +193,7 @@ JSON report includes `effective_backends` and, for an isolated renv build,
 
 Each invocation selects one lockfile. The CLI uses `--profile` first, then
 `RENV_PROFILE`, then the saved selection in `renv/profile`. With
-`RENV_PATHS_RENV=custom`, the development CLI reads `custom/profile`
+`RENV_PATHS_RENV=custom`, the v0.16.0 CLI reads `custom/profile`
 relative to the selected project for commands such as `status` and
 `install`. With the v0.14.0 CLI, pass `--profile` explicitly when the
 renv directory has moved. If an older renvvv tool
@@ -320,7 +322,7 @@ installer tests and the local upgrade fixture.
 
 ### Check a collaborator's environment
 
-In the development CLI, run `renv3 status` for an offline comparison.
+Run `renv3 status` for an offline comparison.
 It shows installed and locked versions, source evidence, missing hard
 dependencies, stale DESCRIPTION constraints and the two R versions.
 The report lists required packages missing from the lockfile under

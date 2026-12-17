@@ -17,34 +17,121 @@ are usable, including for shared caches and container builds.
 
 ## Installation
 
-Install from [MiguelRodo’s R-universe](https://miguelrodo.r-universe.dev/renvvv)
-and check the version available to your R session.
+Choose the [command line](#install-the-renv3-cli) to work on a project
+without adding renvvv to its library. To call `renvvv::renv3_restore()`
+from R, install the package [outside renv](#install-the-r-package-outside-renv)
+or [in the project](#install-the-r-package-in-an-existing-renv-project).
+You can use both. The CLI keeps its own copy of the R package.
+
+### Install the renv3 CLI
+
+Install R (4.0 or later) and make sure `Rscript --version` works in your
+terminal. Use the [v0.16.0 release](https://github.com/MiguelRodo/renvvv/releases/tag/v0.16.0)
+for your system. The prebuilt commands need no Rust compiler.
+
+On **Linux x86-64**, including WSL and Linux devcontainers, run the
+following in a shell with `curl` and `tar`. On **Apple silicon macOS**,
+change `linux-amd64` to `darwin-arm64`.
+
+```sh
+target=linux-amd64
+bundle=$(mktemp -d)
+curl -fL "https://github.com/MiguelRodo/renvvv/releases/download/v0.16.0/renv3-$target.tar.gz" -o "$bundle/renv3.tar.gz" &&
+  tar -xzf "$bundle/renv3.tar.gz" -C "$bundle" &&
+  Rscript --vanilla "$bundle/install.R" --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+renv3 --version
+renv3 doctor
+```
+
+On **Windows x86-64**, use PowerShell with `tar.exe` available.
+
+```powershell
+$bundle = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+$archive = Join-Path $bundle.FullName "renv3.tar.gz"
+Invoke-WebRequest "https://github.com/MiguelRodo/renvvv/releases/download/v0.16.0/renv3-windows-amd64.tar.gz" -OutFile $archive
+tar.exe -xzf $archive -C $bundle.FullName
+Rscript.exe --vanilla (Join-Path $bundle.FullName "install.R") --prefix "$HOME\.local"
+$env:Path = "$HOME\.local\bin;$env:Path"
+renv3 --version
+renv3 doctor
+```
+
+The PATH change above lasts for this terminal. Add the same `bin`
+directory to your shell startup file or Windows user PATH for future
+sessions. The installer adds both `renv3` and its alias `renvvv`. It
+copies `renv`, `cli` and `jsonlite` from libraries visible to Rscript or
+downloads missing packages from CRAN. For an offline install, make those
+three packages available first and add `--offline` to the installer command.
+See the [CLI guide](cli/README.md#install) for upgrades and removal.
+
+### Install the R package outside renv
+
+Start a fresh R session outside an activated project. R 4.0 or later is
+required. The release archive needs two CRAN packages, `renv` and `cli`.
+Install them first because `repos = NULL` skips dependency resolution.
+
+```r
+install.packages(c("renv", "cli"), repos = "https://cloud.r-project.org")
+install.packages(
+  "https://github.com/MiguelRodo/renvvv/releases/download/v0.16.0/renvvv_0.16.0.tar.gz",
+  repos = NULL, type = "source"
+)
+packageVersion("renvvv")
+```
+
+Alternatively, install from [R-universe](https://miguelrodo.r-universe.dev/renvvv)
+and CRAN in one step. Check the version as it can differ from the GitHub release.
 
 ```r
 install.packages("renvvv", repos = c(
-  "https://miguelrodo.r-universe.dev",
-  "https://cloud.r-project.org"
+  "https://miguelrodo.r-universe.dev", "https://cloud.r-project.org"
 ))
 packageVersion("renvvv")
 ```
 
-To install [0.14.0](https://github.com/MiguelRodo/renvvv/releases/tag/v0.14.0)
-directly from GitHub, pin the release tag.
+### Install the R package in an existing renv project
+
+Open the trusted project in a fresh R session with its usual profile
+active. If startup files were disabled, run `source("renv/activate.R")`
+from the project root first. Check that `renv::project()` points to the
+intended project. The project's renv installs renvvv and its required
+dependencies into the active library.
 
 ```r
-# install.packages("devtools")
-devtools::install_github("MiguelRodo/renvvv@v0.14.0")
+renv::project()
+renv::install("MiguelRodo/renvvv@v0.16.0", prompt = FALSE, lock = FALSE)
+packageVersion("renvvv")
+find.package("renvvv")
 ```
 
-Use `@latest` for the latest GitHub release or `@v0.14` for the latest
-release in the 0.14 series.
+This leaves `renv.lock` unchanged. If renvvv is part of the analysis,
+declare it in the project and review a separate `renv::snapshot()` when
+you are ready to record the change. For a development build, replace
+`@v0.16.0` with `@main`.
 
-To install the latest development version, run:
+### Optional prerequisites
 
-``` r
-# install.packages("devtools")
-devtools::install_github("MiguelRodo/renvvv")
+- The isolated cache-aware worker needs `callr`, `fs` and `jsonlite`.
+  It uses a verified upstream renv and the tested pak 0.11.2 when
+  available. Native restoration works without these optional tools.
+- For the CLI, install the tools in a library visible to `Rscript --vanilla`
+  outside your analysis project. For R code, install them in the library
+  where you use renvvv. Use the matching command below.
+- Explicit Bioconductor release migration needs `BiocManager`. Git
+  checkouts and branch verification need Git on PATH. Building packages
+  from source can also require compilers and system libraries.
+
+```r
+# Outside renv, including tools for the CLI
+install.packages(c("callr", "fs", "jsonlite", "pak"), repos = "https://cloud.r-project.org")
+
+# Or in an active renv project
+renv::install(c("callr", "fs", "jsonlite", "pak"), prompt = FALSE, lock = FALSE)
 ```
+
+For Bioconductor release migration, add `"BiocManager"` to the package
+list in the command you use.
 
 ## Restore from the terminal
 
@@ -64,12 +151,12 @@ The CLI uses Rscript and a private tool library. Installing the R package
 alone does not add a command to PATH. Use `renv3 upgrade` only when you
 want to change the project's renv pin and activation files.
 
-The development CLI uses the R package's `exact_then_newer` policy for a
-plain restore. In v0.14.0 a plain restore is exact-only. Both restore modes
+The CLI uses the R package's `exact_then_newer` policy for a
+plain restore. In v0.14.0 a plain restore was exact-only. Both restore modes
 require a lockfile. `renv3 restore --relaxed` is an alias for `renv3 populate`.
 It can initialise a new project without taking a snapshot.
 
-The development version also provides `renv3 setup` and
+Version 0.15.0 and later also provide `renv3 setup` and
 `renvvv::renv3_setup()`. Setup initialises a project if necessary, restores
 locked packages exact-first, discovers missing dependencies and checks
 the final library. Add `--upgrade` to upgrade project renv to the latest
@@ -112,7 +199,7 @@ All three return a report by default and leave lockfiles untouched. They
 are available from 0.11.0. See [Getting started](articles/getting-started.qmd)
 for version checks and the distinction between population and snapshotting.
 
-In the development version, population reports locked versions that miss
+Population reports locked versions that miss
 the project's DESCRIPTION constraints in `result$scan$stale`. A verified
 Git commit can still be too old. An unmet constraint leaves the result
 incomplete. If a package imports renv and the target has no project renv,
@@ -133,7 +220,7 @@ you manage those packages separately.
 
 ### Private dependencies during discovery
 
-In the development version, name each private package in DESCRIPTION.
+Name each private package in DESCRIPTION.
 For example, put the package in Imports and supply its source in Remotes.
 Replace the example SHA with the full commit ID.
 
@@ -164,7 +251,7 @@ lock-only restoration. Exact restore continues to follow the lock.
 
 ### Choosing dependencies without a lockfile
 
-With the development version, run from the package directory. To limit
+Run from the package directory. To limit
 discovery to DESCRIPTION, configure the selected profile once. For example,
 put production-only imports in
 `Config/renv/profiles/prod/dependencies` and run the following in a fresh
@@ -235,7 +322,7 @@ activating an unrelated working directory. Use `args_restore` or
 
 ### Preview updates and hold packages
 
-**In renvvv v0.14.0, passing `check = TRUE` to an update wrapper can
+**In renvvv v0.14.0 and v0.15.0, passing `check = TRUE` to an update wrapper can
 install updates.** In renv 1.3.1, even `renv::update(check = TRUE)` can
 install packages through pak before processing the preview request.
 With pak disabled, renv can still install a missing BiocManager while
@@ -243,7 +330,7 @@ looking up Bioconductor repositories. To avoid changes to your working
 project, inspect updates in a disposable project copy with a separate
 library.
 
-The development version offers a read-only metadata preview. Use the
+Version 0.16.0 offers a read-only metadata preview. Use the
 top-level `check` argument or run `renv3 update --check`.
 
 ```r
@@ -283,7 +370,7 @@ wrapper can read a saved filter using jsonlite.
 
 ### Snapshot an ordinary R project
 
-In the development version, run this from a package or analysis directory.
+Run this from a package or analysis directory.
 You need renv installed, but you can leave the project uninitialised.
 
 ```r
@@ -302,7 +389,7 @@ partial snapshot. A configured renv project still uses its own library.
 
 ### Inspect a lock without installing
 
-The development version provides `renv3_status(project)` and
+Version 0.16.0 provides `renv3_status(project)` and
 `renv3 status`. Both compare R and package versions, available origin
 metadata, hard dependencies and DESCRIPTION constraints offline.
 `result$status` describes the inspection. `result$comparison` is
@@ -410,7 +497,7 @@ keeps automatic installs in the current session.
 
 ### Select a repository or build from source
 
-With the development version, use the repository labels from your lockfile.
+Use the repository labels from your lockfile.
 For example, to use an internal CRAN mirror for a CRAN-only lock, run
 
 ```r
@@ -471,7 +558,7 @@ requests with their original pins. Leave the cache intact and skip snapshotting.
 
 ### Moving a project offline
 
-The development version supports source-only projects with native staged
+Version 0.16.0 supports source-only projects with native staged
 renv (tested with 1.3.1). Keep the lockfile and the following inputs together
 when copying the project.
 
@@ -538,7 +625,7 @@ image prewarming and the lockfile alone.
 
 ### Restore selected packages
 
-In the development version, specify root names to restore just those packages
+Specify root names to restore just those packages
 and their locked dependencies. Both the exact pass and any retries use this
 selection. For example, to prepare a report, run one of these calls.
 
