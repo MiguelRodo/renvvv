@@ -126,3 +126,35 @@ test_that("setup verifies a broken recommendation in an explicit library", {
     expect_true("MASS" %in% names(run$phases$verify$unresolved))
   }
 })
+
+test_that("explicit setup requires a tool's recommended dependency in the target", {
+  skip_on_cran()
+  skip_if_not("MASS" %in% .snapshot_recommended())
+  sb <- .recovery_sandbox()
+  repos <- c(CRAN = .recovery_update_fixture()$old)
+  old <- options(renv.config.pak.enabled = FALSE, repos = repos)
+  on.exit(options(old), add = TRUE)
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(list(
+    R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
+    Packages = list()
+  ), path)
+  renv::settings$snapshot.type("all", project = sb$project)
+  utils::install.packages("dcStay", lib = sb$library, repos = repos, type = "source", quiet = TRUE)
+  desc <- file.path(sb$library, "dcStay", "DESCRIPTION")
+  write.dcf(cbind(read.dcf(desc), Imports = "MASS"), desc)
+  expect_identical(.recovery_run_fixture(sb$library, "dcStay"), "1.0.0")
+  for (present in c(FALSE, TRUE)) {
+    if (present) stopifnot(file.copy(file.path(.Library, "MASS"), sb$library, recursive = TRUE))
+    for (snapshot in c(FALSE, TRUE)) {
+      run <- renv3_setup(sb$project, sb$library, repos = repos, snapshot = snapshot,
+                         prefer_binaries = FALSE)
+      verify <- run$phases$verify
+      expect_length(verify$system, 0L)
+      expect_identical(run$environment_status, if (present) "complete" else "failed")
+      expect_setequal(if (present) as.character(verify$packages_verified) else names(verify$unresolved),
+                      c("MASS", "dcStay"))
+      if (!present || !snapshot) expect_length(renv::lockfile_read(path)$Packages, 0L)
+    }
+  }
+})

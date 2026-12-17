@@ -147,6 +147,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   worker <- NULL
   plan <- if (is.null(init_plan)) scan(identical(backend, "auto")) else init_plan
   if (!is.null(plan$discovered)) {
+    worker_requests <- plan$requested
     stage <- tempfile("renvvv-discovery-")
     on.exit(.recovery_cleanup(stage), add = TRUE)
     worker <- .backend_delegate("install", "auto", list(init_misses = TRUE, lock = lock), list(
@@ -243,7 +244,12 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     worker$packages <- list()
     result <- .init_merge(result, worker)
   }
-  if (isTRUE(details)) result <- .remote_failures(result, extra, args$library)
+  if (isTRUE(details)) {
+    # A worker's rows describe its disposable library. Report unresolved
+    # requests against the target so later merges and load checks see them.
+    if (!is.null(worker)) extra$missing <- setdiff(worker_requests, names(extra$records))
+    result <- .remote_failures(result, extra, args$library)
+  }
   if (requirements$renv && identical(pin$action, "blocked")) extra$unresolved["renv"] <- pin$reason
   .populate_finish(result, details, requirements, args$library, extra)
 }
@@ -458,7 +464,11 @@ renvvv_restore_exact <- renv3_restore_exact
     }
     if (is.null(candidate)) {
       if (is.null(index)) {
-        index <- utils::available.packages(repos = repos, type = "source")
+        index <- tryCatch(utils::available.packages(repos = repos, type = "source"),
+                          error = function(e) {
+                            .strategy("Source index unavailable. Continuing with local candidates.")
+                            matrix(character(), 0L, 0L)
+                          })
       }
       if (pkg %in% rownames(index)) {
         row <- index[pkg, ]

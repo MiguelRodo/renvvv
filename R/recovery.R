@@ -2618,11 +2618,14 @@ renvvv_prewarm <- renv3_prewarm
 }
 
 # Only the root can request fields beyond hard dependencies.
-.recovery_dependents_of <- function(lib, pkg, include_missing = FALSE, fields = .strong_fields) {
+.recovery_dependents_of <- function(lib, pkg, include_missing = FALSE, fields = .strong_fields,
+                                    on_error = stop) {
   closure <- character()
   queue <- pkg
   while (length(queue)) {
-    deps <- unique(unlist(lapply(queue, function(p) .recovery_dep_names(file.path(lib, p), fields))))
+    deps <- unique(unlist(lapply(queue, function(p) {
+      tryCatch(.recovery_dep_names(file.path(lib, p), fields), error = on_error)
+    })))
     fields <- .strong_fields
     if (!include_missing) {
       deps <- Filter(function(p) any(file.exists(file.path(lib, p, "DESCRIPTION"))), deps)
@@ -2645,7 +2648,9 @@ renvvv_prewarm <- renv3_prewarm
     if (is.null(row$after)) {
       row$usability$loadability <- "not-installed"
     } else if (identical(row$usability$dependencies, "compatible") &&
-               identical(row$usability$loadability, "unverified")) {
+               identical(row$usability$loadability, "unverified") &&
+               (!identical(result$operation, "install") ||
+                row$outcome %in% c("installed", "updated", "already_satisfied"))) {
       loadable <- .recovery_loadable(row$package, path, script)
       row$usability$loadability <- if (loadable) "loadable" else "unloadable"
     }

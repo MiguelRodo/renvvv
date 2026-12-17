@@ -71,6 +71,17 @@ test_that("offline repair follows shared, nested and newly discovered minima in 
   attr(lock, "renvvv.upgrades") <- list(dcDep = bound)
   limited <- .policy_plan(lock, sb$library, "exact_or_newer", FALSE, character(), sb$root)
   expect_identical(limited$records$dcDep$Version, "1.0")
+
+  add("dcAlt", "1.1", "dcDep (>= 4.0)")
+  add("dcAlt", "1.2", "dcDep (>= 3.0)")
+  add("dcAlt", "1.3", "dcDep (>= 2.0)")
+  for (order_pkgs in list(identity, rev)) {
+    alternative <- plan(order_pkgs(c("dcAlt", "dcDep")))
+    expect_identical(alternative$records$dcDep$Version, "2.0")
+    expect_identical(alternative$records$dcAlt$Version, "1.3")
+    expect_true(all(alternative$acquisition == "cache"))
+    expect_length(alternative$blocked_upgrades, 0L)
+  }
 })
 
 test_that("a missing locked prerequisite receives its DESCRIPTION minimum", {
@@ -90,4 +101,30 @@ test_that("a missing locked prerequisite receives its DESCRIPTION minimum", {
                                       NULL, TRUE, FALSE, NULL, FALSE, backend = "native"))
   expect_identical(bound$client, "DESCRIPTION")
   expect_identical(bound$version, "2.0")
+})
+
+test_that("a recommended package below the project minimum yields to the cache", {
+  skip_if_not(dir.exists(file.path(.Library, "MASS")))
+  sb <- .recovery_sandbox()
+  version <- as.character(utils::packageVersion("MASS", lib.loc = .Library))
+  repo <- "https://cloud.r-project.org"
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = repo)),
+               Packages = list(MASS = list(Package = "MASS", Version = version,
+                                           Source = "Repository", Repository = "CRAN")))
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  attr(lock, "renvvv.upgrades") <- list(MASS = list(package = "MASS", client = "DESCRIPTION",
+                                                    operator = ">=", version = "999.0"))
+  cached <- file.path(renv::paths$cache(), "MASS", "999.0", strrep("a", 32), "MASS")
+  dir.create(cached, recursive = TRUE)
+  writeLines(c("Package: MASS", "Version: 999.0", paste("RemoteRepos:", repo),
+               paste("Built:", paste(paste("R", getRversion()), R.version$platform,
+                                     "today", .Platform$OS.type, sep = "; "))),
+             file.path(cached, "DESCRIPTION"))
+  testthat::local_mocked_bindings(available.packages = function(...) stop("offline"), .package = "utils")
+  plan <- .policy_plan(lock, sb$library, "exact_or_newer", FALSE, character(), sb$root)
+  expect_identical(plan$records$MASS$Version, "999.0")
+  expect_identical(plan$acquisition[["MASS"]], "cache")
+  expect_identical(tools::md5sum(path), before)
 })
