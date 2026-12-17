@@ -357,3 +357,38 @@ test_that("an archived renv release keeps its repository ahead of a later index"
   expect_identical(unname(desc[1L, "Version"]), "9.8.7")
   expect_identical(unname(desc[1L, "RemoteRepos"]), unname(repos["first"]))
 })
+
+test_that("upgrade rolls back when another writer changes or creates the lock", {
+  ctx <- .setup_renv_project()
+  on.exit(.teardown_renv_project(ctx))
+  Sys.unsetenv("RENV_PATHS_LOCKFILE")
+  project <- getwd()
+  lock <- renv::paths$lockfile(project = project)
+  library <- renv::paths$library(project = project)
+  files <- c("renv/activate.R", file.path(library, "renv/DESCRIPTION"))
+  saved <- tools::md5sum(files)
+  repos <- c(local = .recovery_file_url(.upgrade_fixture()))
+  other <- list(Package = "example", Version = "1.0.0", Source = "Repository", Repository = "local")
+  input <- list(R = list(Version = as.character(getRversion()), Repositories = repos),
+                Packages = list(example = other))
+  concurrent <- input
+  concurrent$Packages$example$Version <- "3.0.0"
+  stage <- paste0(lock, ".renvvv-stage")
+  for (existing in c(TRUE, FALSE)) {
+    if (existing) renv::lockfile_write(input, lock) else unlink(lock)
+    expect_error(testthat::with_mocked_bindings(
+      renv3_upgrade(project, "9.8.7", repos),
+      .recovery_loadable = function(...) {
+        renv::lockfile_write(concurrent, lock)
+        TRUE
+      }
+    ), "Lockfile changed during upgrade")
+    expect_equal(renv::lockfile_read(lock)$Packages, concurrent$Packages)
+    expect_identical(tools::md5sum(files), saved)
+    expect_false(dir.exists(stage))
+  }
+  dir.create(stage)
+  expect_error(renv3_upgrade(project, "9.8.7", repos), "Cannot stage the project lockfile")
+  expect_true(dir.exists(stage))
+  expect_identical(tools::md5sum(files), saved)
+})

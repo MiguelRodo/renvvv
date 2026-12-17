@@ -38,7 +38,8 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
   work <- file.path(project, ".renvvv-upgrade")
   if (!dir.create(work, mode = "0700", showWarnings = FALSE)) stop("Cannot lock the project for upgrade.")
   on.exit(.recovery_release(work), add = TRUE)
-  lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile)
+  baseline <- .setup_lock_state(lockfile)
+  lock <- if (!is.null(baseline)) renv::lockfile_read(lockfile)
   before <- lock$Packages[["renv"]]
   rules <- .operation_policy("upgrade", project, library, lock, policy, skip = skip,
                              limit = limit, limits = limits, pins = pins)
@@ -152,6 +153,13 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
   }
   # Publish within the library swap. Both operations roll back on a failed write or check.
   publish <- function() {
+    # Serialize the final comparison and write with setup and snapshot.
+    destination <- paste0(lockfile, ".renvvv-stage")
+    if (!dir.create(destination, mode = "0700", showWarnings = FALSE)) {
+      stop("Cannot stage the project lockfile.")
+    }
+    on.exit(unlink(destination, recursive = TRUE))
+    if (!identical(.setup_lock_state(lockfile), baseline)) stop("Lockfile changed during upgrade.")
     if (!length(targets)) return(verify())
     backup <- file.path(work, "backup")
     if (!dir.create(backup)) stop("Cannot prepare project file backups.")
