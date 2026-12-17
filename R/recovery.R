@@ -1034,16 +1034,25 @@
     }
     values
   }
+  # A missing hard skip cannot be repaired in the staging library. Exclude
+  # its clients from both the installer and the relaxed cache fallback.
+  unavailable <- policy$blocked
+  if (!prewarm && length(rules$skip)) {
+    protected <- intersect(packages, rules$skip)
+    unavailable <- union(unavailable, protected[.recovery_absent(file.path(library, protected))])
+  }
+  eligible_roots <- function(roots) {
+    if (!length(unavailable)) return(roots)
+    Filter(function(pkg) !any(closure(pkg) %in% unavailable), roots)
+  }
   attempt <- function(roots, pak, plan = NULL, strategy = "batch") {
     alternative <- !is.null(plan)
     warming <- prewarm || alternative
     if (is.null(plan)) {
       # renv resolves dependencies before applying exclude. Keep blocked
       # closures out of both its package requests and the disposable lock.
-      if (length(policy$blocked)) {
-        roots <- Filter(function(pkg) !any(closure(pkg) %in% policy$blocked), roots)
-        if (!length(roots)) return(NULL)
-      }
+      roots <- eligible_roots(roots)
+      if (!length(roots)) return(NULL)
       roots <- closure(roots)
       plan <- lock
     } else {
@@ -1349,7 +1358,7 @@
   # existing entry. Returns the cached candidates it rejected.
   publish_cached <- function(include_incompatible) {
     absent <- missing(packages)
-    pending <- setdiff(absent, rules$skip)
+    pending <- eligible_roots(setdiff(absent, rules$skip))
     if (!length(pending)) return(character())
     preview <- tempfile("preview-", tmpdir = guard)
     stopifnot(dir.create(preview))
