@@ -418,6 +418,7 @@ fn wait_for_r(
         );
     let start = Instant::now();
     let mut last = start;
+    let mut latest = String::new();
     let mut offset = 0;
     let mut poll = start;
     // A closed stderr must not abandon a running installer.
@@ -448,12 +449,13 @@ fn wait_for_r(
             poll = Instant::now() + Duration::from_millis(200);
             progress_messages(progress, &mut offset, |message| {
                 let _ = writeln!(stderr, "renv3: {message}");
+                latest = format!(". Last update: {message}");
                 last = Instant::now();
             });
-            if status.is_none() && last.elapsed() >= Duration::from_secs(15) {
+            if status.is_none() && last.elapsed() >= Duration::from_secs(10) {
                 let _ = writeln!(
                     stderr,
-                    "renv3: {operation} still running ({}s elapsed)",
+                    "renv3: {operation} still running ({}s elapsed){latest}",
                     start.elapsed().as_secs()
                 );
                 last = Instant::now();
@@ -716,7 +718,7 @@ fn summary(result: &Value) -> String {
         lines.push(format!("verified  {verified} of {checked} packages"));
     }
     if operation == "doctor" {
-        for key in ["versions", "cache"] {
+        for key in ["versions", "cache_access"] {
             lines.push(format!("{key}  {}", human(&result[key])));
         }
     }

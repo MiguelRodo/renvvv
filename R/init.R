@@ -383,6 +383,8 @@ renvvv_init <- renv3_init
 }
 
 .discover_dependencies <- function(project, ...) {
+  progress <- .strategy_timer()
+  progress("Discovering project dependencies")
   issue <- NULL
   deps <- withCallingHandlers(.project_dependencies(project, errors = "reported", ...),
     renv.dependencies.problems = function(cnd) {
@@ -401,6 +403,7 @@ renvvv_init <- renv3_init
   }
   reason <- ifelse(is.na(deps$Type), basename(deps$Source), deps$Type)
   selected <- lapply(split(reason, deps$Package), unique)
+  progress("Discovered ", length(selected), " project dependencies", force = TRUE)
   list(deps = deps, issue = issue, selected = selected, rejected = rejected)
 }
 
