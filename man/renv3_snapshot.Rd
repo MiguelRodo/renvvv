@@ -77,7 +77,10 @@ loaded version and path, and attachment status for selected packages
 and other attached non-base packages), \code{omitted} (named reasons),
 \code{unresolved} (missing or incompatible dependencies by package
 or under \code{DESCRIPTION} for the project)
-and \code{snapshot_error} (NULL or diagnostic).
+and \code{snapshot_error} (NULL or diagnostic). \code{policy_sources} records the
+effective rules and their origins. \code{policy_compliance} is \code{violated} when
+any required identity or movement check fails, otherwise \code{compliant}.
+\code{policy_failures} gives the reason for each affected package.
 }
 \description{
 Only a complete snapshot replaces the active lockfile. Inspect partial
