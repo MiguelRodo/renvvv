@@ -543,9 +543,6 @@ renvvv_update <- renv3_update
   review <- NULL
   if (length(types) || .policy_restricted()) {
     review <- .update_review(lock_packages, args, union(skip, c(disabled, "renv")), types)
-    for (pkg in names(review$policy_failures)) {
-      .provision_note(report, pkg, "policy_failure", review$policy_failures[[pkg]])
-    }
     for (pkg in names(review$held)) {
       .provision_note(report, pkg, "held_back", review$held[[pkg]])
       .strategy("Holding ", pkg, ". ", review$held[[pkg]], ".")
@@ -588,13 +585,21 @@ renvvv_update <- renv3_update
   }
   result <- .recovery_probe_rows(.provision_result(report), report$libraries)
   # Keep the usability assessment separate from a retained copy's policy failure.
-  if (length(violations)) result$packages <- lapply(result$packages, function(row) {
-    if (row$package %in% violations && row$outcome %in% c("already_current", "update_unavailable")) {
-      row$outcome <- if (is.null(row$after)) "missing" else "failed_retained"
-      row$reason <- row$policy_failure
-    }
-    row
-  })
+  if (length(violations) || length(review$policy_failures)) {
+    result$packages <- lapply(result$packages, function(row) {
+      # A blocked candidate can leave a usable client satisfying all mandatory rules.
+      blocked <- review$policy_failures[[row$package]]
+      if (!is.null(blocked) && (row$package %in% violations ||
+                                !identical(row$usability$loadability, "loadable"))) {
+        row$policy_failure <- blocked
+      }
+      if (row$package %in% violations && row$outcome %in% c("already_current", "update_unavailable")) {
+        row$outcome <- if (is.null(row$after)) "missing" else "failed_retained"
+        row$reason <- row$policy_failure
+      }
+      row
+    })
+  }
   if (length(types) && result$status == "failed" &&
       all(vapply(result$packages, function(row) row$outcome %in% c("held_back", "skipped"), FALSE))) {
     result$status <- "partial"

@@ -492,6 +492,9 @@ test_that("pak recovery partitions by repository metadata, then falls back to na
   expect_identical(rows$dcSkipped$outcome, "skipped")
   expect_identical(.recovery_run_fixture(sb$library, "dcSkipped"), "1.0.0")
   expect_identical(rows$dcWant$outcome, "held_back")
+  expect_match(rows$dcWant$reason, "dcSkipped")
+  expect_null(rows$dcWant$policy_failure)
+  expect_identical(result$policy_compliance, "compliant")
   expect_identical(.recovery_run_fixture(sb$library, "dcWant"), "1.0.0")
   expect_false(dir.exists(file.path(sb$library, ".renvvv-recovery")))
   expect_identical(unname(tools::md5sum(file.path(sb$project, "renv.lock"))), lock_md5)
@@ -515,7 +518,9 @@ test_that("native update recovery keeps failed upgrades and installs absent iden
   # Repeating the update re-requests only upgrades that are still outstanding.
   again <- .recovery_update_public(sb, fx, backend = "native", details = TRUE)
   requested <- unique(unlist(lapply(again$attempt_log, `[[`, "packages")))
-  expect_setequal(requested, c("dcFail", "dcBase", "dcWant"))
+  # The index already rules out dcWant because its upgrade needs a skipped dependency.
+  expect_setequal(requested, c("dcFail", "dcBase"))
+  expect_identical(.recovery_rows(again)$dcWant$outcome, "held_back")
 })
 
 test_that("update decisions and results do not depend on details", {
