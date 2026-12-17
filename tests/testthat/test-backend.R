@@ -662,6 +662,52 @@ test_that("automatic exact restores respect project cache and symlink settings c
   expect_true(renv::config$cache.enabled())
 })
 
+test_that("automatic installs keep project Remotes for indirect dependencies", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  remote <- .recovery_git_fixture()
+  commit <- remote$advance("dcProbe")
+  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
+                 repos = c(CRAN = fx$repo), renv.config.repos.override = NULL)
+  on.exit(options(old), add = TRUE)
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) "no cache integration",
+    .backend_engine = function(...) stop("unexpected bootstrap")
+  )
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcProbeUser",
+               paste0("Remotes: dcProbe=git::", remote$url, "@", commit)),
+             file.path(sb$project, "DESCRIPTION"))
+  target <- list(project = sb$project, library = sb$library)
+  result <- renv3_install("dcProbeUser", args_install = target, details = TRUE)
+  expect_identical(result$selected_backend, "native")
+  expect_identical(.provision_installed("dcProbe", sb$library)$commit, commit)
+  expect_identical(.recovery_run_fixture(sb$library, "dcProbe"), "B")
+  expect_identical(.recovery_run_fixture(sb$library, "dcProbeUser"), "1.0.0")
+})
+
+test_that("automatic installs can use a project cellar as their only source", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
+                 repos = c(CRAN = .empty_repo()), renv.config.repos.override = NULL)
+  on.exit(options(old), add = TRUE)
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) "no cache integration",
+    .backend_engine = function(...) stop("unexpected bootstrap")
+  )
+  wd <- setwd(sb$project)
+  on.exit(setwd(wd), add = TRUE, after = FALSE)
+  dir.create("renv/cellar", recursive = TRUE)
+  archive <- file.path(.recovery_fixture()$workspace, "repo/src/contrib/dcABefore_1.0.0.tar.gz")
+  expect_true(file.copy(archive, "renv/cellar"))
+  target <- list(project = sb$project, library = sb$library)
+  result <- renv3_install("dcABefore", args_install = target, details = TRUE)
+  expect_identical(result$selected_backend, "native")
+  expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+})
+
 test_that("automatic installs respect cache opt-out and copy settings before bootstrap", {
   sb <- .recovery_sandbox()
   old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
