@@ -89,14 +89,14 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   input <- if (file.exists(path)) renv::lockfile_read(path)
   # Check every requested phase before the first project write. Keep limits
   # anchored to the same original state throughout this setup.
-  operations <- c(if (!is.null(upgrade)) "upgrade", "restore", "populate",
+  init <- !file.exists(path) && !file.exists(file.path(.project_renv_root(project), "activate.R"))
+  operations <- c(if (init) "init", if (!is.null(upgrade)) "upgrade", "restore", "populate",
                   if (update) "update", if (snapshot) "snapshot")
   anchors <- .policy_anchors(input, library)
   rules <- stats::setNames(lapply(operations, function(phase) {
     .operation_policy(c("setup", phase), project, library, input, policy, packages,
                       exclude, skip, limit, pins, limits, anchors = anchors)
   }), operations)
-  init <- !file.exists(path) && !file.exists(file.path(.project_renv_root(project), "activate.R"))
   if (!is.null(upgrade)) {
     # Retain the tightest explicit renv protection across the requested phases.
     caps <- vapply(rules, function(rule) {
@@ -113,6 +113,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   on.exit(options(old_rules), add = TRUE)
   phases <- list()
   if (init) {
+    options(renvvv.package.policy = rules$init)
     phases$init <- renv3_init(project, packages = character(), snapshot = FALSE, details = TRUE)
   }
   if (!is.null(upgrade)) {
@@ -451,7 +452,7 @@ renvvv_setup <- renv3_setup
 }
 
 .setup_snapshot <- function(project, library, path, baseline, original, verify, repos) {
-  omitted <- character()
+  failures <- omitted <- character()
   result <- function(status, reason, written = FALSE, current = FALSE) {
     if (length(omitted)) {
       reason <- paste(reason, "Could not safely snapshot", paste(omitted, collapse = ", "),
@@ -459,7 +460,8 @@ renvvv_setup <- renv3_setup
       if (status == "complete") status <- "partial"
     }
     list(operation = "snapshot", status = status, reason = reason, lockfile = path,
-         written = written, current = current, omitted = I(omitted))
+         written = written, current = current && !length(omitted), omitted = I(omitted),
+         policy_failures = I(failures))
   }
   tryCatch({
     packages <- as.character(verify$packages_verified)
@@ -490,10 +492,15 @@ renvvv_setup <- renv3_setup
                     "No verified package records to snapshot. Lockfile unchanged."))
     }
     source <- function(pkg) if (pkg %in% verify$system) .Library else library
-    # Exact pins already contain the authoritative hash and source metadata.
+    # A snapshot-only requirement applies even when the installed version
+    # looks unchanged. Verify it before reusing the old record.
+    failures <- Filter(function(pkg) !.policy_snapshot_ok(pkg, source(pkg)), packages)
+    omitted <- failures
+    packages <- setdiff(packages, failures)
     changed <- Filter(function(pkg) {
       old <- original$Packages[[pkg]]
-      if (is.null(old) || pkg %in% rules$replacements) return(TRUE)
+      if (is.null(old) || pkg %in% rules$replacements ||
+          !identical(.snapshot_checksums(old, rules$identities[[pkg]]), old)) return(TRUE)
       desc <- .provision_description(pkg, source(pkg))
       if (!identical(old$Version, desc$Version)) return(TRUE)
       if (.policy_git(old) &&
@@ -503,7 +510,10 @@ renvvv_setup <- renv3_setup
     }, packages)
     if (!identical(.setup_lock_state(path), baseline)) stop("Lockfile changed during setup.")
     status <- if (length(verify$unresolved)) "partial" else "complete"
-    if (!length(changed)) return(result(status, "Verified records already current.", current = TRUE))
+    if (!length(changed)) {
+      if (length(failures)) return(result("partial", "Required snapshot identities could not be verified."))
+      return(result(status, "Verified records already current.", current = TRUE))
+    }
 
     # A file snapshot may rewrite activation files and omit unresolved pins.
     take <- function(pkgs) renv::snapshot(project = project, library = paths, lockfile = NULL,
@@ -519,7 +529,6 @@ renvvv_setup <- renv3_setup
       record <- fresh$Packages[[pkg]]
       installed <- .provision_installed(pkg, source(pkg))
       old <- original$Packages[[pkg]]
-      if (!.policy_snapshot_ok(pkg, source(pkg))) return(FALSE)
       if (is.null(record) || is.null(installed) || !identical(record$Version, installed$version) ||
           length(record$Source) != 1L || is.na(record$Source) ||
           tolower(trimws(record$Source)) %in% c("", "unknown") ||
@@ -563,7 +572,7 @@ renvvv_setup <- renv3_setup
         if (!length(safe)) break
       }
     }
-    omitted <- setdiff(changed, safe)
+    omitted <- union(failures, setdiff(changed, safe))
     if (!length(safe)) return(result("partial", "Lockfile unchanged."))
     fresh$Packages <- fresh$Packages[safe]
     fresh <- .snapshot_origins(fresh, library, verify$system)

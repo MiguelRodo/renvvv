@@ -140,3 +140,39 @@ test_that("partial setup cannot break a retained client's recorded upper bound",
   expect_true("dcDep" %in% result$phases$snapshot$omitted)
   expect_identical(tools::md5sum(path), before)
 })
+
+test_that("snapshot-only digest evidence is checked even for an unchanged version", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  old <- options(renv.config.pak.enabled = FALSE, repos = c(CRAN = fx$repo))
+  on.exit(options(old), add = TRUE)
+  path <- file.path(sb$project, "renv.lock")
+  lock <- fx$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  renv3_restore_exact(sb$project, sb$library, prefer_binaries = FALSE)
+  # Make a private copy before adding archive evidence.
+  private <- tempfile(tmpdir = sb$root)
+  dir.create(private)
+  expect_true(file.copy(file.path(sb$library, "dcABefore"), private, recursive = TRUE))
+  desc <- file.path(private, "dcABefore", "DESCRIPTION")
+  lines <- grep("^RemoteArchiveSHA256:", readLines(desc), invert = TRUE, value = TRUE)
+  sha <- strrep("a", 64)
+  config <- list(operations = list(snapshot = list(pins = list(dcABefore = list(sha256 = sha)))))
+  for (digest in list(NULL, strrep("b", 64), sha)) {
+    writeLines(c(lines, if (length(digest)) paste("RemoteArchiveSHA256:", digest)), desc)
+    result <- renv3_setup(sb$project, private, policy = config, prefer_binaries = FALSE)
+    expect_identical(result$environment_status, "complete")
+    if (identical(digest, sha)) {
+      expect_identical(result$policy_compliance, "compliant")
+      expect_identical(renv::lockfile_read(path)$Packages$dcABefore$SHA256, sha)
+    } else {
+      expect_identical(result$policy_compliance, "violated")
+      expect_identical(result$snapshot_outcome, "partial")
+      expect_true("dcABefore" %in% result$phases$snapshot$policy_failures)
+      expect_identical(tools::md5sum(path), before)
+    }
+  }
+})
