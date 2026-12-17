@@ -7,9 +7,10 @@
 #' Apply the same sequence for `policy`, then apply direct arguments.
 #'
 #' Later selections and exclusions replace earlier ones. Skips accumulate.
-#' Explicit limits can tighten but cannot relax an earlier cap. Package limits
-#' override implicit defaults. Pins combine by package and field. Conflicting
-#' hard constraints are errors. No lockfile, library or project file is changed.
+#' Package limits take precedence over the global limit. A broader global
+#' limit cannot relax explicit rules. One-off policy and direct arguments
+#' can override individual package limits and pin fields. Unmentioned pins
+#' remain binding. No lockfile, library or project file is changed.
 #' This function resolves configuration only. It does not check lock evidence,
 #' solve dependencies or enforce these rules during installation.
 #'
@@ -31,8 +32,10 @@
 #'   `exact = TRUE` (require the lock record), `version`, `commit` (40 hex),
 #'   `sha256` (64 hex) and `source` (named renv source fields such as
 #'   `Source`, `RemoteHost`, `RemoteUsername`, `RemoteRepo` and `RemoteSubdir`).
-#'   Explicit values can be supplied without a lock.
-#' @param strict Force exact movement for all packages.
+#'   Each field except `exact` accepts `"locked"` for the original lockfile
+#'   value or an explicit replacement. The preview preserves `"locked"`
+#'   until the operation checks the original lock.
+#' @param strict Force exact movement. Reject incompatible one-off limits.
 #' @return A list with `packages` (NULL for all), `exclude`, `skip`, `limit`,
 #'   `limits`, `pins`, `explicit_limit`, `strict` and the contributing
 #'   configuration layers in `sources`.
@@ -74,6 +77,10 @@ renv3_policy <- function(project = getwd(), operation = "restore", profile = NUL
                   strict = if (strict) "argument" else "default")
   for (layer in names(layers)) {
     rules <- layers[[layer]]
+    invocation <- !startsWith(layer, "renvvv.json")
+    if (strict && invocation && any(c(rules$limit, rules$limits) != "exact")) {
+      stop("Conflicting movement limit for strict exact restoration.")
+    }
     for (key in intersect(names(rules), c("packages", "exclude"))) {
       result[[key]] <- rules[[key]]
       sources[[key]] <- layer
@@ -89,16 +96,19 @@ renv3_policy <- function(project = getwd(), operation = "restore", profile = NUL
     }
     for (pkg in names(rules$limits)) {
       cap <- rules$limits[[pkg]]
-      if (result$explicit_limit) .rule_cap(cap, result$limit)
-      if (pkg %in% names(result$limits)) .rule_cap(cap, result$limits[[pkg]])
+      if (!invocation && pkg %in% names(result$limits)) .rule_cap(cap, result$limits[[pkg]])
       result$limits[pkg] <- cap
       sources$limits[pkg] <- layer
     }
     for (pkg in names(rules$pins)) {
       pin <- rules$pins[[pkg]]
+      if (invocation && isTRUE(pin$exact)) {
+        result$pins[[pkg]] <- NULL
+        sources$pins[[pkg]] <- NULL
+      }
       for (key in names(pin)) {
         previous <- result$pins[[pkg]][[key]]
-        if (!is.null(previous) && !identical(previous, pin[[key]])) {
+        if (!invocation && !is.null(previous) && !identical(previous, pin[[key]])) {
           stop("Conflicting package pins for ", pkg, " (", key, ").")
         }
         result$pins[[pkg]][[key]] <- pin[[key]]
@@ -111,11 +121,8 @@ renv3_policy <- function(project = getwd(), operation = "restore", profile = NUL
     result$limit <- "exact"
     result$explicit_limit <- TRUE
     sources$limit <- "strict"
-  }
-  if (result$explicit_limit) {
-    tighter <- match(result$limits, .rule_caps) > match(result$limit, .rule_caps)
-    result$limits[tighter] <- result$limit
-    sources$limits[tighter] <- sources$limit
+    result$limits[] <- "exact"
+    sources$limits[] <- "strict"
   }
   result$sources <- sources
   result
@@ -208,12 +215,13 @@ renvvv_policy <- renv3_policy
   patterns <- c(version = "^[0-9]+([.-][0-9]+)+$", commit = "^[[:xdigit:]]{40}$",
                 sha256 = "^[[:xdigit:]]{64}$")
   for (field in intersect(names(patterns), names(pin))) {
+    if (identical(pin[[field]], "locked")) next
     if (!.rule_string(pin[[field]]) || !grepl(patterns[[field]], pin[[field]])) {
       stop("Invalid ", field, " pin.")
     }
     if (field != "version") pin[[field]] <- tolower(pin[[field]])
   }
-  if (is.null(pin$source)) return(pin)
+  if (is.null(pin$source) || identical(pin$source, "locked")) return(pin)
   source <- pin$source
   .rule_object(source, c("Source", "Repository", "RemoteType", "RemoteHost", "RemoteUsername",
                          "RemoteRepo", "RemoteSubdir", "RemoteRef", "RemoteUrl", "RemoteRepos"))

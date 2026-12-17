@@ -8,7 +8,7 @@ test_that("implicit bounds, hard rules and empty selections stay distinct", {
   expect_identical(renvvv_policy(p, "update")$limit, "major")
   expect_identical(renv3_policy(p, limit = "minor")$explicit_limit, TRUE)
   policy <- list(packages = "client", exclude = "other", skip = "dataPkg",
-                 limits = c(client = "major"), pins = list(client = list(version = "1.2")))
+                 limits = c(client = "exact"), pins = list(client = list(version = "1.2")))
   run <- renv3_policy(p, policy = policy, strict = TRUE, packages = character(),
                       exclude = character(), skip = "other",
                       pins = list(client = list(sha256 = strrep("A", 64))))
@@ -67,9 +67,9 @@ test_that("hard constraints cannot be silently loosened or contradicted", {
   policy <- list(limit = "minor", limits = c(dataPkg = "patch"),
                  pins = list(dataPkg = list(exact = TRUE, version = "1.0")))
   expect_error(renv3_policy(p, policy = policy, limit = "major"), "relax")
-  expect_error(renv3_policy(p, policy = policy, limits = c(dataPkg = "minor")), "relax")
-  expect_error(renv3_policy(p, policy = policy, pins = list(dataPkg = list(version = "2.0"))), "Conflicting")
-  expect_identical(renv3_policy(p, policy = policy, limit = "exact")$limits, c(dataPkg = "exact"))
+  expect_error(renv3_policy(p, policy = policy, strict = TRUE), "strict exact")
+  expect_error(renv3_policy(p, strict = TRUE, limits = c(dataPkg = "major")), "strict exact")
+  expect_identical(renv3_policy(p, policy = policy, limit = "exact")$limits, c(dataPkg = "patch"))
   for (pin in list(list(exact = FALSE), list(version = "latest"), list(commit = "ab12"),
                    list(sha256 = strrep("g", 64)), list(source = list(Source = "GitHub")),
                    list(source = list(Source = "URL", RemoteUrl = "https://u:p@host/file")),
@@ -93,4 +93,35 @@ test_that("malformed JSON cannot lose or disclose policy rules", {
     expect_s3_class(error, "error")
     expect_false(grepl("secret", conditionMessage(error)))
   }
+})
+
+test_that("specific rules override defaults without discarding other identity fields", {
+  skip_if_not_installed("jsonlite")
+  p <- .recovery_sandbox()$project
+  path <- file.path(p, "renvvv.json")
+  writeLines('{
+    "limit":"minor", "limits":{"model":"major"},
+    "pins":{"dataPkg":{"commit":"locked","source":"locked"},
+            "archive":{"sha256":"locked","version":"locked"}}
+  }', path)
+  saved <- renv3_policy(p, c("setup", "update"))
+  expect_identical(saved$limits, c(model = "major"))
+  expect_identical(saved$pins$dataPkg, list(commit = "locked", source = "locked"))
+  expect_identical(saved$pins$archive, list(sha256 = "locked", version = "locked"))
+  expect_identical(renv3_policy(p, strict = TRUE)$limits, c(model = "exact"))
+  policy <- list(pins = list(dataPkg = list(commit = strrep("a", 40))), limits = c(model = "patch"))
+  once <- renv3_policy(p, "update", policy = policy, limits = c(model = "major"),
+                       pins = list(archive = list(version = "2.0")))
+  expect_identical(once$sources$limits, c(model = "argument"))
+  expect_identical(once$sources$pins$dataPkg, c(commit = "policy", source = "renvvv.json"))
+  expect_identical(once$sources$pins$archive, c(sha256 = "renvvv.json", version = "argument"))
+  expect_identical(once$pins$dataPkg$commit, strrep("a", 40))
+  expect_identical(once$pins$archive$version, "2.0")
+  expect_identical(renv3_policy(p, "update")$pins, saved$pins)
+  reset <- renv3_policy(p, pins = list(archive = list(exact = TRUE)))
+  expect_identical(reset$pins$archive, list(exact = TRUE))
+  expect_identical(reset$sources$pins$archive, c(exact = "argument"))
+  writeLines('{"pins":{"x":{"version":"locked"}},
+    "operations":{"update":{"pins":{"x":{"version":"2.0"}}}}}', path)
+  expect_error(renv3_policy(p, "update"), "Conflicting")
 })

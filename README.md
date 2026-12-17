@@ -148,13 +148,15 @@ of source URLs. Only file-based configuration requires jsonlite.
 {
   "pins": {
     "surveyData": {
-      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "commit": "locked",
       "source": {
         "Source": "GitHub", "RemoteHost": "api.github.com",
         "RemoteUsername": "example", "RemoteRepo": "surveyData"
       }
     }
   },
+  "limit": "minor",
+  "limits": {"model": "major"},
   "operations": {"update": {"skip": ["surveyData"]}},
   "profiles": {
     "analysis": {"limits": {"model": "patch"}},
@@ -177,15 +179,23 @@ Omit `packages` to inherit the selection (initially all). An empty array
 selects no roots. `exclude` removes roots that may still be dependencies.
 `skip` protects a package even as a dependency. An existing compatible copy
 can still satisfy a requirement. Later selections and exclusions replace
-earlier ones. Hard skips accumulate and conflicting pins are errors.
+earlier ones. Hard skips accumulate.
 
 Movement limits are `exact`, `patch`, `minor` and `major`. Defaults are
 minor for ordinary setup, population and restoration, major for updates.
-Only implicit defaults allow exceptions for required dependencies.
-Explicit caps may tighten and strict mode forces exact movement. Use
-`pins` to combine a lock-based `exact` requirement with explicit `version`,
-`source`, `commit` or `sha256` constraints. Explicit identities can be
-specified before a lock exists. Execution needs evidence for each pin.
+Only implicit defaults allow exceptions for required dependencies. A
+package limit overrides the global limit, so the example allows major
+updates of model outside the analysis profile. A broader global limit
+cannot relax an explicit cap. Strict exact restoration takes precedence
+and rejects conflicting one-off instructions.
+
+For each of `version`, `source`, `commit` and `sha256`, use `"locked"` to
+require the original lockfile value, or supply an explicit replacement.
+Use `exact = TRUE` to require the full locked identity. The preview leaves
+`"locked"` unresolved. Execution requires evidence for every pinned field.
+Neither an update nor a wider movement limit removes a pin. Override a
+specific field or package limit in a one-off policy or direct argument.
+Other fields remain binding. Contradictory saved rules are errors.
 
 For [projr integration](https://github.com/SATVILab/projr/issues/1529),
 pass the package rules from `settings.r.packages` as the one-off `policy`
