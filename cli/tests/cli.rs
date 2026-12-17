@@ -1300,6 +1300,25 @@ fn relocated_saved_profile_selects_the_status_and_install_target() {
     assert_eq!(explicit["libraries"], status["libraries"]);
     assert_eq!(explicit["lockfile"], status["lockfile"]);
 
+    if let Some(engine) = env::var_os("RENVVV_TEST_PAK_ENGINE").filter(|p| !p.is_empty()) {
+        let other = path.join("renv/profiles/dev");
+        fs::create_dir_all(&other).unwrap();
+        let mut wrong: Value = serde_json::from_slice(&lock).unwrap();
+        wrong["R"]["Repositories"][0]["URL"] = json!(format!("{}/unused", fixture_repo(root)));
+        fs::write(other.join("renv.lock"), wrong.to_string()).unwrap();
+        let result = json(
+            command()
+                .env_remove("RENV_CONFIG_PAK_ENABLED")
+                .env_remove("RENV_CONFIG_REPOS_OVERRIDE")
+                .env("RENVVV_PROVISION_RENV", "true")
+                .env("RENVVV_TOOL_DIR", engine)
+                .arg("install")
+                .arg(root.join("cliFixture").to_string_lossy().replace('\\', "/")),
+            "complete",
+        );
+        assert!(result["provisioner"].is_null(), "{result}");
+        verify_fixture(root, target);
+    }
     json(
         command()
             .args(["install", "cliFixture", "--backend", "native", "--repo"])
