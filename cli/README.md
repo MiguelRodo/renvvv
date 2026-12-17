@@ -42,6 +42,7 @@ The CLI has a single command for preparing a working library.
 
 ```sh
 renv3 setup
+renv3 setup --no-snapshot
 renv3 setup --update
 renv3 setup --upgrade
 renv3 setup --upgrade main --update
@@ -53,9 +54,22 @@ contains a working renv, setup keeps it and configures activation for that
 version. Setup then optionally upgrades the project's renv, tries exact
 pins before compatible alternatives, discovers
 missing development dependencies, optionally updates packages and verifies
-the final library. Discovery reuses the restore result. It never snapshots
-package updates. Inspect the named `phases` in `--json` output for the
-individual outcomes and `phases.verify.unresolved` for remaining problems.
+the final library. Discovery reuses the restore result.
+
+By default setup writes verified dependencies, including updates, to the
+selected lockfile. Even a partial run (exit 2) can change the lockfile.
+Setup preserves unresolved records and Git pins. Review the diff before
+committing. Use `--no-snapshot` to skip the final snapshot. An explicit
+`--upgrade` still changes the renv pin. Use `renv3 populate` for discovery
+and installation alone.
+
+In `--json` output, inspect `phases.verify.unresolved` for remaining problems
+and `phases.snapshot` for the lockfile, write status and any reason given.
+The top-level `snapshot` flag is true when verified records were written
+or already current. Upgrade the CLI and R tool library together. Older
+CLI binaries call setup with the installed R package's defaults and
+cannot opt out of snapshots.
+
 For example, if the lock has 1.0 and DESCRIPTION requires at least 2.0,
 population records the shortfall. If `--update` installs a working 2.0
 and all other checks pass, setup exits successfully.
