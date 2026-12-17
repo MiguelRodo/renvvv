@@ -1,6 +1,6 @@
 test_that("both public spellings export the same function and defaults", {
   operations <- c(
-    "cache_list", "cache_purge", "init", "install", "prewarm", "providers",
+    "cache_list", "cache_purge", "init", "install", "policy", "prewarm", "providers",
     "provision", "provisioner", "restore", "restore_and_update", "setup", "snapshot", "status", "unify", "update",
     "upgrade"
   )

@@ -231,15 +231,16 @@ defers named failures and their dependents and retries independent work
 together. Pak can partition by repository metadata after solver failure.
 Otherwise unfinished batches are bisected up to \code{split_depth} times per
 branch before individual native recovery.
-\item publishes packages whose staged closure is at the locked
-versions, from the locked repository, dependency-compatible and loadable
+\item publishes packages whose staged closure meets the selected
+version policy, comes from the locked repository and is dependency-compatible and loadable
 in a fresh R process, dependencies first, rolling back on failure;
 \item in exact mode (unless \code{retain_installed = TRUE}) also replaces installed
 packages that are not exact: the old entry is backed up, and the
 publication is rolled back unless the replaced packages, and every
 previously usable package depending on them, are usable afterwards;
-\item otherwise never replaces existing packages; never installs unpinned
-fallback versions in exact mode, and never writes the lockfile;
+\item under a newer-version policy, allows a compatible prerequisite upgrade
+when needed by a requested client and verified with working dependants.
+\item preserves the lockfile and excludes unpinned fallbacks in exact mode.
 \item with \code{details = TRUE}, reports per package the final \code{recovery$state},
 \code{publication} (\code{installed}, \code{replaced}, \code{retained}, \code{skipped}, \code{missing}), \code{origin},
 cached versions, and \code{usability} with separate dependency compatibility,
