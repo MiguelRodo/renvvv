@@ -20,7 +20,6 @@
   roots <- setdiff(packages, exclude)
   edges <- lapply(lock$Packages, function(record) {
     required <- .deps_from_requirements_pkg(record)
-    if (is.null(required)) required <- unlist(record$Requirements, use.names = FALSE)
     union(required, .extract_pkg_deps(record))
   })
   selected <- .restore_closure(roots, edges)

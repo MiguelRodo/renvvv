@@ -366,10 +366,13 @@ renvvv_init <- renv3_init
   deps
 }
 
+.valid_dependency_name <- function(x) {
+  !is.na(x) & grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", x)
+}
+
 .check_discovery <- function(dev, extra, scan = TRUE) {
   if (!is.logical(dev) || length(dev) != 1L || is.na(dev)) stop("dev must be TRUE or FALSE.")
-  if (!is.character(extra) || anyNA(extra) ||
-      any(!grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", extra))) {
+  if (!is.character(extra) || !all(.valid_dependency_name(extra))) {
     stop("extra must contain plain package names.")
   }
   if (!scan && (dev || length(extra))) stop("dev and extra require dependency discovery.")
@@ -392,10 +395,16 @@ renvvv_init <- renv3_init
   bounded <- !is.na(deps$Require) & nzchar(deps$Require)
   invalid <- bounded & (!deps$Require %in% c(">=", "<=", "==", "!=", ">", "<") |
                           is.na(numeric_version(deps$Version, strict = FALSE)))
-  rejected <- unique(deps$Package[invalid])
-  if (length(rejected)) {
-    deps <- deps[!deps$Package %in% rejected, , drop = FALSE]
-    issue <- "Dependency discovery was incomplete. Invalid version requirement."
+  # renv can include an attached operator in the package name.
+  packages <- sub("[<>=!].*$", "", deps$Package)
+  valid <- .valid_dependency_name(packages)
+  rejected <- union(packages[valid & (invalid | packages != deps$Package)], attr(deps, "rejected"))
+  if (length(rejected) || any(!valid)) {
+    deps <- deps[valid & !packages %in% rejected, , drop = FALSE]
+    # Invalid names can contain paths or credentials. Report only their count.
+    issue <- paste0("Dependency discovery was incomplete.",
+                    if (length(rejected)) " Invalid version requirement.",
+                    if (any(!valid)) paste0(" Invalid package names rejected: ", sum(!valid), "."))
   }
   reason <- ifelse(is.na(deps$Type), basename(deps$Source), deps$Type)
   selected <- lapply(split(reason, deps$Package), unique)
@@ -419,8 +428,14 @@ renvvv_init <- renv3_init
   if (length(ignored)) deps <- deps[!deps$Package %in% ignored, , drop = FALSE]
   # A custom renv directory may expose the bootstrap's own imports to discovery.
   activate <- file.path(.project_renv_root(project), "activate.R")
-  if (!file.exists(activate)) return(deps)
-  deps[!deps$Source %in% normalizePath(activate, winslash = "/"), , drop = FALSE]
+  if (file.exists(activate)) {
+    deps <- deps[!deps$Source %in% normalizePath(activate, winslash = "/"), , drop = FALSE]
+  }
+  # renv may drop a malformed bound while retaining the bare package name.
+  declared <- .project_description_deps(desc, Sys.getenv("RENV_PROFILE"), dev)
+  rejected <- setdiff(attr(declared, "rejected"), ignored)
+  if (length(rejected)) attr(deps, "rejected") <- rejected
+  deps
 }
 
 .project_infrastructure_check <- function(project, upgrade = FALSE) {

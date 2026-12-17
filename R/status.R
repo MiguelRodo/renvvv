@@ -71,7 +71,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   for (pkg in names(records)) {
     record <- records[[pkg]]
     hard <- .policy_deps(record)
-    required <- union(unlist(record$Requirements, use.names = FALSE), hard$package)
+    required <- union(.deps_from_requirements_pkg(record), hard$package)
     missing <- setdiff(required[!is.na(required)], pinned)
     conflicts <- .status_bounds(pkg, hard, lock, installed, base)
     if (!length(conflicts) && !length(missing) && !anyNA(required)) next
