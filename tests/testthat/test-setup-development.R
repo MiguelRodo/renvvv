@@ -84,3 +84,27 @@ test_that("explicit setup snapshots keep script-only dependencies out of the loc
   }
   expect_setequal(names(renv::lockfile_read(path)$Packages), c(packages, "dcZAfter"))
 })
+
+test_that("implicit setup snapshots ignore scripts in the target library", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  target <- file.path(sb$project, "target")
+  dir.create(target)
+  writeLines("library(dcZAfter)", file.path(target, "template.R"))
+  run <- function() renv3_setup(sb$project, target, extra = "dcZAfter", prefer_binaries = FALSE)
+  personal <- run()
+  expect_identical(personal$status, "complete")
+  expect_identical(.recovery_run_fixture(target, "dcZAfter"), "1.0.0")
+  expect_identical(tools::md5sum(path), before)
+
+  writeLines("library(dcZAfter)", file.path(sb$project, "analysis.R"))
+  expect_identical(run()$status, "complete")
+  expect_setequal(names(renv::lockfile_read(path)$Packages), c("dcABefore", "dcZAfter"))
+})

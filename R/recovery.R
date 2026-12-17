@@ -2649,7 +2649,7 @@ renvvv_prewarm <- renv3_prewarm
       row$usability$loadability <- "not-installed"
     } else if (identical(row$usability$dependencies, "compatible") &&
                identical(row$usability$loadability, "unverified") &&
-               (!identical(result$operation, "install") ||
+               (!result$operation %in% c("install", "restore") ||
                 row$outcome %in% c("installed", "updated", "already_satisfied"))) {
       loadable <- .recovery_loadable(row$package, path, script)
       row$usability$loadability <- if (loadable) "loadable" else "unloadable"
