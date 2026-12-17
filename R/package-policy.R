@@ -134,6 +134,7 @@ renv3_policy <- function(project = getwd(), operation = "restore", profile = NUL
                               pin
                             }))
   result$sources <- sources
+  attr(result, "layers") <- names(layers)
   result
 }
 

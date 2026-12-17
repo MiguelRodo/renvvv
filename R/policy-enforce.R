@@ -54,8 +54,10 @@
         evidence[field] <- layer
         # A one-off field can override a saved exact identity. Fields
         # supplied together with exact must agree with the lock.
-        override <- field %in% names(layers) && !startsWith(layer, "renvvv.json") &&
-          !identical(layer, unname(layers["exact"]))
+        order <- attr(policy, "layers")
+        if (is.null(order)) order <- c("renvvv.json", "policy", "argument")
+        override <- exact && field %in% names(layers) && !startsWith(layer, "renvvv.json") &&
+          isTRUE(match(layer, order) > match(layers["exact"], order))
         if (strict || (exact && !override)) {
           if (field == "source") {
             if (any(!vapply(names(pin$source), function(key) {
