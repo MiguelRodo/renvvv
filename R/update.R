@@ -353,7 +353,7 @@ renv3_update <- function(github = TRUE,
         report = report
       )
       if (is.null(report)) .strategy("Update attempts finished. Reviewed ", length(lock_packages), " records.")
-      if (is.null(report)) TRUE else .provision_result(report)
+      if (is.null(report)) TRUE else .recovery_probe_rows(.provision_result(report), report$libraries)
     }
   ))
   invisible(.backend_record(result, selection))

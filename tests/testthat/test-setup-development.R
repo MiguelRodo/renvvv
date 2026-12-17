@@ -108,3 +108,33 @@ test_that("implicit setup snapshots ignore scripts in the target library", {
   expect_identical(run()$status, "complete")
   expect_setequal(names(renv::lockfile_read(path)$Packages), c("dcABefore", "dcZAfter"))
 })
+
+test_that("snapshot.dev verifies and records installed suggestions without requesting installs", {
+  skip_on_cran()
+  skip_if_not(is.function(renv::settings$snapshot.dev), "renv lacks snapshot.dev")
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  renv::settings$snapshot.type("explicit", project = sb$project)
+  renv::settings$snapshot.dev(FALSE, project = sb$project)
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcABefore", "Suggests: dcZAfter"),
+             file.path(sb$project, "DESCRIPTION"))
+  run <- function(...) renv3_setup(sb$project, sb$library, prefer_binaries = FALSE, ...)
+  expect_identical(run(extra = "dcZAfter")$status, "complete")
+  expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "1.0.0")
+  expect_identical(names(renv::lockfile_read(path)$Packages), "dcABefore")
+  before <- tools::md5sum(path)
+  renv::settings$snapshot.dev(TRUE, project = sb$project)
+  for (snapshot in c(FALSE, TRUE)) {
+    result <- run(snapshot = snapshot)
+    expect_identical(result$status, "complete")
+    expect_identical(result$phases$populate$attempts, 0L)
+    expect_true("dcZAfter" %in% result$phases$verify$packages_verified)
+    if (!snapshot) expect_identical(tools::md5sum(path), before)
+  }
+  expect_setequal(names(renv::lockfile_read(path)$Packages), c("dcABefore", "dcZAfter"))
+})
