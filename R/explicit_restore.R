@@ -98,7 +98,8 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   .populate_locked(args, prefer_binaries, ncpus, details, scan, bioc, dev, extra)
 }
 
-.populate_locked <- function(args, prefer_binaries, ncpus, details, scan, bioc, dev, extra) {
+.populate_locked <- function(args, prefer_binaries, ncpus, details, scan, bioc, dev, extra,
+                             backend = "auto") {
   project <- args$project
   old <- options(renvvv.strategy.started = TRUE)
   on.exit(options(old), add = TRUE)
@@ -114,16 +115,16 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
                                                    unavailable = unavailable)
   result <- renvvv_restore(
     args_restore = args, binary_policy = "exact_or_newer", skip = requirements$remotes$held,
-    prefer_binaries = prefer_binaries, ncpus = ncpus, details = details
+    backend = backend, prefer_binaries = prefer_binaries, ncpus = ncpus, details = details
   )
   if (isTRUE(details) && !is.null(release$report)) result$bioconductor <- release$report
   if (!scan) return(invisible(result))
   args$lockfile <- release$lock
-  .populate_discover(args, requirements, pin, result, prefer_binaries, ncpus, details, dev, extra)
+  .populate_discover(args, requirements, pin, result, prefer_binaries, ncpus, details, dev, extra, backend)
 }
 
 .populate_discover <- function(args, requirements, pin, result, prefer_binaries, ncpus, details,
-                               dev = FALSE, extra = character()) {
+                               dev = FALSE, extra = character(), backend = "auto") {
   # Isolate the locked restore from solver repairs triggered by new packages.
   # Never publish replacements in the second pass, even for transitive deps.
   project <- args$project
@@ -147,12 +148,13 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       } else {
         pin$dependents <- union(pin$dependents, clients)
       }
-      attr(args$lockfile, "renvvv.population") <- list(pin = pin)
       if (isTRUE(details)) result$renv_pin <- pin
     }
+    attr(args$lockfile, "renvvv.population") <- list(pin = pin)
     additions <- renvvv_restore(
       args_restore = args, binary_policy = "exact_or_newer", skip = names(lock$Packages),
-      retain_installed = TRUE, prefer_binaries = prefer_binaries, ncpus = ncpus, details = details
+      backend = backend, retain_installed = TRUE,
+      prefer_binaries = prefer_binaries, ncpus = ncpus, details = details
     )
     if (isTRUE(details)) {
       additions$packages <- Filter(function(row) row$package %in% names(extra$records),

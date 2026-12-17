@@ -726,6 +726,19 @@
 }
 
 
+# Give pak the plain repository closures before looking for native binaries.
+# The full plan below rechecks publications alongside the original cache hits.
+.policy_pak_first <- function(lock, library, project, report, skip, replace, split_depth, dir) {
+  plan <- .policy_plan(lock, library, "exact_or_newer", FALSE, skip, dir)
+  batch <- .recovery_pak_sources(plan)
+  if (!length(batch)) return(NULL)
+  plan$pak_only <- TRUE
+  plan$sources <- new.env(parent = emptyenv())
+  .recovery_run(lock, library, "exact", "pak", split_depth = split_depth,
+                skip = setdiff(names(plan$records), batch), project = project,
+                report = report, replace = replace, plan = plan)
+}
+
 .policy_run <- function(lock, library, project, binary_policy, prefer_binaries,
                         report, skip = character(), replace = TRUE, split_depth = 3L, previous = NULL,
                         backend = "native") {
@@ -742,13 +755,21 @@
   }
   unresolved <- names(previous$states)[previous$states != "exact"]
   type <- getOption("renvvv.provider.type")
+  pak_first <- backend == "pak" && binary_policy == "exact_or_newer" && prefer_binaries &&
+    !is.null(library) && is.null(previous) && is.null(type)
   if (is.null(previous)) {
     if (identical(type, "source")) prefer_binaries <- FALSE
     .strategy(if (renv::config$cache.enabled()) "Check installed packages and cache entries first. " else
                 "Check installed packages first. ",
-              if (identical(type, "binary")) "Only verified binaries may be acquired." else
+              if (pak_first) "Try pak before native binary discovery for unresolved packages." else
+                if (identical(type, "binary")) "Only verified binaries may be acquired." else
                 if (prefer_binaries) "Prefer verified binaries before building locked sources." else
                 "Binary discovery disabled. Use locked sources for misses.")
+  }
+  early <- NULL
+  if (pak_first) {
+    early <- .policy_pak_first(lock, library, project, report, skip, replace, split_depth, dir)
+    backend <- "native"
   }
   plan <- .policy_plan(lock, library, binary_policy, prefer_binaries, skip, dir, unresolved)
   if (!is.null(previous)) {
@@ -838,6 +859,12 @@
       if (run$rows[[pkg]]$publication == "retained") {
         run$rows[[pkg]]$publication <- first[[pkg]]$publication
       }
+    }
+  }
+  for (pkg in early$published) {
+    if (identical(run$rows[[pkg]]$publication, "retained")) {
+      run$rows[[pkg]]$publication <- if (pkg %in% early$replaced) "replaced" else "installed"
+      plan$acquisition[pkg] <- "source"
     }
   }
   run$local_failures <- plan$local_failures

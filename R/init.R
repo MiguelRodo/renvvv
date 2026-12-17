@@ -109,6 +109,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   library <- renv::paths$library(project = project)
   dir.create(library, recursive = TRUE, showWarnings = FALSE)
 
+  discovery <- is.null(packages) && !file.exists(lockfile)
   planned_result <- NULL
   desc <- if (is.null(packages)) tryCatch(.snapshot_description(project, "explicit"), error = identity)
   needs_plan <- inherits(desc, "error") || length(.project_remotes(desc))
@@ -130,7 +131,8 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     # before either phase so the scan cannot query a superseded repository.
     target <- list(project = project, library = library, lockfile = .restore_repositories(lock))
     planned_result <- .populate_locked(target, !identical(args$prefer_binaries, FALSE),
-                                      args$ncpus, TRUE, TRUE, NULL, dev, extra)
+                                      args$ncpus, TRUE, TRUE, NULL, dev, extra,
+                                      backend = if ("backend" %in% names(args)) args$backend else "auto")
     packages <- character()
   }
   selected <- NULL
@@ -164,7 +166,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
         retained <- c(retained, "renv")
       }
       attr(packages, "init_constraints") <- list(
-        project = project, bounds = bounds, retained = retained
+        project = project, bounds = bounds, retained = retained, discovery = discovery
       )
     }
     previous <- options(renvvv.strategy.started = TRUE)
@@ -296,6 +298,11 @@ renvvv_init <- renv3_init
 # Combine the results of successive installations into one.
 .init_merge <- function(result, extra) {
   if (!is.list(result) || !is.list(extra)) return(result)
+  if (!is.null(extra$provisioner) || is.null(result$selected_backend)) {
+    fields <- c("provisioner", "selected_backend", "requested_backend", "backend_reason", "versions")
+    fields <- intersect(fields, names(extra))
+    result[fields] <- extra[fields]
+  }
   result$packages <- c(result$packages, extra$packages)
   result$attempt_log <- c(result$attempt_log, extra$attempt_log)
   result$attempts <- result$attempts + extra$attempts
@@ -404,6 +411,8 @@ renvvv_init <- renv3_init
   args <- list(path = if (explicit) path else project, root = if (explicit) project else root, ...)
   if (dev) args$dev <- TRUE
   deps <- do.call(.scan_dependencies, args)
+  # renv 1.3.1 omits Type for scans without DESCRIPTION dependencies.
+  if (!"Type" %in% names(deps)) deps$Type <- rep(NA_character_, nrow(deps))
   if (length(extra)) {
     deps <- rbind(deps, data.frame(Type = "extra", Source = "", Package = unique(unname(extra)),
                                   Require = "", Version = "", Dev = FALSE))

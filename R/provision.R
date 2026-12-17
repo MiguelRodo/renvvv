@@ -124,6 +124,9 @@ renv3_provision <- function(engine, operation, project, library, ...,
         !"packages" %in% names(formals(get("renv3_restore_exact", ns)))) {
       stop("The worker requires an installed renvvv with subset restore support.")
     }
+    if (!is.null(engine$population) && !exists(".policy_pak_first", ns, inherits = FALSE)) {
+      stop("The worker requires an installed renvvv with population support.")
+    }
     get(".provision_execute", ns)(engine, operation, project, library, cache, profile,
                                   repos, args, protected, getwd(),
                                   getOption("renvvv.provision.original_root"))
@@ -241,7 +244,13 @@ renvvv_provision <- renv3_provision
   if (length(external)) {
     stop("Project external libraries are not supported by the isolated worker.")
   }
-  lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile)
+  # Keep population metadata in memory. The scratch lock is for activation only.
+  if (operation == "restore" && isTRUE(args$.staged) && !is.null(engine$population)) {
+    lock <- args$args_restore$lockfile <- engine$population
+    engine$population <- NULL
+  } else {
+    lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile)
+  }
   if (is.null(lock) && operation != "install") stop("No lockfile found at ", lockfile)
   pin <- lock$Packages[["renv"]]$Version
   .strategy_start(operation, project, library, lockfile, profile = profile, lock = lock)

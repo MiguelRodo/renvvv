@@ -784,7 +784,7 @@
   eligible <- Filter(function(p) {
     rec <- plan$requested[[p]]
     plan$acquisition[[p]] == "source" && identical(rec$Source, "Repository") &&
-      is.null(rec$Path) && !any(startsWith(names(rec), "Remote")) &&
+      is.null(rec$Path) && !.policy_archive_pinned(rec) && !any(startsWith(names(rec), "Remote")) &&
       !startsWith(plan$repo_of[[p]], "https://bioconductor.org/packages/") &&
       plan$repo_of[[p]] %in% plan$repositories
   }, setdiff(names(plan$records), "pak"))
@@ -1344,6 +1344,9 @@
       hints <- attempt(batch, TRUE)
       split_batch(batch, split_depth, hints)
       pending <- missing(packages)
+    }
+    if (isTRUE(policy$pak_only)) {
+      return(list(published = sources$published, replaced = replaced))
     }
     if (length(pending)) {
       .strategy("Using native renv for remaining pins, selected archives and recovery.")
