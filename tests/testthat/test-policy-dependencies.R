@@ -17,7 +17,7 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
     writeLines(c("export(fixture)", if (length(imports))
       paste0("import(", sub(" .*", "", imports), ")")), file.path(pkg, "NAMESPACE"))
     writeLines(c(paste("fixture <- function()", shQuote(version)),
-                 if (pkg == "dcVctrs") paste0(".onLoad <- function(...) if (file.exists(",
+                 if (pkg %in% c("dcVctrs", "dcBad")) paste0(".onLoad <- function(...) if (file.exists(",
                    shQuote(file.path(sb$root, "fail-load")), ")) stop('broken client')")),
                file.path(pkg, "R", "f.R"))
     stopifnot(system2(file.path(R.home("bin"), "R"), c("CMD", "INSTALL", "-l", "builder", pkg),
@@ -162,6 +162,8 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
     if ("limit" %in% names(formals(renv3_restore))) restore_source(policy, TRUE)
   }
 
+  build("dcBad", "1.0.0", "dcPs (>= 1.9.3)")
+  cache_build("dcBad", "1.0.0", repo)
   # Build a client whose only usable prerequisite will be unavailable offline.
   build("dcPs", "2.0.0")
   build("dcHigher", "1.0.0", "dcPs (> 1.9.3)")
@@ -187,7 +189,12 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   renv::lockfile_write(stale, path)
   stale_before <- tools::md5sum(path)
   lib <- prepare()
-  renv3_populate(sb$project, lib, prefer_binaries = FALSE)
+  repaired <- renv3_populate(sb$project, lib, prefer_binaries = FALSE)
+  row <- Filter(function(row) row$package == "dcRlang", repaired$packages)[[1L]]
+  expect_identical(row$recovery$publication, "replaced")
+  expect_false(row$outcome == "substituted")
+  expect_null(row$lockfile)
+  expect_match(row$reason, "DESCRIPTION requires dcRlang >= 1.1.7 (1.1.4 -> 1.3.0)", fixed = TRUE)
   expect_identical(.recovery_run_fixture(lib, "dcRlang"), "1.3.0")
   expect_identical(tools::md5sum(path), stale_before)
   writeLines(c("Package: demo", "Version: 1.0"), file.path(sb$project, "DESCRIPTION"))
@@ -294,13 +301,15 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   writeLines(c("Package: demo", "Version: 1.0",
                "Imports: dcProcessx (>= 3.9.0), dcPs (< 1.9.3)"),
              file.path(sb$project, "DESCRIPTION"))
-  lib <- prepare()
-  expect_true(file.copy("exact/dcProcessx", lib, recursive = TRUE))
-  limited <- suppressWarnings(renv3_populate(sb$project, lib, prefer_binaries = FALSE))
-  expect_false(limited$status == "complete")
-  expect_identical(.recovery_run_fixture(lib, "dcProcessx"), "3.8.4")
-  expect_identical(.recovery_run_fixture(lib, "dcPs"), "1.8.1")
-  expect_identical(tools::md5sum(path), before)
+  for (existing in c(FALSE, TRUE)) {
+    lib <- prepare()
+    if (existing) expect_true(file.copy("exact/dcProcessx", lib, recursive = TRUE))
+    limited <- suppressWarnings(renv3_populate(sb$project, lib, prefer_binaries = FALSE))
+    expect_false(limited$status == "complete")
+    if (existing) expect_identical(.recovery_run_fixture(lib, "dcProcessx"), "3.8.4")
+    expect_identical(.recovery_run_fixture(lib, "dcPs"), "1.8.1")
+    expect_identical(tools::md5sum(path), before)
+  }
 
   lib <- prepare()
   expect_true(file.copy("builder/dcProcessx", lib, recursive = TRUE))
@@ -361,4 +370,51 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
     expect_true(all(vapply(result$packages, function(row) row$acquisition == "cache", FALSE)))
     for (pkg in names(records)) expect_identical(.recovery_run_fixture(lib, pkg), expected[[pkg]])
   }
+
+  # The first client to raise a shared minimum may fail its load probe.
+  file.create("fail-load")
+  pair$Packages$dcProcessx$Requirements <- "dcPs"
+  pair$Packages$dcBad <- record("dcBad", "1.0.0", "dcPs")
+  for (pkgs in list(c("dcBad", "dcProcessx"), c("dcProcessx", "dcBad"))) {
+    pair$Packages <- pair$Packages[c("dcPs", pkgs)]
+    lib <- tempfile(tmpdir = sb$root)
+    dir.create(lib)
+    shared <- suppressWarnings(renv3_restore(
+      args_restore = list(lockfile = pair, library = lib, project = sb$project),
+      binary_policy = "exact_or_newer", backend = "native", prefer_binaries = FALSE,
+      details = TRUE))
+    row <- Filter(function(row) row$package == "dcPs", shared$packages)[[1L]]
+    expect_match(row$reason, "dcProcessx requires dcPs >= 1.9.3", fixed = TRUE)
+    expect_false(dir.exists(file.path(lib, "dcBad")))
+    expect_identical(.recovery_run_fixture(lib, "dcProcessx"), "3.9.0")
+    expect_identical(.recovery_run_fixture(lib, "dcPs"), "1.9.3")
+  }
+})
+
+test_that("a verified Git client can request a repository prerequisite repair", {
+  skip_on_cran()
+  skip_if_not("enrich" %in% names(formals(renv::record)))
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  remote <- .recovery_git_fixture(imports = "dcDep (>= 2.0.0)", namespace = "import(dcDep)")
+  remote$advance()
+  cases <- .recovery_fixture()$cases
+  lock <- cases$left
+  lock$Packages$dcLeft <- NULL
+  warm <- cases$right
+  warm$Packages$dcRight <- NULL
+  renv3_restore_exact(sb$project, tempfile(tmpdir = sb$root), warm, prefer_binaries = FALSE)
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  renv3_restore_exact(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcRemote",
+               paste0("Remotes: dcRemote=git::", remote$url, "@", remote$first)),
+             file.path(sb$project, "DESCRIPTION"))
+  renv3_populate(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
+  expect_identical(.recovery_run_fixture(sb$library, "dcRemote"), "A")
+  expect_identical(.provision_installed("dcRemote", sb$library)$commit, remote$first)
+  expect_identical(tools::md5sum(path), before)
 })

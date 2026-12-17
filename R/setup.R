@@ -164,13 +164,23 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
                                    prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
     }
   }
-  # Snapshot type "all" includes tools installed during earlier setup runs.
+  # Snapshot settings may select installed tools outside this run's install requests.
   inventory <- character()
-  if (identical(renv::settings$snapshot.type(project = project), "all") && dir.exists(library)) {
-    installed <- .snapshot_requests(project, library, NULL, "all", FALSE)
-    desc <- if (is.null(requirements$description_issue)) .snapshot_description(project, "all")
-    ignored <- c(renv::settings$ignored.packages(project = project), .snapshot_self(project, desc))
-    inventory <- setdiff(installed, c("renv", ignored))
+  snapshot_roots <- NULL
+  type <- renv::settings$snapshot.type(project = project)
+  snapshot_dev <- is.function(renv::settings$snapshot.dev) && renv::settings$snapshot.dev(project = project)
+  if (dir.exists(library) && (snapshot_dev || type %in% c("all", "custom"))) {
+    snapshot_roots <- tryCatch(.setup_snapshot_roots(project, library, type, snapshot_dev), error = identity)
+    if (inherits(snapshot_roots, "error")) {
+      if (!snapshot) stop(snapshot_roots)
+    } else {
+      installed <- if (type == "all") snapshot_roots else {
+        intersect(snapshot_roots, .snapshot_requests(project, library, NULL, "all", FALSE))
+      }
+      desc <- if (is.null(requirements$description_issue)) .snapshot_description(project, "all")
+      ignored <- c(renv::settings$ignored.packages(project = project), .snapshot_self(project, desc))
+      inventory <- setdiff(installed, c("renv", ignored))
+    }
   }
   phases$verify <- .setup_verify(phases, library, requirements, evidence,
                                  is.null(original) && dir.exists(file.path(library, "renv")),
@@ -178,13 +188,19 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   fidelity <- .setup_fidelity(input, phases, library)
   if (snapshot) {
     sources <- if (!is.null(repos) && update) repos else .policy_repositories(lock)
-    phases$snapshot <- .setup_snapshot(project, library, path, baseline, original, phases$verify, sources)
+    phases$snapshot <- .setup_snapshot(project, library, path, baseline, original, phases$verify,
+                                       sources, snapshot_roots)
     .strategy(phases$snapshot$reason)
     if (phases$snapshot$status == "failed" && !isTRUE(details)) stop(phases$snapshot$reason)
   }
   status <- vapply(phases, `[[`, "", "status")
-  if (update && isTRUE(phases$populate$scan$version_only) && phases$verify$status == "complete") {
-    status["populate"] <- "complete"
+  # Update can repair failed staged discovery. Require final verification
+  # of the same requests, preserving the earlier phase in the report.
+  if (update && status["populate"] != "complete" && phases$verify$status == "complete") {
+    rows <- Filter(function(row) row$outcome != "skipped", phases$populate$packages)
+    requests <- vapply(rows, `[[`, "", "package")
+    if ((length(requests) || isTRUE(phases$populate$scan$version_only)) &&
+        all(requests %in% phases$verify$packages_verified)) status["populate"] <- "complete"
   }
   status <- if (all(status == "complete")) "complete" else if (phases$verify$status == "failed") "failed" else "partial"
   if (identical(phases$snapshot$status, "failed")) status <- "failed"
@@ -297,7 +313,7 @@ renvvv_setup <- renv3_setup
   if (include_renv || !is.null(phases$upgrade) || !is.null(pin)) packages <- union(packages, "renv")
   # A native install can bring in dependencies without a separate result row.
   recommended <- intersect(recommended, base)
-  selected <- intersect(recommended, names(phases$populate$scan$selected))
+  selected <- intersect(recommended, c(deps$package, names(phases$populate$scan$selected)))
   packages <- union(packages, c(selected, inventory))
   if (length(packages)) {
     paths <- c(library, if (allow_system) .Library)
@@ -377,7 +393,19 @@ renvvv_setup <- renv3_setup
   hash
 }
 
-.setup_snapshot <- function(project, library, path, baseline, original, verify, repos) {
+.setup_snapshot_roots <- function(project, library,
+                                  type = renv::settings$snapshot.type(project = project),
+                                  dev = is.function(renv::settings$snapshot.dev) &&
+                                    renv::settings$snapshot.dev(project = project)) {
+  if (type %in% c("implicit", "packrat")) {
+    # Keep readable dependencies when another script failed to parse.
+    .discover_dependencies(project, library = library, dev = dev)$deps$Package
+  } else {
+    .snapshot_requests(project, library, NULL, type, dev)
+  }
+}
+
+.setup_snapshot <- function(project, library, path, baseline, original, verify, repos, selected = NULL) {
   omitted <- character()
   result <- function(status, reason, written = FALSE, current = FALSE) {
     if (length(omitted)) {
@@ -389,21 +417,14 @@ renvvv_setup <- renv3_setup
          written = written, current = current, omitted = I(omitted))
   }
   tryCatch({
+    if (inherits(selected, "error")) stop(selected)
     packages <- as.character(verify$packages_verified)
     if (!is.null(original)) packages <- setdiff(packages, "renv")
     paths <- c(library, if (length(verify$system)) .Library)
     retained <- c(names(original$Packages), "renv")
     if (length(setdiff(packages, retained))) {
-      # Select project roots independently of setup's dev and extra requests.
-      type <- renv::settings$snapshot.type(project = project)
-      dev <- is.function(renv::settings$snapshot.dev) && renv::settings$snapshot.dev(project = project)
-      roots <- if (type %in% c("implicit", "packrat")) {
-        # Keep readable dependencies when another script failed to parse.
-        .discover_dependencies(project, library = library, dev = dev)$deps$Package
-      } else {
-        .snapshot_requests(project, library, NULL, type, dev)
-      }
-      roots <- intersect(packages, c(retained, roots))
+      if (is.null(selected)) selected <- .setup_snapshot_roots(project, library)
+      roots <- intersect(packages, c(retained, selected))
       packages <- intersect(packages, c(roots, .recovery_dependents_of(paths, roots)))
     }
     if (!length(packages)) {
