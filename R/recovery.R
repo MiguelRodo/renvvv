@@ -1789,6 +1789,7 @@
   # Without details track backend calls only, with no extra library inspection.
   report <- .provision_begin("restore", if (isTRUE(details)) references else character(),
                              lock$Packages, library = library, use_pak = selection$selected == "pak")
+  if (length(population$attempts)) report$events <- population$attempts
   .provision_note(report, intersect(skip, references), "skipped", "Listed in skip.")
   # Full lockfiles can carry DESCRIPTION fields instead of Requirements.
   # Include these edges when choosing and verifying a pak batch.

@@ -134,8 +134,30 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     on.exit(options(old), add = TRUE)
   }
   .strategy("Scanning for missing dependencies and unmet version requirements.")
-  extra <- tryCatch(.restore_scan(project, lock, args$library, dev, extra, requirements$remotes),
-                    error = function(e) list(unresolved = c(scan = conditionMessage(e))))
+  scan <- function(resolve = FALSE, discovered = NULL) {
+    tryCatch(.restore_scan(project, lock, args$library, dev, extra, requirements$remotes,
+                           resolve, discovered),
+             error = function(e) list(unresolved = c(scan = conditionMessage(e))))
+  }
+  worker <- NULL
+  plan <- scan(identical(backend, "auto"))
+  if (!is.null(plan$discovered)) {
+    stage <- tempfile("renvvv-discovery-")
+    on.exit(.recovery_cleanup(stage), add = TRUE)
+    worker <- .backend_delegate("install", "auto", list(init_misses = TRUE), list(
+      packages = plan$requested, repos = plan$repos, details = TRUE, ncpus = ncpus,
+      prefer_binaries = prefer_binaries, args_install = list(project = project, library = stage)
+    ))
+    if (!is.null(worker)) {
+      backend <- "native"
+      plan$records <- .scan_staged(stage, plan, lock, args$library)
+      if (!length(plan$records)) {
+        .strategy("Checking incomplete or incompatible worker results with native discovery.")
+      }
+    }
+    if (!length(plan$records)) plan <- scan(discovered = plan$discovered)
+  }
+  extra <- plan
   upgrades <- extra$upgrades
   deps <- requirements$constraints
   for (i in which(deps$operator %in% c(">=", ">"))) {
@@ -161,7 +183,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       }
       if (isTRUE(details)) result$renv_pin <- pin
     }
-    attr(args$lockfile, "renvvv.population") <- list(pin = pin)
+    attr(args$lockfile, "renvvv.population") <- list(pin = pin, attempts = worker$attempt_log)
     attr(args$lockfile, "renvvv.upgrades") <- upgrades
     additions <- renvvv_restore(
       args_restore = args, binary_policy = "exact_or_newer",
@@ -170,6 +192,11 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       prefer_binaries = prefer_binaries, ncpus = ncpus, details = details
     )
     if (isTRUE(details)) {
+      if (!is.null(worker)) {
+        fields <- c("selected_backend", "requested_backend", "backend_reason", "provisioner", "versions")
+        additions[fields] <- worker[fields]
+        additions$elapsed <- additions$elapsed + worker$elapsed
+      }
       additions$packages <- Filter(function(row) {
         row$package %in% names(extra$records) ||
           (row$package %in% names(upgrades) && row$outcome == "substituted")
@@ -190,6 +217,10 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       result <- .init_merge(result, additions)
       if (length(changed) && result$status == "failed") result$status <- "partial"
     }
+  }
+  if (isTRUE(details) && !length(extra$records) && !is.null(worker)) {
+    worker$packages <- list()
+    result <- .init_merge(result, worker)
   }
   if (isTRUE(details)) result <- .remote_failures(result, extra, args$library)
   if (requirements$renv && identical(pin$action, "blocked")) extra$unresolved["renv"] <- pin$reason
@@ -317,7 +348,8 @@ renvvv_restore_exact <- renv3_restore_exact
 }
 
 .restore_scan <- function(project, lock, library, dev = FALSE, extra = character(),
-                          remotes = .remote_plan(project, .snapshot_description(project, "explicit"), lock)) {
+                          remotes = .remote_plan(project, .snapshot_description(project, "explicit"), lock),
+                          resolve = FALSE, discovered = NULL) {
   library <- .provision_library(library)
   root <- NULL
   path <- if (!is.null(project)) normalizePath(project, winslash = "/")
@@ -333,7 +365,9 @@ renvvv_restore_exact <- renv3_restore_exact
       on.exit(options(old), add = TRUE)
     }
   }
-  scan <- .discover_dependencies(project, root = root, dev = dev, extra = extra)
+  scan <- if (is.null(discovered)) {
+    .discover_dependencies(project, root = root, dev = dev, extra = extra)
+  } else discovered
   deps <- scan$deps
   issues <- if (!is.null(scan$issue)) c(scan = scan$issue)
   protected <- c(names(lock$Packages), .populate_base(names(remotes$specs)), "renv", "R")
@@ -356,6 +390,21 @@ renvvv_restore_exact <- renv3_restore_exact
   repos <- .recovery_scope(list(R = lock$R), required = TRUE)
   repos <- repos[!grepl("/container-binaries/|/__linux__/", repos)]
   if (!length(repos)) stop("No source repository in the lockfile.")
+  # Let the worker solve a cold batch before reading a source index. Local
+  # candidates and special sources need the existing identity-aware planner.
+  if (resolve && !length(rejected) && !length(remotes$specs) && !length(unresolved) &&
+      length(repos) == 1L && !identical(.recovery_scope(lock), FALSE) &&
+      !"pak" %in% c(requested, names(lock$Packages)) &&
+      all(grepl("^[A-Za-z][A-Za-z0-9.]*$", requested)) &&
+      all(deps$Require %in% c("", ">=", ">")) &&
+      .recovery_cache_enabled(project) && !.recovery_copy_cache(library) &&
+      is.null(.backend_session_reason(TRUE)) &&
+      all(.recovery_absent(file.path(library, requested))) &&
+      !any(vapply(renv::paths$cache(), function(cache) {
+        any(dir.exists(file.path(cache, requested)))
+      }, FALSE))) {
+    return(c(finish(), list(discovered = scan, repos = repos)))
+  }
   index <- NULL
   records <- list()
   pending <- requested
@@ -466,4 +515,31 @@ renvvv_restore_exact <- renv3_restore_exact
       return(list(desc = desc, repo = name))
     }
   }
+}
+
+# Treat installed metadata as a proposal. Native recovery checks the actual
+# cache entries, dependency versions and loadability before publication.
+.scan_staged <- function(stage, plan, lock, library) {
+  # pak also creates _cache inside the installation library.
+  packages <- list.files(stage, pattern = "^[A-Za-z][A-Za-z0-9.]*$")
+  if (!all(plan$requested %in% packages) ||
+      any(packages %in% c("pak", "renv", names(lock$Packages))) ||
+      any(!.recovery_absent(file.path(library, packages)))) return(NULL)
+  deps <- plan$discovered$deps
+  allowed <- c(packages, .recovery_base_packages(), "R")
+  records <- list()
+  for (pkg in packages) {
+    path <- file.path(stage, pkg)
+    if (!.recovery_package_destination(path, pkg)) return(NULL)
+    desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+    version <- unname(desc["Version"])
+    record <- list(Package = pkg, Version = version, Source = "Repository",
+                   Repository = names(plan$repos)[1L], Requirements = .policy_deps(desc)$package)
+    if (!isTRUE(grepl("^[0-9]+([.-][0-9]+)+$", version)) ||
+        !.init_satisfies(version, deps[deps$Package == pkg & nzchar(deps$Require), ]) ||
+        !.policy_origin(desc, record, plan$repos[[1L]], NULL, path) ||
+        any(!record$Requirements %in% allowed)) return(NULL)
+    records[[pkg]] <- record
+  }
+  records[.restore_closure(plan$requested, lapply(records, `[[`, "Requirements"))]
 }

@@ -207,7 +207,7 @@
 
 # A failed bootstrap can fall back before the operation starts. Never replay
 # an operation after the worker has started modifying the target.
-.backend_delegate <- function(operation, backend, env) {
+.backend_delegate <- function(operation, backend, env, args = NULL) {
   auto_restore <- backend == "auto" && operation == "restore"
   population <- operation == "restore" && isTRUE(env$pak_population)
   init_misses <- operation == "install" && isTRUE(env$init_misses)
@@ -241,8 +241,10 @@
     NULL
   }
   if (.cache_site_policy()) return(give_up("the worker cannot preserve site cache ownership or permissions"))
-  fun <- get(paste0("renvvv_", operation))
-  args <- mget(setdiff(names(formals(fun)), "..."), envir = env)
+  if (is.null(args)) {
+    fun <- get(paste0("renvvv_", operation))
+    args <- mget(setdiff(names(formals(fun)), "..."), envir = env)
+  }
   if (population) args$args_restore$lockfile <- NULL
   if (init_misses) args$prefer_cache <- FALSE
   routes <- grep("^args_", names(args), value = TRUE)
@@ -278,7 +280,7 @@
         any(args$packages %in% c("pak", "renv"))) {
       return(give_up("the request includes local packages or provisioning tools"))
     }
-    args$repos <- getOption("repos")
+    if (is.null(args$repos)) args$repos <- getOption("repos")
   }
   if (!explicit && (operation != "install" || init_misses)) {
     path <- renv::paths$lockfile(project = project)
