@@ -285,7 +285,9 @@ the installers that actually ran. A cache hit can need no installer. The
 JSON report includes `effective_backends` and, for an isolated renv build,
 `provisioner`. Add `--quiet` to suppress progress and keep the final report.
 
-Each invocation selects one lockfile. The CLI uses `--profile` first, then
+Each invocation selects one lockfile. Use `renv3 --profile default restore`
+to restore the root lock even when another profile is saved, including on
+Windows. The CLI uses `--profile` first, then
 `RENV_PROFILE`, then the saved selection in `renv/profile`. With
 `RENV_PATHS_RENV=custom`, the v0.16.0 CLI reads `custom/profile`
 relative to the selected project for commands such as `status` and

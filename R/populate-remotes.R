@@ -1,7 +1,7 @@
 # A remote is a source constraint, not an extra request. Resolve named
 # references lazily so unused Suggests and existing pins need no network.
 .project_remotes <- function(desc, profile = Sys.getenv("RENV_PROFILE")) {
-  fields <- c("Remotes", if (nzchar(profile)) paste0("Config/renv/profiles/", profile, "/remotes"))
+  fields <- c("Remotes", if (!profile %in% c("", "default")) paste0("Config/renv/profiles/", profile, "/remotes"))
   specs <- character()
   for (field in intersect(fields, names(desc))) {
     entries <- trimws(strsplit(desc[[field]], ",", fixed = TRUE)[[1L]])

@@ -369,7 +369,9 @@ unchanged. In a fresh R session, select the same development profile with
 
 When `RENV_PROFILE` is unset, R and the CLI use the saved selection in
 `renv/profile` for package policy, the lockfile and the project library.
-Set `RENV_PROFILE` to an empty string to select the root profile explicitly.
+Use `Sys.setenv(RENV_PROFILE = "default")` in R or `renv3 --profile default status`
+to select the root even when another profile is saved. This also works on
+Windows, where setting an empty environment variable can unset it.
 R operations restore the caller's environment on exit.
 
 `setup --no-snapshot` (`snapshot = FALSE` in R) skips the entire final

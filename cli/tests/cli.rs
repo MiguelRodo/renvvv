@@ -1351,6 +1351,17 @@ fn relocated_saved_profile_selects_the_status_and_install_target() {
     );
     let target = Path::new(status["libraries"][0].as_str().unwrap());
     assert!(target.starts_with(selected_lock.parent().unwrap()));
+    let selected_root = json(
+        command()
+            .env("RENV_PROFILE", "prod")
+            .args(["--profile", "default", "status"]),
+        "complete",
+    );
+    assert_eq!(selected_root["profile"], "");
+    assert_eq!(
+        Path::new(selected_root["lockfile"].as_str().unwrap()),
+        path.join("renv.lock")
+    );
     let sibling = json(
         command().env("RENV_PROFILE", "prod").arg("status"),
         "complete",

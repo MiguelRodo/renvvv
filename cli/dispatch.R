@@ -239,8 +239,12 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
       stop("This renvvv tool library cannot find saved profiles under RENV_PATHS_RENV. ",
            "Install the matching tool library or specify --profile.")
     }
-    profile <- renvvv:::.provision_profile(project, req$profile)
-    Sys.setenv(RENV_PROFILE = profile)
+    if (exists(".scope_profile", asNamespace("renvvv"), inherits = FALSE)) {
+      profile <- renvvv:::.scope_profile(project, req$profile)
+    } else {
+      profile <- renvvv:::.provision_profile(project, req$profile)
+      Sys.setenv(RENV_PROFILE = profile)
+    }
   }
   if ((setup || req$operation == "upgrade") &&
       !paste0("renv3_", req$operation) %in% getNamespaceExports("renvvv")) {

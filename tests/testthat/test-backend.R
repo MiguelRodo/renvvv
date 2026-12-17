@@ -539,8 +539,8 @@ test_that("the worker uses the caller's profile and protects search path librari
     options(old)
     if (is.na(profile)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = profile)
   }, add = TRUE)
-  # An explicit blank selects the root despite the saved dev profile.
-  Sys.setenv(RENV_PROFILE = "")
+  # The portable default profile selects the root despite the saved dev profile.
+  Sys.setenv(RENV_PROFILE = "default")
   dir.create(file.path(sb$project, "renv/profiles/dev"), recursive = TRUE)
   writeLines("dev", file.path(sb$project, "renv/profile"))
   lock <- list(R = list(Version = as.character(getRversion()),

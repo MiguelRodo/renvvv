@@ -232,7 +232,7 @@ renvvv_provision <- renv3_provision
   force(scratch)
   setwd(project)
   profile <- .provision_profile(project, profile)
-  Sys.setenv(RENV_PROFILE = profile)
+  .set_profile(profile)
   lockfile <- renv::paths$lockfile(project = project)
   lockfile <- .provision_path(lockfile)
   if (!startsWith(lockfile, paste0(project, "/"))) {
@@ -537,6 +537,12 @@ renvvv_provision <- renv3_provision
   }, error = function(e) failure <<- e)
 }
 
+# On Windows an empty value unsets the variable. renv's "default" selects
+# the root portably and prevents nested calls from reading the saved profile.
+.set_profile <- function(profile) {
+  Sys.setenv(RENV_PROFILE = if (nzchar(profile)) profile else "default")
+}
+
 # renv path helpers read RENV_PROFILE directly. Keep the same selection for
 # settings, policy, worker handoff and verification, including on early exits.
 .scope_profile <- function(project, profile = NULL) {
@@ -546,7 +552,7 @@ renvvv_provision <- renv3_provision
   restore <- if (is.na(previous)) quote(Sys.unsetenv("RENV_PROFILE")) else
     substitute(Sys.setenv(RENV_PROFILE = value), list(value = previous))
   do.call(on.exit, list(restore, add = TRUE), envir = parent.frame())
-  Sys.setenv(RENV_PROFILE = profile)
+  .set_profile(profile)
   profile
 }
 
@@ -558,7 +564,7 @@ renvvv_provision <- renv3_provision
       profile <- if (file.exists(path)) readLines(path, n = 1L, warn = FALSE) else ""
     }
   }
-  if (length(profile) == 0L) profile <- ""
+  if (length(profile) == 0L || identical(profile, "default")) profile <- ""
   if (length(profile) != 1L || is.na(profile) || !grepl("^[a-zA-Z0-9_-]*$", profile)) {
     stop("Invalid renv profile name.")
   }
