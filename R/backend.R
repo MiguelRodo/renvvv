@@ -202,6 +202,28 @@
   }
 }
 
+# The worker resolves local paths in a different directory and stages
+# neither project archives nor DESCRIPTION. Discovery already split out Remotes.
+.install_project_reason <- function(project, packages, discovery = FALSE) {
+  if (is.null(project)) project <- renv::project(default = getwd())
+  roots <- unique(c(.project_renv_root(project), dirname(renv::paths$settings(project = project))))
+  if (any(dir.exists(file.path(roots, "cellar"))) || any(dir.exists(file.path(roots, "local"))) ||
+      any(file.exists(file.path(project, packages)))) {
+    return("the project contains local package sources")
+  }
+  if (discovery) return(NULL)
+  specs <- sub("^[A-Za-z][A-Za-z0-9.]*=", "", packages)
+  if (any(grepl("^([.]|local::)", specs) |
+          (grepl("[.](tar[.]gz|tgz|zip)$", specs) & file.exists(specs)))) {
+    return("local package paths must resolve in the caller's directory")
+  }
+  desc <- tryCatch(.snapshot_description(project, "explicit"), error = identity)
+  if (inherits(desc, "error") || length(.project_remotes(desc))) {
+    return("native renv must resolve the project's DESCRIPTION remotes")
+  }
+  NULL
+}
+
 # The worker cannot inherit the caller's repository and package type policy.
 .backend_requires_session <- function(providers) {
   !is.null(.repository_override()) || !is.null(.provider_type()) ||
@@ -289,10 +311,10 @@
   }
   if (identical(getOption("renv.consent"), FALSE)) stop("renv consent has been withdrawn")
   if (init_misses) {
-    if (any(dir.exists(file.path(.project_renv_root(project), c("cellar", "local")))) ||
-        any(file.exists(file.path(project, args$packages))) ||
-        any(args$packages %in% c("pak", "renv"))) {
-      return(give_up("the request includes local packages or provisioning tools"))
+    reason <- .install_project_reason(project, args$packages, discovery = TRUE)
+    if (!is.null(reason)) return(give_up(reason))
+    if (any(args$packages %in% c("pak", "renv"))) {
+      return(give_up("the request includes provisioning tools"))
     }
     if (is.null(args$repos)) args$repos <- getOption("repos")
   }

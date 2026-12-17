@@ -593,6 +593,20 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
         }
     }
 
+    // The caller has 1.2.3, while the project has a different checkout at 2.3.4.
+    restore_fixture(&root.join("project"), &["update"]);
+    for backend in ["auto", "native"] {
+        let target = root.join(backend);
+        let result = json(
+            eligible()
+                .args(["install", "./cliFixture", "--backend", backend, "--library"])
+                .arg(&target),
+            "complete",
+        );
+        assert!(result["provisioner"].is_null(), "{result}");
+        verify_fixture(root, &target);
+    }
+
     let lock = root.join("external.lock");
     fs::rename(root.join("project/renv.lock"), &lock).unwrap();
     let bytes = fs::read(&lock).unwrap();

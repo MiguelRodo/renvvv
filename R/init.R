@@ -324,7 +324,9 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   deps <- data.frame(Package = packages, Require = "", Version = "", stringsAsFactors = FALSE)
   bounds <- constraints$bounds
   for (pkg in intersect(packages, names(bounds))) deps <- rbind(deps, bounds[[pkg]])
-  plan <- list(requested = packages, repos = repos, discovered = list(deps = deps))
+  # Initialisation has already removed compatible system recommendations when allowed.
+  plan <- list(requested = packages, repos = repos,
+               discovered = list(deps = deps, project_packages = packages))
   requirements <- .populate_requirements(args$project, NULL, constraints$dev)
   empty <- .provision_result(.provision_begin("install", character(), library = args$library, use_pak = FALSE))
   empty$renv_pin <- .populate_renv(args$lockfile, args$library, args$project,

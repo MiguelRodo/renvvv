@@ -659,6 +659,19 @@
   .recovery_absent(path)
 }
 
+# An installer can bring its own renv, including a cache link. Linking onto
+# that directory would create renv/renv inside the installer's copy.
+.recovery_stage_renv <- function(stage, pin) {
+  if (!dir.exists(stage) || .recovery_is_link(dirname(stage)) || .recovery_is_link(stage)) {
+    stop("Unsafe recovery staging library.", call. = FALSE)
+  }
+  path <- file.path(stage, "renv")
+  if (!.recovery_remove(path) ||
+      (!is.null(pin) && (!dir.exists(pin) || !.recovery_link(pin, path)))) {
+    stop("Cannot stage the project renv dependency.", call. = FALSE)
+  }
+}
+
 # Remove `dir`. A link (symlink or junction) is removed without following
 # it, whether it is `dir` itself or below it; a link's referent is never
 # traversed or deleted. If a link cannot be removed, nothing is deleted
@@ -1098,7 +1111,7 @@
     if (!dir.create(stage, mode = "0700")) {
       stop("Cannot create a staging library for recovery.", call. = FALSE)
     }
-    on.exit(.recovery_cleanup(stage), add = TRUE)
+    on.exit(if (!.recovery_is_link(guard)) .recovery_cleanup(stage), add = TRUE)
     native <- !pak && !alternative
     reuse <- if (native) intersect(roots, names(reuse_paths)) else character()
     # Lazy loading stops at the first missing namespace. A late attempt can
@@ -1201,6 +1214,8 @@
       }
       intersect(roots, incompatible)
     })
+    # Expose the verified project dependency only after the installer exits.
+    .recovery_stage_renv(stage, policy$pin)
     # Native renv can copy cache hits directly, bypassing stage_packages().
     if (copy_cache && !warming && .Platform$OS.type == "unix") {
       copies <- file.path(stage, needed)
@@ -1208,11 +1223,6 @@
       if (!.recovery_writable_copies(copies)) stop("Cannot prepare staged package copies.")
     }
     attempted[key] <<- list(conflicts)
-    # Only expose the verified pin after the installer has finished. Never
-    # give it a writable path through the staging library to the project pin.
-    if (!is.null(policy$pin) && !.recovery_link(policy$pin, file.path(stage, "renv"))) {
-      stop("Cannot stage the project renv dependency.", call. = FALSE)
-    }
     staged <- state(roots, stage, plan$Packages, imports, "Verifying staged packages and dependencies")
     if (!is.null(imports) && staged[1L] == "exact") {
       # Carry only namespaces loaded by the isolated probe into later
