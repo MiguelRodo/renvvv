@@ -147,12 +147,27 @@
          ">" = actual > required, "<" = actual < required)
 }
 
+# Older list records store the package name as a key and its bound as the value.
+.dependency_entries <- function(field) {
+  if (!is.list(field)) return(as.character(field))
+  if (is.null(names(field))) return(as.character(unlist(field, use.names = FALSE)))
+  vapply(seq_along(field), function(i) {
+    name <- names(field)[i]
+    bound <- field[[i]]
+    if (!nzchar(name)) return(as.character(bound))
+    if (!length(bound) || identical(bound, "*") || identical(bound, "")) return(name)
+    if (!is.character(bound) || length(bound) != 1L || is.na(bound)) return("?")
+    paste0(name, " (", bound, ")")
+  }, "")
+}
+
 .recovery_hard_deps <- function(fields) {
-  entries <- trimws(unlist(strsplit(as.character(fields[!is.na(fields)]), ",", fixed = TRUE)))
+  fields <- .dependency_entries(fields)
+  entries <- trimws(unlist(strsplit(fields[!is.na(fields)], ",", fixed = TRUE)))
   entries <- entries[nzchar(entries)]
   utils::strcapture(
-    "^([[:alnum:].]+)([[:space:]]*\\([[:space:]]*(>=|<=|==|!=|>|<)[[:space:]]*([0-9.\\-]+)[[:space:]]*\\))?$",
-    entries, list(package = "", condition = "", operator = "", version = "")
+    "^([A-Za-z](?:[A-Za-z0-9.]*[A-Za-z0-9])?)([[:space:]]*\\([[:space:]]*(>=|<=|==|!=|>|<)[[:space:]]*([0-9]+(?:[.-][0-9]+)*)[[:space:]]*\\))?$",
+    entries, list(package = "", condition = "", operator = "", version = ""), perl = TRUE
   )
 }
 
@@ -361,7 +376,7 @@
         any(!refs %in% c(pkg, paste0(pkg, "@", record$Version))) ||
         (!is.null(record$RemoteRepos) && !identical(.recovery_url(record$RemoteRepos), url)) ||
         (!is.null(record$RemoteSha) && !identical(record$RemoteSha, record$Version)) ||
-        any(!unlist(record$Requirements, use.names = FALSE) %in% c(packages, base, "R"))) {
+        any(!.deps_from_requirements_pkg(record) %in% c(packages, base, "R"))) {
       return(unsupported(paste(
         "Recovery requires repository records and their locked dependencies:", pkg
       )))
@@ -788,7 +803,7 @@
 
 # Only plain source closures may go to pak. Native renv consumes selected
 # archives, cache links and pins. Use the same rule before provisioning tools.
-.recovery_pak_sources <- function(plan, requirements = lapply(plan$records, `[[`, "Requirements")) {
+.recovery_pak_sources <- function(plan, requirements = lapply(plan$records, .deps_from_requirements_pkg)) {
   eligible <- Filter(function(p) {
     rec <- plan$requested[[p]]
     plan$acquisition[[p]] == "source" && identical(rec$Source, "Repository") &&
@@ -839,7 +854,7 @@
     repo_of <- policy$repo_of
     lock$Bioconductor <- lock$Python <- NULL
   }
-  requirements <- lapply(records, function(record) as.character(unlist(record$Requirements)))
+  requirements <- lapply(records, .deps_from_requirements_pkg)
   sources <- policy$sources
   for (p in names(sources$extra)) requirements[[p]] <- union(requirements[[p]], sources$extra[[p]])
   closure <- function(roots, edges = requirements) .restore_closure(roots, edges)
@@ -1808,7 +1823,7 @@
   if (first && selection$selected == "pak") {
     lock$Packages <- lapply(lock$Packages, function(rec) {
       deps <- .policy_deps(rec)$package
-      if (length(deps)) rec$Requirements <- union(unlist(rec$Requirements), deps)
+      if (length(deps)) rec$Requirements <- union(.deps_from_requirements_pkg(rec), deps)
       rec
     })
   }

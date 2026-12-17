@@ -246,8 +246,8 @@
 }
 
 .policy_deps <- function(record) {
-  .recovery_hard_deps(unlist(record[intersect(names(record), c("Depends", "Imports", "LinkingTo"))],
-                             use.names = FALSE))
+  fields <- record[intersect(.strong_fields, names(record))]
+  .recovery_hard_deps(unlist(lapply(fields, .dependency_entries), use.names = FALSE))
 }
 
 # tools gained SHA256 in R 4.5. Use the system utility when available
@@ -456,7 +456,7 @@
 .policy_pending <- function(records, skip, deps = lapply(records, .policy_deps)) {
   pending <- setdiff(names(records), skip)
   repeat {
-    needed <- unique(unlist(lapply(records[pending], "[[", "Requirements")))
+    needed <- unique(unlist(lapply(records[pending], .deps_from_requirements_pkg)))
     pending_deps <- unlist(lapply(deps[pending], "[[", "package"))
     more <- intersect(setdiff(c(needed, pending_deps), pending), names(records))
     if (!length(more)) break
@@ -539,7 +539,7 @@
   waiting <- list()
   if (policy == "exact_or_newer") {
     edges <- lapply(names(records), function(pkg) {
-      union(unlist(records[[pkg]]$Requirements), deps[[pkg]]$package)
+      union(.deps_from_requirements_pkg(records[[pkg]]), deps[[pkg]]$package)
     })
     pending <- pending[.order_by_deps(pending, stats::setNames(edges, names(records)))]
   }
@@ -665,13 +665,13 @@
         acquisition[pkg] <- if (git) "git_checkout" else if (identical(lock$Packages[[pkg]]$Source, "Local"))
           "local" else "cellar"
       }
-      rec$Requirements <- unique(c(unlist(rec$Requirements), deps[[pkg]]$package))
+      rec$Requirements <- unique(c(.deps_from_requirements_pkg(rec), deps[[pkg]]$package))
       choices[[pkg]] <- rec
       next
     }
     if (url) {
       if (is.null(desc) && !identical(type, "source")) acquisition[pkg] <- "binary"
-      rec$Requirements <- unique(c(unlist(rec$Requirements), deps[[pkg]]$package))
+      rec$Requirements <- unique(c(.deps_from_requirements_pkg(rec), deps[[pkg]]$package))
       choices[[pkg]] <- rec
       next
     }
@@ -736,7 +736,7 @@
     } else {
       if (!pkg %in% binary_only && !isTRUE(grepl("/__linux__/", origin))) acquisition[pkg] <- "source"
     }
-    rec$Requirements <- unique(c(if (is.null(desc)) unlist(rec$Requirements), deps[[pkg]]$package))
+    rec$Requirements <- unique(c(if (is.null(desc)) .deps_from_requirements_pkg(rec), deps[[pkg]]$package))
     choices[[pkg]] <- rec
   }
   if (is.null(library) && length(followup)) {
@@ -862,7 +862,7 @@
       rec$Source <- "Repository"
       rec$Repository <- plan$repo_of[[pkg]]
       rec[grepl("^Remote", names(rec))] <- NULL
-      rec$Requirements <- unique(c(unlist(rec$Requirements), .policy_deps(rec)$package))
+      rec$Requirements <- unique(c(.deps_from_requirements_pkg(rec), .policy_deps(rec)$package))
       # Never replace a shared entry which has failed validation.
       if (!warming && rec$Version == plan$records[[pkg]]$Version &&
           length(.recovery_cache_entries(rec, rec$Repository, plan$matches))) {
