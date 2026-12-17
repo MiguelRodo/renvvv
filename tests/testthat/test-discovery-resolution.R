@@ -28,6 +28,7 @@ test_that("a worker solves shared dependencies before the caller reads an index"
     unlink(package, recursive = TRUE)
   }
   make("ddShared")
+  make("ddClient", "ddShared")
   make("ddFirst", "ddShared")
   make("ddSecond", "ddShared")
   make("ddBroken", broken = TRUE)
@@ -117,6 +118,15 @@ test_that("a worker solves shared dependencies before the caller reads an index"
     expect_equal(length(row$attempt_ids), row$attempts)
     expect_true(all(row$attempt_ids %in% ids))
   }
+
+  first <- renv3_populate(mixed, extra = "ddShared", ncpus = 1L)
+  expect_identical(first$status, "complete")
+  shared <- renv3_populate(mixed, extra = c("ddShared", "ddClient"), ncpus = 1L)
+  shared_rows <- Filter(function(row) row$package == "ddShared", shared$packages)
+  expect_identical(shared$status, "complete")
+  expect_length(shared_rows, 1L)
+  expect_identical(shared_rows[[1L]]$usability$loadability, "loadable")
+  expect_identical(.recovery_run_fixture(target, "ddClient"), "1.2.0")
 
   needs <- renv3_populate(sb$project, sb$library, ncpus = 1L,
                           extra = c("ddNeedsRenv", "ddIndependent"))

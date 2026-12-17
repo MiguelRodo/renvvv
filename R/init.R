@@ -200,7 +200,10 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   }
 
   if (length(retained) && isTRUE(details)) {
-    result <- .init_merge(result, .provision_result(existing))
+    # Discovery may already have verified a retained root as a dependency.
+    reported <- vapply(result$packages, `[[`, "", "package")
+    existing$packages <- Filter(function(row) !row$package %in% reported, existing$packages)
+    if (length(existing$packages)) result <- .init_merge(result, .provision_result(existing))
   }
   invalid <- intersect(names(bounds), c(packages, retained, attempted))
   invalid <- intersect(invalid, list.files(library))
