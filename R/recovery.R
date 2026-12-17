@@ -2643,6 +2643,20 @@ renvvv_prewarm <- renv3_prewarm
   repeat {
     changed <- changes()
     if (!length(changed)) break
+    # A new client may use a retained pin absent from the repository index.
+    # Recheck after rollbacks, which can restore a different dependency version.
+    pins <- names(rules$identities)
+    if (length(pins)) {
+      deps <- .recovery_dependents_of(stage, changed, include_missing = TRUE)
+      failed <- Filter(function(dep) !.policy_installed_ok(dep, stage), intersect(deps, pins))
+      if (length(failed)) {
+        for (p in changed) {
+          blocked <- intersect(failed, .recovery_dependents_of(stage, p, include_missing = TRUE))
+          if (length(blocked)) revert(p, paste("Requires mismatched pin", blocked[1L]))
+        }
+        next
+      }
+    }
     broken <- Filter(function(p) !.recovery_usable(p, stage, others, probe), changed)
     dependents <- intersect(.recovery_dependents(stage, changed), installed)
     broken_dependents <- Filter(function(p) {

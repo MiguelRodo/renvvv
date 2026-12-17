@@ -161,8 +161,9 @@
       for (i in which(deps$package %in% c(names(held), skip))) {
         dep <- deps$package[i]
         installed <- .pkg_installed_version(dep, library)
-        if (is.na(installed) || (nzchar(deps$operator[i]) &&
-            !.recovery_version_ok(installed, deps$operator[i], deps$version[i]))) {
+        if (is.na(installed) || !.policy_installed_ok(dep, library) ||
+            (nzchar(deps$operator[i]) &&
+             !.recovery_version_ok(installed, deps$operator[i], deps$version[i]))) {
           held[[pkg]] <- trimws(paste("Requires held dependency", dep, deps$condition[i]))
           if (dep %in% rules$skip || dep %in% names(policy_failures)) {
             policy_failures[[pkg]] <- held[[pkg]]
