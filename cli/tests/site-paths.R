@@ -17,8 +17,8 @@ for (expr in parse(text = dispatch)) {
 
 writeLines("abi", "abi")
 dir.create("regular")
-dir.create("workspace")
-stopifnot(file.symlink("workspace", storage))
+workspace <- file.path(root, "workspace/.r-packages/renv")
+stopifnot(dir.create(workspace, recursive = TRUE), file.symlink(workspace, storage))
 writeLines(c(
   '.libPaths(c("regular", .libPaths()))',
   'if (!nzchar(Sys.getenv("RENV_PATHS_LIBRARY_ROOT")))',
@@ -39,19 +39,22 @@ Sys.unsetenv("R_PACKAGES_MODE")
 stopifnot(!nzchar(Sys.getenv("RENV_PATHS_LIBRARY_ROOT")))
 .r_packages()
 stopifnot(.libPaths()[1L] == file.path(root, "regular"),
-          Sys.getenv("RENV_PATHS_LIBRARY_ROOT") == file.path(root, "workspace/library/abi"))
+          Sys.getenv("RENV_PATHS_LIBRARY_ROOT") == file.path(root, "workspace/.r-packages/renv/library/abi"))
 # An ordinary R parent has already sourced the Feature on the first run.
 Sys.unsetenv("RENV_PATHS_LIBRARY_ROOT")
 source(profile, local = TRUE)
 .r_packages(site)
-stopifnot(Sys.getenv("RENV_PATHS_LIBRARY_ROOT") == file.path(root, "workspace/library/abi"))
+stopifnot(Sys.getenv("RENV_PATHS_LIBRARY_ROOT") == file.path(root, "workspace/.r-packages/renv/library/abi"))
 Sys.setenv(RENV_PATHS_LIBRARY_ROOT = file.path(storage, "library/abi"))
 stopifnot(dir.create("outside/abi", recursive = TRUE),
-          file.symlink(file.path(root, "outside"), "workspace/library"),
+          file.symlink(file.path(root, "outside"), "workspace/.r-packages/renv/library"),
           inherits(try(.r_packages(), silent = TRUE), "try-error"))
-unlink("workspace/library")
-stopifnot(dir.create("workspace/library"),
-          file.symlink(file.path(root, "outside/abi"), "workspace/library/abi"),
+unlink("workspace/.r-packages/renv/library")
+stopifnot(dir.create("workspace/.r-packages/renv/library"),
+          file.symlink(file.path(root, "outside/abi"), "workspace/.r-packages/renv/library/abi"),
+          inherits(try(.r_packages(), silent = TRUE), "try-error"))
+unlink("workspace/.r-packages/renv/library/abi")
+stopifnot(file.rename(workspace, "saved"), file.symlink(file.path(root, "outside"), workspace),
           inherits(try(.r_packages(), silent = TRUE), "try-error"))
 Sys.setenv(RENV_PATHS_LIBRARY_ROOT = file.path(storage, "library/explicit"))
 .r_packages()

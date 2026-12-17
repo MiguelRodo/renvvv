@@ -206,6 +206,16 @@ fn site_paths_apply_before_renv_without_running_project_startup() {
         assert!(text.contains(name), "{text}");
     }
     assert!(!text.contains("inherited"));
+    // R must not partially match the absent site field to site_profile.
+    fs::write(&site, format!("RENV_PATHS_CACHE={base}/from-profile\n")).unwrap();
+    let isolated_profile = json(
+        command()
+            .env_remove("R_ENVIRON")
+            .env("R_PROFILE", &site)
+            .arg("doctor"),
+        "complete",
+    );
+    assert!(!isolated_profile.to_string().contains("from-profile"));
     assert!(!root.join("executed").exists());
 }
 
