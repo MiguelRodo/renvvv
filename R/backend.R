@@ -324,7 +324,7 @@
   if (!explicit && (!.recovery_cache_enabled(project) || .recovery_copy_cache(library))) {
     return(give_up("the operation must preserve the caller's cache settings"))
   }
-  if (project_settings && Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
+  if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
     return(give_up("the worker uses the default renv directory"))
   }
   if (!explicit && (operation %in% c("restore", "update") || init_misses)) {
