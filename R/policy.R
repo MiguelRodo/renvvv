@@ -1040,7 +1040,12 @@
       } else if (pkg %in% names(rules$pins)) {
         row$policy_failure <- "Could not verify the required package identity."
       } else if (pkg %in% run$rejected) {
-        row$policy_failure <- "No verified version within the movement limit."
+        # Refusing an out-of-bounds candidate honours the cap. Only a
+        # retained copy outside it is a mandatory movement violation.
+        row$reason <- "No verified version within the movement limit."
+        if (!is.null(row$after) && !.policy_allows(list(Package = pkg), row$after$version)) {
+          row$policy_failure <- row$reason
+        }
       }
       if (!is.null(row$policy_failure)) row$reason <- row$policy_failure
     }

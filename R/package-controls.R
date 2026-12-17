@@ -36,7 +36,7 @@
 }
 
 .policy_records <- function(records, rules) {
-  if (!.policy_scoped(rules)) return(records)
+  if (!length(records) || !.policy_scoped(rules)) return(records)
   roots <- setdiff(.policy_roots(names(records), rules), "renv")
   scope <- .restore_subset(list(Packages = records), roots, character())
   records[union(scope$roots, scope$dependencies)]

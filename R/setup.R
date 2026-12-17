@@ -141,8 +141,12 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     options(renvvv.package.policy = rules$populate)
     # Discovery excludes locked names, including roots selected only for population.
     population <- .policy_records(lock$Packages, rules$populate)
-    pending <- setdiff(names(population), c(selected, "renv", rules$populate$skip,
-                                            requirements$remotes$held))
+    # A restore can establish loadability without satisfying a more specific
+    # population rule. Reuse a shared root only if that rule is met.
+    shared <- intersect(selected, names(population))
+    recheck <- shared[!vapply(shared, .policy_snapshot_ok, FALSE, library = library)]
+    pending <- setdiff(names(population), c(setdiff(selected, recheck), "renv",
+                                            rules$populate$skip, requirements$remotes$held))
     initial <- if (length(pending)) {
       if (is.null(pin)) {
         pin <- .populate_renv(lock, library, project, skip = setdiff(names(lock$Packages), pending))
@@ -151,7 +155,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
       plan$Packages <- population
       attr(plan, "renvvv.population") <- list(pin = pin)
       renv3_restore(args_restore = c(target, list(lockfile = plan)), binary_policy = "exact_or_newer",
-                    skip = setdiff(names(population), pending), retain_installed = TRUE,
+                    skip = setdiff(names(population), pending), retain_installed = !length(recheck),
                     prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
     } else {
       .provision_result(.provision_begin("populate", character(), library = library, use_pak = FALSE))
