@@ -167,8 +167,11 @@ file. For example, `team.json` could contain
 
 The CLI resolves `--policy` relative to the calling directory. R applies
 the project's `renvvv.json`, then the one-off policy file, then direct
-flags. Skips accumulate. Explicit caps can only tighten and conflicting
-pins are errors. See `?renvvv::renv3_policy` for profiles and operation rules.
+flags. Skips accumulate. A deliberate package-specific invocation can
+override a saved limit or pin field. Other fields stay binding. An ordinary
+update or wider global limit never releases a pin. Strict restore rejects
+conflicting requests. JSON `policy_sources` identifies the origin of each
+rule and `policy_sources.effective` gives its non-sensitive value. See `?renvvv::renv3_policy` for profiles and operation rules.
 
 ### Restore defaults
 

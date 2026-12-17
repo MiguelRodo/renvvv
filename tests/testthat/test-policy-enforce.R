@@ -141,7 +141,7 @@ test_that("original Git pins survive changed requests and accept deliberate repl
   policy <- list(limit = "major", pins = list(data = list(commit = "locked")))
   expect_error(.policy_validate_pins(policy, NULL, NULL), "commit")
   rules <- .policy_validate_pins(policy, lock, NULL)
-  expect_identical(rules$sources$evidence$data, c(commit = "lockfile"))
+  expect_identical(rules$sources$evidence$data, list(commit = "lockfile"))
   old <- options(renvvv.package.policy = rules)
   on.exit(options(old))
   later <- lock

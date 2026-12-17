@@ -18,7 +18,7 @@ test_that("implicit bounds, hard rules and empty selections stay distinct", {
   expect_identical(run$limit, "exact")
   expect_identical(run$limits, c(client = "exact"))
   expect_identical(run$pins$client, list(version = "1.2", sha256 = strrep("a", 64)))
-  expect_identical(run$sources$pins$client, c(version = "policy", sha256 = "argument"))
+  expect_identical(run$sources$pins$client, list(version = "policy", sha256 = "argument"))
   expect_identical(run$sources$limit, "strict")
   expect_identical(list.files(p), character())
 })
@@ -112,16 +112,30 @@ test_that("specific rules override defaults without discarding other identity fi
   policy <- list(pins = list(dataPkg = list(commit = strrep("a", 40))), limits = c(model = "patch"))
   once <- renv3_policy(p, "update", policy = policy, limits = c(model = "major"),
                        pins = list(archive = list(version = "2.0")))
-  expect_identical(once$sources$limits, c(model = "argument"))
-  expect_identical(once$sources$pins$dataPkg, c(commit = "policy", source = "renvvv.json"))
-  expect_identical(once$sources$pins$archive, c(sha256 = "renvvv.json", version = "argument"))
+  expect_identical(once$sources$limits, list(model = "argument"))
+  expect_identical(once$sources$pins$dataPkg, list(commit = "policy", source = "renvvv.json"))
+  expect_identical(once$sources$pins$archive, list(sha256 = "renvvv.json", version = "argument"))
   expect_identical(once$pins$dataPkg$commit, strrep("a", 40))
   expect_identical(once$pins$archive$version, "2.0")
   expect_identical(renv3_policy(p, "update")$pins, saved$pins)
   reset <- renv3_policy(p, pins = list(archive = list(exact = TRUE)))
-  expect_identical(reset$pins$archive, list(exact = TRUE))
-  expect_identical(reset$sources$pins$archive, c(exact = "argument"))
+  expect_identical(reset$pins$archive, list(sha256 = "locked", version = "locked", exact = TRUE))
+  expect_identical(reset$sources$pins$archive,
+                   list(sha256 = "renvvv.json", version = "renvvv.json", exact = "argument"))
   writeLines('{"pins":{"x":{"version":"locked"}},
     "operations":{"update":{"pins":{"x":{"version":"2.0"}}}}}', path)
   expect_error(renv3_policy(p, "update"), "Conflicting")
+})
+
+test_that("an exact instruction preserves a saved standalone artifact digest", {
+  p <- .recovery_sandbox()$project
+  hash <- strrep("a", 64)
+  rules <- renv3_policy(p, policy = list(pins = list(demo = list(sha256 = hash))),
+                        pins = list(demo = list(exact = TRUE)))
+  lock <- list(R = list(Repositories = list(CRAN = "https://repo.example")),
+               Packages = list(demo = list(Package = "demo", Version = "1.0",
+                                           Source = "Repository", Repository = "CRAN")))
+  expect_identical(.policy_validate_pins(rules, lock, NULL)$identities$demo$sha256, hash)
+  lock$Packages$demo$SHA256 <- strrep("b", 64)
+  expect_error(.policy_validate_pins(rules, lock, NULL), "sha256")
 })

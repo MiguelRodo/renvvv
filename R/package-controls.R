@@ -11,7 +11,7 @@
                         exclude = exclude, skip = skip, limit = limit, pins = pins,
                         limits = limits, strict = strict)
   if (is.null(library)) library <- renv::paths$library(project = project)
-  if (is.null(lock) && length(rules$pins)) {
+  if (is.null(lock) && (length(rules$pins) || length(rules$limits) || rules$explicit_limit)) {
     path <- renv::paths$lockfile(project = project)
     if (file.exists(path)) lock <- renv::lockfile_read(path)
   }

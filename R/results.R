@@ -98,7 +98,8 @@
 #'   `native_fallback`, `relaxed` and `project_pak`.
 #' - `phases` is present for `restore_and_update`, with full `restore` and
 #'   `update` results. The top-level `packages` and `status` reflect the
-#'   final update targets. The top-level log and counts cover both phases.
+#'   combined targets. An omitted or skipped update keeps the restore result.
+#'   The top-level log and counts cover both phases.
 #' - With `details = TRUE`, an explicitly supplied `project` selects its
 #'   renv library unless the caller also supplies `library`. A restore's
 #'   fallback inherits this target unless given a separate project or library.

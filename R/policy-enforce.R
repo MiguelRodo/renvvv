@@ -31,7 +31,7 @@
     source <- record[intersect(fields, names(record))]
     locked <- list(version = record$Version, source = source, commit = record$RemoteSha,
                    sha256 = record$SHA256)
-    layers <- policy$sources$pins[[pkg]]
+    layers <- unlist(policy$sources$pins[[pkg]], use.names = TRUE)
     if (exact) {
       if (is.null(record$Version) || !identical(record$Package, pkg)) fail("locked version")
       if (is.null(record$Source)) fail("locked source")
@@ -106,7 +106,7 @@
       if (field != "version") before <- tolower(before)
       !identical(before, pin[[field]])
     }, FALSE))) policy$replacements <- c(policy$replacements, pkg)
-    policy$sources$evidence[[pkg]] <- evidence
+    policy$sources$evidence[[pkg]] <- as.list(evidence)
     policy$identities[[pkg]] <- pin
     if (!is.null(pin$version) && !.policy_allows(list(Package = pkg), pin$version, policy = policy)) {
       fail("movement limit")

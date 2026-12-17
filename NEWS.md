@@ -1,5 +1,18 @@
 # renvvv (development version)
 
+* Replace the GitHub and non-GitHub selection switches with common
+  `packages`, `exclude` and `skip` controls in R and the CLI. Excluded roots
+  can still be dependencies. A hard skip prohibits installation and changes.
+  Project and profile rules live in `renvvv.json`. Pin specific identities
+  or restrict movement globally and per package (#185, #188).
+* Ordinary restore tries exact versions first. Recovery can repair a
+  blocking prerequisite, including a necessary major change under implicit
+  defaults. Strict restoration preserves locked identities (#179).
+* Report usability, original lock fidelity, policy compliance and snapshot
+  outcome separately. Permitted substitutions can succeed (#187).
+* Setup follows project snapshot selection. Requesting a personal tool
+  alone leaves it out of an implicit snapshot (#196).
+
 * Managed snapshots include required recommended packages bundled with R
   when missing from the project library. Explicit snapshot libraries still
   restrict the search (#177).

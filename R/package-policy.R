@@ -102,10 +102,6 @@ renv3_policy <- function(project = getwd(), operation = "restore", profile = NUL
     }
     for (pkg in names(rules$pins)) {
       pin <- rules$pins[[pkg]]
-      if (invocation && isTRUE(pin$exact)) {
-        result$pins[[pkg]] <- NULL
-        sources$pins[[pkg]] <- NULL
-      }
       for (key in names(pin)) {
         previous <- result$pins[[pkg]][[key]]
         if (!invocation && !is.null(previous) && !identical(previous, pin[[key]])) {
@@ -124,6 +120,19 @@ renv3_policy <- function(project = getwd(), operation = "restore", profile = NUL
     result$limits[] <- "exact"
     sources$limits[] <- "strict"
   }
+  # jsonlite serialises named vectors as arrays. Keep the package and field
+  # keys with the rule origins, including when only one rule was supplied.
+  sources$limits <- as.list(sources$limits)
+  sources$skip <- as.list(sources$skip)
+  sources$pins <- lapply(sources$pins, as.list)
+  sources$effective <- list(limit = result$limit, limits = as.list(result$limits),
+                            packages = if (!is.null(result$packages)) I(result$packages),
+                            exclude = I(result$exclude), skip = I(result$skip),
+                            pins = lapply(result$pins, function(pin) {
+                              # Never echo remote locations from configuration.
+                              if (is.list(pin$source)) pin$source <- pin$source$Source
+                              pin
+                            }))
   result$sources <- sources
   result
 }

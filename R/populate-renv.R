@@ -58,6 +58,9 @@
     if (!.populate_renv_usable(library)) return(blocked("Existing renv is unusable and was left unchanged."))
     return(result("present", "Project pin already present."))
   }
+  if ("renv" %in% getOption("renvvv.package.policy")$skip) {
+    return(blocked("Package policy prohibits installing project renv."))
+  }
   target <- file.path(library, "renv")
   if (!.recovery_absent(target)) return(blocked("Existing renv left unchanged."))
   if (!recover) return(blocked("Restore leaves a missing project pin unchanged."))
