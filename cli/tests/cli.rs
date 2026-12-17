@@ -1114,10 +1114,13 @@ fn managed_snapshots_include_only_required_system_recommendations() {
         dir.create(renv::paths$library(project = project), recursive = TRUE)
         cat(read.dcf(file.path(.Library, "MASS", "DESCRIPTION"), "Version")[1, 1])
     "#;
+    // Pass multiline R code as a file. Windows Rscript may crash when it
+    // parses this fixture as a long, quoted -e argument.
+    fs::write(root.join("recommended.R"), fixture).unwrap();
     let version = run(
         isolated(&mut Command::new("Rscript"), root)
             .env("RENV_PATHS_LIBRARY_ROOT", &libraries)
-            .args(["--vanilla", "-e", fixture])
+            .args(["--vanilla", "recommended.R"])
             .arg(env::var_os("RENV3_TEST_TOOL_LIBRARY").unwrap()),
         0,
     );
