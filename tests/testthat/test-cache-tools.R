@@ -409,8 +409,16 @@ test_that("the newest cached version is chosen among several (order, not which.m
     hash = c("h1", "h2", "h3", "h4", "h5")
   ))
   .fake_cache_entry("multiA", "1.11.0", "h6", imports = "multiDep")
+  .fake_cache_entry("unrelated", "1.0")
+  read <- character()
+  label <- .cache_source_label
+  testthat::local_mocked_bindings(.cache_source_label = function(desc) {
+    read <<- c(read, desc$Package)
+    label(desc)
+  })
   expect_identical(.cache_closure("multiA"), c(multiA = "1.11.0", multiDep = "10.0"))
-  expect_identical(.cache_closure("multiAbsent"), character())
+  expect_identical(.cache_closure(c("multiAbsent", "*", "", "../*", NA)), character())
+  expect_setequal(read, c("multiA", "multiDep"))
 })
 
 test_that("init repairs a partial project without downgrading or writing its lock", {

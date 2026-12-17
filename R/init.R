@@ -131,7 +131,8 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     # before either phase so the scan cannot query a superseded repository.
     target <- list(project = project, library = library, lockfile = .restore_repositories(lock))
     planned_result <- .populate_locked(target, !identical(args$prefer_binaries, FALSE),
-                                      args$ncpus, TRUE, TRUE, NULL, dev, extra)
+                                      args$ncpus, TRUE, TRUE, NULL, dev, extra,
+                                      backend = if ("backend" %in% names(args)) args$backend else "auto")
     packages <- character()
   }
   selected <- NULL

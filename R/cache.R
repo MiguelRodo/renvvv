@@ -197,16 +197,17 @@ renvvv_cache_purge <- renv3_cache_purge
 # cached hard dependencies (other than base packages): a named character
 # vector of versions. Packages without a cache entry are omitted.
 .cache_closure <- function(packages, constraints = NULL) {
-  entries <- renvvv_cache_list()
   base <- rownames(utils::installed.packages(lib.loc = .Library, priority = "base"))
   versions <- character()
+  seen <- c(base, constraints$retained)
   queue <- unique(packages)
   while (length(queue)) {
     pkg <- queue[[1L]]
     queue <- queue[-1L]
-    if (pkg %in% c(names(versions), base, constraints$retained)) next
+    if (pkg %in% seen || !grepl("^[A-Za-z][A-Za-z0-9.]*$", pkg)) next
     if (!is.null(constraints$allowed) && !pkg %in% constraints$allowed) next
-    rows <- entries[entries$package == pkg, , drop = FALSE]
+    seen <- c(seen, pkg)
+    rows <- renvvv_cache_list(pkg)
     if (!is.null(constraints$bounds[[pkg]])) {
       keep <- vapply(rows$version, .init_satisfies, logical(1), bounds = constraints$bounds[[pkg]])
       rows <- rows[keep, , drop = FALSE]
@@ -216,7 +217,7 @@ renvvv_cache_purge <- renv3_cache_purge
     newest <- rows[order(numeric_version(rows$version, strict = FALSE), decreasing = TRUE)[1L], ]
     if (!length(newest$version) || is.na(newest$version)) next
     versions[[pkg]] <- newest$version
-    queue <- c(queue, setdiff(.recovery_dep_names(newest$path), c(names(versions), base)))
+    queue <- c(queue, setdiff(.recovery_dep_names(newest$path), seen))
   }
   versions
 }

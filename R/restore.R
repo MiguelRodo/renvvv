@@ -394,7 +394,7 @@ renv3_restore <- function(github = TRUE,
       "the renv cache is disabled"
     } else if (.recovery_copy_cache(args_restore$library)) {
       "renv cache links are disabled"
-    }
+    } else .backend_session_reason(prefer_binaries)
   }
   if (pak_population && !is.null(native_reason)) {
     .strategy("Skipping isolated renv because ", native_reason, ".")

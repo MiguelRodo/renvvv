@@ -178,6 +178,16 @@
     any(nzchar(Sys.getenv(c("RENV_CACHE_ACLS", "RENV_CACHE_MODE", "RENV_CACHE_USER"))))
 }
 
+# Neither an isolated worker nor a local pak subprocess inherits R hooks.
+.backend_session_reason <- function(prefer_binaries) {
+  if (!is.null(getOption("renv.download.headers")) || !is.null(getOption("renv.download.override"))) {
+    "download hooks require native renv in this session"
+  } else if (isTRUE(prefer_binaries) &&
+             (!is.null(getOption("renvvv.providers")) || length(.provider_urls()))) {
+    "custom providers require native renv in this session"
+  }
+}
+
 # The worker cannot inherit the caller's repository and package type policy.
 .backend_requires_session <- function(providers) {
   !is.null(.repository_override()) || !is.null(.provider_type()) ||
@@ -259,9 +269,9 @@
     }
     args$repos <- getOption("repos")
   }
-  if (!explicit && operation != "install") {
+  if (!explicit && (operation != "install" || init_misses)) {
     path <- renv::paths$lockfile(project = project)
-    if (!population && !file.exists(path)) return(give_up("no project lockfile is available to the worker"))
+    if (!discovery && !file.exists(path)) return(give_up("no project lockfile is available to the worker"))
     if (!startsWith(normalizePath(path, winslash = "/", mustWork = FALSE),
                     paste0(normalizePath(project, winslash = "/"), "/"))) {
       return(give_up("the lockfile is outside the project"))

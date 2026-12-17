@@ -22,7 +22,8 @@
        type = switch(os, Windows = "win.binary", Darwin = .Platform$pkgType, "source"))
 }
 
-.provider_urls <- function(profile, urls) {
+.provider_urls <- function(profile = Sys.getenv("RENVVV_PROVIDER_PROFILE", "auto"),
+                           urls = Sys.getenv("RENVVV_PROVIDER_URLS")) {
   if (!is.character(profile) || length(profile) != 1L ||
       !grepl("^[a-z][a-z0-9_]*$", profile)) stop("Invalid provider profile.")
   if (profile == "none") return(character())
@@ -178,8 +179,7 @@ renvvv_providers <- renv3_providers
 
 .binary_providers <- function(repos, bioc = NULL, image = getOption("repos"),
                               explicit = FALSE, platform = .provider_platform(bioc, repos),
-                              extra = .provider_urls(Sys.getenv("RENVVV_PROVIDER_PROFILE", "auto"),
-                                                     Sys.getenv("RENVVV_PROVIDER_URLS"))) {
+                              extra = .provider_urls()) {
   repos <- sub("/+$", "", unlist(repos))
   repos[repos == "@CRAN@"] <- "https://cloud.r-project.org"
   candidates <- .provider_candidates(repos, platform, sub("/+$", "", image), extra, explicit)

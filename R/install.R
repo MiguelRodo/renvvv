@@ -144,6 +144,9 @@ renv3_install <- function(packages,
     if (!is.null(native_reason) && !identical(getOption("renvvv.provider.type"), "source"))
       " Bypass the installed-package cache during native rebuilds.",
     if (isTRUE(args_install$lock)) " Allow renv to update the lockfile." else " No snapshot requested.")
+  if (identical(backend, "auto") && is.null(native_reason)) {
+    native_reason <- .backend_session_reason(prefer_binaries)
+  }
   discovery <- isTRUE(attr(packages, "init_constraints")$discovery) &&
     identical(backend, "auto") && isTRUE(prefer_cache) && is.null(native_reason)
   if (!discovery && !is.null(backend) && is.null(native_reason)) {
