@@ -23,6 +23,11 @@ test_that("metadata preview never activates a project, delegates or installs", {
   expect_identical(rows$dcUp$outcome, "would_update")
   expect_identical(rows$dcUp$candidate, "2.0.0")
   expect_identical(rows$dcStay$outcome, "already_current")
+  pinned <- renv3_update(check = TRUE, backend = "native", args_update = args,
+                         packages = "dcStay", pins = list(dcStay = list(exact = TRUE)))
+  expect_identical(pinned$attempts, 0L)
+  expect_identical(pinned$packages[[1L]]$outcome, "held_back")
+  expect_match(pinned$packages[[1L]]$reason, "pinned identity")
   expect_identical(rows$dcSkipped$outcome, "skipped")
   expect_identical(rows$dcAbsent$outcome, "skipped")
   expect_identical(rows$dcWant$outcome, "held_back")

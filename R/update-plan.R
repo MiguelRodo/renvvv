@@ -200,7 +200,7 @@
     if (length(held) == before) break
   }
   list(source = source, repos = repos, binaries = binaries, held = held, installed = current,
-       updates = updates, plain = plain, policy_failures = policy_failures)
+       updates = updates, plain = plain, invalid = invalid, policy_failures = policy_failures)
 }
 
 .update_preview <- function(records, args, skip, types, github, non_github, worker_repos) {
@@ -234,6 +234,9 @@
       "would_update"
     } else if (!.policy_allows(records[[pkg]], installed)) {
       reason <- "Installed version exceeds the movement limit or conflicts with the pinned version."
+      "held_back"
+    } else if (pkg %in% plan$invalid) {
+      reason <- "Installed package does not verify the pinned identity."
       "held_back"
     } else "already_current"
     list(package = pkg, actual_version = installed, candidate = candidate,
