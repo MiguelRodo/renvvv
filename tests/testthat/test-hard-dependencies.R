@@ -61,15 +61,32 @@ test_that("discovery cannot drop a malformed project bound and install the bare 
     expect_identical(pkg, "bar")
     list(desc = list(Package = pkg, Version = "1.0"), repo = "CRAN")
   })
-  for (imports in c("foo (bad), bar", "foo>=1.0, bar")) {
+  for (imports in c("foo_bar, bar", "foo (bad), bar", "foo>=1.0, bar")) {
     writeLines(c("Package: Example", "Version: 1.0", paste("Imports:", imports),
                  "Suggests: baz (bad)"), file.path(sb$project, "DESCRIPTION"))
     scan <- .restore_scan(sb$project, lock, sb$library)
     expect_identical(names(scan$records), "bar")
-    expect_match(scan$unresolved[["foo"]], "Invalid version requirement")
+    if (imports == "foo_bar, bar") {
+      expect_match(scan$unresolved[["scan"]], "Invalid package names")
+    } else {
+      expect_match(scan$unresolved[["foo"]], "Invalid version requirement")
+    }
     expect_false("baz" %in% names(scan$unresolved))
   }
   if ("dev" %in% names(formals(renv::dependencies))) {
     expect_setequal(.discover_dependencies(sb$project, dev = TRUE)$rejected, c("foo", "baz"))
   }
+})
+
+test_that("invalid discovery names stay out of requests and diagnostics", {
+  testthat::local_mocked_bindings(.project_dependencies = function(...) {
+    data.frame(Package = c(NA, "", "bad.", "https://user:secret@host/pkg", "bar"),
+               Require = c("", "", "", "=>", ""), Version = "", Type = "Imports")
+  })
+  scan <- .discover_dependencies(tempdir())
+  expect_identical(scan$deps$Package, "bar")
+  expect_identical(names(scan$selected), "bar")
+  expect_length(scan$rejected, 0L)
+  expect_match(scan$issue, "Invalid package names rejected: 4")
+  expect_false(any(grepl("secret", unlist(scan))))
 })
