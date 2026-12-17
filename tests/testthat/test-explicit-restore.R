@@ -155,20 +155,25 @@ test_that("relaxed restoration repairs an older library and never downgrades a n
   sb <- .recovery_sandbox()
   lock <- .recovery_fixture()$cases$left
   lock$Packages$dcLeft <- NULL
-  restore <- function(version) {
+  restore <- function(version, limit = NULL) {
     lock$Packages$dcDep$Version <- version
-    renvvv_restore_relaxed(sb$project, sb$library, lock, prefer_binaries = FALSE, scan = FALSE)
+    renvvv_restore_relaxed(sb$project, sb$library, lock, prefer_binaries = FALSE, scan = FALSE,
+                           limit = limit)
   }
   expect_identical(restore("1.0.0")$status, "complete")
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
   expect_identical(restore("2.0.0")$status, "complete")
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
-  expect_identical(restore("1.0.0")$packages[[1L]]$outcome, "substituted")
+  # An existing major difference remains installed. Count it as a permitted
+  # substitution only when the operation allows a major change.
+  expect_false(identical(restore("1.0.0")$status, "complete"))
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
+  expect_identical(restore("1.0.0", "major")$packages[[1L]]$outcome, "substituted")
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
 
   writeLines(c("Package: Example", "Version: 1.0", "Imports: dcDep (== 1.0.0)"),
              file.path(sb$project, "DESCRIPTION"))
-  run <- renv3_populate(sb$project, sb$library, lock, prefer_binaries = FALSE)
+  run <- renv3_populate(sb$project, sb$library, lock, prefer_binaries = FALSE, limit = "major")
   expect_identical(run$status, "partial")
   expect_length(run$scan$stale, 0L)
   expect_match(run$scan$unresolved[["dcDep"]], "requires dcDep == 1.0.0.*installed.*2.0.0")
