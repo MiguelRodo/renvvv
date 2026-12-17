@@ -746,6 +746,12 @@ test_that("automatic installs and updates recheck the target renv pin and cache 
   renv::lockfile_write(lock, path)
   expect_identical(update()$selected_backend, "pak")
   check_worker("pak")
+  cellar <- lock
+  cellar$Packages$example$Source <- "Cellar"
+  renv::lockfile_write(cellar, path)
+  args <- list(args_install = target, args_restore = target, args_update = target)
+  expect_null(.backend_delegate("restore_and_update", "auto", list(), args))
+  renv::lockfile_write(lock, path)
   override <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA)
   on.exit(if (is.na(override)) Sys.unsetenv("RENV_PATHS_LOCKFILE") else
             Sys.setenv(RENV_PATHS_LOCKFILE = override), add = TRUE)

@@ -36,13 +36,13 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
     expect_true(file.copy(file.path("builder", pkg), "exact", recursive = TRUE))
     cat("RemoteRepos:", .recovery_file_url("repo"), "\n",
         file = file.path("exact", pkg, "DESCRIPTION"), append = TRUE)
-    file.remove(list.files(contrib, full.names = TRUE, pattern = paste0("^", pkg, "_")))
+    if (pkg != "dcPs") file.remove(list.files(contrib, full.names = TRUE, pattern = paste0("^", pkg, "_")))
   }
   build("dcRlang", "1.3.0")
   build("dcVctrs", "0.7.3", "dcRlang (>= 1.1.7)")
   build("dcPs", "1.9.3")
   build("dcProcessx", "3.9.0", "dcPs (>= 1.9.3)")
-  tools::write_PACKAGES(contrib, type = "source", fields = "Built")
+  tools::write_PACKAGES(contrib, type = "source", fields = "Built", latestOnly = FALSE)
   record <- function(pkg, version, requires = "R") {
     list(Package = pkg, Version = version, Requirements = requires,
          Source = "Repository", Repository = "CRAN")
@@ -84,6 +84,25 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   # Force a revisit when the newer processx introduces an unrecorded ps edge.
   warm_lock <- lock
   warm_lock$Packages$dcProcessx$Requirements <- NULL
+  # Both ps binaries are available. A client seen first must be revisited
+  # when the exact binary is verified, even if the lock omitted its edge.
+  cold_restore <- function(records) {
+    target <- .recovery_sandbox()
+    pair <- lock
+    pair$Packages <- records
+    result <- renv3_restore(
+      args_restore = list(lockfile = pair, library = target$library, project = target$project),
+      binary_policy = "exact_or_newer", backend = "native", details = TRUE)
+    rows <- stats::setNames(result$packages, vapply(result$packages, `[[`, "", "package"))
+    for (pkg in names(records)) {
+      expect_identical(rows[[pkg]]$acquisition, "binary")
+      expect_identical(.recovery_run_fixture(target$library, pkg), expected[[pkg]])
+    }
+    expect_match(rows$dcPs$reason, "dcProcessx requires dcPs >= 1.9.3", fixed = TRUE)
+  }
+  cold_restore(lock$Packages[c("dcPs", "dcProcessx")])
+  cold_restore(warm_lock$Packages[c("dcProcessx", "dcPs")])
+
   for (policy in c("exact_then_newer", "exact_or_newer")) {
     target <- .recovery_sandbox()$library
     expect_true(all(file.copy(file.path("exact", c("dcRlang", "dcPs")), target, recursive = TRUE)))

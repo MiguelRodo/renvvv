@@ -272,6 +272,7 @@ renv3_install <- function(packages,
       result$versions <- delegated$versions
       result$provisioner <- delegated$provisioner
       result$renv_pin <- delegated$renv_pin
+      result$scan <- delegated$scan
       return(invisible(result))
     }
   } else if (discovery) {

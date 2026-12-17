@@ -317,6 +317,9 @@
     if (inherits(local, "error")) {
       return(give_up(conditionMessage(local), "the worker could not verify lockfile sources"))
     }
+    if (length(.local_sources(project, source_lock, NULL))) {
+      return(give_up("the isolated worker cannot use the project cellar"))
+    }
   }
   if (is.null(library) && operation != "prewarm") {
     library <- renv::paths$library(project = project)
