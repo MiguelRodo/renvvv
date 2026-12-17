@@ -379,6 +379,15 @@
   }
   previous <- options(renvvv.strategy.started = TRUE)
   on.exit(options(previous), add = TRUE)
+  # Discovery already selected the roots. A worker applying that scope
+  # again would turn an ordinary staged install into a native population.
+  rules <- getOption("renvvv.package.policy")
+  if (init_misses && .policy_scoped(rules) && !.policy_restricted(rules)) {
+    stopifnot(all(args$packages %in% .policy_roots(args$packages, rules)))
+    rules$packages <- rules$exclude <- NULL
+    old_rules <- options(renvvv.package.policy = rules)
+    on.exit(options(old_rules), add = TRUE)
+  }
   run <- do.call(renvvv_provision, c(
     list(engine = engine, operation = operation, project = project, library = library,
          staged = TRUE),
