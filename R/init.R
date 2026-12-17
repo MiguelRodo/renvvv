@@ -135,7 +135,8 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     target <- list(project = project, library = library, lockfile = .restore_repositories(lock))
     planned_result <- .populate_locked(target, !identical(args$prefer_binaries, FALSE),
                                       args$ncpus, TRUE, TRUE, NULL, dev, extra,
-                                      backend = if ("backend" %in% names(args)) args$backend else "auto")
+                                      backend = if ("backend" %in% names(args)) args$backend else "auto",
+                                      input = lock)
     packages <- character()
   }
   selected <- NULL
@@ -232,6 +233,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     result$scan <- list(discovery_issues = list(scan = scan_issue))
     if (identical(result$status, "complete")) result$status <- "partial"
   }
+  environment <- if (isTRUE(details)) result$status
   written <- FALSE
   snapshot_error <- NULL
   if (isTRUE(snapshot)) {
@@ -265,7 +267,8 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   result$lockfile <- lockfile
   result$snapshot <- written
   result["snapshot_error"] <- list(snapshot_error)
-  invisible(result)
+  invisible(.provision_assess(result, environment, snapshot = if (written) "written" else
+    if (is.null(snapshot_error)) "skipped" else "failed"))
 }
 
 .init_bounds <- function(deps, lockfile, dev = FALSE) {
@@ -312,6 +315,7 @@ renvvv_init <- renv3_init
     fields <- intersect(fields, names(extra))
     result[fields] <- extra[fields]
   }
+  result$policy_failures <- c(result$policy_failures, extra$policy_failures)
   result$packages <- c(result$packages, extra$packages)
   result$attempt_log <- c(result$attempt_log, extra$attempt_log)
   result$attempts <- result$attempts + extra$attempts

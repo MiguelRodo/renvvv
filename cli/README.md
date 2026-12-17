@@ -171,6 +171,14 @@ and explicit snapshot type. A lockfile still requests every pin. Inspect
 `scan.selected` in JSON output (under `phases.populate` for setup) for the
 source of each discovery.
 
+Development setup records verified tools in the selected lock by default.
+Use `renv3 --profile dev setup --dev --extra languageserver` to keep them
+in the development profile. A later `renv3 --profile dev restore` requests
+them too. To record the usual project requirements and install personal
+tools separately, run plain setup followed by `renv3 populate --dev --extra
+languageserver`. The `--no-snapshot` flag skips the whole setup snapshot.
+See [profile and R examples](../README.md#keeping-development-tools-out-of-production).
+
 Only `populate` and `restore --relaxed` accept `--bioc RELEASE`. For
 example, `renv3 populate --bioc 3.22` requests a new release in memory
 for a project locked to an earlier release. Install BiocManager for the
@@ -361,8 +369,15 @@ short diagnostic. Raw logs and URLs are excluded. Population can also report
 
 Exit 0 means the requested
 operation completed, 2 means a partial or failed package result, and 1 means
-a fatal input, configuration or execution error. A restore with substitutions
-is partial even if all packages load. Inventory completion does
+a fatal input, configuration or execution error. Verified substitutions allowed by policy
+can complete with exit 0. A mandatory policy violation exits 2.
+Check `environment_status`, `lockfile_fidelity`, `policy_compliance` and
+`snapshot_outcome` separately. Setup compares against the original pins,
+even after it writes a new snapshot. The `fidelity` object separates
+package identity, R version, Bioconductor release and build compatibility.
+A difference in R versions alone leaves ordinary provisioning successful.
+Package rows show whether available source and checksum evidence matched,
+differed or was insufficient. Inventory completion does
 not imply the environment matches its lockfile. Avoid concurrent writers
 to a project and inspect the project after interruption.
 

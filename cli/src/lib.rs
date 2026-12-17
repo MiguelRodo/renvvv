@@ -622,6 +622,11 @@ fn package_lines(rows: &[Value]) -> Vec<String> {
         } else if !row["blocked_by"].is_null() {
             line.push_str(&format!("  blocked by {}", human(&row["blocked_by"])));
         }
+        for key in ["source", "checksum", "cache_hash", "platform"] {
+            if let Some(state @ ("different" | "unverified")) = row["fidelity"][key].as_str() {
+                line.push_str(&format!("  {key}={state}"));
+            }
+        }
         if let Some(error) = row["recovery"]["error"].as_str() {
             line.push_str(&format!("  {error}"));
         }
@@ -682,6 +687,10 @@ fn summary(result: &Value) -> String {
         lines.push(line);
     }
     for key in [
+        "environment_status",
+        "lockfile_fidelity",
+        "policy_compliance",
+        "snapshot_outcome",
         "project",
         "profile",
         "libraries",
@@ -709,6 +718,12 @@ fn summary(result: &Value) -> String {
         let text = human(value);
         if !text.is_empty() {
             lines.push(format!("{key}  {text}"));
+        }
+    }
+    for key in ["package_identity", "r_version", "bioconductor", "platform"] {
+        let detail = &result["fidelity"][key];
+        if !detail.is_null() {
+            lines.push(format!("fidelity {key}  {}", human(detail)));
         }
     }
     let bioc = &result["bioconductor"];
@@ -883,6 +898,17 @@ mod tests {
         assert!(parse(&["restore", "--git-source", "pkg"]).is_err());
         assert!(parse(&["restore", "--git-source", "pkg=x", "--git-source", "pkg=y"]).is_err());
         assert!(parse(&["restore", "--relaxed", "--git-source", "pkg=x"]).is_err());
+    }
+
+    #[test]
+    fn summary_separates_runtime_and_package_evidence() {
+        let result = json!({"operation":"restore", "status":"complete",
+            "fidelity":{"r_version":{"status":"different"},"package_identity":"unverified"},
+            "packages":[{"package":"a","outcome":"installed","fidelity":{"checksum":"unverified"}}]});
+        let text = summary(&result);
+        assert!(text.contains("fidelity r_version  status=different"));
+        assert!(text.contains("fidelity package_identity  unverified"));
+        assert!(text.contains("checksum=unverified"));
     }
 
     #[test]

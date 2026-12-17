@@ -1377,13 +1377,15 @@
     intersect(preexisting, intersect(names(policy$upgrades),
                                     names(attr(lock, "renvvv.upgrades", exact = TRUE))))
   }
+  # Never replace an installed entry with its own temporary link. Verify
+  # these packages once in the final library, after dependency repairs.
+  if (!is.null(policy)) {
+    eligible <- setdiff(eligible, names(policy$acquisition)[policy$acquisition == "installed"])
+  }
   if (length(eligible)) {
     current <- state(eligible)
     replaceable <- names(current)[current != "exact"]
     if (!is.null(policy)) {
-      # Do not publish an installed entry's own temporary link over itself.
-      # Missing dependencies can be repaired independently.
-      replaceable <- setdiff(replaceable, names(policy$acquisition)[policy$acquisition == "installed"])
       for (pkg in replaceable) {
         before <- .pkg_installed_version(pkg, library)
         after <- records[[pkg]]$Version
@@ -1756,7 +1758,7 @@
     vapply(result$packages, function(row) identical(row$recovery$state, "exact"), FALSE)
   counted <- outcomes != "skipped"
   usable <- exact | outcomes == "substituted"
-  result$status <- if (all(exact[counted])) "complete" else if (any(usable[counted])) "partial" else "failed"
+  result$status <- if (all(usable[counted])) "complete" else if (any(usable[counted])) "partial" else "failed"
   result$recovery <- list(
     mode = mode,
     cache = list(
@@ -1801,7 +1803,7 @@
                               non_github, prefer_cache, transactional, args_restore,
                               ncpus, details, retain_installed = FALSE,
                               binary_policy = NULL, prefer_binaries = TRUE,
-                              lock = .recovery_lock(args_restore)) {
+                              lock = .recovery_lock(args_restore), input = lock) {
   mode <- if (isTRUE(relaxed)) "relaxed" else "exact"
   if (!is.logical(retain_installed) || length(retain_installed) != 1L || is.na(retain_installed)) {
     stop("retain_installed must be TRUE or FALSE.", call. = FALSE)
@@ -1857,7 +1859,8 @@
     .strategy("Skipping the project renv pin. Check it separately in an isolated target library.")
   }
   # Without details track backend calls only, with no extra library inspection.
-  report <- .provision_begin("restore", if (isTRUE(details)) references else character(),
+  if (!is.null(population$input)) input <- population$input
+  report <- .provision_begin("restore", if (isTRUE(details)) references else character(), input = input,
                              lock$Packages, library = library, use_pak = selection$selected == "pak")
   if (length(population$attempts)) report$events <- population$attempts
   .provision_note(report, intersect(skip, references), "skipped", "Listed in skip.")
