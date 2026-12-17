@@ -555,6 +555,40 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
 }
 
 #[test]
+fn update_holds_unverified_enterprise_refs_before_lookup() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let lock = root.join("project/renv.lock");
+    let mut data: Value = serde_json::from_slice(&fs::read(&lock).unwrap()).unwrap();
+    for host in ["fixture.invalid:8443", "user:fake-secret@fixture.invalid"] {
+        data["Packages"]["cliFixture"] = json!({
+            "Package": "cliFixture", "Version": "1.2.3", "Source": "GitHub",
+            "RemoteType": "github", "RemoteHost": host, "RemoteUsername": "org",
+            "RemoteRepo": "mono", "RemoteSubdir": "packages/cliFixture",
+            "RemoteRef": "main", "RemoteSha": "a".repeat(40)
+        });
+        let bytes = serde_json::to_vec_pretty(&data).unwrap();
+        fs::write(&lock, &bytes).unwrap();
+        let result = json(
+            project(MAIN, root).env("GIT_ALLOW_PROTOCOL", "file").args([
+                "update",
+                "--backend",
+                "native",
+                "--library",
+                "target",
+            ]),
+            "failed",
+        );
+        assert_eq!(result["attempts"], 0);
+        assert_eq!(result["packages"][0]["outcome"], "held_back");
+        assert!(!result.to_string().contains("fake-secret"));
+        assert!(!root.join("target/cliFixture").exists());
+        assert_eq!(fs::read(&lock).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn update_check_reads_candidates_without_upgrading() {
     let dir = tempdir().unwrap();
     let root = dir.path();

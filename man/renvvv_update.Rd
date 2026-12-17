@@ -235,11 +235,12 @@ An explicitly supplied lockfile path must exist.
 
 Native updates check installed Git locations against the lock before
 lookup. A different GitHub default host cannot redirect a locked public
-request. Native renv 1.3.1 does not accept a custom port in an explicit
-GitHub host reference. For a changed commit at an unqualified ref,
-verification requires Git to confirm a branch tip with no same-name tag.
-If that check is unavailable, including for private GitHub Enterprise
-hosts, the update is held back. An expanded commit prefix or a resolved
+request. For a missing GitHub Enterprise package on a custom HTTPS
+port, the staged updater resolves the lock reference with \code{\link[renv:record]{renv::record()}}
+using that host and port for this lookup alone. A private unqualified
+branch requires Git access on the same host and port before lookup.
+Git must confirm a changed commit as the branch tip with no same-name
+tag or the update is held back. An expanded commit prefix or a resolved
 default branch can match the original pin at the full locked commit.
 
 The project's renv pin is never updated, a lockfile pinning pak uses native
