@@ -89,9 +89,10 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   # Check every requested phase before the first project write. Keep limits
   # anchored to the same original state throughout this setup.
   operations <- c("restore", "populate", if (update) "update", if (snapshot) "snapshot")
+  anchors <- .policy_anchors(input, library)
   rules <- stats::setNames(lapply(operations, function(phase) {
     .operation_policy(c("setup", phase), project, library, input, policy, packages,
-                      exclude, skip, limit, pins, limits)
+                      exclude, skip, limit, pins, limits, anchors = anchors)
   }), operations)
   if (!is.null(upgrade) && any(vapply(rules, function(x) {
     "renv" %in% c(x$skip, names(x$pins))

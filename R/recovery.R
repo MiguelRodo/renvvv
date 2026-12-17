@@ -1762,7 +1762,9 @@
         row$request_match <- "unverified"
       } else if (identical(run$outcomes[[row$package]], "substituted")) {
         row$outcome <- "substituted"
-        row$reason <- "Verified against the requested Bioconductor release."
+        row$reason <- if (row$package %in% run$replacements) {
+          "Verified against the replacement requested by package policy."
+        } else "Verified against the requested Bioconductor release."
       }
     }
     row
@@ -1925,6 +1927,8 @@
     run$outcomes[blocked] <- "blocked"
   }
   run$original <- population$original
+  run$replacements <- intersect(getOption("renvvv.package.policy")$replacements, names(input$Packages))
+  if (length(run$replacements)) run$original[run$replacements] <- input$Packages[run$replacements]
   run$unavailable <- population$unavailable
   migrated <- intersect(names(run$original), names(run$outcomes)[run$outcomes == "exact"])
   run$outcomes[migrated] <- "substituted"

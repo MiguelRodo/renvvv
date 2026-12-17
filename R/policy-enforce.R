@@ -1,16 +1,23 @@
 # Resolve identity once, before selecting roots or creating a disposable plan.
 # Never derive a retry's baseline from a substitution made in an earlier pass.
-.policy_validate_pins <- function(policy, lock, library) {
+.policy_anchors <- function(lock, library) {
   records <- lock$Packages
-  policy$anchors <- lapply(records, function(rec) rec$Version)
+  anchors <- lapply(records, function(rec) rec$Version)
   if (length(library) && dir.exists(library)) {
     extra <- setdiff(list.files(library), names(records))
     for (pkg in extra) {
       version <- .pkg_installed_version(pkg, library)
-      if (!is.na(version)) policy$anchors[[pkg]] <- version
+      if (!is.na(version)) anchors[[pkg]] <- version
     }
   }
+  anchors
+}
+
+.policy_validate_pins <- function(policy, lock, library, anchors = .policy_anchors(lock, library)) {
+  records <- lock$Packages
+  policy$anchors <- anchors
   policy$identities <- list()
+  policy$replacements <- character()
   for (pkg in names(policy$pins)) {
     pin <- policy$pins[[pkg]]
     record <- records[[pkg]]
@@ -83,6 +90,22 @@
     if (!is.null(pin$commit) && .update_scalar(pin$source$RemoteRef, "^[[:xdigit:]]{7,40}$") &&
         !startsWith(pin$commit, tolower(pin$source$RemoteRef))) fail("commit")
     if (!is.null(pin$sha256) && git) fail("archive")
+    # A successful match to a deliberate replacement is still a difference
+    # from the original lock. Additional evidence alone is not a replacement.
+    if (!is.null(record) && any(vapply(names(evidence), function(field) {
+      if (field == "source") {
+        return(any(vapply(intersect(names(pin$source), names(locked$source)), function(key) {
+          a <- pin$source[[key]]
+          b <- locked$source[[key]]
+          if (key == "RemoteRepos") return(!identical(.recovery_url(a), .recovery_url(b)))
+          !identical(a, b)
+        }, FALSE)))
+      }
+      before <- locked[[field]]
+      if (is.null(before)) return(FALSE)
+      if (field != "version") before <- tolower(before)
+      !identical(before, pin[[field]])
+    }, FALSE))) policy$replacements <- c(policy$replacements, pkg)
     policy$sources$evidence[[pkg]] <- evidence
     policy$identities[[pkg]] <- pin
     if (!is.null(pin$version) && !.policy_allows(list(Package = pkg), pin$version, policy = policy)) {

@@ -2,7 +2,8 @@
 # records, so they must retain the original limits, pins and target versions.
 .operation_policy <- function(operation, project, library, lock, policy = NULL, packages = NULL,
                               exclude = NULL, skip = NULL, limit = NULL, pins = NULL,
-                              limits = NULL, strict = FALSE) {
+                              limits = NULL, strict = FALSE,
+                              anchors = .policy_anchors(lock, library[1L])) {
   active <- getOption("renvvv.package.policy")
   if (!is.null(active)) return(active)
   if (is.null(project)) project <- renv::project(default = getwd())
@@ -19,7 +20,7 @@
               ". Limit ", rules$limit, " (", rules$sources$limit, "), ",
               length(rules$pins), " pinned, ", length(rules$skip), " protected.")
   }
-  .policy_validate_pins(rules, lock, library[1L])
+  .policy_validate_pins(rules, lock, library[1L], anchors)
 }
 
 .policy_restricted <- function(rules = getOption("renvvv.package.policy")) {
