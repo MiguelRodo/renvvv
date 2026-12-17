@@ -249,15 +249,19 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     if (phases$snapshot$status == "failed" && !isTRUE(details)) stop(phases$snapshot$reason)
   }
   status <- vapply(phases, `[[`, "", "status")
-  # A project minimum may recover a missing locked prerequisite during
-  # population. Keep the failed first pass in the report, not the exit code.
-  if (!is.null(phases$restore) && status["restore"] != "complete" &&
-      phases$verify$status == "complete" && length(phases$restore$packages)) {
-    requests <- vapply(phases$restore$packages, `[[`, "", "package")
-    if (all(requests %in% phases$verify$packages_verified)) status["restore"] <- "complete"
-  }
-  if (update && isTRUE(phases$populate$scan$version_only) && phases$verify$status == "complete") {
-    status["populate"] <- "complete"
+  # Population can repair restore requests, and update can repair either phase.
+  # Final verification rechecks DESCRIPTION bounds and preserves discovery failures.
+  if (phases$verify$status == "complete") {
+    for (phase in c("restore", if (update) "populate")) {
+      prior <- phases[[phase]]
+      if (is.null(prior) || prior$status == "complete") next
+      rows <- Filter(function(row) row$outcome != "skipped", prior$packages)
+      requests <- vapply(rows, `[[`, "", "package")
+      if ((length(requests) || isTRUE(prior$scan$version_only)) &&
+          all(requests %in% phases$verify$packages_verified)) {
+        status[phase] <- "complete"
+      }
+    }
   }
   status <- if (all(status == "complete")) "complete" else if (phases$verify$status == "failed") "failed" else "partial"
   if (identical(phases$snapshot$status, "failed")) status <- "failed"
