@@ -574,6 +574,22 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
     verify_fixture(root, &root.join("restored"));
 
     let source = root.join("cliFixture").to_string_lossy().replace('\\', "/");
+    // R may supply tool dependencies from its default user library even when
+    // the parent process has no R_LIBS_USER environment variable.
+    let user_libs = run(
+        isolated(&mut Command::new("Rscript"), root).args([
+            "--vanilla",
+            "-e",
+            "cat(Sys.getenv('R_LIBS_USER'))",
+        ]),
+        0,
+    );
+    let with_user_library = |user: &Path| {
+        let mut cmd = eligible();
+        let paths = std::iter::once(user.to_path_buf()).chain(env::split_paths(&user_libs));
+        cmd.env("R_LIBS_USER", env::join_paths(paths).unwrap());
+        cmd
+    };
     for args in [&["install", source.as_str()][..], &["restore", "--update"]] {
         for exists in [false, true] {
             let target = root.join(format!("{}-{exists}", args[0]));
@@ -581,8 +597,7 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
                 fs::create_dir(&target).unwrap();
             }
             let result = json(
-                eligible()
-                    .env("R_LIBS_USER", &target)
+                with_user_library(&target)
                     .args(args)
                     .arg("--library")
                     .arg(&target),
@@ -592,6 +607,15 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
             verify_fixture(root, &target);
         }
     }
+
+    let user = root.join("user");
+    fs::create_dir(&user).unwrap();
+    let nested = json(
+        with_user_library(&user).args(["install", "cliFixture", "--library", "user/dev"]),
+        "complete",
+    );
+    assert!(nested["provisioner"].is_null(), "{nested}");
+    verify_fixture(root, &user.join("dev"));
 
     // The caller has 1.2.3, while the project has a different checkout at 2.3.4.
     restore_fixture(&root.join("project"), &["update"]);
