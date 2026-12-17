@@ -98,3 +98,45 @@ test_that("setup snapshot needs a compatible locked copy of a skipped prerequisi
     }
   }
 })
+
+test_that("setup compares update-only packages to their original identities", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  old <- options(renv.config.pak.enabled = FALSE, repos = c(CRAN = fx$repo))
+  on.exit(options(old), add = TRUE)
+  lock <- fx$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  renv3_restore_exact(sb$project, sb$library, prefer_binaries = FALSE)
+  writeLines('{"operations":{"restore":{"packages":[]},"populate":{"packages":[]},
+              "update":{"packages":["dcABefore"]}}}', file.path(sb$project, "renvvv.json"))
+  result <- renv3_setup(sb$project, sb$library, update = TRUE, prefer_binaries = FALSE)
+  expect_identical(result$phases$update$packages[[1L]]$lockfile$version, "1.0.0")
+  expect_identical(result$lockfile_fidelity, "exact")
+  expect_identical(result$environment_status, "complete")
+  expect_identical(tools::md5sum(path), before)
+})
+
+test_that("partial setup cannot break a retained client's recorded upper bound", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  old <- options(renv.config.pak.enabled = FALSE, repos = c(CRAN = fx$repo))
+  on.exit(options(old), add = TRUE)
+  lock <- fx$cases$consistent
+  lock$Packages <- lock$Packages[c("dcRight", "dcDep")]
+  lock$Packages$dcRight$Imports <- "dcDep (< 2.0)"
+  lock$Packages$dcDep$Version <- "1.0.0"
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  result <- renv3_setup(sb$project, sb$library, packages = "dcDep", skip = "dcRight",
+                        pins = list(dcDep = list(version = "2.0.0")), prefer_binaries = FALSE)
+  expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "2.0.0")
+  expect_identical(result$snapshot_outcome, "partial")
+  expect_true("dcDep" %in% result$phases$snapshot$omitted)
+  expect_identical(tools::md5sum(path), before)
+})

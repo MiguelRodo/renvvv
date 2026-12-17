@@ -160,3 +160,30 @@ test_that("standalone publication retains verified archive checksums for the nex
   expect_false(identical(run()$status, "complete"))
   expect_identical(tools::md5sum(path), before)
 })
+
+test_that("protected records keep keyed Requirements and their version bounds", {
+  sb <- .recovery_sandbox()
+  old <- options(repos = c(CRAN = .empty_repo()))
+  on.exit(options(old), add = TRUE)
+  dir.create(file.path(sb$library, "demo"))
+  path <- file.path(sb$project, "renv.lock")
+  record <- list(Package = "client", Version = "1.0", Source = "Repository", Repository = "CRAN",
+                 Requirements = list(demo = ">= 1.0"))
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = .empty_repo())),
+               Packages = list(client = record))
+  for (version in c("1.2", "0.9")) {
+    renv::lockfile_write(lock, path)
+    before <- tools::md5sum(path)
+    writeLines(c("Package: demo", paste("Version:", version), "Repository: CRAN"),
+               file.path(sb$library, "demo", "DESCRIPTION"))
+    result <- renv3_snapshot(sb$project, sb$library, "demo", skip = "client")
+    if (version == "1.2") {
+      expect_identical(result$status, "complete", info = result$snapshot_error)
+      expect_setequal(names(result$packages), c("client", "demo"))
+    } else {
+      expect_identical(result$status, "partial")
+      expect_match(result$unresolved$client, "demo >= 1.0")
+      expect_identical(tools::md5sum(path), before)
+    }
+  }
+})

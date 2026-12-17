@@ -231,7 +231,13 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
                                  is.null(original) && dir.exists(file.path(library, "renv")),
                                  recommended, allow_system, inventory)
   if (!is.null(input)) {
-    input$Packages <- input$Packages[intersect(names(input$Packages), c(selected, pending))]
+    # A late discovery can reach a locked dependency outside the original
+    # restore scope. Update-only requests also have an input identity.
+    compared <- c(selected, pending)
+    for (phase in phases[c("populate", "update")]) for (row in phase$packages) {
+      if (!identical(row$outcome, "skipped")) compared <- c(compared, row$package)
+    }
+    input$Packages <- input$Packages[intersect(names(input$Packages), compared)]
   }
   fidelity <- .setup_fidelity(input, phases, library)
   if (snapshot) {
@@ -524,11 +530,23 @@ renvvv_setup <- renv3_setup
       }), safe)
       base <- c(R = as.character(getRversion()),
                 utils::installed.packages(lib.loc = .Library, priority = "base")[, "Version"])
+      # A retained client's recorded upper bound can also rule out a
+      # replacement. Recheck after every removal from the safe set.
+      retained <- lapply(original$Packages, .snapshot_locked_deps)
       repeat {
         final <- original$Packages
         final[safe] <- fresh$Packages[safe]
         versions <- c(base, vapply(final, `[[`, "", "Version"))
         viable <- Filter(function(pkg) !length(.snapshot_unresolved(edges[[pkg]], versions, NULL)), safe)
+        for (client in setdiff(names(retained), safe)) {
+          deps <- retained[[client]]
+          for (i in which(deps$package %in% viable & nzchar(deps$operator))) {
+            pkg <- deps$package[i]
+            if (!.recovery_version_ok(versions[pkg], deps$operator[i], deps$version[i])) {
+              viable <- setdiff(viable, pkg)
+            }
+          }
+        }
         if (length(viable) == length(safe)) break
         safe <- viable
         if (!length(safe)) break

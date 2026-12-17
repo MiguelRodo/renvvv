@@ -163,7 +163,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
         snapshot <- .snapshot_retain(snapshot, baseline, keep)
         for (pkg in keep) {
           record <- baseline$Packages[[pkg]]
-          dependencies[[pkg]] <- rbind(.policy_deps(record), .recovery_hard_deps(record$Requirements))
+          dependencies[[pkg]] <- .snapshot_locked_deps(record)
         }
       }
     }
@@ -452,6 +452,10 @@ renvvv_snapshot <- renv3_snapshot
   if (!file.exists(path)) stop("Missing DESCRIPTION")
   fields <- read.dcf(path, fields = c("Depends", "Imports", "LinkingTo"))
   .recovery_hard_deps(fields[1L, ])
+}
+
+.snapshot_locked_deps <- function(record) {
+  rbind(.policy_deps(record), .recovery_hard_deps(.locked_requirements(record)))
 }
 
 .snapshot_unresolved <- function(deps, versions, ignored) {

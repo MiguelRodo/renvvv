@@ -1500,9 +1500,13 @@
   .recovery_hard_deps(field_val)$package
 }
 
+.locked_requirements <- function(record) {
+  reqs <- record$Requirements
+  if (is.character(reqs) && !is.null(names(reqs))) as.list(reqs) else reqs
+}
+
 .deps_from_requirements_pkg <- function(pkg_info) {
-  reqs <- pkg_info$Requirements
-  if (is.character(reqs) && !is.null(names(reqs))) reqs <- as.list(reqs)
+  reqs <- .locked_requirements(pkg_info)
   if (!is.character(reqs) && !is.list(reqs)) return(character())
   if (is.character(reqs) && all(grepl("^[A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]$|^[A-Za-z]$", reqs))) {
     return(unique(unname(reqs)))
