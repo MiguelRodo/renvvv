@@ -584,7 +584,8 @@
       if (portable || git || url || policy == "exact" || utils::compareVersion(version, rec$Version) <= 0L) return(FALSE)
       if (length(followup) && !pkg %in% followup && is.null(bound)) return(FALSE)
       # Reverse constraints matter too: an upgrade can break an exact consumer.
-      all(vapply(deps, function(d) {
+      constraints <- if (is.null(bound)) deps else c(deps, list(bound$constraints))
+      all(vapply(constraints, function(d) {
         all(vapply(which(d$package == pkg & nzchar(d$operator)), function(i) {
           .recovery_version_ok(version, d$operator[i], d$version[i])
         }, FALSE))

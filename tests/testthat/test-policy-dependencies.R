@@ -66,6 +66,16 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
                    vapply(lock$Packages, `[[`, "", "Version"))
   expect_identical(plan$records$dcPs$RemoteSha, pinned$Packages$dcPs$RemoteSha)
 
+  # A profile minimum cannot override an incompatible project upper bound.
+  limited <- lock
+  attr(limited, "renvvv.upgrades") <- list(dcRlang = list(
+    package = "dcRlang", client = "DESCRIPTION", operator = ">=", version = "1.1.7",
+    constraints = data.frame(package = "dcRlang", operator = "<", version = "1.2.0")))
+  plan <- .policy_plan(limited, "exact", "exact_or_newer", TRUE,
+                       c("dcProcessx", "dcPs", "dcVctrs"), sb$root)
+  expect_identical(plan$records$dcRlang$Version, "1.1.4")
+  expect_length(plan$upgrades, 0L)
+
   path <- file.path(sb$project, "renv.lock")
   renv::lockfile_write(lock, path)
   before <- tools::md5sum(path)
