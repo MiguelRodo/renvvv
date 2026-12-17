@@ -50,6 +50,8 @@ test_that("population privately copies the exact cached renv pin for a runtime d
   path <- file.path(sb$project, "renv.lock")
   renv::lockfile_write(lock, path)
   before <- tools::md5sum(c(path, desc))
+  renv3_populate(sb$project, sb$library, scan = FALSE, skip = "pinClient")
+  expect_length(list.files(sb$library), 0L)
   strict <- renv3_restore_exact(sb$project, sb$library, prefer_binaries = FALSE)
   expect_identical(strict$renv_pin$action, "blocked")
   expect_true("renv" %in% strict$packages[[1L]]$recovery$blocked_by)

@@ -206,6 +206,9 @@
       "held_back"
     } else if (is.na(installed)) "would_install" else if (pkg %in% plan$updates) {
       "would_update"
+    } else if (!.policy_allows(records[[pkg]], installed)) {
+      reason <- "Installed version exceeds the movement limit or conflicts with the pinned version."
+      "held_back"
     } else "already_current"
     list(package = pkg, actual_version = installed, candidate = candidate,
          outcome = outcome, reason = reason, attempts = 0L)

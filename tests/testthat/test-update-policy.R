@@ -39,10 +39,10 @@ test_that("update checks replacement and unchanged pins against separate baselin
   before <- tools::md5sum(path)
   utils::install.packages("dcUp", lib = sb$library, repos = c(CRAN = fx$old),
                           type = "source", quiet = TRUE)
-  update <- function(version) {
+  update <- function(version, check = FALSE) {
     renv3_update(args_update = list(project = sb$project, library = sb$library),
                  backend = "native", prefer_binaries = FALSE, details = TRUE,
-                 pins = list(dcUp = list(version = version)))
+                 check = check, pins = list(dcUp = list(version = version)))
   }
   replacement <- update("2.0.0")
   row <- replacement$packages[[1L]]
@@ -52,6 +52,11 @@ test_that("update checks replacement and unchanged pins against separate baselin
   expect_identical(row$lockfile$version, "1.0.0")
   expect_identical(row$lockfile_match, "different")
   expect_identical(row$outcome, "updated")
+
+  preview <- update("locked", check = TRUE)
+  expect_identical(preview$packages[[1L]]$outcome, "held_back")
+  expect_match(preview$packages[[1L]]$reason, "pinned version")
+  expect_identical(preview$attempts, 0L)
 
   mismatch <- update("locked")
   expect_identical(mismatch$status, "failed")
@@ -67,6 +72,26 @@ test_that("update checks replacement and unchanged pins against separate baselin
   expect_identical(matching$packages[[1L]]$outcome, "already_current")
   expect_identical(matching$attempts, 0L)
   expect_identical(tools::md5sum(path), before)
+})
+
+test_that("a retained client respects pins on dependencies added after the lock", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  .recovery_update_project(sb, fx)
+  repos <- c(CRAN = fx$new)
+  old <- options(repos = repos, renv.config.repos.override = repos)
+  on.exit(options(old))
+  utils::install.packages(c("dcSkipped", "dcWant"), lib = sb$library, repos = repos,
+                          type = "source", quiet = TRUE)
+  result <- renv3_update(args_update = list(project = sb$project, library = sb$library),
+                         backend = "native", prefer_binaries = FALSE, details = TRUE,
+                         packages = "dcWant", pins = list(dcSkipped = list(version = "locked")))
+  expect_identical(result$attempts, 0L)
+  expect_identical(result$policy_compliance, "violated")
+  expect_identical(result$packages[[1L]]$package, "dcWant")
+  expect_match(result$packages[[1L]]$policy_failure, "dcSkipped")
+  expect_identical(.recovery_run_fixture(sb$library, "dcWant"), "2.0.0")
 })
 
 test_that("missing update requests violate mandatory pins but not movement caps", {
