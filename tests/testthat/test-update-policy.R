@@ -68,3 +68,43 @@ test_that("update checks replacement and unchanged pins against separate baselin
   expect_identical(matching$attempts, 0L)
   expect_identical(tools::md5sum(path), before)
 })
+
+test_that("missing update requests violate mandatory pins but not movement caps", {
+  sb <- .recovery_sandbox()
+  repos <- c(CRAN = .empty_repo())
+  old <- options(repos = repos, renv.config.repos.override = repos)
+  on.exit(options(old))
+  rec <- list(Package = "dcMissing", Version = "1.0.0", Source = "Repository", Repository = "CRAN")
+  lock <- list(R = list(Repositories = as.list(repos)), Packages = list(dcMissing = rec))
+  args <- list(project = sb$project, library = sb$library, lockfile = lock)
+  testthat::local_mocked_bindings(.recovery_update = function(...) "dcMissing")
+  update <- function(...) {
+    renv3_update(args_update = args, backend = "native", details = TRUE, prefer_binaries = FALSE, ...)
+  }
+  for (limit in list(NULL, "major", "patch")) {
+    expect_no_warning(result <- update(limit = limit))
+    expect_identical(result$status, "failed")
+    expect_identical(result$packages[[1L]]$outcome, "missing")
+    expect_identical(result$policy_compliance, "compliant")
+    expect_null(result$packages[[1L]]$policy_failure)
+  }
+  expect_no_warning(result <- update(pins = list(dcMissing = list(version = "locked"))))
+  expect_identical(result$packages[[1L]]$outcome, "missing")
+  expect_identical(result$policy_compliance, "violated")
+  expect_match(result$packages[[1L]]$policy_failure, "identity")
+})
+
+test_that("a missing update pin preserves a more specific blocked-client reason", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  repos <- c(CRAN = .recovery_update_fixture()$new)
+  old <- options(repos = repos, renv.config.repos.override = repos)
+  on.exit(options(old))
+  rec <- list(Package = "dcWant", Version = "2.0.0", Source = "Repository", Repository = "CRAN")
+  lock <- list(R = list(Repositories = as.list(repos)), Packages = list(dcWant = rec))
+  result <- renv3_update(args_update = list(project = sb$project, library = sb$library, lockfile = lock),
+                         backend = "native", details = TRUE, prefer_binaries = FALSE,
+                         skip = "dcSkipped", pins = list(dcWant = list(version = "locked")))
+  expect_identical(result$policy_compliance, "violated")
+  expect_match(result$packages[[1L]]$policy_failure, "dcSkipped")
+})

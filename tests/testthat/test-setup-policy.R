@@ -24,3 +24,77 @@ test_that("setup provisions and verifies locked roots selected only for populati
     expect_identical(tools::md5sum(path), before)
   }
 })
+
+test_that("setup rechecks a shared restore root against the population pin", {
+  skip_on_cran()
+  skip_if_not(all(c("strict", "retry") %in% names(formals(renv::restore))))
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  old <- options(renv.config.pak.enabled = FALSE, repos = c(CRAN = fx$repo))
+  on.exit(options(old), add = TRUE)
+  lock <- fx$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  setup <- function(version, snapshot) {
+    writeLines(sprintf('{"operations":{"populate":{"packages":["dcABefore"],
+      "pins":{"dcABefore":{"version":"%s"}}}}}', version), file.path(sb$project, "renvvv.json"))
+    renv3_setup(sb$project, sb$library, snapshot = snapshot, prefer_binaries = FALSE)
+  }
+  expect_identical(setup("1.0.0", FALSE)$status, "complete")
+  for (snapshot in c(FALSE, TRUE)) {
+    matching <- setup("1.0.0", snapshot)
+    expect_identical(matching$status, "complete")
+    expect_identical(matching$policy_compliance, "compliant")
+    expect_identical(matching$phases$restore$attempts, 0L)
+    expect_identical(matching$phases$populate$attempts, 0L)
+    expect_length(matching$phases$populate$packages, 0L)
+    expect_identical(matching$phases$verify$verified, 1L)
+    expect_identical(tools::md5sum(path), before)
+
+    mismatch <- setup("1.0.9", snapshot)
+    expect_identical(mismatch$status, "failed")
+    expect_identical(mismatch$policy_compliance, "violated")
+    expect_identical(mismatch$phases$restore$status, "complete")
+    expect_identical(mismatch$phases$populate$packages[[1L]]$package, "dcABefore")
+    expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+    expect_identical(tools::md5sum(path), before)
+  }
+})
+
+test_that("setup snapshot needs a compatible locked copy of a skipped prerequisite", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  repos <- c(CRAN = fx$repo)
+  old <- options(renv.config.pak.enabled = FALSE, repos = repos)
+  on.exit(options(old), add = TRUE)
+  writeLines("library(dcProbeUser)", file.path(sb$project, "analysis.R"))
+  writeLines('{"operations":{"snapshot":{"skip":["dcProbe"]}}}', file.path(sb$project, "renvvv.json"))
+  path <- file.path(sb$project, "renv.lock")
+  lock <- fx$cases$policy
+  lock$Packages <- lock$Packages["dcProbe"]
+  for (present in c(FALSE, TRUE)) {
+    original <- lock
+    if (!present) original$Packages <- list()
+    renv::lockfile_write(original, path)
+    original <- renv::lockfile_read(path)
+    before <- tools::md5sum(path)
+    result <- renv3_setup(sb$project, sb$library, prefer_binaries = FALSE)
+    expect_identical(result$environment_status, "complete")
+    expect_true("dcProbeUser" %in% result$phases$verify$packages_verified)
+    expect_identical(.recovery_run_fixture(sb$library, "dcProbeUser"), "1.0.0")
+    saved <- renv::lockfile_read(path)$Packages
+    if (!present) {
+      expect_identical(result$snapshot_outcome, "partial")
+      expect_true("dcProbeUser" %in% result$phases$snapshot$omitted)
+      expect_null(saved$dcProbeUser)
+      expect_identical(tools::md5sum(path), before)
+    } else {
+      expect_identical(result$snapshot_outcome, "written")
+      expect_identical(saved$dcProbeUser$Version, "1.0.0")
+      expect_identical(saved$dcProbe, original$Packages$dcProbe)
+    }
+  }
+})
