@@ -98,6 +98,26 @@ test_that("a worker solves shared dependencies before the caller reads an index"
   expect_true("ddBroken" %in% rows$ddBlocked$recovery$blocked_by)
   expect_identical(.recovery_run_fixture(sb$library, "ddSuccess"), "1.2.0")
   expect_false(any(dir.exists(file.path(sb$library, c("ddBroken", "ddBlocked")))))
+  # The same failed source should still explain the blocked client when
+  # only the independent request can be linked from the warm cache.
+  mixed <- file.path(sb$root, "mixed")
+  dir.create(file.path(mixed, "renv"), recursive = TRUE)
+  writeLines("# existing project", file.path(mixed, "renv", "activate.R"))
+  target <- renv::paths$library(project = mixed)
+  dir.create(target, recursive = TRUE)
+  expect_true(file.copy(find.package("renv"), target, recursive = TRUE))
+  retry <- renv3_populate(mixed, extra = c("ddSuccess", "ddBroken", "ddBlocked"), ncpus = 1L)
+  mixed_rows <- stats::setNames(retry$packages, vapply(retry$packages, `[[`, "", "package"))
+  expect_identical(retry$status, "partial")
+  expect_true(startsWith(mixed_rows$ddSuccess$cache, "cache_hit_"))
+  expect_identical(mixed_rows$ddBlocked$recovery$blocked_by, rows$ddBlocked$recovery$blocked_by)
+  ids <- vapply(retry$attempt_log, `[[`, "", "id")
+  expect_false(anyDuplicated(ids) > 0L)
+  for (row in retry$packages) {
+    expect_equal(length(row$attempt_ids), row$attempts)
+    expect_true(all(row$attempt_ids %in% ids))
+  }
+
   needs <- renv3_populate(sb$project, sb$library, ncpus = 1L,
                           extra = c("ddNeedsRenv", "ddIndependent"))
   expect_identical(needs$status, "partial")

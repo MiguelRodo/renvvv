@@ -70,8 +70,9 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   # A profile minimum cannot override an incompatible project upper bound.
   limited <- lock
   attr(limited, "renvvv.upgrades") <- list(dcRlang = list(
-    package = "dcRlang", client = "DESCRIPTION", operator = ">=", version = "1.1.7",
-    constraints = data.frame(package = "dcRlang", operator = "<", version = "1.2.0")))
+    package = "dcRlang", client = "DESCRIPTION", operator = ">=", version = "1.1.7"))
+  attr(limited, "renvvv.discovery") <- list(
+    constraints = data.frame(package = "dcRlang", operator = "<", version = "1.2.0"))
   plan <- .policy_plan(limited, "exact", "exact_or_newer", TRUE,
                        c("dcProcessx", "dcPs", "dcVctrs"), sb$root)
   expect_identical(plan$records$dcRlang$Version, "1.1.4")
@@ -189,6 +190,14 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   renv3_populate(sb$project, lib, prefer_binaries = FALSE)
   expect_identical(.recovery_run_fixture(lib, "dcRlang"), "1.3.0")
   expect_identical(tools::md5sum(path), stale_before)
+  writeLines(c("Package: demo", "Version: 1.0"), file.path(sb$project, "DESCRIPTION"))
+  lib <- prepare()
+  renv3_populate(sb$project, lib, extra = "dcVctrs", prefer_binaries = FALSE)
+  expect_identical(.recovery_run_fixture(lib, "dcRlang"), "1.3.0")
+  expect_identical(.recovery_run_fixture(lib, "dcVctrs"), "0.7.3")
+  expect_identical(tools::md5sum(path), stale_before)
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcRlang (>= 1.1.7)"),
+             file.path(sb$project, "DESCRIPTION"))
   renv::lockfile_write(reduced, path)
   lib <- prepare()
   strict <- renv3_restore_exact(sb$project, lib, prefer_binaries = FALSE)
@@ -280,6 +289,29 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   }
   expect_match(rows$dcProcessx$reason, "DESCRIPTION requires dcProcessx >= 3.9.0", fixed = TRUE)
   expect_match(rows$dcPs$reason, "dcProcessx requires dcPs >= 1.9.3", fixed = TRUE)
+  expect_identical(tools::md5sum(path), before)
+
+  writeLines(c("Package: demo", "Version: 1.0",
+               "Imports: dcProcessx (>= 3.9.0), dcPs (< 1.9.3)"),
+             file.path(sb$project, "DESCRIPTION"))
+  lib <- prepare()
+  expect_true(file.copy("exact/dcProcessx", lib, recursive = TRUE))
+  limited <- suppressWarnings(renv3_populate(sb$project, lib, prefer_binaries = FALSE))
+  expect_false(limited$status == "complete")
+  expect_identical(.recovery_run_fixture(lib, "dcProcessx"), "3.8.4")
+  expect_identical(.recovery_run_fixture(lib, "dcPs"), "1.8.1")
+  expect_identical(tools::md5sum(path), before)
+
+  lib <- prepare()
+  expect_true(file.copy("builder/dcProcessx", lib, recursive = TRUE))
+  cat("RemoteRepos:", repo, "\n", file = file.path(lib, "dcProcessx", "DESCRIPTION"), append = TRUE)
+  marker <- file.path(lib, "dcProcessx", "retained")
+  expect_true(file.create(marker))
+  renv3_restore(args_restore = list(project = sb$project, library = lib),
+                binary_policy = "exact_or_newer", backend = "native", prefer_binaries = FALSE)
+  expect_true(file.exists(marker))
+  expect_identical(.recovery_run_fixture(lib, "dcProcessx"), "3.9.0")
+  expect_identical(.recovery_run_fixture(lib, "dcPs"), "1.9.3")
   expect_identical(tools::md5sum(path), before)
 
   # With package controls the first pass cannot cross a major by default.
