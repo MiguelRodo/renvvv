@@ -103,6 +103,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   old <- options(renvvv.strategy.started = TRUE)
   on.exit(options(old), add = TRUE)
   requirements <- if (scan) .populate_requirements(project, args$lockfile, dev, resolve_remotes = TRUE)
+  if ("renv" %in% names(requirements$remotes$specs)) attr(args$lockfile, "renvvv.lockless") <- NULL
   release <- .populate_bioc(args$lockfile, bioc)
   unavailable <- release$report$unavailable
   original <- args$lockfile$Packages[c(names(release$report$substitutions), names(unavailable))]
