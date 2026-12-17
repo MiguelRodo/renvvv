@@ -7,7 +7,17 @@ test_that("GitHub Enterprise port and subdirectory survive a same-version branch
   protocol <- Sys.getenv("GIT_ALLOW_PROTOCOL", unset = NA)
   on.exit(if (is.na(protocol)) Sys.unsetenv("GIT_ALLOW_PROTOCOL") else
     Sys.setenv(GIT_ALLOW_PROTOCOL = protocol), add = TRUE)
-  Sys.setenv(GIT_ALLOW_PROTOCOL = "file", GIT_CONFIG_VALUE_0 = paste0(base, "/org/"))
+  Sys.setenv(GIT_ALLOW_PROTOCOL = "file")
+  # Keep Git's actual --get-url check. Serve only the expected lookup locally.
+  ls_remote <- .update_ls_remote
+  lookups <- 0L
+  testthat::local_mocked_bindings(.update_ls_remote = function(git, args, config = NULL) {
+    if (identical(args[1L], shQuote(paste0(base, "/org/dcRemote.git")))) {
+      lookups <<- lookups + 1L
+      args[1L] <- shQuote(remote$url)
+    }
+    ls_remote(git, args, config)
+  })
   rec <- list(Package = "dcRemote", Version = "1.0.0", Source = "GitHub",
               RemoteType = "github", RemoteUsername = "org", RemoteRepo = "dcRemote",
               RemoteHost = host, RemoteSubdir = "packages/dcRemote", RemoteRef = "main",
@@ -32,7 +42,8 @@ test_that("GitHub Enterprise port and subdirectory survive a same-version branch
     prefix <- paste0(base, "/repos/org/dcRemote/")
     stopifnot(startsWith(url, prefix))
     endpoint <- substring(url, nchar(prefix) + 1L)
-    if (endpoint == "commits/main") {
+    refs <- c("main", "refs/heads/main", sha, substr(sha, 1, 8))
+    if (endpoint %in% paste0("commits/", refs)) {
       writeLines(sha, destfile)
     } else if (endpoint == paste0("contents/packages/dcRemote/DESCRIPTION?ref=", sha)) {
       file.copy(file.path(root, rec$RemoteSubdir, "DESCRIPTION"), destfile, overwrite = TRUE)
@@ -57,12 +68,20 @@ test_that("GitHub Enterprise port and subdirectory survive a same-version branch
   result <- run()
   expect_identical(result$packages[[1L]]$outcome, "installed", info = paste(requests, collapse = " "))
   check("A")
-  sha <- remote$advance()
+  next_sha <- remote$advance()
+  expect_false(.update_source_matches(file.path(sb$library, rec$Package), rec, NULL))
+  expect_identical(run()$packages[[1L]]$outcome, "held_back")
+  check("A")
+  sha <- next_sha
   cache()
   public <- utils::modifyList(rec, list(RemoteHost = "api.github.com"))
   expect_false(.update_branch_tip(public, sha))
   expect_true(.update_branch_tip(rec, sha))
   expect_identical(run()$packages[[1L]]$outcome, "updated")
+  check("B")
+  sha <- remote$first
+  expect_identical(run()$packages[[1L]]$outcome, "held_back")
+  sha <- next_sha
   check("B")
   requests <- character()
   bare <- file.path(dirname(root), "dcRemote.git")
@@ -76,6 +95,48 @@ test_that("GitHub Enterprise port and subdirectory survive a same-version branch
   expect_null(.update_enterprise_reason(utils::modifyList(tag, list(RemoteSha = sha)), tempfile()))
   expect_false(.update_branch_tip(tag, sha))
   expect_match(.update_enterprise_reason(tag, tempfile()), "unique branch")
+  expect_identical(system2("git", c("-C", shQuote(bare), "-c", "user.name=fixture",
+    "-c", "user.email=f@example.invalid", "tag", "-a", "release", "-m", "test", rec$RemoteSha)), 0L)
+  for (ref in c("release", "refs/tags/release")) {
+    tag$RemoteRef <- ref
+    expect_null(.update_enterprise_reason(tag, tempfile()))
+    expect_match(.update_enterprise_reason(utils::modifyList(tag, list(RemoteSha = sha)), tempfile()),
+                 "unique branch")
+  }
+  missing <- tempfile()
+  dir.create(missing)
+  on.exit(unlink(missing, recursive = TRUE), add = TRUE)
+  run_missing <- function(ref) {
+    lock$Packages$dcRemote$RemoteRef <- ref
+    renv3_update(backend = "native", details = TRUE, prefer_binaries = FALSE,
+      args_update = list(project = sb$project, library = missing, lockfile = lock))
+  }
+  expect_identical(run_missing("refs/tags/v1")$packages[[1L]]$outcome, "held_back")
+  expect_length(requests, 0L)
+  expect_identical(run_missing("refs/tags/absent")$packages[[1L]]$outcome, "held_back")
+  expect_length(requests, 0L)
+  # Stale API result at the lock SHA must fail before installation.
+  sha <- rec$RemoteSha
+  expect_identical(run_missing("refs/heads/main")$packages[[1L]]$outcome, "held_back")
+  expect_false(dir.exists(file.path(missing, rec$Package)))
+  expect_gt(length(requests), 0L)
+  short <- substr(sha, 1L, 8L)
+  expect_identical(run_missing(short)$packages[[1L]]$outcome, "installed")
+  pin_path <- file.path(missing, rec$Package, "DESCRIPTION")
+  expect_identical(as.list(read.dcf(pin_path)[1L, ])$RemoteRef, sha)
+  expect_identical(run_missing(short)$packages[[1L]]$outcome, "already_current")
+  expect_identical(.recovery_run_fixture(missing, rec$Package), "A")
+  pin <- utils::modifyList(rec, list(RemoteRef = short))
+  pin$RemoteSha <- paste0(short, strrep("0", 32))
+  expect_match(.update_enterprise_reason(pin, pin_path), "does not match")
+  expect_true(.recovery_cleanup(dirname(pin_path)))
+  requests <- character()
+  lookups <- 0L
+  Sys.setenv(GIT_CONFIG_KEY_0 = "url.https://github.com/.insteadOf",
+             GIT_CONFIG_VALUE_0 = paste0(base, "/"))
+  expect_identical(run_missing("main")$packages[[1L]]$outcome, "held_back")
+  expect_identical(lookups, 0L)
+  expect_length(requests, 0L)
 })
 
 test_that("invalid enterprise hosts are held without echoing credentials", {
@@ -92,4 +153,28 @@ test_that("invalid enterprise hosts are held without echoing credentials", {
     expect_length(result$attempt_log, 0L)
     expect_false(any(grepl("fake-secret", unlist(result), fixed = TRUE)))
   }
+})
+
+test_that("private Git verification overrides a scoped redirect policy and keeps HEAD pinned", {
+  skip_if(!nzchar(Sys.which("git")))
+  rec <- list(Package = "dcRemote", Source = "GitHub", RemoteType = "github",
+              RemoteUsername = "org", RemoteRepo = "dcRemote", RemoteHost = "Mixed.invalid",
+              RemoteRef = "main", RemoteSha = strrep("a", 40))
+  url <- "https://Mixed.invalid/org/dcRemote.git"
+  ls_remote <- .update_ls_remote
+  testthat::local_mocked_bindings(.update_ls_remote = function(git, args, config = NULL) {
+    if (identical(args[1L], "--get-url")) return(ls_remote(git, args))
+    policy <- system2(git, c("-c", "http.https://mixed.invalid/org/.followRedirects=true",
+      config, "config", "--get-urlmatch", "http.followRedirects", shQuote(url)), stdout = TRUE)
+    expect_identical(policy, "false")
+    paste(rec$RemoteSha, "refs/heads/main", sep = "\t")
+  })
+  expect_null(.update_enterprise_reason(rec, tempfile()))
+  path <- tempfile()
+  on.exit(unlink(path), add = TRUE)
+  write.dcf(as.data.frame(rec), path)
+  rec$RemoteRef <- "HEAD"
+  expect_null(.update_enterprise_reason(rec, path))
+  rec$RemoteSha <- strrep("b", 40)
+  expect_match(.update_enterprise_reason(rec, path), "does not match")
 })

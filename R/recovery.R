@@ -2201,9 +2201,10 @@ renvvv_prewarm <- renv3_prewarm
       if (length(call_args$include) && !batch %in% call_args$include) return(invisible())
       call_args$include <- batch
       record <- lockfile_packages[[batch]]
-      if (identical(record$Source, "GitHub") && grepl(":", record$RemoteHost)) {
-        resolved <- .update_port_record(record, args$project)
-        if (is.null(resolved) || !.update_github_location_matches(record, resolved)) {
+      if (.update_enterprise(record) &&
+          (grepl(":", record$RemoteHost) || !identical(record$RemoteRef, "HEAD"))) {
+        resolved <- .update_enterprise_record(record, args$project)
+        if (is.null(resolved) || !.update_github_record_matches(record, resolved)) {
           held[[batch]] <<- "cannot verify the GitHub host, package or ref"
           cli::cli_alert_warning("Held back: {.pkg {batch}} ({held[[batch]]})")
           return(invisible())
@@ -2286,8 +2287,14 @@ renvvv_prewarm <- renv3_prewarm
     changed <- remote[!mapply(identical, vapply(remote, commit, ""), before[remote])]
     checked <- if (completed) remote[vapply(remote, present, FALSE)] else changed
     for (name in checked) {
-      if (.update_source_matches(file.path(stage, name), lockfile_packages[[name]], bioc)) {
+      record <- lockfile_packages[[name]]
+      if (.update_source_matches(file.path(stage, name), record, bioc)) {
         confirmed <<- union(confirmed, name)
+        # Private named refs have Git evidence and commit pins match in full.
+        if (completed && same(name) && .update_enterprise(record) &&
+            !identical(record$RemoteRef, "HEAD")) {
+          .provision_note(report, name, "current", TRUE)
+        }
       } else {
         held[[name]] <<- "native update could not verify the recorded source"
       }
@@ -2313,8 +2320,7 @@ renvvv_prewarm <- renv3_prewarm
   # Verify private branches before either solver can look up the package.
   for (name in outstanding(names)) {
     record <- lockfile_packages[[name]]
-    if (!identical(record$Source, "GitHub")) next
-    if (identical(record$RemoteHost, "api.github.com")) next
+    if (!.update_enterprise(record)) next
     reason <- .update_enterprise_reason(record, file.path(stage, name, "DESCRIPTION"))
     if (!is.null(reason)) {
       held[[name]] <- reason

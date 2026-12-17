@@ -145,11 +145,17 @@
   }
   if (isTRUE(grepl("@[*]", record$RemotePkgRef)) &&
       !identical(d$RemoteSha, record$RemoteSha)) return(FALSE)
+  .update_github_record_matches(record, d)
+}
+
+.update_github_record_matches <- function(record, d, installed = FALSE) {
   if (!.update_github_location_matches(record, d) ||
       !.update_scalar(d$RemoteSha, "^[[:xdigit:]]{40}$")) return(FALSE)
   ref <- record$RemoteRef
   pinned <- identical(d$RemoteSha, record$RemoteSha)
   if (identical(d$RemoteRef, ref)) {
+    # An installed branch can lag behind its tip. Commit pins cannot.
+    if (installed && !grepl("^[[:xdigit:]]{7,40}$", ref)) return(TRUE)
     return(.update_branch_tip(record, d$RemoteSha))
   }
   # renv can resolve implicit HEAD to a branch or expand a commit prefix.
@@ -163,10 +169,16 @@
     identical(d$RemoteRef, d$RemoteSha)
 }
 
-# An unqualified Git ref may name either a tag or a branch. A changed
-# SHA needs Git evidence even after a successful private preflight.
+.update_enterprise <- function(record) {
+  identical(record$Source, "GitHub") && !identical(record$RemoteHost, "api.github.com")
+}
+
+# A private branch may have advanced even when the API still returns the lock SHA.
 .update_branch_tip <- function(record, sha) {
   ref <- record$RemoteRef
+  if (.update_enterprise(record) && !is.null(ref) && !grepl("^HEAD$|^[[:xdigit:]]{7,40}$", ref)) {
+    return(identical(.update_git_tip(record), sha))
+  }
   if (identical(sha, record$RemoteSha)) return(TRUE)
   if (is.null(ref)) return(FALSE)
   if (identical(ref, "HEAD") || startsWith(ref, "refs/heads/")) return(TRUE)
@@ -184,23 +196,41 @@
     if (identical(host, "api.github.com")) host <- "github.com"
     paste0("https://", host, "/", record$RemoteUsername, "/", record$RemoteRepo, ".git")
   } else record$RemoteUrl
-  head <- paste0("refs/heads/", ref)
+  if (startsWith(ref, "refs/")) {
+    head <- if (startsWith(ref, "refs/heads/")) ref
+    tag <- if (startsWith(ref, "refs/tags/")) ref
+    if (is.null(head) && is.null(tag)) return(NULL)
+  } else {
+    head <- paste0("refs/heads/", ref)
+    tag <- paste0("refs/tags/", ref)
+  }
+  peeled <- if (length(tag)) paste0(tag, "^{}")
   # On Windows system2(env = ...) requires the executable to parse assignments.
   old <- Sys.getenv("GIT_TERMINAL_PROMPT", unset = NA)
   on.exit(if (is.na(old)) Sys.unsetenv("GIT_TERMINAL_PROMPT") else
     Sys.setenv(GIT_TERMINAL_PROMPT = old), add = TRUE)
   Sys.setenv(GIT_TERMINAL_PROMPT = "0")
-  tag <- paste0("refs/tags/", ref)
-  lines <- tryCatch(suppressWarnings(system2(git, c(
-    "-c", "http.followRedirects=false", "ls-remote", "--refs",
-    shQuote(url), shQuote(head), shQuote(tag)),
-    stdout = TRUE, stderr = FALSE, timeout = 15)),
-    error = function(e) character())
-  if (length(lines) != 1L) return(NULL)
-  if (identical(lines, paste(record$RemoteSha, tag, sep = "\t"))) return(record$RemoteSha)
+  config <- c("-c", "http.followRedirects=false")
+  if (.update_enterprise(record)) {
+    # Git applies insteadOf before HTTP and prefers URL-specific redirect settings.
+    if (!identical(.update_ls_remote(git, c("--get-url", shQuote(url))), url)) return(NULL)
+    config <- c("-c", shQuote(paste0("http.", url, ".followRedirects=false")))
+  }
+  lines <- .update_ls_remote(git, c(shQuote(url), shQuote(c(head, tag, peeled))), config)
+  if (!length(lines) || !all(grepl("^[[:xdigit:]]{40}\t", lines))) return(NULL)
+  refs <- substring(lines, 42L)
+  if (anyDuplicated(refs)) return(NULL)
   sha <- substr(lines, 1L, 40L)
-  if (.update_scalar(sha, "^[[:xdigit:]]{40}$") &&
-      identical(lines, paste(sha, head, sep = "\t"))) sha
+  if (identical(refs, head)) return(sha)
+  # An annotated tag's own object ID is distinct from the commit it points to.
+  target <- if (identical(refs, tag)) sha else if (setequal(refs, c(tag, peeled))) sha[refs == peeled]
+  if (identical(target, record$RemoteSha)) target
+}
+
+.update_ls_remote <- function(git, args, config = NULL) {
+  lines <- tryCatch(suppressWarnings(system2(git, c(config, "ls-remote", args),
+    stdout = TRUE, stderr = FALSE, timeout = 15)), error = function(e) NULL)
+  if (is.null(attr(lines, "status"))) lines
 }
 
 .update_enterprise_reason <- function(record, path) {
@@ -208,15 +238,14 @@
   if (!is.null(reason)) return(reason)
   if (file.exists(path)) {
     d <- as.list(read.dcf(path)[1L, ])
-    if (!.update_github_location_matches(record, d) ||
-        !identical(d$RemoteRef, record$RemoteRef) || !is.null(d$RemoteUrl)) {
+    if (!.update_github_record_matches(record, d, installed = TRUE) || !is.null(d$RemoteUrl)) {
       return("installed GitHub location or ref does not match the lock")
     }
   }
   if (grepl("^refs/", record$RemoteRef) && !grepl("^refs/(heads|tags)/.", record$RemoteRef)) {
     return("unsupported GitHub ref")
   }
-  if (!grepl("^HEAD$|^refs/|^[[:xdigit:]]{7,40}$", record$RemoteRef) &&
+  if (!grepl("^HEAD$|^[[:xdigit:]]{7,40}$", record$RemoteRef) &&
       is.null(.update_git_tip(record))) {
     return("cannot verify a unique branch or pinned tag on the locked GitHub host")
   }
@@ -225,10 +254,12 @@
 
 # renv 1.3.1 rejects github@host:port:: references. Scope its default
 # to resolution alone so dependencies keep their own configured hosts.
-.update_port_record <- function(record, project) {
+.update_enterprise_record <- function(record, project) {
+  spec <- .recovery_update_reference(record, record$Package)
+  if (!grepl(":", record$RemoteHost)) return(.remote_record(project, spec, record$Package))
   old <- options(renv.config.github.host = record$RemoteHost)
   on.exit(options(old))
   if (!identical(renv::config$github.host(), record$RemoteHost)) return(NULL)
-  spec <- sub("^github@[^:]+:[0-9]+::", "", .recovery_update_reference(record, record$Package))
+  spec <- sub("^github@[^:]+:[0-9]+::", "", spec)
   .remote_record(project, spec, record$Package)
 }
