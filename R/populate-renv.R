@@ -27,6 +27,20 @@
     list(locked = version, action = action, reason = reason, dependents = dependents,
          native_attempted = native_attempted)
   }
+  if (recover && isTRUE(attr(lock, "renvvv.lockless", exact = TRUE)) &&
+      !"renv" %in% names(lock$Packages)) {
+    version <- NA_character_
+    path <- file.path(library, "renv")
+    installed <- .pkg_installed_version("renv", library)
+    if (!.recovery_package_destination(path, "renv") ||
+        !isTRUE(grepl("^[0-9]+([.-][0-9]+)+$", installed)) ||
+        !.policy_built(read.dcf(file.path(path, "DESCRIPTION"))[1L, ], .policy_installed_files(path)) ||
+        !.populate_renv_usable(library)) {
+      return(result("blocked", "Missing or unusable unpinned renv in the project library."))
+    }
+    return(c(result("present", "Using unpinned project renv."),
+             list(installed = installed, path = normalizePath(path, winslash = "/"))))
+  }
   if (!identical(pin$Package, "renv") || !is.character(version) ||
       !isTRUE(grepl("^[0-9]+([.-][0-9]+)+$", version))) {
     version <- NA_character_
