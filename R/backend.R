@@ -251,6 +251,10 @@
     }
     NULL
   }
+  if (!explicit && operation %in% c("prewarm", "update", "restore_and_update")) {
+    reason <- .backend_session_reason(env$prefer_binaries)
+    if (!is.null(reason)) return(give_up(reason))
+  }
   if (.cache_site_policy()) return(give_up("the worker cannot preserve site cache ownership or permissions"))
   if (is.null(args)) {
     fun <- get(paste0("renvvv_", operation))
@@ -293,9 +297,11 @@
     }
     if (is.null(args$repos)) args$repos <- getOption("repos")
   }
-  if (!explicit && (operation != "install" || init_misses)) {
+  if (!explicit) {
     path <- renv::paths$lockfile(project = project)
-    if (!discovery && !file.exists(path)) return(give_up("no project lockfile is available to the worker"))
+    if (operation != "install" && !discovery && !file.exists(path)) {
+      return(give_up("no project lockfile is available to the worker"))
+    }
     if (!requireNamespace("fs", quietly = TRUE)) return(give_up("isolated provisioning requires 'fs'"))
     if (!startsWith(.provision_path(path), paste0(.provision_path(project), "/"))) {
       return(give_up("the lockfile is outside the project"))

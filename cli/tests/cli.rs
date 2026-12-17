@@ -185,7 +185,8 @@ fn site_paths_apply_before_renv_without_running_project_startup() {
         );
     }
     let status = json(command().arg("status"), "complete");
-    assert_eq!(status["libraries"][0], doctor["library"]);
+    assert_eq!(status["library_context"], "ambient");
+    assert_eq!(status["restore_target"], doctor["library"]);
     fs::write(
         &site,
         format!(
@@ -455,6 +456,55 @@ fn provisioning_commands_let_r_select_the_verified_worker() {
         }
         assert_eq!(fs::read(lock).unwrap(), bytes);
     }
+}
+
+#[test]
+fn provisioning_commands_preserve_session_cache_and_external_lock() {
+    let Some(engine) = env::var_os("RENVVV_TEST_PAK_ENGINE").filter(|p| !p.is_empty()) else {
+        eprintln!("Skipping worker comparison without RENVVV_TEST_PAK_ENGINE");
+        return;
+    };
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let eligible = || {
+        let mut cmd = project(MAIN, root);
+        cmd.env_remove("RENV_CONFIG_PAK_ENABLED")
+            .env_remove("RENV_CONFIG_REPOS_OVERRIDE")
+            .env("RENVVV_PROVISION_RENV", "true")
+            .env("RENVVV_TOOL_DIR", &engine);
+        cmd
+    };
+    let prewarm = json(
+        eligible().env("RENV_CACHE_VERSION", "v99").arg("prewarm"),
+        "complete",
+    );
+    assert!(prewarm["provisioner"].is_null(), "{prewarm}");
+    assert_eq!(prewarm["packages"][0]["state"], "exact");
+    let cache = json(
+        project(MAIN, root)
+            .env("RENV_CACHE_VERSION", "v99")
+            .args(["cache", "list", "cliFixture"]),
+        "complete",
+    );
+    assert_eq!(cache["entries"][0]["version"], "1.2.3", "{cache}");
+
+    let lock = root.join("external.lock");
+    fs::rename(root.join("project/renv.lock"), &lock).unwrap();
+    let bytes = fs::read(&lock).unwrap();
+    let target = root.join("target");
+    let install = json(
+        eligible()
+            .env("RENV_PATHS_LOCKFILE", &lock)
+            .arg("install")
+            .arg(root.join("cliFixture").to_string_lossy().replace('\\', "/"))
+            .arg("--library")
+            .arg(&target),
+        "complete",
+    );
+    assert!(install["provisioner"].is_null(), "{install}");
+    verify_fixture(root, &target);
+    assert_eq!(fs::read(lock).unwrap(), bytes);
 }
 
 #[test]
