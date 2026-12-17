@@ -560,7 +560,7 @@ renvvv_update <- renv3_update
     .strategy("Update finished. ", length(remaining), " requests still outstanding.")
     return(TRUE)
   }
-  result <- .recovery_probe_rows(.provision_result(report), report$library)
+  result <- .recovery_probe_rows(.provision_result(report), report$libraries)
   if (length(types) && result$status == "failed" &&
       all(vapply(result$packages, function(row) row$outcome %in% c("held_back", "skipped"), FALSE))) {
     result$status <- "partial"

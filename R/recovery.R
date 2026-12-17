@@ -2627,21 +2627,22 @@ renvvv_prewarm <- renv3_prewarm
 }
 
 # Namespace loadability of installed rows, in a fresh R process per package.
-.recovery_probe_rows <- function(result, library) {
+.recovery_probe_rows <- function(result, libraries) {
   dir <- tempfile("renvvv-probe-")
   dir.create(dir)
   on.exit(unlink(dir, recursive = TRUE))
   script <- .recovery_probe_script(dir)
-  libraries <- unique(c(library, .libPaths()))
+  path <- paste(unique(libraries), collapse = .Platform$path.sep)
   result$packages <- lapply(result$packages, function(row) {
     if (is.null(row$after)) {
       row$usability$loadability <- "not-installed"
-    } else if (identical(row$usability$dependencies, "compatible")) {
-      row$usability$loadability <- if (.recovery_loadable(
-        row$package, paste(libraries, collapse = .Platform$path.sep), script
-      )) "loadable" else "unloadable"
+    } else if (identical(row$usability$dependencies, "compatible") &&
+               identical(row$usability$loadability, "unverified")) {
+      loadable <- .recovery_loadable(row$package, path, script)
+      row$usability$loadability <- if (loadable) "loadable" else "unloadable"
     }
     row
   })
+  result$status <- .provision_status(result$packages)
   result
 }
