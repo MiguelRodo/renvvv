@@ -448,7 +448,15 @@
     "a <- commandArgs(TRUE)",
     "lib <- strsplit(a[1], .Platform$path.sep, fixed = TRUE)[[1L]]",
     ".libPaths(lib)",
-    "tryCatch(loadNamespace(a[2], lib.loc = lib), error = function(e) quit(status = 2L))",
+    "tryCatch({",
+    "  ns <- loadNamespace(a[2], lib.loc = lib)",
+    "  if (a[2] == 'renv') {",
+    "    path <- file.path(lib[1L], 'renv')",
+    "    version <- read.dcf(file.path(path, 'DESCRIPTION'), 'Version')[1L, 1L]",
+    "    stopifnot(identical(normalizePath(getNamespaceInfo(ns, 'path')), normalizePath(path)),",
+    "              package_version(getNamespaceVersion(ns)) == package_version(version))",
+    "  }",
+    "}, error = function(e) quit(status = 2L))",
     "if (length(a) == 3L) writeLines(loadedNamespaces(), a[3])"
   ), script)
   script
@@ -1747,6 +1755,8 @@
   }
   references <- setdiff(names(lock$Packages), "renv")
   pin <- population$pin
+  attr(lock, "renvvv.bootstrap") <- if (isTRUE(attr(lock, "renvvv.lockless", exact = TRUE)) &&
+                                        !is.null(pin$installed)) pin
   if (is.null(population) && !is.null(binary_policy)) {
     pin <- .populate_renv(lock, library, project, recover = FALSE, skip = skip)
   }

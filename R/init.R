@@ -123,8 +123,11 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile) else {
       repos <- getOption("repos")
       repos[repos == "@CRAN@"] <- "https://cloud.r-project.org"
-      list(R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
-           Packages = list())
+      # Only this synthetic discovery plan may use an unpinned bootstrap.
+      plan <- list(R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
+                   Packages = list())
+      attr(plan, "renvvv.lockless") <- .recovery_absent(lockfile)
+      plan
     }
     # Discovery uses this same lock again after restore. Select the mirror
     # before either phase so the scan cannot query a superseded repository.
