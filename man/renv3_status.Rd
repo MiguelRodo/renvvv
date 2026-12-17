@@ -25,7 +25,7 @@ renvvv_status(
 \item{library}{Existing library directories in search order. By default,
 inspect the renv restore target even if absent, including for a standalone
 lockfile. Use \code{.libPaths()} by default only when there is no lockfile,
-profile, library path configuration, target directory or renv directory.}
+profile, explicit project library, activation or renv infrastructure.}
 
 \item{profile}{Profile name. \code{NULL} uses \code{RENV_PROFILE} or the project's
 \code{renv/profile} file, if present.}
@@ -36,7 +36,10 @@ hooks can execute arbitrary code. Defaults to FALSE.}
 }
 \value{
 Invisibly a list with inspection status, R versions, comparison
-evidence per package and unresolved issues. Source availability is
+evidence per package and unresolved issues. \code{library_context} distinguishes
+the restore target, explicit and ordinary libraries. For a standalone lock
+each row's \code{ambient} shows the first matching ordinary installation. This
+is inventory evidence only. Use \code{library = .libPaths()} to check it. Source availability is
 untested. The overall comparison can be unverified, incomplete or no_lock.
 }
 \description{

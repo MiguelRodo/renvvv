@@ -273,6 +273,10 @@ creating files or testing a write. A missing directory might still be
 creatable. JSON includes these checks in `cache_access`.
 
 With a lockfile, status inspects the restore target even before it exists.
+When the lock is the only evidence of renv, the development build also shows
+the first ordinary installation of each requested package. JSON reports
+`library_context`, `restore_target`, `ambient_libraries` and per-package
+`ambient` evidence. Only the selected library contributes to the comparison.
 In managed projects, `snapshot` and `setup` use required recommended
 packages from R's system library when absent from the project library.
 An explicit `snapshot --library` restricts lookup to the supplied paths.
