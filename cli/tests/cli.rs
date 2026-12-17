@@ -720,7 +720,7 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
     let rules = root.join("one off.json");
     fs::write(
         &rules,
-        r#"{"limit":"minor","pins":{"cliFixture":{"version":"1.2.3"}}}"#,
+        r#"{"limit":"minor","limits":{"cliMissing":"patch"},"pins":{"cliFixture":{"version":"1.2.3"}}}"#,
     )
     .unwrap();
     let subset = json(
@@ -742,6 +742,11 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
         ]),
         "complete",
     );
+    let sources = &subset["policy_sources"];
+    assert_eq!(sources["limits"]["cliMissing"], "policy", "{subset}");
+    assert_eq!(sources["limits"]["cliFixture"], "argument");
+    assert_eq!(sources["effective"]["limits"]["cliFixture"], "minor");
+    assert_eq!(sources["effective"]["limits"]["cliMissing"], "patch");
     assert_eq!(subset["environment_status"], "complete");
     assert_eq!(subset["lockfile_fidelity"], "different");
     assert_eq!(subset["policy_compliance"], "compliant");
@@ -1591,4 +1596,47 @@ fn standalone_status_separates_ambient_packages_from_the_restore_target() {
     );
     assert_eq!(fs::read(path.join("renv.lock")).unwrap(), lock);
     assert!(!path.join("renv").exists());
+}
+
+#[test]
+fn invocation_roots_override_saved_install_selection_and_update_preflights() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let policy = root.join("project/renvvv.json");
+    let lock = root.join("project/renv.lock");
+    let bytes = fs::read(&lock).unwrap();
+    fs::write(&policy, r#"{"operations":{"install":{"packages":["different"]},"update":{"pins":{"cliFixture":{"commit":"locked"}}}}}"#).unwrap();
+    let invalid = json(
+        project(MAIN, root).args([
+            "restore",
+            "--update",
+            "--backend",
+            "native",
+            "--library",
+            "invalid",
+        ]),
+        "error",
+    );
+    assert!(
+        invalid["message"].as_str().unwrap().contains("commit"),
+        "{invalid}"
+    );
+    assert!(!root.join("invalid/cliFixture").exists());
+    for args in [
+        &["install", "cliFixture"][..],
+        &["install", "--packages", "cliFixture"],
+    ] {
+        let lib = root.join(format!("target{}", args.len()));
+        let result = json(
+            project(MAIN, root)
+                .args(args)
+                .args(["--backend", "native", "--library"])
+                .arg(&lib),
+            "complete",
+        );
+        assert_eq!(result["policy_sources"]["packages"], "argument", "{result}");
+        verify_fixture(root, &lib);
+    }
+    assert_eq!(fs::read(lock).unwrap(), bytes);
 }
