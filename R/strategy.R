@@ -17,6 +17,18 @@
   invisible(NULL)
 }
 
+# Keep counts lazy between updates, including on large warm-cache plans.
+.strategy_timer <- function() {
+  start <- proc.time()[["elapsed"]]
+  last <- -Inf
+  function(..., force = FALSE) {
+    now <- proc.time()[["elapsed"]]
+    if (.strategy_quiet() || (!force && now - last < 5)) return(invisible(NULL))
+    last <<- now
+    .strategy(..., " (", round(now - start), "s elapsed).")
+  }
+}
+
 .strategy_path <- function(path) {
   if (!is.character(path) || !length(path) || is.na(path[1L]) ||
       grepl("://|[@=?#[:cntrl:]]|token|password|secret|authorization|bearer|api_key",

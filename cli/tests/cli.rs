@@ -132,13 +132,21 @@ fn status_and_doctor_leave_the_project_untouched() {
     assert_eq!(status["packages"][0]["loadability"], "not_checked");
     assert_eq!(status["packages"][0]["source_availability"], "not_checked");
     assert!(status["packages"][0]["installed"].is_null());
+    fs::write(path.join(".Rprofile"), "stop('unexpected startup')").unwrap();
     let doctor = json(
         project(ALIAS, root).args(["doctor", "--rscript", "Rscript"]),
         "complete",
     );
     assert_eq!(doctor["versions"]["renvvv"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(fs::read_dir(root.join("project")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(root.join("project")).unwrap().count(), 2);
+    assert_eq!(doctor["cache_access"][0]["path"], doctor["cache"][0]);
+    assert_eq!(doctor["cache_access"][0]["exists"], false);
     assert!(!root.join("shared cache").exists());
+    fs::create_dir_all(doctor["cache"][0].as_str().unwrap()).unwrap();
+    let ready = json(project(MAIN, root).arg("doctor"), "complete");
+    for key in ["exists", "readable", "writable"] {
+        assert_eq!(ready["cache_access"][0][key], true);
+    }
     let missing = json(
         isolated(&mut cli(MAIN), root).args(["doctor", "--tool-library", "empty"]),
         "error",
@@ -565,6 +573,8 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
         if library == "first library" {
             let log = fs::read_to_string(&progress).unwrap();
             assert!(log.contains("restore cliFixture via renv"), "{log}");
+            assert!(log.contains("Checking installed packages"), "{log}");
+            assert!(log.contains("Verifying staged packages"), "{log}");
             assert!(log.contains("exact cliFixture 1.2.3"), "{log}");
             let relaxed = || {
                 let mut cmd = project(MAIN, root);

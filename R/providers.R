@@ -189,8 +189,11 @@ renvvv_providers <- renv3_providers
   if (platform$os == "Linux") agent <- .provider_agent(agent)
   old <- options(HTTPUserAgent = agent, timeout = min(getOption("timeout", 60), 10))
   on.exit(options(old))
-  for (i in seq_len(nrow(providers))) {
-    if (nzchar(providers$reason[i])) next
+  progress <- .strategy_timer()
+  eligible <- which(!nzchar(providers$reason))
+  for (j in seq_along(eligible)) {
+    i <- eligible[j]
+    progress("Loading binary provider index ", j, " of ", length(eligible))
     name <- providers$name[i]
     index <- tryCatch(.provider_index(providers$url[i], platform), error = function(e) NULL)
     reason <- ""
@@ -233,6 +236,9 @@ renvvv_providers <- renv3_providers
   # but search it before its source and any fallback providers.
   priority <- match(selected$url, repos)
   repos <- repos[c(priority, setdiff(seq_along(repos), priority))]
+  if (length(eligible)) {
+    progress("Selected ", length(indexes), " of ", length(eligible), " binary provider indexes", force = TRUE)
+  }
   list(platform = platform, providers = providers, indexes = indexes, repos = repos,
        user_agent = agent)
 }

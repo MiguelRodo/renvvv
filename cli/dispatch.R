@@ -220,8 +220,12 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
                            if (length(find.package(pkg, quiet = TRUE))) as.character(utils::packageVersion(pkg))
                          })
       versions$R <- as.character(getRversion())
+      cache <- renv::paths$cache()
+      access <- data.frame(path = cache, exists = dir.exists(cache),
+                           readable = file.access(cache, 4L) == 0L,
+                           writable = file.access(cache, 2L) == 0L, row.names = NULL)
       list(status = "complete", versions = versions, project = project, profile = profile,
-           libraries = I(ambient), cache = I(renv::paths$cache()))
+           libraries = I(ambient), cache = I(cache), cache_access = access)
     },
     status = .inventory(project, library, profile, isTRUE(req$check_load)),
     cache_list = list(status = "complete", entries = renvvv::renv3_cache_list(req$packages)),

@@ -93,6 +93,8 @@
 # renv 1.3.1 consults public crandb for archived pins even when disabled.
 # Resolve restricted requests locally before handing the graph to renv.
 .policy_prepare_archives <- function(plan, dir, warming, verify_sources) {
+  progress <- .strategy_timer()
+  checked <- 0L
   pending <- names(plan$acquisition)[plan$acquisition %in% c("source", "binary")]
   for (pkg in setdiff(pending, c(plan$blocked, names(plan$reuse)))) {
     rec <- plan$records[[pkg]]
@@ -119,6 +121,8 @@
         (is.na(desc["RemoteRepos"]) || identical(.recovery_url(unname(desc["RemoteRepos"])), origin)) &&
         (is.na(desc["RemoteType"]) || desc["RemoteType"] %in% c("standard", "cran", "bioc"))
     }
+    progress("Acquiring and verifying locked sources. Checked ", checked)
+    checked <- checked + 1L
     for (archive in c(FALSE, TRUE)) {
       source <- .policy_source_file(record, origin, dir, archive, valid, origin, cacheable)
       if (!is.null(source)) break
