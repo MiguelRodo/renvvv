@@ -46,7 +46,7 @@ ul.task-list li input[type="checkbox"] {
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-cb61c712ca1a7fe70a83faed8e4da2d7.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-96e7cdb913fa55cb0816f9e453587b79.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -146,7 +146,8 @@ ul.task-list li input[type="checkbox"] {
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#renvvv-0.15.0" id="toc-renvvv-0.15.0" class="nav-link active" data-scroll-target="#renvvv-0.15.0">renvvv 0.15.0</a></li>
+  <li><a href="#renvvv-development-version" id="toc-renvvv-development-version" class="nav-link active" data-scroll-target="#renvvv-development-version">renvvv (development version)</a></li>
+  <li><a href="#renvvv-0.15.0" id="toc-renvvv-0.15.0" class="nav-link" data-scroll-target="#renvvv-0.15.0">renvvv 0.15.0</a></li>
   <li><a href="#renvvv-0.14.0" id="toc-renvvv-0.14.0" class="nav-link" data-scroll-target="#renvvv-0.14.0">renvvv 0.14.0</a></li>
   <li><a href="#renvvv-0.13.0" id="toc-renvvv-0.13.0" class="nav-link" data-scroll-target="#renvvv-0.13.0">renvvv 0.13.0</a></li>
   <li><a href="#renvvv-0.12.0" id="toc-renvvv-0.12.0" class="nav-link" data-scroll-target="#renvvv-0.12.0">renvvv 0.12.0</a></li>
@@ -172,6 +173,23 @@ ul.task-list li input[type="checkbox"] {
 
 
 
+<section id="renvvv-development-version" class="level1">
+<h1>renvvv (development version)</h1>
+<ul>
+<li>Installation instructions cover the CLI on Linux, macOS and Windows, the R package inside and outside renv projects, and optional tools.</li>
+<li>Restore verifies pinned archive checksums. Updates check GitHub hosts, repositories, subdirectories and refs before accepting staged packages.</li>
+<li>Selective restores with <code>prefer_cache</code> skip cached alternatives that would replace packages outside the selection and its locked dependencies.</li>
+<li>When <code>renv3_update()</code> cannot verify a locked Bioconductor release or repository, it holds back that package and any selected packages that depend on it in the lockfile.</li>
+<li>Restore checks repository overrides, provider opt-outs and requested package types before selecting a backend or downloading packages (#142, #143).</li>
+<li>Shared cache restores respect copy and link settings. The runtime guide covers read-only site libraries and self-contained deployments (#149, #153).</li>
+<li><code>renv3_status()</code> and <code>renv3 status</code> compare the lockfile, installed packages and project requirements offline. An optional load check uses separate R processes for trusted packages (#150).</li>
+<li><code>renv3_update(check = TRUE)</code> and <code>renv3 update --check</code> preview repository candidates without installing packages. Staged updates respect project <code>update.filter</code> binary requirements through retries and publication (#146).</li>
+<li>Best-effort operations reject unsupported cleanup, retry, rebuild and transaction requests before installation. Native transactions apply to each restore call. Forced installs keep build options on retries (#152).</li>
+<li><code>renv3 restore PACKAGE...</code>, <code>renv3_restore(args_restore = list(packages = ...))</code> and <code>renv3_restore_exact(packages = ...)</code> restore selected roots and their transitive locked dependencies. Detailed results report subset scope (#144).</li>
+<li>Ordinary and exact restore can use portable local paths, a project cellar or explicitly mapped Git checkouts at the locked commit (#145).</li>
+<li>Population and setup accept development dependencies and explicit extras. Named Git Remotes are checked before considering public packages (#148, #151).</li>
+</ul>
+</section>
 <section id="renvvv-0.15.0" class="level1">
 <h1>renvvv 0.15.0</h1>
 <ul>
