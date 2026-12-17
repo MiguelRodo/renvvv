@@ -439,7 +439,10 @@ renvvv_unify <- renv3_unify
 .unify_read_snapshot <- function(project, library, repos, path) {
   renv::snapshot(project = project, library = library, lockfile = path, repos = repos,
                  packages = .unify_installed(library), force = FALSE, prompt = FALSE)
-  snapshot <- renv::lockfile_read(path)
+  .snapshot_origins(renv::lockfile_read(path), library)
+}
+
+.snapshot_origins <- function(snapshot, library) {
   repositories <- unlist(snapshot$R$Repositories)
   caches <- renv::paths$cache()
   cache_prefixes <- paste0(normalizePath(caches[dir.exists(caches)], winslash = "/"), "/",

@@ -1,5 +1,9 @@
 # renvvv 0.16.0
 
+* Setup snapshots verified packages by default, preserving unresolved
+  pins on partial runs. Use `renv3 setup --no-snapshot` or
+  `renv3_setup(snapshot = FALSE)` to skip this step. Population still
+  leaves the lockfile unchanged.
 * Installation instructions cover the CLI on Linux, macOS and Windows,
   the R package inside and outside renv projects, and optional tools.
 * Restore verifies pinned archive checksums. Updates check GitHub hosts,
