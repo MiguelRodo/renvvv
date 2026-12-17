@@ -314,6 +314,13 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   if (is.null(extra) && requirements$renv && !.populate_renv_usable(library)) {
     issues["renv"] <- "Missing or unusable in the final library."
   }
+  # Retained project renv has no ordinary package row, even when explicitly pinned.
+  rules <- getOption("renvvv.package.policy")
+  pins <- setdiff(names(rules$identities), rules$skip)
+  if ("renv" %in% pins && !"renv" %in% names(issues) &&
+      dir.exists(file.path(library, "renv")) && !.policy_snapshot_ok("renv", library)) {
+    issues["renv"] <- "Project renv does not satisfy the required identity."
+  }
   remotes <- unique(names(requirements$remotes$specs))
   scan <- .populate_versions(requirements, library, .populate_base(remotes), issues)
   for (pkg in names(scan$unresolved)) {
@@ -328,9 +335,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       if (!length(issues)) scan$version_only <- TRUE
       result$status <- "partial"
     }
-    rules <- getOption("renvvv.package.policy")
-    pinned <- intersect(names(scan$unresolved), setdiff(names(rules$identities), rules$skip))
-    for (pkg in pinned) {
+    for (pkg in intersect(names(scan$unresolved), pins)) {
       if (!.policy_snapshot_ok(pkg, library)) {
         result$policy_failures[[pkg]] <- "Could not verify the required package identity."
       }

@@ -146,3 +146,35 @@ test_that("repeated lockless setup checks the retained project renv pin", {
   }
   expect_true(.populate_renv_usable(first$library))
 })
+
+test_that("setup enforces a retained renv pin without an importing package", {
+  sb <- .recovery_sandbox()
+  repos <- c(CRAN = .empty_repo())
+  old <- options(repos = repos, renv.config.pak.enabled = FALSE,
+                 renv.config.cache.enabled = FALSE, renv.tests.running = FALSE)
+  on.exit(options(old), add = TRUE)
+  renv3_init(sb$project, packages = character(), snapshot = FALSE)
+  lib <- renv::paths$library(project = sb$project)
+  path <- renv::paths$lockfile(project = sb$project)
+  version <- .pkg_installed_version("renv", lib)
+  record <- list(Package = "renv", Version = version, Source = "Repository", Repository = "CRAN")
+  before <- tools::md5sum(file.path(lib, "renv/DESCRIPTION"))
+  setup <- function(version, snapshot) renv3_setup(sb$project, snapshot = snapshot,
+    prefer_binaries = FALSE, pins = list(renv = list(version = version)))
+  for (locked in c(FALSE, TRUE)) {
+    if (locked) {
+      renv::lockfile_write(list(R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
+                                Packages = list(renv = record)), path)
+      baseline <- tools::md5sum(path)
+    }
+    expect_identical(setup(version, FALSE)$status, "complete")
+    for (snapshot in c(FALSE, TRUE)) {
+      run <- setup("99.0.0", snapshot)
+      expect_identical(run$status, "failed")
+      expect_identical(run$policy_compliance, "violated")
+      expect_true("renv" %in% names(run$phases$populate$policy_failures))
+      expect_identical(tools::md5sum(file.path(lib, "renv/DESCRIPTION")), before)
+      if (locked) expect_identical(tools::md5sum(path), baseline) else expect_false(file.exists(path))
+    }
+  }
+})
