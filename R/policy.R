@@ -540,7 +540,7 @@
   }
   # Plan prerequisites first. A candidate can also introduce an edge absent
   # from the lock. Revisit just the clients waiting on a changed version.
-  waiting <- upgrades <- list()
+  waiting <- upgrades <- unavailable <- list()
   if (policy == "exact_or_newer" && !is.null(library)) {
     upgrades <- attr(lock, "renvvv.upgrades", exact = TRUE)
     if (is.null(upgrades)) upgrades <- list()
@@ -610,7 +610,9 @@
               d$operator[i] %in% c(">=", ">") && is.null(needs) &&
               name %in% names(records) &&
               .upgradeable(records[[name]]) && !name %in% names(local) &&
-              (acquisition[[name]] %in% c("installed", "cache") || !is.null(upgrades[[name]]))) {
+              !identical(unavailable[[pkg]]$candidate, unname(desc["Version"])) &&
+              (acquisition[[name]] %in% c("installed", "cache") || !is.null(upgrades[[name]]) ||
+               (acquisition[[name]] == "source" && (!length(followup) || name %in% followup)))) {
             needs <<- list(package = name, client = pkg, operator = d$operator[i],
                            version = d$version[i], candidate = unname(desc["Version"]))
           }
@@ -769,7 +771,19 @@
       upgrades[[needs$package]] <- merged
       if (!identical(previous, merged)) pending <- union(needs$package, pending)
     }
-    if (is.null(desc) && !is.null(bound)) next
+    if (is.null(desc) && !is.null(bound)) {
+      # Retry one fewer client at a time. Never relax the project's constraints.
+      requests <- .upgrade_requests(bound)
+      if (is.null(needs) && bound$client != "DESCRIPTION" && length(requests) > 1L) {
+        unavailable[[bound$client]] <- requests[[bound$client]]
+        requests[[bound$client]] <- NULL
+        weaker <- Reduce(.upgrade_bound, requests, init = NULL)
+        weaker$constraints <- bound$constraints
+        upgrades[[pkg]] <- weaker
+        pending <- union(pkg, pending)
+      }
+      next
+    }
     if (!is.null(bound) && acquisition[[pkg]] %in% c("source", "binary")) {
       reuse <- reuse[names(reuse) != pkg]
     }
@@ -800,6 +814,10 @@
       }
     } else {
       if (!pkg %in% binary_only && !isTRUE(grepl("/__linux__/", origin))) acquisition[pkg] <- "source"
+      if (first_visit && acquisition[[pkg]] == "source") {
+        pending <- union(pending, waiting[[pkg]])
+        waiting[[pkg]] <- NULL
+      }
     }
     rec$Requirements <- unique(c(if (is.null(desc)) .deps_from_requirements_pkg(rec), deps[[pkg]]$package))
     choices[[pkg]] <- rec
@@ -814,7 +832,17 @@
     version <- choices[[bound$package]]$Version
     .recovery_version_ok(version, bound$operator, bound$version)
   }, upgrades)
+  # A rejected alternative must not block a different version of its client.
+  blocked_upgrades <- Filter(function(request) {
+    identical(choices[[request$client]]$Version, request$candidate)
+  }, unavailable)
+  for (client in names(blocked_upgrades)) {
+    request <- blocked_upgrades[[client]]
+    blocked_upgrades[[client]]$reason <- paste("cannot satisfy", request$operator, request$version)
+    acquisition[client] <- "unknown"
+  }
   list(records = choices, requested = records, upgrades = upgrades, repositories = repositories,
+       blocked_upgrades = blocked_upgrades,
        repo_of = repo_of, matches = matches, pin = pin, acquisition = acquisition, reuse = reuse,
        providers = rbind(providers$providers, pak_index$providers), policy = policy,
        local_failures = local_failures, binary_only = binary_only, bioc = bioc,
@@ -879,6 +907,7 @@
     plan <- .restore_alternatives(plan, previous, unresolved)
     if (is.null(plan)) return(previous)
   }
+  plan$blocked <- union(plan$blocked, names(plan$blocked_upgrades))
   warming <- is.null(library)
   verify_sources <- identical(type, "source") || !is.null(.repository_override())
   plan <- .policy_prepare_archives(plan, dir, warming, verify_sources)

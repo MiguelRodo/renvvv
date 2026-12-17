@@ -78,3 +78,42 @@ test_that("a Git pin needs the original commit and detached copies cannot prove 
   expect_equal(evidence()$source, "different")
   expect_equal(evidence()$identity, "different")
 })
+
+test_that("lockless population and staged updates reject an unloadable current package", {
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  lib <- renv::paths$library(project = sb$project)
+  dir.create(lib, recursive = TRUE)
+  stopifnot(file.copy(find.package("renv"), lib, recursive = TRUE))
+  writeLines("# existing project", file.path(sb$project, "renv/activate.R"))
+  writeLines(c("library(dcUp)", "library(dcStay)"), file.path(sb$project, "analysis.R"))
+  packages <- c("dcUp", "dcStay")
+  utils::install.packages(packages, lib = lib, repos = c(CRAN = fx$old),
+                          type = "source", quiet = TRUE)
+  writeLines('stop("broken")', file.path(lib, "dcStay", "R", "dcStay"))
+  old <- options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new)
+  on.exit(options(old), add = TRUE)
+
+  populated <- renv3_populate(sb$project, prefer_binaries = FALSE)
+  path <- renv::paths$lockfile(project = sb$project)
+  expect_false(file.exists(path))
+  expect_identical(.recovery_run_fixture(lib, "dcUp"), "1.0.0")
+
+  records <- lapply(packages, function(pkg) {
+    list(Package = pkg, Version = "1.0.0", Source = "Repository", Repository = "CRAN")
+  })
+  renv::lockfile_write(list(
+    R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$new)),
+    Packages = stats::setNames(records, packages)
+  ), path)
+  updated <- renv3_update(args_update = list(project = sb$project, library = lib),
+                          backend = "native", prefer_binaries = FALSE, details = TRUE)
+  expect_identical(.recovery_run_fixture(lib, "dcUp"), "2.0.0")
+  for (result in list(populated, updated)) {
+    rows <- stats::setNames(result$packages, vapply(result$packages, `[[`, "", "package"))
+    expect_identical(rows$dcStay$usability$loadability, "unloadable")
+    expect_identical(rows$dcUp$usability$loadability, "loadable")
+    expect_identical(result$status, "partial")
+    expect_identical(result$environment_status, "partial")
+  }
+})

@@ -911,7 +911,8 @@
   probe <- .recovery_probe_script(guard)
   # Installed entries an exact restore may still replace, and those replaced.
   replaceable <- replaced <- character()
-  blocked_upgrades <- list()
+  blocked_upgrades <- policy$blocked_upgrades
+  if (is.null(blocked_upgrades)) blocked_upgrades <- list()
   if (is.null(project)) {
     project <- file.path(guard, "project")
     dir.create(project)
@@ -1753,6 +1754,7 @@
     }
     conflict <- run$blocked_upgrades[[row$package]]
     if (!is.null(conflict) && state == "missing") {
+      row$outcome <- "dependency_blocked"
       row$recovery$blocked_by <- conflict$package
       row$reason <- paste("Blocked because upgrading", conflict$package, conflict$reason)
     } else if (length(row$recovery$blocked_by)) {
@@ -2627,21 +2629,22 @@ renvvv_prewarm <- renv3_prewarm
 }
 
 # Namespace loadability of installed rows, in a fresh R process per package.
-.recovery_probe_rows <- function(result, library) {
+.recovery_probe_rows <- function(result, libraries) {
   dir <- tempfile("renvvv-probe-")
   dir.create(dir)
   on.exit(unlink(dir, recursive = TRUE))
   script <- .recovery_probe_script(dir)
-  libraries <- unique(c(library, .libPaths()))
+  path <- paste(unique(libraries), collapse = .Platform$path.sep)
   result$packages <- lapply(result$packages, function(row) {
     if (is.null(row$after)) {
       row$usability$loadability <- "not-installed"
-    } else if (identical(row$usability$dependencies, "compatible")) {
-      row$usability$loadability <- if (.recovery_loadable(
-        row$package, paste(libraries, collapse = .Platform$path.sep), script
-      )) "loadable" else "unloadable"
+    } else if (identical(row$usability$dependencies, "compatible") &&
+               identical(row$usability$loadability, "unverified")) {
+      loadable <- .recovery_loadable(row$package, path, script)
+      row$usability$loadability <- if (loadable) "loadable" else "unloadable"
     }
     row
   })
+  result$status <- .provision_status(result$packages)
   result
 }
