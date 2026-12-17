@@ -1348,12 +1348,13 @@
   # Publish absent packages from same-origin cache entries; never replace an
   # existing entry. Returns the cached candidates it rejected.
   publish_cached <- function(include_incompatible) {
-    pending <- missing(packages)
+    absent <- missing(packages)
+    pending <- setdiff(absent, rules$skip)
     if (!length(pending)) return(character())
     preview <- tempfile("preview-", tmpdir = guard)
     stopifnot(dir.create(preview))
     on.exit(unlink(preview, recursive = TRUE))
-    present <- setdiff(packages, pending)
+    present <- setdiff(packages, absent)
     if (length(present)) {
       stopifnot(all(.recovery_link(file.path(library, present), file.path(preview, present))))
     }

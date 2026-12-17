@@ -210,3 +210,39 @@ test_that("replacement versions, sources and archive hashes form one disposable 
                                            RemoteArchiveSHA256 = after$SHA256)))
   expect_identical(lock$Packages$data, rec)
 })
+
+test_that("repository pins compare canonical origins", {
+  rec <- list(Package = "demo", Version = "1.2.3", Repository = "CRAN",
+              Source = "Repository", RemoteRepos = "https://repo.example/")
+  lock <- list(R = list(Repositories = list(CRAN = "https://repo.example")),
+               Packages = list(demo = rec))
+  rules <- .policy_validate_pins(list(pins = list(demo = list(exact = TRUE))), lock, NULL)
+  old <- options(renvvv.package.policy = rules)
+  on.exit(options(old))
+  expect_true(.policy_pin_matches(rec, unlist(rec)))
+  rec$RemoteRepos <- "https://other.example"
+  expect_false(.policy_pin_matches(rec, unlist(rec)))
+})
+
+test_that("a relaxed cache hit cannot publish a hard-skipped prerequisite", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  record <- function(pkg) list(Package = pkg, Version = "2.0.0", Source = "Repository", Repository = "CRAN")
+  lock <- list(R = list(Repositories = list(CRAN = fx$new)),
+               Packages = list(dcSkipped = record("dcSkipped"), dcWant = record("dcWant")))
+  lock$Packages$dcWant$Requirements <- "dcSkipped"
+  seed <- lock
+  seed$Packages$dcWant <- NULL
+  cached <- .recovery_run(seed, file.path(sb$root, "seed"), "exact", "native", project = sb$project)
+  expect_identical(cached$states[["dcSkipped"]], "exact")
+  expect_true(length(.recovery_cache_entries(seed$Packages$dcSkipped, fx$new)) > 0L)
+  rules <- .policy_validate_pins(list(skip = "dcSkipped", limit = "minor"), lock, sb$library)
+  old <- options(renvvv.package.policy = rules)
+  on.exit(options(old))
+  suppressWarnings(.recovery_run(lock, sb$library, "relaxed", "native", skip = rules$skip,
+                                 project = sb$project, split_depth = 0L))
+  expect_false(dir.exists(file.path(sb$library, "dcSkipped")))
+  expect_false(dir.exists(file.path(sb$library, "dcWant")))
+})
