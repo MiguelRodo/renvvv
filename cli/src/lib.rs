@@ -199,6 +199,10 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
             json!("")
         };
     }
+    // --vanilla also clears R_PROFILE. Only R's own site path is eligible.
+    if let Some(profile) = std::env::var_os("R_PROFILE") {
+        data["site_profile"] = json!(profile.to_str().unwrap_or_default());
+    }
     data["quiet"] = json!(args.get_flag("quiet"));
     for key in ["tool-library", "cache"] {
         if let Some(value) = args.get_one(key) {

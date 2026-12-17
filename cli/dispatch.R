@@ -154,10 +154,11 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
 }
 
 # Trust only the system-installed feature and its exact site registration.
-.r_packages <- function() {
+.r_packages <- function(site_profile = NULL) {
   if (.Platform$OS.type != "unix" || Sys.getenv("R_PACKAGES_MODE") == "off") return()
   profile <- "/usr/local/share/r-packages/profile.R"
   site <- file.path(R.home("etc"), "Rprofile.site")
+  if (!is.null(site_profile) && !identical(site_profile, site)) return()
   if (!isTRUE(file.size(profile) > 0) || !isTRUE(file.size(site) > 0) ||
       dir.exists(profile) || dir.exists(site)) return()
   registration <- sprintf('source("%s", local = TRUE)', profile)
@@ -165,16 +166,21 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   if (normalizePath(profile, mustWork = TRUE) != profile) {
     stop("Refusing a redirected r-packages profile. Set R_PACKAGES_MODE=off to disable it.")
   }
-  unset <- is.na(Sys.getenv("RENV_PATHS_LIBRARY_ROOT", unset = NA_character_))
   source(profile, local = TRUE)
   # connect.sh links this storage directory into the workspace. Resolve only
   # that link so infrastructure checks still reject redirected children.
   storage <- "/r-packages/renv"
   root <- Sys.getenv("RENV_PATHS_LIBRARY_ROOT")
-  if (unset && startsWith(root, paste0(storage, "/library/")) &&
-      isTRUE(nzchar(Sys.readlink(storage), keepNA = TRUE))) {
-    Sys.setenv(RENV_PATHS_LIBRARY_ROOT = paste0(normalizePath(storage, mustWork = TRUE),
-                                                substring(root, nchar(storage) + 1L)))
+  if (!startsWith(root, paste0(storage, "/library/"))) return()
+  abi <- readLines(file.path(dirname(profile), "abi"), n = 1L)
+  if (!identical(root, file.path(storage, "library", abi))) return()
+  # renv canonicalises existing directories before the project checks run.
+  if (any(nzchar(Sys.readlink(c(dirname(root), root)), keepNA = TRUE), na.rm = TRUE)) {
+    stop("Unsafe linked project infrastructure path.")
+  }
+  if (isTRUE(nzchar(Sys.readlink(storage), keepNA = TRUE))) {
+    Sys.setenv(RENV_PATHS_LIBRARY_ROOT = file.path(normalizePath(storage, mustWork = TRUE),
+                                                   "library", abi))
   }
 }
 
@@ -186,7 +192,7 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   .site_paths(req$site)
   tools <- .libPaths()
   .libPaths(initial)
-  .r_packages()
+  .r_packages(req$site_profile)
   ambient <- .libPaths()
   .libPaths(c(tools, ambient))
   options(renv.config.auto.snapshot = FALSE,
