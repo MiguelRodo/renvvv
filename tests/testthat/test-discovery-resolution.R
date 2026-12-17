@@ -132,7 +132,7 @@ test_that("a worker solves shared dependencies before the caller reads an index"
     lockless <- renv3_populate(cold$project, ncpus = 1L,
                                extra = c("ddNeedsRenv", "ddIndependent"))
     expect_identical(lockless$status, "partial")
-    expect_identical(lockless$renv_pin$action, "blocked")
+    expect_identical(lockless$renv_pin$action, if (installed) "present" else "blocked")
     expect_true("pak" %in% lockless$effective_backends)
     expect_identical(.recovery_run_fixture(target, "ddIndependent"), "1.2.0")
     expect_false(dir.exists(file.path(target, "ddNeedsRenv")))
@@ -155,6 +155,50 @@ test_that("a worker solves shared dependencies before the caller reads an index"
     expect_identical(readLines(activate), "# existing project")
     expect_false(file.exists(file.path(cold$project, "renv.lock")))
   }
+
+  # A readable, compatible version can still fail the target namespace probe.
+  bad <- .recovery_sandbox()
+  dir.create(file.path(bad$project, "renv"))
+  writeLines("# existing project", file.path(bad$project, "renv/activate.R"))
+  target <- renv::paths$library(project = bad$project)
+  dir.create(target, recursive = TRUE)
+  utils::install.packages(file.path(contrib, "renv_1.2.0.tar.gz"), lib = target,
+                          repos = NULL, type = "source", quiet = TRUE)
+  runtime <- file.path(target, "renv")
+  unlink(file.path(runtime, "Meta", "nsInfo.rds"))
+  writeLines("import(renvvvNonexistentDependency)", file.path(runtime, "NAMESPACE"))
+  before <- tools::md5sum(file.path(runtime, c("DESCRIPTION", "NAMESPACE")))
+  expect_identical(.pkg_installed_version("renv", target), "1.2.0")
+  desc <- file.path(bad$project, "DESCRIPTION")
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: renv, ddIndependent"), desc)
+  for (request in c("cold", "mixed", "retained")) {
+    extra <- if (request == "mixed") "ddShared" else character()
+    direct <- renv3_populate(bad$project, ncpus = 1L, extra = extra)
+    if (request != "retained") {
+      expect_true("pak" %in% direct$effective_backends)
+      expect_identical(direct$renv_pin$action, "blocked")
+    }
+    expect_identical(direct$status, "partial")
+    expect_match(direct$scan$unresolved[["renv"]], "unusable")
+    expect_identical(.recovery_run_fixture(target, "ddIndependent"), "1.2.0")
+  }
+  unlink(desc)
+  indirect <- renv3_populate(bad$project, ncpus = 1L, extra = c("ddNeedsRenv", "ddIndependent"))
+  expect_identical(indirect$status, "partial")
+  expect_identical(indirect$renv_pin$action, "blocked")
+  expect_false(dir.exists(file.path(target, "ddNeedsRenv")))
+  independent <- renv3_populate(bad$project, ncpus = 1L, extra = "ddSuccess")
+  expect_identical(independent$status, "complete")
+  expect_identical(.recovery_run_fixture(target, "ddSuccess"), "1.2.0")
+  expect_identical(.recovery_run_fixture(target, "ddIndependent"), "1.2.0")
+  expect_identical(tools::md5sum(names(before)), before)
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: renv"), desc)
+  writeLines("malformed DCF", file.path(runtime, "DESCRIPTION"))
+  invalid <- renv3_populate(bad$project, ncpus = 1L)
+  expect_identical(invalid$status, "partial")
+  expect_match(invalid$scan$unresolved[["renv"]], "unusable")
+  expect_identical(readLines(file.path(runtime, "DESCRIPTION")), "malformed DCF")
+  expect_false(file.exists(file.path(bad$project, "renv.lock")))
 })
 
 test_that("a staged dependency cannot displace pins or bypass project constraints", {
