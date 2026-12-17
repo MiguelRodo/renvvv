@@ -490,7 +490,16 @@
     if (identical(rec$Source, "Bioconductor") && !settings$bioc) return(NA_character_)
     .policy_record_repository(rec, repositories, bioc, pak_channel)
   }, "")
+  pin_version <- lock$Packages[["renv"]]$Version
   pin <- .policy_project_renv(lock$Packages[["renv"]], library, repositories)
+  bootstrap <- attr(lock, "renvvv.bootstrap", exact = TRUE)
+  if (policy == "exact_or_newer" && !is.null(bootstrap) && !is.null(library) &&
+      !"renv" %in% names(lock$Packages) &&
+      identical(bootstrap$installed, .pkg_installed_version("renv", library)) &&
+      identical(bootstrap$path, normalizePath(file.path(library, "renv"), winslash = "/"))) {
+    pin <- bootstrap$path
+    pin_version <- bootstrap$installed
+  }
   binary_only <- names(repo_of)[names(repo_of) == "pak" & repo_of %in% pak_channel]
   pak_index <- NULL
   matches <- function(desc, pkg, path) {
@@ -500,7 +509,7 @@
   }
   deps <- lapply(records, .policy_deps)
   versions <- vapply(records, "[[", "", "Version")
-  if (!is.null(pin)) versions["renv"] <- lock$Packages[["renv"]]$Version
+  if (!is.null(pin)) versions["renv"] <- pin_version
   base <- .recovery_base_packages()
   local <- attr(lock, "renvvv.local", exact = TRUE)
   local_failures <- character()
@@ -534,7 +543,20 @@
     })
     pending <- pending[.order_by_deps(pending, stats::setNames(edges, names(records)))]
   }
+  progress <- .strategy_timer()
+  total <- length(pending)
+  verified <- 0L
+  acquiring <- FALSE
+  checking <- if (renv::config$cache.enabled()) "Checking installed packages and cache" else
+    "Checking installed packages"
+  report <- function(stage, force = FALSE) {
+    progress(stage, ". Pending ", length(pending), " of ", total,
+             ", installed ", sum(acquisition == "installed"), ", cache hits ", sum(acquisition == "cache"),
+             ", binary archives verified ", verified, ", source candidates ", sum(acquisition == "source"),
+             force = force)
+  }
   while (length(pending)) {
+    report(if (acquiring) "Checking local packages and acquiring binaries" else checking)
     pkg <- pending[[1L]]
     pending <- pending[-1L]
     rec <- records[[pkg]]
@@ -680,10 +702,15 @@
       candidate <- if (length(followup)) function(v) {
         !identical(v, rec$Version) && acceptable(v)
       } else acceptable
+      if (!acquiring) {
+        acquiring <- TRUE
+        progress("Acquiring and verifying binary archives", force = TRUE)
+      }
       archive <- .policy_binary(records[[pkg]], origin, selected, candidate, compatible, dir, bioc,
                                 repositories)
       if (is.null(archive) && !is.null(release)) stop("Rejected staged release for ", pkg)
       if (!is.null(archive)) {
+        verified <- verified + 1L
         desc <- archive$desc
         # A Repository record makes renv 1.3 resolve the URL again before
         # consulting Path. Use the verified local archive as the transport.
@@ -719,6 +746,7 @@
     binary_only <- names(records)
     acquisition[acquisition == "source"] <- "unknown"
   }
+  if (total) report("Candidate planning complete", force = TRUE)
   list(records = choices, requested = records, repositories = repositories,
        repo_of = repo_of, matches = matches, pin = pin, acquisition = acquisition, reuse = reuse,
        providers = rbind(providers$providers, pak_index$providers), policy = policy,

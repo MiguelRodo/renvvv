@@ -218,6 +218,7 @@ test_that("a verified external archive wins even if the locked source also exist
   lock$Bioconductor <- list(Version = "3.20")
   prior <- c(BioCsoft = "file:///unrelated")
   opt <- options(renv.bioconductor.version = "3.19", renv.bioconductor.repos = prior,
+                 renvvv.cli.progress = file.path(sb$root, "progress"),
                  renv.settings.bioconductor.version = "3.18",
                  renvvv.providers = function() renvvv_providers(
     repos = c(CRAN = source_url), profile = "custom",
@@ -228,6 +229,11 @@ test_that("a verified external archive wins even if the locked source also exist
                    binary_policy = "exact", details = TRUE)$packages[[1L]]
   }
   expect_identical(request(sb$library)$acquisition, "binary")
+  progress <- readLines(getOption("renvvv.cli.progress"))
+  expect_true(any(grepl("Loading binary provider index", progress)))
+  expect_true(any(grepl("Acquiring and verifying binary archives", progress)))
+  expect_true(any(grepl("binary archives verified 1", progress)))
+  expect_false(any(grepl("file://", progress)))
   expect_true(file.exists(file.path(sb$library, "testMirror/transport")))
   expect_identical(getOption("renv.bioconductor.version"), "3.19")
   expect_identical(getOption("renv.settings.bioconductor.version"), "3.18")
