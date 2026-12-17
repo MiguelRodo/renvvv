@@ -11,8 +11,8 @@
 # loaded the fixture in fresh sessions. Even one job uses a socket worker.
 # Dropping its second message reproduced the error after CMD INSTALL exited 0
 # and left the target empty. The original intermittent trigger remains unknown.
-# The trace prints raw logs from this synthetic package only. Paths and build
-# diagnostics are unredacted. Review before sharing and avoid real packages.
+# Only worker summaries use fixed labels. Ordinary R and renv console output
+# can include local paths. Use the synthetic package only.
 args <- commandArgs(TRUE)
 stopifnot(.Platform$OS.type == "windows", length(args) %in% 3:4, as.integer(args[3]) > 0,
           args[1] %in% c("direct", "wrapper"), args[2] %in% c("verbose", "default"))
@@ -30,19 +30,34 @@ if (length(args) == 4L) {
   # renv starts the worker with stdout and stderr discarded and removes its script.
   # Instrument just this process, immediately before it writes the script.
   ns <- asNamespace("renv")
+  launch <- as.list(body(ns$renv_graph_install_launch_socket))
+  write_script <- which(vapply(launch, identical, FALSE, quote(writeLines(deparse(code), con = script))))
   stopifnot(args[4] %in% c("trace", "disconnect"), packageVersion("renv") == "1.3.1",
-            identical(body(ns$renv_graph_install_launch_socket)[[7L]][[1L]], as.name("writeLines")))
+            length(write_script) == 1L)
   worker_log <- tempfile()
-  trace("renv_graph_install_launch_socket", where = ns, at = 7L, print = FALSE, tracer = quote({
+  trace("renv_graph_install_launch_socket", where = ns, at = write_script, print = FALSE, tracer = quote({
     code <- substitute({
       record <- function(...) cat(..., file = LOG, append = TRUE)
+      category <- function(lines) {
+        for (line in lines) {
+          if (grepl("socket|connection", line, ignore.case = TRUE)) return("connection")
+          if (grepl("compilation failed|fatal error:", line, ignore.case = TRUE)) return("compiler")
+          if (grepl("permission denied|access is denied", line, ignore.case = TRUE)) return("access")
+        }
+        "unknown"
+      }
       serialize <- function(object, connection) {
         # The first message identifies the package. The second carries the build result.
         if (!identical(object, "dcZAfter")) {
           status <- attr(object, "status")
           if (inherits(object, "error")) status <- NA_integer_ else if (is.null(status)) status <- 0L
           record("CMD INSTALL exit", status, "\n")
-          record(capture.output(dput(object)), sep = "\n")
+          lines <- if (inherits(object, "error")) conditionMessage(object) else object
+          if ("* DONE (dcZAfter)" %in% lines) {
+            record("Build completion marker present\n")
+          } else {
+            record("Build incomplete", category(lines), "\n")
+          }
           if (DROP && isTRUE(status == 0L)) {
             record("Simulating a lost worker reply\n")
             return(invisible(NULL))
@@ -52,8 +67,8 @@ if (length(args) == 4L) {
         record("Worker", Sys.getpid(), "serialized", length(object), "elements\n")
       }
       tryCatch(EXPR, error = function(e) {
-        record("Worker exception", conditionMessage(e), "\n")
-        stop(e)
+        record("Worker exception", category(conditionMessage(e)), "\n")
+        stop("Worker failed.")
       })
     }, list(EXPR = code, LOG = .GlobalEnv$worker_log, DROP = .GlobalEnv$args[4L] == "disconnect"))
   }))
@@ -96,7 +111,7 @@ probe <- function(i) {
     }
     TRUE
   }, error = function(e) {
-    message("Attempt ", i, " failed: ", conditionMessage(e))
+    message("Attempt ", i, " failed.")
     FALSE
   })
   status <- system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", "check.R", shQuote(lib)))
