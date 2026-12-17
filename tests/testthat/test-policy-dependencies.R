@@ -195,6 +195,37 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   expect_match(rows$dcPs$reason, "dcProcessx requires dcPs >= 1.9.3", fixed = TRUE)
   expect_identical(tools::md5sum(path), before)
 
+  # With package controls the first pass cannot cross a major by default.
+  # Only development discovery may use the project minimum to do so.
+  if ("limit" %in% names(formals(renv3_populate))) {
+    missing <- lock
+    missing$Packages <- list(dcPs = record("dcPs", "0.8.1"))
+    renv::lockfile_write(missing, path)
+    before <- tools::md5sum(path)
+    writeLines(c("Package: demo", "Version: 1.0", "Imports: dcPs (>= 1.9.3)"),
+               file.path(sb$project, "DESCRIPTION"))
+    lib <- tempfile(tmpdir = sb$root)
+    dir.create(lib)
+    suppressWarnings(renv3_restore(args_restore = list(project = sb$project, library = lib),
+                                  backend = "native", prefer_binaries = FALSE))
+    expect_false(dir.exists(file.path(lib, "dcPs")))
+    for (operation in list(renv3_populate, renv3_setup)) {
+      for (limit in list(NULL, "minor")) {
+        lib <- tempfile(tmpdir = sb$root)
+        dir.create(lib)
+        args <- list(project = sb$project, library = lib, prefer_binaries = FALSE, limit = limit)
+        if (identical(operation, renv3_setup)) args$snapshot <- FALSE
+        suppressWarnings(do.call(operation, args))
+        if (is.null(limit)) {
+          expect_identical(.recovery_run_fixture(lib, "dcPs"), "1.9.3")
+        } else {
+          expect_false(dir.exists(file.path(lib, "dcPs")))
+        }
+        expect_identical(tools::md5sum(path), before)
+      }
+    }
+  }
+
   # The exact prerequisite is cached too, but cannot satisfy the only client.
   cache <- file.path(renv::paths$cache(), "dcPs", "1.8.1", strrep("a", 32))
   dir.create(cache, recursive = TRUE)

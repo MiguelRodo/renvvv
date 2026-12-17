@@ -167,7 +167,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     pkg <- deps$package[i]
     if (pkg %in% requirements$remotes$held || !.upgradeable(lock$Packages[[pkg]])) next
     have <- .pkg_installed_version(pkg, args$library)
-    if (!is.na(have) && !.recovery_version_ok(have, deps$operator[i], deps$version[i])) {
+    if (is.na(have) || !.recovery_version_ok(have, deps$operator[i], deps$version[i])) {
       upgrades[[pkg]] <- .upgrade_bound(upgrades[[pkg]], list(
         package = pkg, client = "DESCRIPTION", operator = deps$operator[i], version = deps$version[i]))
     }
@@ -484,7 +484,7 @@ renvvv_restore_exact <- renv3_restore_exact
     }, which(required %in% setdiff(names(lock$Packages), "renv")))
     if (length(conflicts) && !remote && all(vapply(conflicts, function(i) {
       hard$operator[i] %in% c(">=", ">") && .upgradeable(lock$Packages[[required[i]]]) &&
-        !is.na(.pkg_installed_version(required[i], library)) && !required[i] %in% remotes$held
+        !required[i] %in% remotes$held
     }, FALSE))) {
       for (i in conflicts) {
         upgrades[[length(upgrades) + 1L]] <- list(

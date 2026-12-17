@@ -46,8 +46,9 @@
 .upgrade_bound <- function(bound, request) {
   requests <- .upgrade_requests(bound)
   requests[[request$client]] <- request
-  cmp <- if (is.null(bound)) 1L else utils::compareVersion(request$version, bound$version)
-  if (cmp > 0L || (cmp == 0L && request$operator == ">" && bound$operator == ">=")) {
+  # Numeric version equality includes trailing zeros. Only a strict floor wins ties.
+  wins_tie <- request$operator == ">" && identical(bound$operator, ">=")
+  if (is.null(bound) || .recovery_version_ok(request$version, if (wins_tie) ">=" else ">", bound$version)) {
     request$constraints <- bound$constraints
     bound <- request
   }
