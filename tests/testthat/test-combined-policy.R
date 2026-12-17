@@ -75,3 +75,67 @@ test_that("only a repair in the restore target clears an outstanding request", {
   update <- phase("updated")
   expect_identical(run()$status, "complete")
 })
+
+test_that("combined preflight and execution respect each project's saved profile", {
+  skip_on_cran()
+  skip_if_not(all(c("strict", "retry") %in% names(formals(renv::restore))))
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  old <- options(renvvv.provision_renv = FALSE, renv.config.pak.enabled = FALSE,
+                 repos = c(CRAN = fx$repo), renv.config.repos.override = fx$repo)
+  previous <- Sys.getenv("RENV_PROFILE", unset = NA)
+  on.exit({
+    options(old)
+    if (is.na(previous)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = previous)
+  })
+  other <- file.path(sb$root, "update")
+  dir.create(other)
+  write_lock <- function(project, packages) {
+    path <- renv::paths$lockfile(project = project)
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+    lock <- fx$cases$consistent
+    lock$Packages <- lock$Packages[packages]
+    renv::lockfile_write(lock, path)
+    path
+  }
+  Sys.setenv(RENV_PROFILE = "default")
+  restore <- write_lock(sb$project, "dcABefore")
+  main <- write_lock(other, "dcZAfter")
+  first <- renv::paths$library(project = sb$project)
+  root <- renv::paths$library(project = other)
+  Sys.setenv(RENV_PROFILE = "dev")
+  dev <- write_lock(other, c("dcABefore", "dcZAfter"))
+  library <- renv::paths$library(project = other)
+  writeLines("dev", file.path(other, "renv/profile"))
+  writeLines('{"profiles":{"dev":{"skip":["dcZAfter"]}}}', file.path(other, "renvvv.json"))
+  before <- tools::md5sum(c(restore, main, dev))
+  Sys.unsetenv("RENV_PROFILE")
+  run <- function(...) {
+    renv3_restore_and_update(args_restore = list(project = sb$project, ...),
+                             args_update = list(project = other), backend = "native",
+                             prefer_binaries = FALSE, details = TRUE)
+  }
+  expect_error(run(library = dirname(dev)), "target library must not contain")
+  dir.create(library, recursive = TRUE)
+  unsafe <- file.path(library, "restore.lock")
+  file.copy(restore, unsafe)
+  expect_error(run(lockfile = unsafe), "target library must not contain")
+  unlink(unsafe)
+  expect_false(dir.exists(first))
+  expect_true(is.na(Sys.getenv("RENV_PROFILE", unset = NA)))
+
+  result <- run()
+  expect_true(is.na(Sys.getenv("RENV_PROFILE", unset = NA)))
+  expect_identical(.recovery_run_fixture(first, "dcABefore"), "1.0.0")
+  expect_identical(.recovery_run_fixture(library, "dcABefore"), "1.0.0")
+  rows <- result$phases$update$packages
+  expect_identical(Filter(function(x) x$package == "dcZAfter", rows)[[1]]$outcome, "skipped")
+  expect_false(dir.exists(file.path(library, "dcZAfter")))
+  expect_false(dir.exists(root))
+
+  Sys.setenv(RENV_PROFILE = "default")
+  run()
+  expect_identical(Sys.getenv("RENV_PROFILE"), "default")
+  expect_identical(.recovery_run_fixture(root, "dcZAfter"), "1.0.0")
+  expect_identical(tools::md5sum(c(restore, main, dev)), before)
+})
