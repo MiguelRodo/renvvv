@@ -154,7 +154,9 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     ))
     if (!is.null(worker)) {
       backend <- "native"
-      plan$records <- .scan_staged(stage, plan, lock, args$library)
+      if (!isTRUE(worker$pin_rollback)) {
+        plan$records <- .scan_staged(stage, plan, lock, args$library)
+      }
       if (!length(plan$records)) {
         .strategy("Checking incomplete or incompatible worker results with native discovery.")
       }
@@ -169,8 +171,8 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     if (pkg %in% requirements$remotes$held || !.upgradeable(lock$Packages[[pkg]])) next
     have <- .pkg_installed_version(pkg, args$library)
     if (!is.na(have) && !.recovery_version_ok(have, deps$operator[i], deps$version[i])) {
-      upgrades[[pkg]] <- list(package = pkg, client = "DESCRIPTION",
-                              operator = deps$operator[i], version = deps$version[i])
+      upgrades[[pkg]] <- .upgrade_bound(upgrades[[pkg]], list(
+        package = pkg, client = "DESCRIPTION", operator = deps$operator[i], version = deps$version[i]))
     }
   }
   if (length(extra$records) || length(upgrades)) {
@@ -489,8 +491,9 @@ renvvv_restore_exact <- renv3_restore_exact
         !is.na(.pkg_installed_version(required[i], library)) && !required[i] %in% remotes$held
     }, FALSE))) {
       for (i in conflicts) {
-        upgrades[[required[i]]] <- list(package = required[i], client = pkg, candidate = version,
-                                         operator = hard$operator[i], version = hard$version[i])
+        upgrades[[length(upgrades) + 1L]] <- list(
+          package = required[i], client = pkg, candidate = version,
+          operator = hard$operator[i], version = hard$version[i])
       }
     } else if (length(conflicts)) {
       if (any(required[conflicts] %in% remotes$held)) blocked <- union(blocked, pkg)
@@ -512,7 +515,11 @@ renvvv_restore_exact <- renv3_restore_exact
     records[clients] <- NULL
   }
   result <- finish(records)
-  result$upgrades <- Filter(function(bound) bound$client %in% names(records), upgrades)
+  for (request in upgrades) {
+    if (!request$client %in% names(records)) next
+    pkg <- request$package
+    result$upgrades[[pkg]] <- .upgrade_bound(result$upgrades[[pkg]], request)
+  }
   result
 }
 
