@@ -228,7 +228,9 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     }
     attr(args$lockfile, "renvvv.population") <- list(pin = pin, attempts = worker$attempt_log)
     # A selected client can introduce another minimum during planning.
-    attr(args$lockfile, "renvvv.discovery") <- list(roots = names(extra$records), constraints = deps)
+    attr(args$lockfile, "renvvv.discovery") <- list(
+      roots = names(extra$records), constraints = deps,
+      restored = setdiff(restored, requirements$remotes$held))
     attr(args$lockfile, "renvvv.upgrades") <- upgrades
     additions <- renvvv_restore(
       args_restore = args, binary_policy = "exact_or_newer",

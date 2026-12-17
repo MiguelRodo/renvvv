@@ -298,22 +298,27 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
 
   pair <- lock
   pair$Packages <- pair$Packages[c("dcProcessx", "dcPs")]
-  renv::lockfile_write(pair, path)
-  before <- tools::md5sum(path)
-  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcProcessx (>= 3.9.0)"),
-             file.path(sb$project, "DESCRIPTION"))
-  lib <- prepare()
-  expect_true(file.copy("exact/dcProcessx", lib, recursive = TRUE))
-  nested <- renv3_populate(sb$project, lib, prefer_binaries = FALSE)
-  rows <- stats::setNames(nested$packages, vapply(nested$packages, `[[`, "", "package"))
-  for (pkg in names(pair$Packages)) {
-    expect_identical(.recovery_run_fixture(lib, pkg), expected[[pkg]])
-    expect_identical(rows[[pkg]]$actual_version, expected[[pkg]])
-    expect_identical(rows[[pkg]]$outcome, "substituted")
+  original <- pair$Packages
+  pair$Packages$dcProcessx$Requirements <- NULL
+  for (records in list(pair$Packages, rev(pair$Packages), original)) {
+    pair$Packages <- records
+    renv::lockfile_write(pair, path)
+    before <- tools::md5sum(path)
+    writeLines(c("Package: demo", "Version: 1.0", "Imports: dcProcessx (>= 3.9.0)"),
+               file.path(sb$project, "DESCRIPTION"))
+    lib <- prepare()
+    expect_true(file.copy("exact/dcProcessx", lib, recursive = TRUE))
+    nested <- renv3_populate(sb$project, lib, prefer_binaries = FALSE)
+    rows <- stats::setNames(nested$packages, vapply(nested$packages, `[[`, "", "package"))
+    for (pkg in names(pair$Packages)) {
+      expect_identical(.recovery_run_fixture(lib, pkg), expected[[pkg]])
+      expect_identical(rows[[pkg]]$actual_version, expected[[pkg]])
+      expect_identical(rows[[pkg]]$outcome, "substituted")
+    }
+    expect_match(rows$dcProcessx$reason, "DESCRIPTION requires dcProcessx >= 3.9.0", fixed = TRUE)
+    expect_match(rows$dcPs$reason, "dcProcessx requires dcPs >= 1.9.3", fixed = TRUE)
+    expect_identical(tools::md5sum(path), before)
   }
-  expect_match(rows$dcProcessx$reason, "DESCRIPTION requires dcProcessx >= 3.9.0", fixed = TRUE)
-  expect_match(rows$dcPs$reason, "dcProcessx requires dcPs >= 1.9.3", fixed = TRUE)
-  expect_identical(tools::md5sum(path), before)
 
   writeLines(c("Package: demo", "Version: 1.0",
                "Imports: dcProcessx (>= 3.9.0), dcPs (< 1.9.3)"),
@@ -406,6 +411,27 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
     expect_false(dir.exists(file.path(lib, "dcBad")))
     expect_identical(.recovery_run_fixture(lib, "dcProcessx"), "3.9.0")
     expect_identical(.recovery_run_fixture(lib, "dcPs"), "1.9.3")
+  }
+
+  if (nzchar(Sys.which("git")) && "enrich" %in% names(formals(renv::record))) {
+    remote <- .recovery_git_fixture(imports = "dcPs (>= 3.0.0)", namespace = "import(dcPs)")
+    remote$advance()
+    renv::lockfile_write(reduced, path)
+    before <- tools::md5sum(path)
+    for (imports in c("dcProcessx, dcRemote", "dcRemote, dcProcessx")) {
+      writeLines(c("Package: demo", "Version: 1.0", paste("Imports:", imports),
+                   paste0("Remotes: dcRemote=git::", remote$url, "@", remote$first)),
+                 file.path(sb$project, "DESCRIPTION"))
+      lib <- prepare()
+      shared <- suppressWarnings(renv3_populate(sb$project, lib, prefer_binaries = FALSE))
+      rows <- stats::setNames(shared$packages, vapply(shared$packages, `[[`, "", "package"))
+      expect_identical(rows$dcRemote$outcome, "dependency_blocked")
+      expect_identical(rows$dcRemote$recovery$blocked_by, "dcPs")
+      expect_false(dir.exists(file.path(lib, "dcRemote")))
+      expect_identical(.recovery_run_fixture(lib, "dcProcessx"), "3.9.0")
+      expect_identical(.recovery_run_fixture(lib, "dcPs"), "1.9.3")
+      expect_identical(tools::md5sum(path), before)
+    }
   }
 })
 
