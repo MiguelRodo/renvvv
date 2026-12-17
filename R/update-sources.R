@@ -162,8 +162,12 @@
   # A different ref spelling needs the exact locked commit.
   if (!pinned) return(FALSE)
   if (identical(ref, "HEAD")) {
-    return(.update_scalar(d$RemoteRef, "^[A-Za-z0-9_][A-Za-z0-9_./-]*$") &&
-             !grepl("^refs/|^[[:xdigit:]]{7,40}$", d$RemoteRef))
+    if (!.update_scalar(d$RemoteRef, "^[A-Za-z0-9_][A-Za-z0-9_./-]*$") ||
+        grepl("^refs/|^[[:xdigit:]]{7,40}$", d$RemoteRef)) return(FALSE)
+    if (!.update_enterprise(record)) return(TRUE)
+    # A default branch reported by the API must also be unambiguous in Git.
+    record$RemoteRef <- d$RemoteRef
+    return(identical(.update_git_tip(record, branch_only = TRUE), record$RemoteSha))
   }
   .update_scalar(ref, "^[[:xdigit:]]{7,39}$") && startsWith(d$RemoteSha, ref) &&
     identical(d$RemoteRef, d$RemoteSha)
@@ -241,14 +245,6 @@
     d <- as.list(read.dcf(path)[1L, ])
     if (!.update_github_record_matches(record, d, installed = TRUE) || !is.null(d$RemoteUrl)) {
       return("installed GitHub location or ref does not match the lock")
-    }
-    # Native update queries the installed branch, even when the lock says HEAD.
-    if (identical(record$RemoteRef, "HEAD") && !identical(d$RemoteRef, "HEAD")) {
-      record$RemoteRef <- d$RemoteRef
-      if (!identical(.update_git_tip(record, branch_only = TRUE), record$RemoteSha)) {
-        return("cannot verify the installed default branch at the locked commit")
-      }
-      return(NULL)
     }
   }
   if (grepl("^refs/", record$RemoteRef) && !grepl("^refs/(heads|tags)/.", record$RemoteRef)) {
