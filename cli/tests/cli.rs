@@ -534,7 +534,7 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
         assert_eq!(row("cliExact")["actual_version"], "1.2.3");
         assert_eq!(row("cliBlocked")["recovery"]["blocked_by"], "cliMissing");
         assert_eq!(
-            log.contains("checking compatible newer versions for 3 unresolved"),
+            log.contains("Checking compatible newer versions and required prerequisites for 3 unresolved"),
             !strict,
             "{log}"
         );
