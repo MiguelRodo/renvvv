@@ -483,19 +483,27 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
             .env("RENVVV_TOOL_DIR", &engine);
         cmd
     };
-    let forced = json(
-        eligible()
-            .env("RENV_CACHE_VERSION", "v99")
-            .args(["prewarm", "--backend", "pak"]),
-        "error",
-    );
-    assert!(
-        forced["message"]
-            .as_str()
-            .unwrap()
-            .contains("cache version"),
-        "{forced}"
-    );
+    for args in [
+        &["prewarm"][..],
+        &["install", "cliFixture"],
+        &["restore"],
+        &["update"],
+    ] {
+        let forced = json(
+            eligible()
+                .env("RENV_CACHE_VERSION", "v99")
+                .args(args)
+                .args(["--backend", "pak"]),
+            "error",
+        );
+        assert!(
+            forced["message"]
+                .as_str()
+                .unwrap()
+                .contains("cache version"),
+            "{args:?} {forced}"
+        );
+    }
     let prewarm = json(
         eligible().env("RENV_CACHE_VERSION", "v99").arg("prewarm"),
         "complete",

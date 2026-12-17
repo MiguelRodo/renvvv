@@ -251,10 +251,10 @@
     }
     NULL
   }
-  if (operation %in% c("prewarm", "update", "restore_and_update")) {
-    reason <- .backend_session_reason(env$prefer_binaries)
-    if (!is.null(reason)) return(give_up(reason))
-  }
+  # Every isolated operation loses session-only settings, including an
+  # explicitly requested pak worker. The in-session route returned above.
+  reason <- .backend_session_reason(env$prefer_binaries)
+  if (!is.null(reason)) return(give_up(reason))
   if (.cache_site_policy()) return(give_up("the worker cannot preserve site cache ownership or permissions"))
   if (is.null(args)) {
     fun <- get(paste0("renvvv_", operation))
