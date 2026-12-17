@@ -26,6 +26,13 @@ test_that("managed snapshots use required system recommendations after the proje
   expect_identical(first$packages$MASS$Version, version)
   expect_identical(first$locations$MASS$library, .Library)
   expect_false(dir.exists(file.path(lib, "MASS")))
+  # Keep snapshot queries local while modelling a lock from a known CRAN mirror.
+  mark_cran <- function() {
+    lock <- renv::lockfile_read(first$lockfile)
+    lock$R$Repositories <- list(CRAN = "https://cloud.r-project.org")
+    renv::lockfile_write(lock, first$lockfile)
+  }
+  mark_cran()
   pin <- strrep("a", 40L)
   dir.create(file.path(lib, "client"))
   writeLines(c("Package: client", "Version: 1.0", "Imports: MASS", "RemoteType: github",
@@ -37,12 +44,14 @@ test_that("managed snapshots use required system recommendations after the proje
   expect_identical(second$packages$MASS, first$packages$MASS)
   expect_identical(second$packages$client$RemoteSha, pin)
   renv::settings$snapshot.type("all", project = sb$project)
+  mark_cran()
   all <- renv3_snapshot(sb$project)
   expect_setequal(names(all$packages), c("client", "MASS"))
   expect_identical(all$packages$client, second$packages$client)
   expect_length(list.files(sb$project, "^renv-incomplete-"), 0L)
 
   renv::settings$snapshot.type("explicit", project = sb$project)
+  mark_cran()
   before <- tools::md5sum(first$lockfile)
   restricted <- renv3_snapshot(sb$project, library = lib)
   expect_identical(restricted$status, "partial")
@@ -62,6 +71,15 @@ test_that("managed snapshots use required system recommendations after the proje
     expect_identical(tools::md5sum(first$lockfile), before)
   }
   imports("MASS")
+  private <- renv::lockfile_read(first$lockfile)
+  private$R$Repositories <- list(MyOrg = "https://packages.example.org")
+  private$Packages$MASS$Repository <- "MyOrg"
+  renv::lockfile_write(private, first$lockfile)
+  before <- tools::md5sum(first$lockfile)
+  protected <- renv3_snapshot(sb$project)
+  expect_true("MASS" %in% names(protected$omitted))
+  expect_identical(tools::md5sum(first$lockfile), before)
+
   dir.create(file.path(lib, "MASS"))
   writeLines(c("Package: MASS", "Version: 88.1", "Repository: CRAN"), file.path(lib, "MASS", "DESCRIPTION"))
   local <- renv3_snapshot(sb$project)
