@@ -142,7 +142,9 @@ test_that("explicit setup requires a tool's recommended dependency in the target
   renv::settings$snapshot.type("all", project = sb$project)
   utils::install.packages("dcStay", lib = sb$library, repos = repos, type = "source", quiet = TRUE)
   desc <- file.path(sb$library, "dcStay", "DESCRIPTION")
-  write.dcf(cbind(read.dcf(desc), Imports = "MASS"), desc)
+  metadata <- cbind(read.dcf(desc), Imports = "MASS")
+  write.dcf(metadata, desc)
+  expect_identical(.recovery_dep_names(dirname(desc)), "MASS")
   expect_identical(.recovery_run_fixture(sb$library, "dcStay"), "1.0.0")
   for (present in c(FALSE, TRUE)) {
     if (present) stopifnot(file.copy(file.path(.Library, "MASS"), sb$library, recursive = TRUE))
