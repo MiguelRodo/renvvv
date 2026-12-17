@@ -61,6 +61,9 @@ test_that("named private Git dependencies are isolated from repository namesakes
     expect_false(any(dir.exists(file.path(run$library, c("dcDep", "dcRight", "dcABefore")))))
     desc <- read.dcf(file.path(run$library, "dcProbe", "DESCRIPTION"))[1L, ]
     expect_false("dcProbe" %in% names(run$phases$verify$unresolved))
+    expect_identical(run$phases$verify$reused, 3L)
+    expect_null(attr(pop, "target_checks"))
+    expect_gt(pop$timings$verification, 0)
     expect_identical(unname(desc["RemoteSha"]), sha)
     expect_identical(unname(desc["RemoteUrl"]), url)
     expect_identical(unname(desc["RemoteSubdir"]), "dcProbe")

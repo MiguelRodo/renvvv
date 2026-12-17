@@ -33,9 +33,6 @@ test_that("setup reuses published probes only through read-only discovery", {
                    packages = names(lock$Packages))
   verify <- function(phases = run$phases) .setup_verify(phases, sb$library, requirements, evidence)
   expect_identical(verify(c(run$phases, list(update = list())))$reused, 0L)
-  populated <- run$phases
-  populated$populate$scan$planned <- "dcNew"
-  expect_identical(verify(populated)$reused, 0L)
   path <- file.path(sb$library, "dcDep", "DESCRIPTION")
   cat("RemoteSha: changed\n", file = path, append = TRUE)
   calls <- character()

@@ -79,19 +79,15 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   }
   lock <- if (file.exists(path)) .restore_repositories(renv::lockfile_read(path))
   requirements <- .populate_requirements(project, lock, dev, resolve_remotes = !is.null(lock))
-  evidence <- NULL
+  verify_opts <- options(renvvv.setup.verify = !update)
+  on.exit(options(verify_opts), add = TRUE)
   if (!is.null(lock)) {
     # A locked runtime dependency on renv must be met by the project, never by the worker.
     pin <- .populate_renv(lock, library, project, project_requires = requirements$renv)
     .strategy("Restoring locked packages. Only unresolved requests may use compatible newer versions.")
-    verify_opts <- options(renvvv.setup.verify = !update)
-    phases$restore <- tryCatch(
-      renv3_restore(args_restore = target, skip = c("renv", requirements$remotes$held),
-                    details = TRUE, prefer_binaries = prefer_binaries, ncpus = ncpus),
-      finally = options(verify_opts)
-    )
-    evidence <- attr(phases$restore, "target_checks")
-    attr(phases$restore, "target_checks") <- NULL
+    phases$restore <- renv3_restore(args_restore = target, skip = c("renv", requirements$remotes$held),
+                                   details = TRUE,
+                                   prefer_binaries = prefer_binaries, ncpus = ncpus)
     if (!is.null(pin)) phases$restore$renv_pin <- pin
     if (isTRUE(pin$native_attempted)) {
       phases$restore$effective_backends <- I(union("renv", phases$restore$effective_backends))
@@ -109,6 +105,14 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     phases$populate <- renv3_populate(project, prefer_binaries = prefer_binaries, ncpus = ncpus,
                                       dev = dev, extra = extra)
     phases$populate$operation <- "populate"
+  }
+  evidence <- attr(phases$populate, "target_checks")
+  attr(phases$populate, "target_checks") <- NULL
+  if (!is.null(phases$restore)) {
+    if (!length(phases$populate$scan$planned) && !length(phases$populate$packages)) {
+      evidence <- attr(phases$restore, "target_checks")
+    }
+    attr(phases$restore, "target_checks") <- NULL
   }
   if (update) {
     .strategy("Updating project packages without changing the renv pin or taking a snapshot.")
@@ -197,7 +201,6 @@ renvvv_setup <- renv3_setup
   progress <- .strategy_timer()
   reusable <- character()
   if (!is.null(evidence$identity) && is.null(phases$update) &&
-      !length(phases$populate$scan$planned) && !length(phases$populate$packages) &&
       identical(evidence$identity, .setup_identity(library, base))) {
     reusable <- evidence$packages
   }
