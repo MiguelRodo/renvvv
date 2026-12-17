@@ -1934,6 +1934,29 @@
     paste0(paste(utils::head(items, 4L), collapse = ", "),
            if (length(items) > 4L) paste0(" and ", length(items) - 4L, " more"))
   }
+  verified <- names(run$outcomes)[run$outcomes %in% c("exact", "substituted")]
+  for (pkg in intersect(verified, names(run$upgrades))) {
+    row <- run$rows[[pkg]]
+    bound <- run$upgrades[[pkg]]
+    # The client that first raised a shared minimum may have failed to load.
+    if (length(bound$requests) > 1L) {
+      clients <- Filter(function(request) {
+        identical(request$client, "DESCRIPTION") ||
+          (request$client %in% verified &&
+           identical(run$rows[[request$client]]$version, request$candidate))
+      }, bound$requests)
+      if (length(clients)) {
+        repair <- Reduce(.upgrade_bound, clients, init = NULL)
+        repair$before <- bound$before
+        run$upgrades[[pkg]] <- bound <- repair
+      }
+    }
+    if (run$outcomes[[pkg]] == "exact" && identical(row$publication, "replaced") &&
+        !is.na(bound$before)) {
+      .strategy("Repaired ", pkg, " ", bound$before, " -> ", row$version, " (",
+                bound$client, " requires ", pkg, " ", bound$operator, " ", bound$version, ").")
+    }
+  }
   changed <- names(outcomes)[outcomes == "substituted"]
   if (length(changed) && !.strategy_quiet()) {
     changes <- vapply(changed, function(pkg) {
