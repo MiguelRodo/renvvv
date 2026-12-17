@@ -133,6 +133,66 @@ renv::install(c("callr", "fs", "jsonlite", "pak"), prompt = FALSE, lock = FALSE)
 For Bioconductor release migration, add `"BiocManager"` to the package
 list in the command you use.
 
+## Inspect package policy (development version)
+
+`renvvv::renv3_policy()` resolves package rules without reading or changing
+the lockfile or installing packages. This development API is separate from
+the v0.16.0 release. A policy preview alone does not enforce constraints.
+
+renv's `ignored.packages` setting concerns dependency discovery. To express
+per-operation skips, hard pins and movement limits, put an optional
+`renvvv.json` beside the project root's `renv.lock`. Keep credentials out
+of source URLs. Only file-based configuration requires jsonlite.
+
+```json
+{
+  "pins": {
+    "surveyData": {
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "source": {
+        "Source": "GitHub", "RemoteHost": "api.github.com",
+        "RemoteUsername": "example", "RemoteRepo": "surveyData"
+      }
+    }
+  },
+  "operations": {"update": {"skip": ["surveyData"]}},
+  "profiles": {
+    "analysis": {"limits": {"model": "patch"}},
+    "ci": {"operations": {"restore": {"packages": []}}}
+  }
+}
+```
+
+```r
+renvvv::renv3_policy(operation = c("setup", "update"), profile = "analysis")
+renvvv::renv3_policy(profile = "ci")$packages  # character(0)
+```
+
+Root fields apply first, followed by operation, profile and profile-specific
+operation fields. Within each level of setup, the phase overrides setup.
+The same sequence then applies to the one-off `policy` list, followed by
+direct arguments. Inspect `sources` to see which layers contributed.
+
+Omit `packages` to inherit the selection (initially all). An empty array
+selects no roots. `exclude` removes roots that may still be dependencies.
+`skip` protects a package even as a dependency. An existing compatible copy
+can still satisfy a requirement. Later selections and exclusions replace
+earlier ones. Hard skips accumulate and conflicting pins are errors.
+
+Movement limits are `exact`, `patch`, `minor` and `major`. Defaults are
+minor for ordinary setup, population and restoration, major for updates.
+Only implicit defaults allow exceptions for required dependencies.
+Explicit caps may tighten and strict mode forces exact movement. Use
+`pins` to combine a lock-based `exact` requirement with explicit `version`,
+`source`, `commit` or `sha256` constraints. Explicit identities can be
+specified before a lock exists. Execution needs evidence for each pin.
+
+For [projr integration](https://github.com/SATVILab/projr/issues/1529),
+pass the package rules from `settings.r.packages` as the one-off `policy`
+list after projr merges its settings. Keep tool selection, target library
+and failure handling separate. The same rules apply to standalone and
+build calls. A backend must support the requested constraints before use.
+
 ## Restore from the terminal
 
 With the [renv3 CLI](https://github.com/MiguelRodo/renvvv/tree/main/cli)
