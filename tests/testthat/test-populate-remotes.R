@@ -108,7 +108,8 @@ test_that("named private Git dependencies are isolated from repository namesakes
   }
 
   # Only the client is requested. Its private dependency has a public namesake.
-  unlink(file.path(sb$project, "DESCRIPTION"))
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcProbeUser"),
+             file.path(sb$project, "DESCRIPTION"))
   lock$Packages <- list(dcProbe = saved, dcABefore = fx$cases$consistent$Packages$dcABefore)
   renv::lockfile_write(lock, path)
   before <- tools::md5sum(path)
@@ -278,4 +279,30 @@ test_that("init and unlocked population discover Remotes dependencies only throu
     expect_identical(unname(desc[1L, "RemoteRepos"]), fx$repo)
     if (locked) expect_identical(tools::md5sum(path), before) else expect_false(file.exists(path))
   }
+})
+
+test_that("population reports locked remote conflicts only for reached dependencies", {
+  skip_on_cran()
+  skip_if_not("strict" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  lock <- .recovery_fixture()$cases$policy
+  lock$Packages <- lock$Packages[c("dcProbe", "dcDep", "dcRight")]
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcProbe, dcDep",
+               "Remotes: dcProbe=team/private, dcDep=team/other"),
+             file.path(sb$project, "DESCRIPTION"))
+  populate <- function(roots) {
+    renv3_populate(sb$project, sb$library, lock, packages = roots, prefer_binaries = FALSE)
+  }
+  empty <- populate(character())
+  expect_identical(empty$status, "complete")
+  expect_length(empty$packages, 0L)
+  expect_length(empty$scan$unresolved, 0L)
+  run <- populate(c("dcProbeUser", "dcABefore"))
+  expect_identical(run$status, "partial")
+  expect_setequal(names(run$scan$unresolved), c("dcProbe", "dcProbeUser"))
+  rows <- stats::setNames(run$packages, vapply(run$packages, `[[`, "", "package"))
+  expect_identical(rows$dcProbe$outcome, "failed")
+  expect_identical(rows$dcProbeUser$outcome, "dependency_blocked")
+  expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+  expect_false(any(dir.exists(file.path(sb$library, c("dcProbe", "dcProbeUser", "dcDep", "dcRight")))))
 })
