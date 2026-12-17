@@ -401,7 +401,8 @@
   file <- file.path(path, "DESCRIPTION")
   if (!file.exists(file)) return(NULL)
   desc <- tryCatch(read.dcf(file)[1L, ], error = function(e) NULL)
-  if (!identical(unname(desc["Version"]), record$Version)) return(NULL)
+  if (!identical(unname(desc["Version"]), record$Version) ||
+      !.policy_pin_matches(record, desc, path)) return(NULL)
   url <- .policy_record_repository(record, repositories)
   local <- attr(record, "renvvv.pin_repos", exact = TRUE)
   if (is.na(url) && length(local)) url <- .policy_record_repository(record, local)

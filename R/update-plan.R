@@ -135,7 +135,16 @@
     is.na(current[pkg]) || utils::compareVersion(current[pkg], source[pkg, "Version"]) < 0L
   }, setdiff(candidates, skip))
   held <- policy_failures <- list()
-  for (pkg in updates) {
+  # Missing index rows can otherwise fall through to a fresh installer lookup.
+  review <- union(updates, setdiff(plain, candidates))
+  for (pkg in intersect(review, names(rules$identities))) {
+    origin <- rules$identities[[pkg]]$origin
+    if (!is.null(origin) && (!pkg %in% candidates || !"Repository" %in% colnames(source) ||
+        !isTRUE(source[pkg, "Repository"] == utils::contrib.url(origin, type = "source")))) {
+      held[[pkg]] <- policy_failures[[pkg]] <- "Candidate repository does not verify the source pin."
+    }
+  }
+  for (pkg in setdiff(updates, names(held))) {
     rec <- records[[pkg]]
     if (is.null(rec)) rec <- list(Package = pkg)
     if (!.policy_allows(rec, source[pkg, "Version"])) {

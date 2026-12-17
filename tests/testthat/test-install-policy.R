@@ -43,6 +43,22 @@ test_that("explicit install roots and repositories override saved selections but
   args <- list(project = sb$project, library = sb$library, repos = selected)
   pins <- list(dcMirror = list(source = "locked"))
   expect_error(renv3_install(pkg, args_install = args, pins = pins), "source pin")
+  preview <- renv3_update(args_update = args, pins = pins, backend = "native", check = TRUE)
+  expect_identical(preview$packages[[1L]]$outcome, "held_back")
+  expect_match(preview$packages[[1L]]$reason, "source pin")
+  update <- renv3_update(args_update = args, pins = pins, backend = "native", details = TRUE)
+  expect_identical(update$attempts, 0L)
+  expect_identical(update$policy_compliance, "violated")
+  unavailable <- testthat::with_mocked_bindings(
+    renv3_update(args_update = args, pins = pins, backend = "native", details = TRUE),
+    .update_index = function(...) NULL
+  )
+  expect_identical(unavailable$attempts, 0L)
+  expect_length(list.files(sb$library), 0L)
+  allowed <- args
+  allowed$repos <- locked
+  preview <- renv3_update(args_update = allowed, pins = pins, backend = "native", check = TRUE)
+  expect_identical(preview$packages[[1L]]$outcome, "would_install")
   downloads <- 0L
   expect_error(testthat::with_mocked_bindings(
     renv3_restore(args_restore = args, pins = pins, backend = "native", prefer_binaries = FALSE),

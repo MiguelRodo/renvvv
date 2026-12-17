@@ -54,7 +54,15 @@ test_that("population privately copies the exact cached renv pin for a runtime d
   expect_identical(strict$renv_pin$action, "blocked")
   expect_true("renv" %in% strict$packages[[1L]]$recovery$blocked_by)
   expect_false(dir.exists(file.path(sb$library, "renv")))
-  result <- renv3_populate(sb$project, sb$library, prefer_binaries = FALSE, scan = FALSE)
+  populate <- function(commit) {
+    renv3_populate(sb$project, sb$library, prefer_binaries = FALSE, scan = FALSE,
+                   pins = list(renv = list(commit = commit)))
+  }
+  conflict <- populate(strrep("c", 40L))
+  expect_identical(conflict$renv_pin$action, "blocked")
+  expect_false(conflict$renv_pin$native_attempted)
+  expect_length(list.files(sb$library, all.files = TRUE, no.. = TRUE), 0L)
+  result <- populate(pin$RemoteSha)
   expect_identical(result$renv_pin$action, "copied")
   expect_false(result$renv_pin$native_attempted)
   expect_identical(result$renv_pin$dependents, "pinClient")
@@ -62,6 +70,27 @@ test_that("population privately copies the exact cached renv pin for a runtime d
   expect_identical(.recovery_run_fixture(sb$library, "pinClient"), pin$Version)
   expect_identical(tools::md5sum(c(path, desc)), before)
   expect_identical(.populate_renv(lock, sb$library, sb$project)$action, "present")
+  # A newly selected root reaches a locked client through Imports alone.
+  dir.create("pinRoot/R", recursive = TRUE)
+  writeLines(c("Package: pinRoot", "Version: 1.0.0", "Title: Root",
+               "Description: Use the locked client.", "Imports: pinClient",
+               "Author: Test", "Maintainer: Test <test@example.invalid>", "License: MIT"),
+             "pinRoot/DESCRIPTION")
+  writeLines("export(fixture)", "pinRoot/NAMESPACE")
+  writeLines("fixture <- function() pinClient::fixture()", "pinRoot/R/f.R")
+  utils::tar(file.path(repo, "pinRoot_1.0.0.tar.gz"), "pinRoot", compression = "gzip", tar = "internal")
+  tools::write_PACKAGES(repo, type = "source")
+  scoped <- lock
+  scoped$R$Repositories$CRAN <- NULL
+  target <- file.path(sb$root, "scoped")
+  added <- renv3_populate(sb$project, target, scoped, packages = "pinRoot", extra = "pinRoot",
+                          prefer_binaries = FALSE)
+  expect_identical(added$renv_pin$action, "copied")
+  expect_identical(added$renv_pin$dependents, "pinClient")
+  expect_identical(.recovery_run_fixture(target, "pinClient"), pin$Version)
+  expect_identical(.recovery_run_fixture(target, "pinRoot"), pin$Version)
+  expect_identical(tools::md5sum(c(path, desc)), before)
+
   # A dependency found only by the development scan can be the first client of renv.
   scanned <- lock
   scanned$Packages$pinClient <- NULL
@@ -170,6 +199,17 @@ test_that("native acquisition checks exact origin, isolates failures and restore
   expect_identical(.populate_renv(lock, sb$library, sb$project)$action, "blocked")
   expect_false(dir.exists(file.path(sb$library, "renv")))
   lock$Packages$renv <- pin
+  source <- pin[c("Source", "RemoteHost", "RemoteUsername", "RemoteRepo")]
+  source$RemoteRef <- "required-branch"
+  rules <- .operation_policy("populate", sb$project, sb$library, lock,
+                             pins = list(renv = list(source = source)))
+  old <- options(renvvv.package.policy = rules)
+  on.exit(options(old), add = TRUE)
+  missing_ref <- .populate_renv(lock, sb$library, sb$project)
+  expect_true(missing_ref$native_attempted)
+  expect_identical(missing_ref$action, "blocked")
+  expect_false(dir.exists(file.path(sb$library, "renv")))
+  options(old)
   expect_identical(.populate_renv(lock, sb$library, sb$project)$action, "installed")
 })
 

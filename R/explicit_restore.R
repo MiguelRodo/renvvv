@@ -216,8 +216,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     args$lockfile$Packages <- args$lockfile$Packages[c(restored, reached, names(extra$records))]
     # A newly discovered client can be the first package to require project renv.
     added <- c(reached, names(extra$records))
-    clients <- names(Filter(function(record) "renv" %in% record$Requirements,
-                            args$lockfile$Packages[added]))
+    clients <- .populate_renv_clients(args$lockfile$Packages[added])
     if (length(clients)) {
       if (is.null(pin)) {
         pin <- .populate_renv(args$lockfile, args$library, project,
