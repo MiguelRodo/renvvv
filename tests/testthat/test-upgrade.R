@@ -1,3 +1,21 @@
+.upgrade_fixture <- function() {
+  repo <- tempfile()
+  contrib <- file.path(repo, "src/contrib")
+  dir.create(contrib, recursive = TRUE)
+  old <- setwd(repo)
+  on.exit(setwd(old))
+  dir.create("renv")
+  writeLines(c("Package: renv", "Version: 9.8.7", "Title: Test Fixture",
+               "Description: Upgrade fixture.", "Author: Fixture",
+               "Maintainer: Fixture <fixture@example.invalid>", "License: CC0"),
+             "renv/DESCRIPTION")
+  file.create("renv/NAMESPACE")
+  utils::tar(file.path(contrib, "renv_9.8.7.tar.gz"), "renv", compression = "gzip")
+  # Windows defaults to indexing .zip binaries, leaving this source repository empty.
+  expect_equal(tools::write_PACKAGES(contrib, type = "source"), 1L)
+  repo
+}
+
 test_that("upgrade targets the selected project and keeps unrelated pins", {
   ctx <- .setup_renv_project()
   on.exit(.teardown_renv_project(ctx))
@@ -106,24 +124,6 @@ test_that("upgrade refuses unsafe targets and arbitrary Git refs", {
   on.exit(.teardown_renv_project(ctx))
   expect_error(renv3_upgrade(), "safe project-local")
 })
-
-.upgrade_fixture <- function() {
-  repo <- tempfile()
-  contrib <- file.path(repo, "src/contrib")
-  dir.create(contrib, recursive = TRUE)
-  old <- setwd(repo)
-  on.exit(setwd(old))
-  dir.create("renv")
-  writeLines(c("Package: renv", "Version: 9.8.7", "Title: Test Fixture",
-               "Description: Upgrade fixture.", "Author: Fixture",
-               "Maintainer: Fixture <fixture@example.invalid>", "License: CC0"),
-             "renv/DESCRIPTION")
-  file.create("renv/NAMESPACE")
-  utils::tar(file.path(contrib, "renv_9.8.7.tar.gz"), "renv", compression = "gzip")
-  # Windows defaults to indexing .zip binaries, leaving this source repository empty.
-  expect_equal(tools::write_PACKAGES(contrib, type = "source"), 1L)
-  repo
-}
 
 test_that("locked upgrades preserve unrelated files at the project renv destination", {
   sb <- .recovery_sandbox()
