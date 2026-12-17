@@ -242,6 +242,23 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
     expect_identical(rows$dcHigher$recovery$blocked_by, "dcPs")
     expect_match(rows$dcPs$reason, "dcProcessx requires dcPs >= 1.9.3", fixed = TRUE)
     expect_identical(tools::md5sum(path), before)
+
+    # The working dcPs must remain available to dcProcessx when dcHigher
+    # needs a version that a hard skip forbids us to install.
+    protected <- tempfile(tmpdir = sb$root)
+    dir.create(protected)
+    expect_true(file.copy(file.path(lib, "dcPs"), protected, recursive = TRUE))
+    desc <- file.path(protected, "dcPs", "DESCRIPTION")
+    original <- tools::md5sum(desc)
+    skipped <- suppressWarnings(renv3_populate(sb$project, protected, prefer_binaries = FALSE,
+                                              skip = "dcPs"))
+    rows <- stats::setNames(skipped$packages, vapply(skipped$packages, `[[`, "", "package"))
+    expect_identical(.recovery_run_fixture(protected, "dcProcessx"), "3.9.0")
+    expect_identical(rows$dcHigher$outcome, "dependency_blocked")
+    expect_identical(rows$dcHigher$recovery$blocked_by, "dcPs")
+    expect_false(dir.exists(file.path(protected, "dcHigher")))
+    expect_identical(tools::md5sum(desc), original)
+    expect_identical(tools::md5sum(path), before)
   }
 
   pair <- lock

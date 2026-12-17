@@ -588,7 +588,8 @@
     bound <- upgrades[[pkg]]
     needs <- NULL
     acceptable <- function(version) {
-      if (!is.null(bound) && !.recovery_version_ok(version, bound$operator, bound$version)) return(FALSE)
+      if (!pkg %in% rules$skip && !is.null(bound) &&
+          !.recovery_version_ok(version, bound$operator, bound$version)) return(FALSE)
       if (!grepl("^[0-9]+([.-][0-9]+)+$", version)) return(FALSE)
       if (!.policy_allows(rec, version, required = .policy_required(bound))) {
         rejected <<- union(rejected, pkg)
@@ -641,9 +642,15 @@
       }
     }
     # A hard skip may satisfy an edge only from the target library.
-    if (pkg %in% rules$skip && is.null(desc)) {
-      if (.policy_required(bound)) conflicts[[bound$client]] <- pkg
-      next
+    if (pkg %in% rules$skip) {
+      # Test each edge against the immutable copy. The strongest requested
+      # upgrade must not make this copy unavailable to compatible clients.
+      for (request in .upgrade_requests(bound)) {
+        if (!is.null(desc) && .recovery_version_ok(desc["Version"], request$operator, request$version)) next
+        conflicts[[request$client]] <- pkg
+        unavailable[[request$client]] <- request
+      }
+      if (is.null(desc)) next
     }
     # renv::restore() includes .Library in its snapshot and does nothing
     # when a bundled package already matches, even with rebuild = TRUE.
