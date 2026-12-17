@@ -124,9 +124,9 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   if (!is.null(lock)) {
     # A locked runtime dependency on renv must be met by the project, never by the worker.
     options(renvvv.package.policy = rules$restore)
-    selected <- .policy_records(lock$Packages, rules$restore)
+    selected <- setdiff(names(.policy_records(lock$Packages, rules$restore)), rules$restore$skip)
     pin <- .populate_renv(lock, library, project, project_requires = requirements$renv,
-                          skip = setdiff(names(lock$Packages), names(selected)))
+                          skip = setdiff(names(lock$Packages), selected))
     .strategy("Restoring locked packages. Retry unresolved requests with compatible prerequisites.")
     roots <- if (.policy_scoped(rules$restore)) {
       setdiff(.policy_roots(names(lock$Packages), rules$restore), "renv")
@@ -138,10 +138,27 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     if (isTRUE(pin$native_attempted)) {
       phases$restore$effective_backends <- I(union("renv", phases$restore$effective_backends))
     }
-    empty <- .provision_result(.provision_begin("populate", character(), library = library, use_pak = FALSE))
     options(renvvv.package.policy = rules$populate)
+    # Discovery excludes locked names, including roots selected only for population.
+    population <- .policy_records(lock$Packages, rules$populate)
+    pending <- setdiff(names(population), c(selected, "renv", rules$populate$skip,
+                                            requirements$remotes$held))
+    initial <- if (length(pending)) {
+      if (is.null(pin)) {
+        pin <- .populate_renv(lock, library, project, skip = setdiff(names(lock$Packages), pending))
+      }
+      plan <- lock
+      plan$Packages <- population
+      attr(plan, "renvvv.population") <- list(pin = pin)
+      renv3_restore(args_restore = c(target, list(lockfile = plan)), binary_policy = "exact_or_newer",
+                    skip = setdiff(names(population), pending), retain_installed = TRUE,
+                    prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
+    } else {
+      .provision_result(.provision_begin("populate", character(), library = library, use_pak = FALSE))
+    }
+    initial$operation <- "populate"
     phases$populate <- .populate_discover(c(target, list(lockfile = lock)), requirements, pin,
-                                         empty, prefer_binaries, ncpus, TRUE, dev, extra)
+                                         initial, prefer_binaries, ncpus, TRUE, dev, extra)
   }
   if (!is.null(repos) && (is.null(lock) || update)) {
     # Apply explicit repositories only after locked restoration and discovery.
@@ -192,7 +209,9 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   phases$verify <- .setup_verify(phases, library, requirements, evidence,
                                  is.null(original) && dir.exists(file.path(library, "renv")),
                                  recommended, allow_system)
-  if (!is.null(input)) input$Packages <- .policy_records(input$Packages, rules$restore)
+  if (!is.null(input)) {
+    input$Packages <- input$Packages[intersect(names(input$Packages), c(selected, pending))]
+  }
   fidelity <- .setup_fidelity(input, phases, library)
   if (snapshot) {
     options(renvvv.package.policy = rules$snapshot)
