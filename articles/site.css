@@ -1,0 +1,5 @@
+/* Let long function names and inline commands wrap on small screens. */
+main :is(td, th, p, li) code:not(pre code) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

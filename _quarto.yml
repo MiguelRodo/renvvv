@@ -8,25 +8,33 @@ project:
 website:
   title: "renvvv"
   site-url: https://miguelrodo.github.io/renvvv/
-  description: >
-    Robust renv package restore and update functions that continue
-    past individual failures.
+  description: "Set up and repair R project libraries using renv and pak from R or the renv3 CLI."
   navbar:
     left:
-      - href: index.qmd
-        text: Home
       - href: articles/getting-started.qmd
-        text: Get Started
-      - href: articles/provisioning.qmd
-        text: Provisioning
+        text: Get started
+      - text: Guides
+        menu:
+          - href: articles/workflows.qmd
+            text: Projects and profiles
+          - href: articles/provisioning.qmd
+            text: Restore and verify
+          - href: articles/policy.qmd
+            text: Package rules and pins
+          - href: articles/sources.qmd
+            text: Mirrors and local sources
+          - href: articles/providers.qmd
+            text: Binary providers
+          - href: articles/engine.qmd
+            text: Backends and shared caches
+          - href: articles/site-runtime.qmd
+            text: Containers and site libraries
       - href: articles/reference.qmd
         text: Reference
-      - href: articles/providers.qmd
-        text: Providers
       - href: articles/compatibility.qmd
         text: Compatibility
       - href: NEWS.md
-        text: Release Notes
+        text: Release notes
     right:
       - icon: github
         href: https://github.com/MiguelRodo/renvvv
@@ -36,7 +44,9 @@ website:
 format:
   html:
     theme: cosmo
+    css: articles/site.css
     toc: true
+    code-copy: true
 
 execute:
   eval: false

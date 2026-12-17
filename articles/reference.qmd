@@ -2,19 +2,37 @@
 title: "Function reference"
 ---
 
-After installing renvvv, open the full argument and return-value reference in
-R with, for example, `help("renv3_unify", package = "renvvv")`.
+[Install renvvv](getting-started.qmd) to use these v0.17.0 functions.
+For arguments and return values, open the corresponding R help page with
+`help("renv3_setup", package = "renvvv")`, replacing the function name as needed.
+
+## Prepare and inspect a project
 
 | Function | Purpose |
 | --- | --- |
+| [`renv3_setup()`](provisioning.qmd#report-provisioning-results) | Restore, discover and verify packages. Even partial setup can write a snapshot. Use `snapshot = FALSE` to skip that step. |
+| [`renv3_status()`](workflows.qmd#inspect-a-lock-without-installing) | Compare installed packages and lock records offline. Use `check_load = TRUE` to test trusted packages. |
+| [`renv3_snapshot()`](workflows.qmd#snapshot-an-ordinary-r-project) | Record an existing environment. Only a complete snapshot replaces the lockfile. |
+| [`renv3_policy()`](policy.qmd) | Inspect package selection, version limits and pins without installing packages. |
+| `renv3_upgrade()` | Explicitly upgrade the project's renv pin and activation script. |
 | `renv3_populate()` | Populate a project and scan for missing dependencies without taking a snapshot. |
 | `renv3_restore_relaxed()` | Alias for population. Set `scan = FALSE` to skip dependency discovery. |
 | `renv3_restore_exact()` | Require a lockfile and request its pins without scanning. |
+
+## Install and update packages
+
+| Function | Purpose |
+| --- | --- |
 | `renv3_install()` | Install package references and retry individual failures. |
-| `renv3_restore()` | Restore packages selected by a lockfile. |
-| `renv3_update()` | Update packages selected by a lockfile. |
+| `renv3_restore()` | Try locked versions first, then recover with compatible alternatives within the lock. |
+| `renv3_update()` | Update selected packages. Preview repository candidates with `check = TRUE`. |
 | `renv3_restore_and_update()` | Run restore and update in sequence. |
 | `renv3_init()` | Set up a project, install its dependencies from cache where possible, and snapshot. |
+
+## Combine lockfiles, manage caches and choose installers
+
+| Function | Purpose |
+| --- | --- |
 | `renv3_unify()` | Combine lockfiles and optional extra packages into a usable snapshot, with an optional updated snapshot. |
 | `renv3_prewarm()` | Build and verify lockfile packages in disposable libraries to populate the renv cache. |
 | `renv3_cache_list()` | List package versions and entries in the configured renv cache. |
@@ -25,7 +43,8 @@ R with, for example, `help("renv3_unify", package = "renvvv")`.
 | [`renv3_github_release_binaries()`](providers.qmd#publish-or-use-a-release-catalogue) | List approved release binaries from a trusted catalogue. |
 | `renv3_install_github_release_binary()` | Install a selected, verified Linux binary. |
 | `renv3_prewarm_github_release_binaries()` | Prewarm a cache from original lockfiles using a trusted catalogue. |
-| `provisioning_results` | Help topic for the machine-readable result schema. |
+
+See `help("provisioning_results", package = "renvvv")` for the result schema.
 
 Each `renv3_*` function also has an identical `renvvv_*` alias. For example,
 `renvvv::renv3_init()` and `renvvv::renvvv_init()` share the same arguments,

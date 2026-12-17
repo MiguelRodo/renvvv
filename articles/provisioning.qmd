@@ -2,51 +2,105 @@
 title: "Provisioning workflows"
 ---
 
+[Install renvvv or the renv3 CLI](getting-started.qmd), then work from
+the project root. Keep your lockfile under version control. Restart R
+after changing a library so already loaded packages cannot mask the result.
+
 ## Choose a restore policy {#binary-policy}
 
-Keep the lockfile under version control. Use an explicit policy for staged
-restores with a recent renv that exposes both `strict` and `retry` on
-`renv::restore()`. Start a new R session after changing a project's library.
+Both ordinary and exact restore require a lockfile and leave it unchanged.
+Choose one command for the library you want to prepare.
+
+```sh
+renv3 restore                 # Try the locked set first
+renv3 restore --exact         # Leave unavailable pins unresolved
+renv3 restore --profile work  # Use renv/profiles/work/renv.lock
+```
+
+Ordinary restore tries exact versions, including source builds, before
+looking for compatible newer versions from the same origin. If a replacement
+needs a newer prerequisite, even a successfully restored prerequisite can
+move. For example, a replacement that needs rlang 1.1.7 or later cannot use
+a restored copy of 1.1.4. Recovery stages the affected packages together,
+checks existing dependants and rolls back an incompatible change. It stays
+within the lockfile and preserves Git commits and pinned release URLs.
 
 ```r
-# Development startup
-dev <- renvvv::renv3_restore(details = TRUE)
-dev$status
-lapply(dev$packages, function(p) p[c(
+result <- renvvv::renv3_restore(details = TRUE)
+lapply(result$packages, function(p) p[c(
   "package", "requested_version", "actual_version",
   "origin", "acquisition", "outcome", "reason"
 )])
-
-# CI or a locked analysis
-locked <- renvvv::renv3_restore(binary_policy = "exact", details = TRUE)
-stopifnot(identical(locked$status, "complete"))
-
-# Image build, with no project library changes
-warm <- renvvv::renv3_prewarm("renv.lock", binary_policy = "exact")
 ```
 
-Ordinary restores start with exact versions, including locked source builds
-and recovery of independent packages. The optional second pass only considers
-unresolved packages. It can reuse compatible newer installations, cache
-entries or binaries from the same origin. A verified exact install stays in
-place. Deviations are reported as partial and never written to the lockfile.
-Git pins and versioned release assets remain exact.
+For a locked analysis, use the strict helper. This example also requires
+verified agreement with the requested pins. Review any skips and the R,
+Bioconductor and platform comparisons in `locked$fidelity` separately.
 
-Explicit archive selection uses native staged recovery so the selected archive can be
-checked before installation. Use `prefer_binaries = FALSE` to skip discovery.
-An explicit policy takes precedence over the legacy `prefer_cache`, `relaxed`
-and `skip_incompatible` flags. For ordinary restores the R option
-`renvvv.restore_policy` takes precedence over `RENVVV_RESTORE_POLICY`.
-Explicit choices override both. The default is `exact_then_newer`. Use
-`exact` to disable the second pass or `exact_or_newer` to consider compatible
-upgrades immediately. Choose `prefer_cache` only if
-an older cached package is acceptable. These defaults do not change
-prewarming or plain `renv::restore()`.
+```r
+locked <- renvvv::renv3_restore_exact()
+stopifnot(
+  identical(locked$status, "complete"),
+  identical(locked$lockfile_fidelity, "exact")
+)
+```
 
-Ordinary restores prefer cache-aware pak and may provision temporary
-tools. See [compatibility](compatibility.qmd) for prerequisites. Set
-`RENVVV_PROVISION_RENV=false` to disable automatic engine bootstrap or
-pass `backend = "native"` to avoid pak.
+For staged restore, use renv with both `strict` and `retry` on
+`renv::restore()`. The default `binary_policy` is `"exact_then_newer"`.
+Choose `"exact"` to require locked versions or `"exact_or_newer"` to
+consider compatible upgrades immediately. Set `prefer_binaries = FALSE`
+to skip binary discovery. An explicit policy overrides legacy
+`prefer_cache` and `relaxed` arguments.
+
+To set an ordinary restore default, use the R option
+`renvvv.restore_policy` or the environment variable `RENVVV_RESTORE_POLICY`.
+Direct choices win, followed by the option, then the environment variable.
+These settings also accept `"prefer_cache"` if older cached versions are
+acceptable. Prewarming and plain `renv::restore()` have their own defaults.
+
+### Select packages and protect dependencies
+
+Suppose you need knitr and rmarkdown, and you want to leave digest untouched.
+
+```sh
+renv3 restore --packages knitr rmarkdown --skip digest
+```
+
+```r
+result <- renvvv::renv3_restore(
+  packages = c("knitr", "rmarkdown"), skip = "digest", details = TRUE
+)
+```
+
+`packages` selects direct requests. `exclude` removes direct requests that
+can still come back as dependencies. A hard `skip` prevents any installation
+or modification of that package. A compatible existing copy can satisfy a
+requirement. Otherwise the dependant can remain unresolved.
+
+To preview update candidates without installing them, run
+`renv3 update --check`. The preview can download repository indexes.
+
+```r
+rules <- renvvv::renv3_policy(operation = "update")
+rules$sources
+plan <- renvvv::renv3_update(check = TRUE)
+plan$packages
+```
+
+The implicit movement limit is minor for restore, population and ordinary
+setup, and major for updates and explicit renv upgrades. A required
+dependency can cross an implicit default. Explicit caps and hard pins
+remain binding. See [package policy](policy.qmd) for shared `renvvv.json`
+rules, precedence, limits and pins.
+
+### Choose an installer
+
+Eligible restores can use cache-aware pak. Native renv handles selected
+archives and recovery. See [compatibility](compatibility.qmd) for worker
+requirements and measured examples. Set `RENVVV_PROVISION_RENV=false`
+to prevent automatic renv bootstrap or pass `backend = "native"` to
+`renv3_restore()` to avoid pak. Check `result$effective_backends` for
+the installers that ran.
 
 On GNU/Linux, a project that locked pak from the official r-lib stable
 binary channel can reuse a verified installation or cache entry, or fetch a
@@ -80,9 +134,8 @@ renv pin is managed separately. This operation restores R packages only.
 `acquisition` records installed reuse, cache reuse, binary or source routes,
 or an unknown, missing or skipped package. A source route does not prove
 that a compiler ran. Inspect the attempt log and installation output for
-build failures. A usable version change is `substituted` and keeps the
-overall status partial. Only exact, verified non-skipped requests count
-toward a complete result. Check skipped packages, R, system libraries,
+build failures. A verified substitution allowed by policy
+can count toward a complete result. Check skipped packages, R, system libraries,
 input data and the project's renv pin separately for reproduction.
 
 ### Recovering an interrupted batch
@@ -151,7 +204,7 @@ For a cluster or a container with a temporary build cache, see
 [site libraries and self-contained runtimes](site-runtime.qmd).
 
 ```r
-warm <- renvvv::renv3_prewarm("analysis-a/renv.lock", backend = "native")
+warm <- renvvv::renv3_prewarm("analysis-a/renv.lock", binary_policy = "exact")
 warm$status
 warm$packages
 
@@ -162,7 +215,9 @@ renvvv::renv3_cache_purge(
 )
 ```
 
-Prewarming fills the configured cache from disposable libraries. A cached
+Prewarming fills the configured cache from disposable libraries. By default
+it tries exact pins first and permits compatible newer alternatives for
+misses. The example requires exact pins for offline use. A cached
 package can still be incompatible with other packages in a particular
 project library. Before purging, preview removals against all lockfiles
 that use the cache. Removing a cache entry also makes it unavailable to
@@ -170,8 +225,9 @@ projects linked to that entry.
 
 ## Verify a container restore
 
-The [renv-cache feature](https://miguelrodo.github.io/DevContainerFeatures/features/renv-cache.html) uses renvvv to prepare packages during an image build. The [production R and Bioconductor image](https://miguelrodo.github.io/devcontainers/) includes the feature. Its small test lockfile only verifies the image.
+The legacy [renv-cache feature](https://miguelrodo.github.io/DevContainerFeatures/features/renv-cache.html) uses renvvv to prepare packages during an image build. For images with the renv3 CLI, use `renv3 restore --exact` from the project root. The command below is specific to the legacy feature.
 
+See [package sources and offline use](sources.qmd) for Git inputs.
 For an offline project, prewarm the intended lockfile and exact renv version. Test with the network disabled and a fresh writable runtime. From the project root inside the container, check the active profile before invoking the image CLI.
 
 ```sh
@@ -183,43 +239,47 @@ Keep the project's activation files and writable `/renv/runtime` directory. Reop
 
 ## Use a separate renv for provisioning
 
-The separate engine is useful for image builds, HPC and older pinned
-projects. Install `callr` and `fs` for the isolated worker, and `jsonlite`
-to resolve and download upstream renv releases.
+For image builds, HPC and older pinned projects, you can run provisioning
+in a separate R process. Select the final library path that the project's
+pinned renv expects. Use one writer per target library. Local lockfile
+sources, project external libraries, forced rebuilds and custom activation
+hooks are unsupported in the worker.
 
-```r
-engine <- renvvv::renv3_provisioner("~/.cache/renvvv/tools")
-attempt <- renvvv::renv3_provision(
-  engine, "restore",
-  project = "/work/project",
-  library = "/work/project-library",
-  cache = "/work/renv-cache",
-  details = TRUE
-)
-attempt$engine
-attempt$result$status
-```
-
-Supply the final project library path expected by the project's pinned
-renv. Set the profile and repositories explicitly when applicable.
-Repositories are selected from explicit `repos`, then the lockfile,
-then the caller. The worker stages its project separately and uses
-the configured cache. Local lockfile sources, project external libraries,
-forced rebuilds and custom activation hooks are unsupported. Use one
-writer per target library.
-
-Native renv is the default. The launcher verifies and reuses a stable
-release compatible with the running R, or accepts an explicit `ref`.
-Use `refresh = TRUE` to look again for a newer release and
-`offline = TRUE` to forbid engine bootstrap downloads. Package
-operations can still access their configured repositories.
-
-For an experimental cache-aware pak engine, see
-[Provisioning compatibility](compatibility.qmd). Read
-`help("renv3_provision", package = "renvvv")` for supported operations,
-protected libraries and recovery limits.
+See [the provisioning engine guide](engine.qmd) for worker configuration,
+transaction boundaries and build controls. Check
+[compatibility](compatibility.qmd) before selecting cache-aware pak.
 
 ## Report provisioning results
+
+**In v0.17.0, setup snapshots by default, even after partial success.**
+It merges verified records and keeps unresolved existing pins. Review the
+lockfile diff. To leave out the snapshot, use `renv3 setup --no-snapshot`
+or the R call below. An explicit renv upgrade can still change the pin.
+
+```r
+setup <- renvvv::renv3_setup(snapshot = FALSE)
+setup[c("environment_status", "lockfile_fidelity",
+        "policy_compliance", "snapshot_outcome")]
+setup$phases$verify$unresolved
+```
+
+| Field | What to check |
+|---|---|
+| `environment_status` | Did the final library satisfy the package requests? |
+| `lockfile_fidelity` | Did the packages match the original lock? A new snapshot leaves this comparison intact. |
+| `policy_compliance` | Did a mandatory rule fail? A violation fails the operation. |
+| `snapshot_outcome` | Was the snapshot written, unchanged, skipped, partial or failed? Inspect `setup$phases$snapshot$omitted` for omissions. |
+
+A usable library can differ from the original lock. For a standalone
+snapshot, `renv3_snapshot()` replaces the lock only after a complete
+snapshot. Use `renv3_status()` for an offline inventory. An inventory
+cannot establish whether all sources are still available. See
+[project workflows](workflows.qmd) for development dependencies, profiles
+and status checks.
+
+For CLI automation, `renv3 restore --quiet --json` sends the result to
+standard output. Exit code 2 indicates a partial or failed package result.
+Fatal errors exit with code 1.
 
 With `details = TRUE`, use the overall status and package records to detect
 failed operations, cache substitutions and unresolved dependencies. An

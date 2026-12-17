@@ -2,12 +2,52 @@
 title: "Provisioning compatibility"
 ---
 
-Native renv is the baseline for provisioning with released dependencies. The
-compatibility results are tied to the package commit and the installed versions.
-They cover the runtime R package. DevContainerFeatures separately checks image
-builds, startup, mounts, permissions and pinned project activation.
+## Choosing an installer in v0.17.0
 
-## Measured combinations
+After [installation](getting-started.qmd), use `renv3_restore(backend = "native")`
+for native renv. Automatic selection can use a separate cache-aware pak
+worker for eligible repository packages. Inspect `effective_backends` in a
+[detailed report](provisioning.qmd#report-provisioning-results) to see
+which installers ran. A cache hit may need no installer.
+
+Setup and population check installed packages and the cache before
+starting a worker. Discovery can send a new batch from one named
+repository to pak. Git pins, Bioconductor constraints, multiple repositories
+and dependencies shared with locked packages can require native planning.
+Use `RENVVV_PROVISION_RENV=false` to prevent automatic renv bootstrap.
+
+## Measurements during v0.17.0 development
+
+These local Linux checks used R 4.6.2 and session renv 1.3.1 during
+[development of v0.17.0](https://github.com/MiguelRodo/renvvv/pull/198).
+The isolated worker used renv 1.3.1.9000 at `1ca554e` and pak 0.11.2.
+Each row below compares one cold population per build with fresh libraries,
+a local HTTP server and a simulated delay per archive. Worker tools were
+already installed. Both runs verified package versions, loading, function
+results and unchanged lockfiles.
+
+| Linux binaries | Delay per archive | v0.16.0 native | Development build with pak |
+|---|---:|---:|---:|
+| 3 | 1.25 s | 12.44 s | 25.38 s |
+| 12 | 3.60 s | 62.15 s | 48.28 s |
+
+The worker overlapped downloads on the larger run. Both package count
+and latency changed, so these measurements cannot predict the batch size
+at which pak becomes faster.
+
+In separate native setup checks, both R and the CLI ran twice in fresh
+processes. When the first run satisfied the pins, the second made zero
+install attempts, index requests or successful archive downloads and left
+the lockfile bytes and modification time unchanged. After partial setup,
+the second run retried the missing package and kept the working one.
+These checks used small fixtures. Test your own image, storage and startup
+configuration before relying on offline reuse.
+
+## Earlier compatibility checks {#measured-combinations}
+
+The following results apply to earlier versions. They do not establish
+v0.17.0 support for every command on these systems. In particular, staged
+restore policies need `strict` and `retry` on `renv::restore()`.
 
 | Platform | R | renv | Evidence |
 |---|---|---|---|
@@ -30,7 +70,7 @@ The broader suite also checks same-version Git commits, dependency-blocked
 updates and rollback. Older renv combinations on Windows and macOS, and HPC
 filesystems other than those exercised by the fixtures, remain untested.
 
-## Automatic selection in the development build
+### Earlier automatic selection tests {#automatic-selection-in-the-development-build}
 
 The [automatic selection probe](https://github.com/MiguelRodo/renvvv/actions/runs/48999185359)
 for [#117](https://github.com/MiguelRodo/renvvv/pull/117) exercised the native
@@ -45,7 +85,7 @@ a local source package reactivated on a second launch with the repository
 removed. The package loaded from scratch storage without a lockfile. Remote
 downloads and pak on that cluster remain unverified.
 
-## Isolated worker in 0.9.0
+### Isolated worker in 0.9.0
 
 The [0.9.0 worker fix](https://github.com/MiguelRodo/renvvv/pull/85) covers
 native provisioning on Linux R 4.0.0 with renv 1.0.0. An activated caller can
@@ -59,11 +99,11 @@ library.
 
 ## Cache-aware pak
 
-Native renv is the baseline. Cache-aware pak needs pak 0.11.2 or later and
+Cache-aware pak needs pak 0.11.2 or later and
 a version of renv containing [rstudio/renv#2518](https://github.com/rstudio/renv/pull/2518).
 Released renv through 1.3.1 lacks that cache integration. The experimental
 combination below was tested on Linux R 4.6.2 with pak 0.11.2.
-[Container verification](https://github.com/MiguelRodo/DevContainerFeatures/pull/325)
+See the [container verification](https://github.com/MiguelRodo/DevContainerFeatures/pull/325) for this revision.
 
 ```r
 engine <- renvvv::renv3_provisioner(

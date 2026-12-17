@@ -1,0 +1,185 @@
+---
+title: "Backends and shared caches"
+---
+
+Read the progress messages to see why renvvv selected a backend. Inspect
+`effective_backends` in the result to see which installers actually ran.
+A library that already satisfies all requests can need no installer at all.
+
+## How automatic selection works
+
+A compatible installed engine is reused first. With installed renvvv, callr,
+fs, jsonlite and pak 0.11.2, a missing cache-aware renv can be bootstrapped
+from a verified upstream main revision in a temporary directory. Cleanup runs
+on return and on error. Set `RENVVV_PROVISION_RENV=false` to prevent automatic
+bootstrap or `true` to keep reusable tools in `RENVVV_TOOL_DIR` (by default
+the renvvv user cache). Use `backend = "native"` to avoid pak entirely.
+If the project masks a site copy of pak, the worker can use the site copy
+independently. When pak 0.11.2 is unavailable, interactive sessions ask
+before installing a temporary tool from the r-lib stable feed. CI or explicit
+provisioning permission allows this without a prompt. Project pins stay intact.
+Explicit `backend = NULL` or an explicit `use_pak` preserves legacy behaviour.
+
+Setup, population and relaxed restore check installed packages and the
+cache before starting an isolated worker. This also applies to discovery
+without a lockfile. Eligible repository requests go to cache-aware pak
+before native binary discovery. Native renv handles Git pins, selected
+archives and recovery. Discovery plans stay in memory and population
+never snapshots. Check the strategy messages for the worker decision and
+`effective_backends` for the installers used.
+
+When a project already has a lock, a cold batch of additional packages
+from one named repository can go straight to the worker by name.
+The worker installs into a temporary library. The caller checks the
+proposed versions against DESCRIPTION minimums and verifies repository
+origins, dependency constraints and loadability before publishing from
+the renv cache. An unrelated project renv pin stays in place.
+
+Local candidates, multiple repositories, Git or Bioconductor constraints,
+and upper or exact version bounds need native planning to preserve the
+selected sources and versions. Native planning also handles incomplete
+worker results and any dependency that overlaps a locked or installed
+package. Only a verified project or client minimum can justify a
+prerequisite upgrade in this pass. Exact restore skips discovery.
+
+Explicit repository and package type settings, a disabled cache or a
+request for private copies keep automatic discovery in the current session.
+Standalone `renv3_install(prefer_cache = TRUE)` also stays in the session.
+
+## Shared site caches
+
+Put a writable scratch cache first and a read-only build cache second in
+`RENV_PATHS_CACHE`. Join the paths with `.Platform$path.sep`. Use
+`options(renv.config.cache.symlinks = FALSE)` before provisioning a
+fresh runtime library if the cache mount will disappear. On Windows,
+the default for staged restores is to copy across drives and link on
+the same drive. An explicit setting takes precedence. Existing links
+in an already populated library still need their original targets.
+
+With `renv.cache.callback`, `RENV_CACHE_USER`, `RENV_CACHE_MODE` or `RENV_CACHE_ACLS` set,
+automatic provisioning avoids a worker that would discard site policy.
+Explicit isolated workers reject those settings before project writes.
+Use a native in-session installation on managed infrastructure.
+See [Reuse a site library or ship an independent R library](site-runtime.qmd)
+for deployment examples.
+
+## Use a separate renv for provisioning
+
+For image builds, HPC, or older pinned projects, opt in to a separate
+provisioning engine. This requires an installed copy of `renvvv` and the
+optional packages `callr` and `fs` (`jsonlite` is needed to resolve and
+download upstream renv).
+
+```r
+engine <- renvvv::renv3_provisioner("~/.cache/renvvv/tools")
+renvvv::renv3_provision(
+  engine, "restore", project = "/work/project",
+  library = "/work/project-library", cache = "/work/renv-cache"
+)
+```
+
+Use `"install"` (with `packages = ...`), `"update"`, or
+`"restore_and_update"` with the same engine. Supply the **final library
+path expected by the pinned renv**. Include the platform prefix and
+R version directory chosen by that version of renv. Set `profile` explicitly
+or let the worker use `RENV_PROFILE` or `renv/profile`. Pass repository,
+cache and other provisioning options explicitly. The worker skips
+project startup code. Explicit `repos` wins, then the lockfile's
+repositories, then the caller's repositories. Ambient renv repository
+overrides and binary preferences cannot replace those URLs.
+
+The worker stages settings and a lockfile in a scratch project. Local
+lockfile sources, project external libraries, forced rebuilds, and custom
+activation hooks are not supported. The worker honors the explicit cache
+or `RENV_PATHS_CACHE`, standard cache enable/link flags, simple renv
+platform prefixes, and `RENV_PATHS_LOCKFILE` within the project. It keeps
+staging, downloads, and pak's own caches in scratch space and does not
+inherit external libraries. Target and cache paths must not overlap any
+protected library. Install or migrate the project's own `renv` separately.
+For a linked pin the worker uses a private copy during the operation. It
+restores the original link if its cache entry is intact. Otherwise it
+restores a private package copy and reports the cache change without
+repairing the shared cache. Do not provision into a library concurrently
+with another writer. Process termination cannot guarantee rollback or
+cleanup. An interrupted operation may leave a `.renvvv-pin-*` backup in
+the target library.
+
+The first selection resolves the newest suitable **stable GitHub
+release** from `rstudio/renv` (minimum renv 1.0.3), checks its declared R
+requirements, then installs and probes the exact revision in a
+dedicated tool directory. Repeated calls reuse a verified installation.
+Use `refresh = TRUE` to look for a newer stable release,
+`offline = TRUE` to prohibit bootstrap downloads, or `ref = "1.3.1"`
+to pin a release. A failed bootstrap does not silently replace your
+selection. Fresh resolution uses the public GitHub API and may be
+rate-limited. Repeated cached selections do not need the API. `offline`
+does not prevent package operations from accessing
+their configured repositories.
+
+The low-level `renv3_provisioner()` defaults to native renv. Pak needs released **pak 0.11.2** already
+installed in a library visible to the launcher and an upstream renv
+revision containing the cache fix from rstudio/renv#2518. No stable
+release through renv 1.3.1 has that fix. The example below selects the revision
+tested in [DevContainerFeatures #325](https://github.com/MiguelRodo/DevContainerFeatures/pull/325).
+
+```r
+engine <- renvvv::renv3_provisioner(
+  "~/.cache/renvvv/tools", ref = "1ca554e79ff7d075de9742ad777ce3f698098f6e",
+  backend = "pak", fallback_native = TRUE
+)
+# Explicitly request native renv for this call
+attempt <- renvvv::renv3_provision(
+  engine, "restore", project = "/work/project",
+  library = "/work/project-library", backend = "native"
+)
+attempt$engine[c("version", "source", "commit", "requested_backend",
+                 "attempt_backend", "backend", "pak_version", "fallback_reason")]
+```
+
+If a compatible pak is unavailable or the project lockfile pins pak,
+set `fallback_native = TRUE` to proceed natively. The
+launcher does not choose which packages to retry, run a conflict solver,
+or infer completeness from the existing best-effort return value.
+Backend selection is separate from conflict recovery
+([MiguelRodo/DevContainerFeatures#328](https://github.com/MiguelRodo/DevContainerFeatures/issues/328))
+and package-level result reporting ([#64](https://github.com/MiguelRodo/renvvv/issues/64)).
+The launcher's `engine` records selection and fallback, and `result` is the
+underlying operation's result. Earlier [compatibility checks](compatibility.qmd) exercised the native
+worker on Linux with R 4.0.0 and renv 1.0.0. It can load
+site-installed tools while keeping the site library out of project package
+resolution. The experimental pak combination was tested on Linux R 4.6.2.
+To reproduce its cache-switching test, select that exact pak-capable
+engine, set `RENVVV_TEST_PAK_ENGINE` to its `tool_dir`, and run
+`testthat::test_local(filter = "provision")` with the current checkout
+installed in an isolated R library.
+
+## Transaction and build controls
+
+Keep both lockfiles outside the target libraries when calling
+`renv3_restore_and_update()`. It checks both paths and the update source
+requirements before starting the restore. Updates that require staging,
+including GitHub subdirectory packages, need `prefer_cache`,
+`biocmanager_install`, `prompt` and `lock` set to `FALSE`.
+
+A best-effort operation can finish with independent packages installed and
+other requests outstanding. Inspect the package rows with `details = TRUE`.
+For example, `renv3_restore(transactional = TRUE)` uses native transactions
+**per restore call** on supported renv versions. An individual retry can
+still succeed after a failed batch. For one transaction, use one native
+`renv::restore(transactional = TRUE, prompt = FALSE)` with pak disabled
+and an explicit target library. Check your renv version's formals first.
+Rollback in renv 1.3.1 requires staging. The wrapper rejects a transaction
+when `renv.config.install.staged` or `RENV_CONFIG_INSTALL_STAGED` disables it.
+
+The wrappers reject cleanup, explicit retry controls and unsupported
+transaction requests before starting work. Use native renv in a dedicated
+target for cleanup. For a forced build, use
+`renv3_install("pkg", args_install = list(rebuild = TRUE, type = "source"), prefer_binaries = FALSE)`.
+This selects native installation and keeps build arguments on retries.
+Use native renv directly to rebuild locked versions. An ordinary update
+may skip a package already at the latest version.
+
+With `backend = "auto"`, an explicit false value in either
+`renv.config.pak.enabled` or `RENV_CONFIG_PAK_ENABLED` vetoes automatic
+pak selection. This is deliberate even when the R option would take
+precedence in native renv 1.3.1.

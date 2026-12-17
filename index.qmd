@@ -1,70 +1,62 @@
 ---
 title: "renvvv"
+subtitle: "Set up and repair R project libraries"
+toc: false
 ---
 
-<!-- badges: start -->
+When one package fails to install, **renvvv** keeps working on independent
+packages. It uses renv and, where supported, pak. The report shows which
+packages loaded, which versions changed and what still needs attention.
 
-[![R-CMD-check](https://github.com/MiguelRodo/renvvv/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/MiguelRodo/renvvv/actions/workflows/R-CMD-check.yaml)
-[![Codecov test coverage](https://codecov.io/gh/MiguelRodo/renvvv/graph/badge.svg)](https://app.codecov.io/gh/MiguelRodo/renvvv)
+[Install the CLI or R package](articles/getting-started.qmd){.btn .btn-primary .mb-2}
+[What's new in 0.17.0](NEWS.md){.btn .btn-outline-primary .mb-2}
 
-<!-- badges: end -->
+## Start in a trusted project
 
-renvvv wraps renv to restore, install and update R packages even when
-individual packages fail. It retries failures and reports which packages
-are usable, including for shared caches and container builds.
+For development, use setup from the project directory. Choose either the
+terminal or R. Setup restores locked packages first, discovers dependencies
+from your project and verifies the library. It also works without a lockfile.
 
-## Installation
+:::: {.grid}
+::: {.g-col-12 .g-col-md-6}
+**Terminal**
 
-Install from [MiguelRodo’s R-universe](https://miguelrodo.r-universe.dev/renvvv)
-and check the version available to your R session.
+```sh
+renv3 setup
+```
+:::
+::: {.g-col-12 .g-col-md-6}
+**R**
 
 ```r
-install.packages("renvvv", repos = c(
-  "https://miguelrodo.r-universe.dev",
-  "https://cloud.r-project.org"
-))
-packageVersion("renvvv")
+result <- renvvv::renv3_setup()
 ```
+:::
+::::
 
-To install [0.12.0](https://github.com/MiguelRodo/renvvv/releases/tag/v0.12.0)
-directly from GitHub, pin the release tag.
+**Setup writes `renv.lock` by default**, even after partial success. Review
+the diff before committing. To skip the final snapshot, use
+`renv3 setup --no-snapshot` or `renvvv::renv3_setup(snapshot = FALSE)`.
 
-```r
-# install.packages("devtools")
-devtools::install_github("MiguelRodo/renvvv@v0.12.0")
-```
+## Choose the right command
 
-## Choose a restore
+| I want to… | Run | What changes |
+|---|---|---|
+| Inspect a project | `renv3 status` | Compares installed packages and pins without installing. |
+| Reproduce locked packages | `renv3 restore --exact` | Installs only locked identities. Missing pins stay unresolved. |
+| Recover an older project | `renv3 restore` | Tries locked versions first, then compatible repairs within the lock. |
+| Fill gaps during development | `renv3 populate` | Scans for dependencies and can use compatible alternatives immediately. |
+| Preview updates | `renv3 update --check` | Reads repository metadata without installing. |
 
-The package is named `renvvv`. Prefer the `renv3_*` spelling when
-available. Existing `renvvv_*` names remain supported. Check which
-functions are installed before using a development example.
+These commands leave the lockfile unchanged. A working library can differ
+from the original lock. Review the [verification results](articles/provisioning.qmd#verification-and-limits)
+before relying on it for an analysis.
 
-```r
-packageVersion("renvvv")
-grep("^renv3_", getNamespaceExports("renvvv"), value = TRUE)
-```
+## Common tasks
 
-| Goal | Entry point |
-| --- | --- |
-| Populate a new project or fill gaps in a stale lock | `renvvv::renv3_populate()` |
-| Allow compatible upgrades for locked packages without scanning | `renvvv::renv3_restore_relaxed(scan = FALSE)` |
-| Request just the locked versions | `renvvv::renv3_restore_exact()` |
-
-These helpers are available from 0.11.0. For 0.10.3, use
-`renvvv::renv3_restore(binary_policy = "exact", details = TRUE)`
-for a lockfile or explicitly choose `"exact_or_newer"` for development.
-Inspect the status and package results. Keep snapshots separate from
-restores and check the analysis before relying on a recovered environment.
-
-## Guides
-
-- [Get started](articles/getting-started.qmd) with restore, update and project initialization.
-- [Provision environments](articles/provisioning.qmd) by combining lockfiles, prewarming caches or using an isolated renv.
-- [Find a function](articles/reference.qmd) and open its installed R help.
-- [Check compatibility](articles/compatibility.qmd) for tested R, renv and backend combinations.
-- [Read the release notes](NEWS.md) for changes and upgrade details.
-
-## License
-
-MIT
+- [Use separate profiles for development and production](articles/workflows.qmd#keeping-development-tools-out-of-production)
+- [Protect a package version or Git commit](articles/policy.qmd)
+- [Take a snapshot without initialising renv](articles/workflows.qmd#snapshot-an-ordinary-r-project)
+- [Prepare a project for offline use](articles/sources.qmd#moving-a-project-offline)
+- [Use a shared library in a container or on a cluster](articles/site-runtime.qmd)
+- [Look up an R function](articles/reference.qmd) or [read the CLI guide](https://github.com/MiguelRodo/renvvv/blob/main/cli/README.md)
