@@ -53,7 +53,11 @@ otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 \item{extra}{Additional package names to request during discovery, for
 example helpers loaded dynamically. Project exclusions still apply.}
 
-\item{snapshot}{Write verified packages to the selected lockfile by default.
+\item{snapshot}{Write verified project packages to the selected lockfile by default.
+Setup installs and verifies \code{dev} and \code{extra} requests. New records follow
+the project's renv snapshot type and \code{snapshot.dev} setting. An implicit
+snapshot includes project dependencies and their required dependencies.
+A tool requested only as an extra stays out of that snapshot.
 Preserve unresolved records and report outstanding requirements even
 when a partial setup writes a lockfile. A partial result does not
 guarantee a reproducible restore. Set to \code{FALSE} to skip this step.}

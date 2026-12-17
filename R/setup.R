@@ -14,7 +14,11 @@
 #'   `"stable"` for the latest released renv, `"main"` for rstudio/renv on
 #'   GitHub, or a release version. Only this step may change an existing renv pin.
 #' @param update If `TRUE`, run [renv3_update()] after population.
-#' @param snapshot Write verified packages to the selected lockfile by default.
+#' @param snapshot Write verified project packages to the selected lockfile by default.
+#'   Setup installs and verifies `dev` and `extra` requests. New records follow
+#'   the project's renv snapshot type and `snapshot.dev` setting. An implicit
+#'   snapshot includes project dependencies and their required dependencies.
+#'   A tool requested only as an extra stays out of that snapshot.
 #'   Preserve unresolved records and report outstanding requirements even
 #'   when a partial setup writes a lockfile. A partial result does not
 #'   guarantee a reproducible restore. Set to `FALSE` to skip this step.
@@ -367,6 +371,21 @@ renvvv_setup <- renv3_setup
   tryCatch({
     packages <- as.character(verify$packages_verified)
     if (!is.null(original)) packages <- setdiff(packages, "renv")
+    paths <- c(library, if (length(verify$system)) .Library)
+    retained <- c(names(original$Packages), "renv")
+    if (length(setdiff(packages, retained))) {
+      # Select project roots independently of setup's dev and extra requests.
+      type <- renv::settings$snapshot.type(project = project)
+      dev <- is.function(renv::settings$snapshot.dev) && renv::settings$snapshot.dev(project = project)
+      roots <- if (type %in% c("implicit", "explicit", "packrat")) {
+        # Keep readable dependencies when another script failed to parse.
+        .discover_dependencies(project, dev = dev)$deps$Package
+      } else {
+        .snapshot_requests(project, library, NULL, type, dev)
+      }
+      roots <- intersect(packages, c(retained, roots))
+      packages <- intersect(packages, c(roots, .recovery_dependents_of(paths, roots)))
+    }
     if (!length(packages)) {
       return(result(if (length(verify$unresolved)) "partial" else "complete",
                     "No verified package records to snapshot. Lockfile unchanged."))
@@ -376,16 +395,18 @@ renvvv_setup <- renv3_setup
     changed <- Filter(function(pkg) {
       old <- original$Packages[[pkg]]
       if (is.null(old)) return(TRUE)
-      installed <- .provision_installed(pkg, source(pkg))
-      !identical(old$Version, installed$version) ||
-        (.policy_git(old) && !identical(.provision_identity(old)$commit, installed$commit))
+      desc <- .provision_description(pkg, source(pkg))
+      if (!identical(old$Version, desc$Version)) return(TRUE)
+      if (.policy_git(old) &&
+          !identical(.provision_identity(old)$commit, .provision_identity(desc)$commit)) return(TRUE)
+      .status_source(file.path(source(pkg), pkg), old, original, unlist(desc),
+                     identity_only = TRUE) == "different"
     }, packages)
     if (!identical(.setup_lock_state(path), baseline)) stop("Lockfile changed during setup.")
     status <- if (length(verify$unresolved)) "partial" else "complete"
     if (!length(changed)) return(result(status, "Verified records already current.", current = TRUE))
 
     # A file snapshot may rewrite activation files and omit unresolved pins.
-    paths <- c(library, if (length(verify$system)) .Library)
     take <- function(pkgs) renv::snapshot(project = project, library = paths, lockfile = NULL,
                                           packages = pkgs, repos = repos, prompt = FALSE)
     fresh <- .snapshot_recover(take, changed)$snapshot

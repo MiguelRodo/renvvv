@@ -1,4 +1,4 @@
-test_that("development setup records tools only in its selected profile", {
+test_that("setup verifies personal tools but records project dependencies in the selected profile", {
   skip_on_cran()
   sb <- .recovery_sandbox()
   profile <- Sys.getenv("RENV_PROFILE", unset = NA)
@@ -17,16 +17,28 @@ test_that("development setup records tools only in its selected profile", {
   }
   writeLines(c("Package: demo", "Version: 1.0", "Imports: dcRight", "Suggests: dcZAfter"),
              file.path(sb$project, "DESCRIPTION"))
-  result <- renv3_setup(sb$project, dev = TRUE, extra = c("dcProbe", "dcDep"),
+  writeLines("library(dcPakIndependent)", file.path(sb$project, "analysis.R"))
+  result <- renv3_setup(sb$project, dev = TRUE, extra = c("dcProbeUser", "dcDep", "dcPakIndependent"),
                          prefer_binaries = FALSE)
   expect_identical(result$status, "complete")
   expect_identical(result$lockfile, path)
-  packages <- c("dcABefore", "dcRight", "dcDep", "dcZAfter", "dcProbe")
+  packages <- c("dcABefore", "dcRight", "dcDep", "dcPakIndependent")
+  tools <- c("dcProbeUser", "dcProbe", "dcZAfter")
+  for (pkg in tools) {
+    expect_true(pkg %in% result$phases$verify$packages_verified)
+    expect_identical(.recovery_run_fixture(result$library, pkg), "1.0.0")
+  }
   expect_setequal(names(renv::lockfile_read(path)$Packages), packages)
   expect_identical(tools::md5sum(names(production)), production)
   restored <- renv3_restore(args_restore = list(project = sb$project, library = sb$library),
                             prefer_binaries = FALSE, details = TRUE)
   expect_setequal(vapply(restored$packages, `[[`, "", "package"), packages)
-  expect_identical(.recovery_run_fixture(sb$library, "dcProbe"), "1.0.0")
-  expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "1.0.0")
+  expect_false(any(dir.exists(file.path(sb$library, tools))))
+  expect_identical(.recovery_run_fixture(sb$library, "dcRight"), "1.0.0")
+
+  renv::settings$snapshot.type("all", project = sb$project)
+  all <- renv3_setup(sb$project, dev = TRUE, extra = "dcProbeUser", prefer_binaries = FALSE)
+  expect_identical(all$status, "complete")
+  expect_setequal(names(renv::lockfile_read(path)$Packages), c(packages, tools))
+  expect_identical(tools::md5sum(names(production)), production)
 })
