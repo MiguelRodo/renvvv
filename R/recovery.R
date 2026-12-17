@@ -171,7 +171,7 @@
   )
   if (anyNA(parsed$package)) {
     bad <- sub("[[:space:](<>=!].*$", "", entries[is.na(parsed$package)])
-    attr(parsed, "rejected") <- bad[grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", bad)]
+    attr(parsed, "rejected") <- bad[.valid_dependency_name(bad)]
   }
   parsed
 }
