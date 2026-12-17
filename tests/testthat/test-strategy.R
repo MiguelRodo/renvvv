@@ -120,7 +120,7 @@ test_that("the provisioner distinguishes reuse from downloads without network ac
 
 test_that("timed progress throttles repeated updates and respects quiet mode", {
   path <- tempfile()
-  old <- options(renvvv.cli.progress = path)
+  old <- options(renvvv.cli.progress = path, renvvv.quiet = FALSE)
   on.exit(options(old))
   progress <- .strategy_timer()
   expect_message(progress("Starting"), "Starting")

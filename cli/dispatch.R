@@ -221,9 +221,12 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
                          })
       versions$R <- as.character(getRversion())
       cache <- renv::paths$cache()
-      access <- data.frame(path = cache, exists = dir.exists(cache),
-                           readable = file.access(cache, 4L) == 0L,
-                           writable = file.access(cache, 2L) == 0L, row.names = NULL)
+      present <- dir.exists(cache)
+      searchable <- present
+      if (.Platform$OS.type == "unix") searchable <- present & file.access(cache, 1L) == 0L
+      access <- data.frame(path = cache, exists = present,
+                           readable = searchable & file.access(cache, 4L) == 0L,
+                           writable = searchable & file.access(cache, 2L) == 0L, row.names = NULL)
       list(status = "complete", versions = versions, project = project, profile = profile,
            libraries = I(ambient), cache = I(cache), cache_access = access)
     },
