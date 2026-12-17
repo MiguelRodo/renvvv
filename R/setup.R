@@ -41,10 +41,13 @@
 #' }
 #' @export
 #' @rdname renvvv_setup
+#' @inheritParams renv3_policy
 #' @aliases renvvv_setup
 renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, update = FALSE,
                         repos = NULL, details = TRUE, prefer_binaries = TRUE, ncpus = NULL,
-                        dev = FALSE, extra = character(), snapshot = TRUE) {
+                        dev = FALSE, extra = character(), snapshot = TRUE,
+                         packages = NULL, exclude = NULL, skip = NULL,
+                         policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   .check_discovery(dev, extra)
   .provision_project(project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
@@ -82,6 +85,18 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     on.exit(options(previous), add = TRUE)
   }
   input <- if (file.exists(path)) renv::lockfile_read(path)
+  # Check every requested phase before the first project write. Keep limits
+  # anchored to the same original state throughout this setup.
+  operations <- c("restore", "populate", if (update) "update", if (snapshot) "snapshot")
+  rules <- stats::setNames(lapply(operations, function(phase) {
+    .operation_policy(c("setup", phase), project, library, input, policy, packages,
+                      exclude, skip, limit, pins, limits)
+  }), operations)
+  if (!is.null(upgrade) && any(vapply(rules, function(x) {
+    "renv" %in% c(x$skip, names(x$pins))
+  }, FALSE))) stop("The package policy protects project renv from upgrade.")
+  old_rules <- options(renvvv.package.policy = rules$restore)
+  on.exit(options(old_rules), add = TRUE)
   phases <- list()
   if (!file.exists(path) && !file.exists(file.path(.project_renv_root(project), "activate.R"))) {
     phases$init <- renv3_init(project, packages = character(), snapshot = FALSE, details = TRUE)
@@ -93,6 +108,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   }
   original <- if (!is.null(upgrade) && file.exists(path)) renv::lockfile_read(path) else input
   lock <- .restore_repositories(original)
+  options(renvvv.package.policy = rules$populate)
   requirements <- .populate_requirements(project, lock, dev, resolve_remotes = !is.null(lock))
   # Compare locally without sending environment values to workers or results.
   same_context <- if (!update) .setup_context()
@@ -100,9 +116,15 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   on.exit(options(verify_opts), add = TRUE)
   if (!is.null(lock)) {
     # A locked runtime dependency on renv must be met by the project, never by the worker.
-    pin <- .populate_renv(lock, library, project, project_requires = requirements$renv)
+    options(renvvv.package.policy = rules$restore)
+    selected <- .policy_records(lock$Packages, rules$restore)
+    pin <- .populate_renv(lock, library, project, project_requires = requirements$renv,
+                          skip = setdiff(names(lock$Packages), names(selected)))
     .strategy("Restoring locked packages. Retry unresolved requests with compatible prerequisites.")
-    phases$restore <- renv3_restore(args_restore = target, skip = c("renv", requirements$remotes$held),
+    roots <- if (.policy_scoped(rules$restore)) {
+      setdiff(.policy_roots(names(lock$Packages), rules$restore), "renv")
+    }
+    phases$restore <- renv3_restore(args_restore = target, packages = roots, skip = c("renv", requirements$remotes$held),
                                    details = TRUE,
                                    prefer_binaries = prefer_binaries, ncpus = ncpus)
     if (!is.null(pin)) phases$restore$renv_pin <- pin
@@ -110,6 +132,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
       phases$restore$effective_backends <- I(union("renv", phases$restore$effective_backends))
     }
     empty <- .provision_result(.provision_begin("populate", character(), library = library, use_pak = FALSE))
+    options(renvvv.package.policy = rules$populate)
     phases$populate <- .populate_discover(c(target, list(lockfile = lock)), requirements, pin,
                                          empty, prefer_binaries, ncpus, TRUE, dev, extra)
   }
@@ -132,6 +155,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     attr(phases$restore, "target_checks") <- NULL
   }
   if (update) {
+    options(renvvv.package.policy = rules$update)
     .strategy("Updating project packages without changing the renv pin or taking a snapshot.")
     args <- target
     added <- phases$populate$scan$planned
@@ -161,8 +185,10 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   phases$verify <- .setup_verify(phases, library, requirements, evidence, snapshot,
                                  snapshot && is.null(original) && dir.exists(file.path(library, "renv")),
                                  recommended)
+  if (!is.null(input)) input$Packages <- .policy_records(input$Packages, rules$restore)
   fidelity <- .setup_fidelity(input, phases, library)
   if (snapshot) {
+    options(renvvv.package.policy = rules$snapshot)
     sources <- if (!is.null(repos) && update) repos else .policy_repositories(lock)
     phases$snapshot <- .setup_snapshot(project, library, path, baseline, original, phases$verify, sources)
     .strategy(phases$snapshot$reason)
@@ -367,6 +393,13 @@ renvvv_setup <- renv3_setup
   tryCatch({
     packages <- as.character(verify$packages_verified)
     if (!is.null(original)) packages <- setdiff(packages, "renv")
+    rules <- getOption("renvvv.package.policy")
+    packages <- setdiff(packages, rules$skip)
+    if (.policy_scoped(rules)) {
+      roots <- .policy_roots(packages, rules)
+      deps <- if (length(roots)) .recovery_dependents_of(c(library, .Library), roots)
+      packages <- intersect(packages, union(roots, deps))
+    }
     if (!length(packages)) {
       return(result(if (length(verify$unresolved)) "partial" else "complete",
                     "No verified package records to snapshot. Lockfile unchanged."))
@@ -395,6 +428,7 @@ renvvv_setup <- renv3_setup
       record <- fresh$Packages[[pkg]]
       installed <- .provision_installed(pkg, source(pkg))
       old <- original$Packages[[pkg]]
+      if (!.policy_snapshot_ok(pkg, source(pkg))) return(FALSE)
       if (is.null(record) || is.null(installed) || !identical(record$Version, installed$version) ||
           length(record$Source) != 1L || is.na(record$Source) ||
           tolower(trimws(record$Source)) %in% c("", "unknown") ||

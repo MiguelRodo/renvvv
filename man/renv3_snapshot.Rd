@@ -9,14 +9,26 @@ renv3_snapshot(
   project = getwd(),
   library = NULL,
   packages = NULL,
-  profile = NULL
+  profile = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 
 renvvv_snapshot(
   project = getwd(),
   library = NULL,
   packages = NULL,
-  profile = NULL
+  profile = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 }
 \arguments{
@@ -35,6 +47,24 @@ with their dependencies. Defaults to the project's snapshot strategy.}
 
 \item{profile}{Profile name. \code{NULL} uses \code{RENV_PROFILE} or the project's
 \code{renv/profile} file, if present.}
+
+\item{exclude}{Roots to leave out. Dependencies may still require them.}
+
+\item{skip}{Packages protected from changes even as dependencies.}
+
+\item{policy}{Optional named list of one-off rules. Map operation and
+profile names to rule lists in \code{operations} and \code{profiles}, respectively.}
+
+\item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
+Defaults to minor except for updates (major).}
+
+\item{limits}{Package-specific caps as a named character vector or list.}
+
+\item{pins}{Named list of package identity constraints. Combine
+\code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
+\code{sha256} (64 hex) and \code{source} (named renv source fields such as
+\code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
+Explicit values can be supplied without a lock.}
 }
 \value{
 Invisibly, a list with \code{status} (\code{complete}, \code{partial} or \code{failed}),

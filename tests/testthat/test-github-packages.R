@@ -200,7 +200,7 @@ test_that("renvvv_restore installs GitHub package from fixture lockfile", {
   )
 
   # Restore GitHub packages from lockfile
-  suppressMessages(renvvv_restore(non_github = FALSE, github = TRUE))
+  suppressMessages(renvvv_restore(packages = "praise"))
 
   # Verify praise is now installed
   expect_true(
@@ -234,7 +234,7 @@ test_that("renvvv_update installs GitHub package from fixture lockfile", {
   )
 
   # Update should install the latest version of the GitHub package
-  suppressMessages(renvvv_update(non_github = FALSE, github = TRUE))
+  suppressMessages(renvvv_update(packages = "praise"))
 
   # Verify praise is now installed
   expect_true(
@@ -242,7 +242,7 @@ test_that("renvvv_update installs GitHub package from fixture lockfile", {
   )
 })
 
-test_that("renvvv_restore with github=FALSE skips GitHub packages", {
+test_that("renvvv_restore with a CRAN root skips GitHub packages", {
   .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
@@ -264,9 +264,9 @@ test_that("renvvv_restore with github=FALSE skips GitHub packages", {
   .remove_pkg("praise")
   .remove_pkg("tinytest")
 
-  # Restore with github=FALSE should skip GitHub packages
+  # Restore with a CRAN root should skip GitHub packages
   suppressMessages(
-    renvvv_restore(non_github = TRUE, github = FALSE)
+    renvvv_restore(packages = "tinytest")
   )
 
   # tinytest (CRAN) should be restored
@@ -280,7 +280,7 @@ test_that("renvvv_restore with github=FALSE skips GitHub packages", {
   )
 })
 
-test_that("renvvv_restore with non_github=FALSE skips CRAN packages", {
+test_that("renvvv_restore with a Git root skips CRAN packages", {
   .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
@@ -302,9 +302,9 @@ test_that("renvvv_restore with non_github=FALSE skips CRAN packages", {
   .remove_pkg("praise")
   .remove_pkg("tinytest")
 
-  # Restore with non_github=FALSE should skip CRAN packages
+  # Restore with a Git root should skip CRAN packages
   suppressMessages(
-    renvvv_restore(non_github = FALSE, github = TRUE)
+    renvvv_restore(packages = "praise")
   )
 
   # praise (GitHub) should be restored
@@ -318,7 +318,7 @@ test_that("renvvv_restore with non_github=FALSE skips CRAN packages", {
   )
 })
 
-test_that("renvvv_update with github=FALSE skips GitHub packages", {
+test_that("renvvv_update with a CRAN root skips GitHub packages", {
   .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
@@ -340,9 +340,9 @@ test_that("renvvv_update with github=FALSE skips GitHub packages", {
   .remove_pkg("praise")
   .remove_pkg("tinytest")
 
-  # Update with github=FALSE should skip GitHub packages
+  # Update with a CRAN root should skip GitHub packages
   suppressMessages(
-    renvvv_update(non_github = TRUE, github = FALSE)
+    renvvv_update(packages = "tinytest")
   )
 
   # tinytest (CRAN) should be installed
@@ -356,7 +356,7 @@ test_that("renvvv_update with github=FALSE skips GitHub packages", {
   )
 })
 
-test_that("renvvv_update with non_github=FALSE skips CRAN packages", {
+test_that("renvvv_update with a Git root skips CRAN packages", {
   .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
@@ -378,9 +378,9 @@ test_that("renvvv_update with non_github=FALSE skips CRAN packages", {
   .remove_pkg("praise")
   .remove_pkg("tinytest")
 
-  # Update with non_github=FALSE should skip CRAN packages
+  # Update with a Git root should skip CRAN packages
   suppressMessages(
-    renvvv_update(non_github = FALSE, github = TRUE)
+    renvvv_update(packages = "praise")
   )
 
   # praise (GitHub) should be installed
@@ -394,7 +394,7 @@ test_that("renvvv_update with non_github=FALSE skips CRAN packages", {
   )
 })
 
-test_that("renvvv_restore_and_update with github=FALSE skips GitHub packages", {
+test_that("renvvv_restore_and_update with a CRAN root skips GitHub packages", {
   .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
@@ -416,9 +416,9 @@ test_that("renvvv_restore_and_update with github=FALSE skips GitHub packages", {
   .remove_pkg("praise")
   .remove_pkg("tinytest")
 
-  # Restore and update with github=FALSE should skip GitHub packages
+  # Restore and update with a CRAN root should skip GitHub packages
   suppressMessages(
-    renvvv_restore_and_update(non_github = TRUE, github = FALSE)
+    renvvv_restore_and_update(packages = "tinytest")
   )
 
   # tinytest (CRAN) should be installed
@@ -432,7 +432,7 @@ test_that("renvvv_restore_and_update with github=FALSE skips GitHub packages", {
   )
 })
 
-test_that("renvvv_restore_and_update with non_github=FALSE skips CRAN packages", {
+test_that("renvvv_restore_and_update with a Git root skips CRAN packages", {
   .skip_unless_remote_tests()
   skip_if_not(
     requireNamespace("renv", quietly = TRUE),
@@ -454,9 +454,9 @@ test_that("renvvv_restore_and_update with non_github=FALSE skips CRAN packages",
   .remove_pkg("praise")
   .remove_pkg("tinytest")
 
-  # Restore and update with non_github=FALSE should skip CRAN packages
+  # Restore and update with a Git root should skip CRAN packages
   suppressMessages(
-    renvvv_restore_and_update(non_github = FALSE, github = TRUE)
+    renvvv_restore_and_update(packages = "praise")
   )
 
   # praise (GitHub) should be installed
@@ -484,35 +484,17 @@ test_that("GitHub package format is correctly parsed", {
   expect_equal(pkg_name2, "praise")
 })
 
-test_that("renvvv functions accept github parameter correctly", {
-  # Test that the exported functions have the correct signature
-  expect_true("github" %in% names(formals(renvvv_restore)))
-  expect_true("github" %in% names(formals(renvvv_update)))
-  expect_true("github" %in% names(formals(renvvv_restore_and_update)))
-
-  expect_true("non_github" %in% names(formals(renvvv_restore)))
-  expect_true("non_github" %in% names(formals(renvvv_update)))
-  expect_true("non_github" %in% names(formals(renvvv_restore_and_update)))
-
-  expect_true("biocmanager_install" %in% names(formals(renvvv_restore)))
-  expect_true("biocmanager_install" %in% names(formals(renvvv_update)))
-  expect_true(
-    "biocmanager_install" %in% names(formals(renvvv_restore_and_update))
-  )
-})
-
-test_that("renvvv functions have correct default parameter values", {
-  expect_true(formals(renvvv_restore)$github)
-  expect_true(formals(renvvv_restore)$non_github)
-  expect_false(formals(renvvv_restore)$biocmanager_install)
-
-  expect_true(formals(renvvv_update)$github)
-  expect_true(formals(renvvv_update)$non_github)
-  expect_false(formals(renvvv_update)$biocmanager_install)
-
-  expect_true(formals(renvvv_restore_and_update)$github)
-  expect_true(formals(renvvv_restore_and_update)$non_github)
-  expect_false(formals(renvvv_restore_and_update)$biocmanager_install)
+test_that("provisioning operations share package controls", {
+  for (f in list(renv3_restore, renv3_restore_exact, renv3_populate, renv3_restore_relaxed,
+                 renv3_setup, renv3_install, renv3_update, renv3_restore_and_update,
+                 renv3_init, renv3_snapshot)) {
+    expect_true(all(c("packages", "exclude", "skip", "limit", "limits", "pins", "policy") %in%
+                      names(formals(f))))
+    expect_false(any(c("github", "non_github") %in% names(formals(f))))
+  }
+  for (f in list(renvvv_restore, renvvv_update, renvvv_restore_and_update)) {
+    expect_false(formals(f)$biocmanager_install)
+  }
 })
 
 test_that("mixed lockfile correctly classifies CRAN and GitHub packages", {

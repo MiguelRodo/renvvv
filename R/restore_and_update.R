@@ -14,16 +14,11 @@
 #' will be prompted for confirmation before activation. In non-interactive
 #' sessions, activation occurs automatically.
 #'
-#' @param github Logical. Whether to process GitHub packages. Default is `TRUE`.
-#' @param non_github Logical. Whether to process non-GitHub packages
-#'   (CRAN and Bioconductor). Default is `TRUE`.
 #' @param biocmanager_install Logical.
 #'   If `TRUE`, Bioconductor packages will be installed using
 #'   `BiocManager::install`; otherwise,
 #'   `renv::install("bioc::<package_name>")` will be used.
 #'   Default is `FALSE`.
-#' @param skip Character vector. Package names to skip during restore and update.
-#'   Default is `character(0)` (no packages skipped).
 #' @param skip_if_dep_unavailable Logical. Passed to `renv3_update()`. If
 #'   `TRUE`, skip installing a package during the update step when one of its
 #'   lockfile-listed dependencies previously failed to install and is not
@@ -69,11 +64,10 @@
 #'
 #' @export
 #' @rdname renvvv_restore_and_update
+#' @inheritParams renv3_policy
 #' @aliases renvvv_restore_and_update
-renv3_restore_and_update <- function(github = TRUE,
-                                      non_github = TRUE,
+renv3_restore_and_update <- function(packages = NULL, exclude = NULL, skip = NULL,
                                       biocmanager_install = FALSE,
-                                      skip = character(0),
                                       skip_if_dep_unavailable = TRUE,
                                       prompt = FALSE,
                                       transactional = FALSE,
@@ -87,7 +81,8 @@ renv3_restore_and_update <- function(github = TRUE,
                                       details = FALSE,
                                       backend = NULL,
                                       split_depth = 3L,
-                                      retain_installed = FALSE) {
+                                      retain_installed = FALSE,
+                                      policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   args_update <- .update_args(args_update)
   args_install <- .update_args(args_install)
   .check_operation_controls("restore_and_update", transactional, args_restore,
@@ -112,7 +107,10 @@ renv3_restore_and_update <- function(github = TRUE,
   .update_requires_staging(records, backend, prefer_cache, biocmanager_install,
                            prompt, args_update, args_install)
   # A combined worker has just one skip list shared by both phases.
-  if (!is.null(backend) && !length(settings$types) && !length(settings$ignored)) {
+  separate <- !is.null(policy) || length(skip) || length(pins) || length(limits) ||
+    !is.null(limit) || !is.null(packages) || length(exclude) ||
+    file.exists(file.path(settings$root, "renvvv.json"))
+  if (!separate && !is.null(backend) && !length(settings$types) && !length(settings$ignored)) {
     delegated <- .backend_delegate("restore_and_update", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }
@@ -136,10 +134,9 @@ renv3_restore_and_update <- function(github = TRUE,
     }
   }
   restored <- do.call(renvvv_restore, c(list(
-    github = github,
-    non_github = non_github,
+    packages = packages, exclude = exclude, skip = skip,
+    policy = policy, limit = limit, limits = limits, pins = pins,
     biocmanager_install = biocmanager_install,
-    skip = skip,
     prompt = prompt,
     transactional = transactional,
     args_restore = args_restore,
@@ -150,10 +147,9 @@ renv3_restore_and_update <- function(github = TRUE,
     details = details
   ), selector, if (!is.null(backend)) list(retain_installed = retain_installed)))
   result <- do.call(renvvv_update, c(list(
-    github = github,
-    non_github = non_github,
+    packages = packages, exclude = exclude, skip = skip,
+    policy = policy, limit = limit, limits = limits, pins = pins,
     biocmanager_install = biocmanager_install,
-    skip = skip,
     skip_if_dep_unavailable = skip_if_dep_unavailable,
     prompt = prompt,
     transactional = transactional,

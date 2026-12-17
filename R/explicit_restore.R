@@ -70,16 +70,25 @@
 #' renv3_restore_exact()
 #' renv3_restore_relaxed(scan = FALSE)
 #' }
+#' @inheritParams renv3_policy
 #' @export
 renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
                             prefer_binaries = TRUE, ncpus = NULL, details = TRUE,
-                            scan = TRUE, bioc = NULL, dev = FALSE, extra = character()) {
+                            scan = TRUE, bioc = NULL, dev = FALSE, extra = character(),
+                            packages = NULL, exclude = NULL, skip = NULL,
+                            policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   .provision_project(project)
   if (!is.logical(scan) || length(scan) != 1L || is.na(scan)) {
     stop("scan must be TRUE or FALSE.", call. = FALSE)
   }
   .check_discovery(dev, extra, scan)
-  if (is.null(lockfile) && !file.exists(renv::paths$lockfile(project = project))) {
+  path <- if (is.null(lockfile)) renv::paths$lockfile(project = project) else lockfile
+  input <- if (is.list(path)) path else if (file.exists(path)) renv::lockfile_read(path)
+  rules <- .operation_policy("populate", project, library, input, policy, packages,
+                             exclude, skip, limit, pins, limits)
+  old_rules <- options(renvvv.package.policy = rules)
+  on.exit(options(old_rules), add = TRUE)
+  if (is.null(lockfile) && is.null(input)) {
     if (!is.null(bioc)) stop("Bioconductor migration requires a lockfile.")
     if (!is.null(library)) stop("Initialisation requires the default project library.")
     .strategy("No lockfile. Initialising project infrastructure without taking a snapshot.")
@@ -103,6 +112,8 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   project <- args$project
   old <- options(renvvv.strategy.started = TRUE)
   on.exit(options(old), add = TRUE)
+  rules <- getOption("renvvv.package.policy")
+  args$lockfile$Packages <- .policy_records(args$lockfile$Packages, rules)
   requirements <- if (scan) .populate_requirements(project, args$lockfile, dev, resolve_remotes = TRUE)
   if ("renv" %in% names(requirements$remotes$specs)) attr(args$lockfile, "renvvv.lockless") <- NULL
   release <- .populate_bioc(args$lockfile, bioc)
@@ -141,7 +152,8 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
              error = function(e) list(unresolved = c(scan = conditionMessage(e))))
   }
   worker <- NULL
-  plan <- scan(identical(backend, "auto"))
+  if (.policy_restricted()) .strategy("Checking package constraints before acquiring discovery requests.")
+  plan <- scan(identical(backend, "auto") && !.policy_restricted())
   if (!is.null(plan$discovered)) {
     stage <- tempfile("renvvv-discovery-")
     on.exit(.recovery_cleanup(stage), add = TRUE)
@@ -297,14 +309,17 @@ renv3_restore_relaxed <- renv3_populate
 #' @export
 renv3_restore_exact <- function(project = getwd(), library = NULL, lockfile = NULL,
                                  prefer_binaries = TRUE, ncpus = NULL, details = TRUE,
-                                 packages = NULL, exclude = character(),
-                                 git_sources = NULL) {
+                                 packages = NULL, exclude = NULL, skip = NULL,
+                                 git_sources = NULL, policy = NULL, limit = NULL,
+                                 limits = NULL, pins = NULL) {
   args <- list(project = project, library = library)
   args$packages <- packages
   args$lockfile <- lockfile
   renvvv_restore(
     args_restore = args, git_sources = git_sources,
-    skip = exclude, binary_policy = "exact", prefer_binaries = prefer_binaries,
+    packages = packages, exclude = exclude, skip = skip,
+    policy = policy, limit = limit, limits = limits, pins = pins,
+    binary_policy = "exact", prefer_binaries = prefer_binaries,
     ncpus = ncpus, details = details
   )
 }
@@ -333,7 +348,7 @@ renvvv_restore_exact <- renv3_restore_exact
   }
   deps <- .project_description_deps(desc, Sys.getenv("RENV_PROFILE"), dev)
   malformed <- anyNA(deps$package)
-  direct <- deps[!is.na(deps$package), ]
+  direct <- deps[deps$package %in% .policy_roots(deps$package[!is.na(deps$package)]), , drop = FALSE]
   renv <- "renv" %in% direct$package
   deps <- direct[!is.na(direct$operator) & nzchar(direct$operator), ]
   invalid <- is.na(numeric_version(deps$version, strict = FALSE))

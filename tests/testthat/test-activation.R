@@ -50,7 +50,7 @@ test_that(".check_renv_activation works in activated project for restore", {
   .remove_pkg("tinytest")
 
   # Run restore - should work without activation prompt
-  suppressMessages(renvvv_restore(non_github = TRUE, github = FALSE))
+  suppressMessages(renvvv_restore())
 
   # Verify package was restored
   expect_true(
@@ -108,7 +108,7 @@ test_that("renvvv_restore calls activation check", {
   .remove_pkg("tinytest")
 
   # This should succeed with activation check
-  suppressMessages(renvvv_restore(non_github = TRUE, github = FALSE))
+  suppressMessages(renvvv_restore())
 
   expect_true(
     nzchar(system.file(package = "tinytest", lib.loc = .libPaths()[1]))
@@ -130,7 +130,7 @@ test_that("renvvv_update calls activation check", {
   renv::snapshot(packages = "tinytest", confirm = FALSE)
 
   # This should succeed with activation check
-  suppressMessages(renvvv_update(non_github = TRUE, github = FALSE))
+  suppressMessages(renvvv_update())
 
   # Package should still be available
   expect_true(

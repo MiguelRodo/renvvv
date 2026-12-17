@@ -34,7 +34,7 @@ test_that("GitHub-only updates reject a Git fork of an absent repository depende
   }, .package = "renv")
 
   args <- list(project = sb$project, library = sb$library)
-  renv3_update(non_github = FALSE, backend = "native", prefer_binaries = FALSE,
+  renv3_update(skip = "dcProbe", backend = "native", prefer_binaries = FALSE,
                args_update = args)
   expect_false(dir.exists(file.path(sb$library, "dcProbe")))
   expect_false(dir.exists(file.path(sb$library, "dcProbeUser")))

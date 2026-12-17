@@ -15,7 +15,13 @@ renv3_install(
   prefer_cache = FALSE,
   details = FALSE,
   backend = NULL,
-  split_depth = 3L
+  split_depth = 3L,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 }
 \arguments{
@@ -109,6 +115,24 @@ with pak (see \code{split_depth}), then package by package with native renv.}
 \item{split_depth}{Integer from 0 to 3. With \code{backend}, how many times a
 failed pak batch may be bisected per branch before native fallback.
 Default is \code{3}.}
+
+\item{exclude}{Roots to leave out. Dependencies may still require them.}
+
+\item{skip}{Packages protected from changes even as dependencies.}
+
+\item{policy}{Optional named list of one-off rules. Map operation and
+profile names to rule lists in \code{operations} and \code{profiles}, respectively.}
+
+\item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
+Defaults to minor except for updates (major).}
+
+\item{limits}{Package-specific caps as a named character vector or list.}
+
+\item{pins}{Named list of package identity constraints. Combine
+\code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
+\code{sha256} (64 hex) and \code{source} (named renv source fields such as
+\code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
+Explicit values can be supplied without a lock.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package

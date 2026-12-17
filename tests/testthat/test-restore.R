@@ -30,7 +30,7 @@ test_that("renvvv_restore restores a CRAN package from lockfile", {
   )
 
   # Run renvvv_restore
-  suppressMessages(renvvv_restore(non_github = TRUE, github = FALSE))
+  suppressMessages(renvvv_restore())
 
   # Verify tinytest is restored
   expect_true(
@@ -65,7 +65,7 @@ test_that("renvvv_restore restores a GitHub package from lockfile", {
   )
 
   # Run renvvv_restore
-  suppressMessages(renvvv_restore(non_github = FALSE, github = TRUE))
+  suppressMessages(renvvv_restore())
 
   # Verify praise is restored
   expect_true(
@@ -109,7 +109,7 @@ test_that("renvvv_restore handles corrupted lockfile with invalid package versio
   )
 
   # Run renvvv_restore - should handle the failure gracefully
-  suppressMessages(renvvv_restore(non_github = TRUE, github = FALSE))
+  suppressMessages(renvvv_restore())
 
   # Verify tinytest is restored despite corruptedpkg failure
   expect_true(

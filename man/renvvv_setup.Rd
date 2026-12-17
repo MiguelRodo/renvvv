@@ -16,7 +16,14 @@ renv3_setup(
   ncpus = NULL,
   dev = FALSE,
   extra = character(),
-  snapshot = TRUE
+  snapshot = TRUE,
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 }
 \arguments{
@@ -57,6 +64,28 @@ example helpers loaded dynamically. Project exclusions still apply.}
 Preserve unresolved records and report outstanding requirements even
 when a partial setup writes a lockfile. A partial result does not
 guarantee a reproducible restore. Set to \code{FALSE} to skip this step.}
+
+\item{packages}{Optional locked root names for exact restore. See
+\code{\link[=renv3_restore]{renv3_restore()}} for subset scope and dependency handling.}
+
+\item{exclude}{Root names to omit from exact restore. Required dependencies
+can still be restored.}
+
+\item{skip}{Packages protected from changes even as dependencies.}
+
+\item{policy}{Optional named list of one-off rules. Map operation and
+profile names to rule lists in \code{operations} and \code{profiles}, respectively.}
+
+\item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
+Defaults to minor except for updates (major).}
+
+\item{limits}{Package-specific caps as a named character vector or list.}
+
+\item{pins}{Named list of package identity constraints. Combine
+\code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
+\code{sha256} (64 hex) and \code{source} (named renv source fields such as
+\code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
+Explicit values can be supplied without a lock.}
 }
 \value{
 Invisibly, the overall status, selected paths, named \code{phases} and

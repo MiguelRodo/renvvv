@@ -33,7 +33,7 @@ test_that("renvvv_update updates a CRAN package to latest version", {
   expect_equal(lockfile$Packages$tinytest$Version, old_version)
 
   # Run renvvv_update to update to latest
-  suppressMessages(renvvv_update(non_github = TRUE, github = FALSE))
+  suppressMessages(renvvv_update())
 
   # Verify the package is updated (version should be newer than old_version)
   updated_version <- as.character(packageVersion("tinytest"))
@@ -63,7 +63,7 @@ test_that("renvvv_update updates a GitHub package", {
   expect_equal(lockfile$Packages$praise$Source, "GitHub")
 
   # Run renvvv_update - should succeed without error
-  suppressMessages(renvvv_update(non_github = FALSE, github = TRUE))
+  suppressMessages(renvvv_update())
 
   # Verify praise is still installed after update
   expect_true(
@@ -101,7 +101,7 @@ test_that("renvvv_update handles corrupted lockfile with invalid package version
   renv::lockfile_write(lockfile)
 
   # Run renvvv_update - should handle the failure gracefully
-  suppressMessages(renvvv_update(non_github = TRUE, github = FALSE))
+  suppressMessages(renvvv_update())
 
   # Verify tinytest is still present despite corruptedpkg failure
   expect_true(
@@ -140,7 +140,7 @@ test_that("renvvv_update skips packages specified in skip parameter", {
 
   # Run renvvv_update with skip parameter for tinytest
   suppressMessages(
-    renvvv_update(non_github = TRUE, github = FALSE, skip = "tinytest")
+    renvvv_update(skip = "tinytest")
   )
 
   # Verify tinytest stayed at old version (was skipped)

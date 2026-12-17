@@ -66,9 +66,12 @@
 #' }
 #' @export
 #' @rdname renvvv_init
+#' @inheritParams renv3_policy
 #' @aliases renvvv_init
 renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
-                        snapshot = TRUE, details = FALSE, ..., dev = FALSE, extra = character()) {
+                        snapshot = TRUE, details = FALSE, ..., dev = FALSE, extra = character(),
+                        exclude = NULL, skip = NULL,
+                        policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   started <- proc.time()[["elapsed"]]
   .check_discovery(dev, extra, is.null(packages))
   .check_renv()
@@ -86,6 +89,13 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   old <- options(renv.config.auto.snapshot = FALSE)
   on.exit(options(old), add = TRUE)
   lockfile <- renv::paths$lockfile(project = project)
+  library <- renv::paths$library(project = project)
+  rules <- .operation_policy("init", project, library, NULL, policy, packages,
+                             exclude, skip, limit, pins, limits)
+  old_rules <- options(renvvv.package.policy = rules)
+  on.exit(options(old_rules), add = TRUE)
+  constrained <- (.policy_restricted() || .policy_scoped(rules)) &&
+    (is.null(packages) || length(packages))
   prefer_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(project)
   .strategy_start("Initialise", project, NULL, lockfile,
     if (is.null(packages)) "Discover dependencies and retain versions meeting project requirements." else
@@ -112,7 +122,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   discovery <- is.null(packages) && !file.exists(lockfile)
   planned_result <- NULL
   desc <- if (is.null(packages)) tryCatch(.snapshot_description(project, "explicit"), error = identity)
-  needs_plan <- inherits(desc, "error") || length(.project_remotes(desc))
+  needs_plan <- constrained || inherits(desc, "error") || length(.project_remotes(desc))
   if (is.null(packages) && !needs_plan) {
     scan <- .discover_dependencies(project, dev = dev, extra = extra)
     needs_plan <- length(scan$rejected) > 0L
@@ -239,7 +249,10 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     written <- tryCatch({
       if (!is.null(scan_issue)) stop(scan_issue, call. = FALSE)
       if (length(invalid)) stop("Unmet version requirements for ", paste(invalid, collapse = ", "))
-      renv::snapshot(project = project, library = library, prompt = FALSE)
+      if (.policy_restricted() || .policy_scoped(rules)) {
+        published <- renv3_snapshot(project, library)
+        if (!identical(published$status, "complete")) stop("Incomplete constrained snapshot.")
+      } else renv::snapshot(project = project, library = library, prompt = FALSE)
       TRUE
     }, error = function(e) {
       snapshot_error <<- .condition_message(e)
@@ -403,6 +416,14 @@ renvvv_init <- renv3_init
       issue <<- "Dependency discovery was incomplete."
     }
   )
+  rules <- getOption("renvvv.package.policy")
+  if (.policy_scoped(rules) || length(rules$skip)) {
+    selected <- .policy_roots(union(deps$Package, rules$packages), rules)
+    deps <- deps[deps$Package %in% selected, , drop = FALSE]
+    add <- setdiff(selected, deps$Package)
+    if (length(add)) deps <- rbind(deps, data.frame(Type = "packages", Source = "", Package = add,
+                                                     Require = "", Version = "", Dev = FALSE))
+  }
   # Native discovery can return a malformed DESCRIPTION operator verbatim.
   # Never turn a rejected constraint into an unconstrained install.
   bounded <- !is.na(deps$Require) & nzchar(deps$Require)

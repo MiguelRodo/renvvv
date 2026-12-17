@@ -267,7 +267,7 @@ test_that("independent real cache hits survive an invalid batch offline", {
   output <- capture.output(
     testthat::with_mocked_bindings(
       renvvv_restore(
-        github = FALSE, prefer_cache = TRUE, prefer_binaries = FALSE,
+        prefer_cache = TRUE, prefer_binaries = FALSE,
         args_restore = list(library = target)
       ),
       .check_renv_activation = function() NULL
@@ -820,17 +820,17 @@ test_that("Bioconductor cache misses use the explicit target library", {
   )
 
   suppressMessages(renvvv_update(backend = NULL,
-    github = FALSE, biocmanager_install = TRUE, prefer_cache = TRUE,
+    biocmanager_install = TRUE, prefer_cache = TRUE,
     prefer_binaries = FALSE, args_update = list(library = target)
   ))
   unlink(file.path(target, pkg), recursive = TRUE)
   suppressMessages(renvvv_update(backend = NULL,
-    github = FALSE, biocmanager_install = TRUE, prefer_cache = TRUE,
+    biocmanager_install = TRUE, prefer_cache = TRUE,
     prefer_binaries = FALSE, args_install = list(library = target)
   ))
   unlink(file.path(target, pkg), recursive = TRUE)
   suppressMessages(renvvv_restore(backend = NULL,
-    github = FALSE, biocmanager_install = TRUE, prefer_cache = TRUE,
+    biocmanager_install = TRUE, prefer_cache = TRUE,
     prefer_binaries = FALSE, args_restore = list(library = target)
   ))
 

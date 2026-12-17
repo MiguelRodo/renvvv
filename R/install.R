@@ -107,6 +107,7 @@
 #'
 #' @export
 #' @rdname renvvv_install
+#' @inheritParams renv3_policy
 #' @aliases renvvv_install
 renv3_install <- function(packages,
                            prompt = FALSE,
@@ -117,8 +118,38 @@ renv3_install <- function(packages,
                            prefer_cache = FALSE,
                            details = FALSE,
                            backend = NULL,
-                           split_depth = 3L) {
+                           split_depth = 3L,
+                           exclude = NULL, skip = NULL,
+                           policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   if (missing(backend) && missing(use_pak)) backend <- "auto"
+  project <- args_install$project
+  if (is.null(project)) project <- renv::project(default = getwd())
+  rules <- .operation_policy("install", project, args_install$library, NULL,
+                             policy, NULL, exclude, skip, limit, pins, limits)
+  if (.policy_scoped(rules) || .policy_restricted(rules)) {
+    names <- vapply(packages, .extract_pkg_name, "")
+    roots <- .policy_roots(names, rules)
+    if (any(!packages[names %in% roots] %in% roots) || isTRUE(prompt) ||
+        length(setdiff(names(args_install), c("project", "library", "repos")))) {
+      stop("Constrained installation requires package names and a project, library or repositories.")
+    }
+    rules$packages <- unname(roots)
+    old_rules <- options(renvvv.package.policy = rules)
+    on.exit(options(old_rules), add = TRUE)
+    args <- .provision_target_args(args_install)
+    repos <- args$repos
+    if (is.null(repos)) repos <- getOption("repos")
+    path <- renv::paths$lockfile(project = project)
+    lock <- if (file.exists(path)) renv::lockfile_read(path) else {
+      list(R = list(Repositories = as.list(repos)), Packages = list())
+    }
+    attr(lock, "renvvv.lockless") <- !file.exists(path)
+    target <- list(project = project, library = args$library, lockfile = lock)
+    result <- .populate_locked(target, prefer_binaries, ncpus, TRUE, TRUE, NULL, FALSE,
+                               unname(roots), backend = "native")
+    result$operation <- "install"
+    return(invisible(if (details) result else TRUE))
+  }
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   native_reason <- .check_operation_controls("install", args_install = args_install,
                                              backend = backend, use_pak = use_pak)

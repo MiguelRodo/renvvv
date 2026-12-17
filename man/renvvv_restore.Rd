@@ -6,10 +6,10 @@
 \title{Restore renv Lockfile Packages}
 \usage{
 renv3_restore(
-  github = TRUE,
-  non_github = TRUE,
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
   biocmanager_install = FALSE,
-  skip = character(0),
   prompt = FALSE,
   transactional = FALSE,
   args_restore = list(),
@@ -25,23 +25,26 @@ renv3_restore(
   split_depth = 3L,
   retain_installed = FALSE,
   binary_policy = NULL,
-  git_sources = NULL
+  git_sources = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 }
 \arguments{
-\item{github}{Logical. Whether to process GitHub packages. Default is \code{TRUE}.}
+\item{packages}{A character vector of packages to install. Can contain CRAN,
+Bioconductor, or GitHub package references (e.g., \code{"dplyr"}, \code{"user/repo@v1"}).}
 
-\item{non_github}{Logical. Whether to process non-GitHub packages
-(CRAN and Bioconductor). Default is \code{TRUE}.}
+\item{exclude}{Roots to leave out. Dependencies may still require them.}
+
+\item{skip}{Packages protected from changes even as dependencies.}
 
 \item{biocmanager_install}{Logical.
 If \code{TRUE}, Bioconductor packages will be installed using
 \code{BiocManager::install}; otherwise,
 \code{renv::install("bioc::<package_name>")} will be used.
 Default is \code{FALSE}.}
-
-\item{skip}{Character vector. Package names to skip during restore.
-Default is \code{character(0)} (no packages skipped).}
 
 \item{prompt}{Logical. Whether to prompt for user confirmation during renv
 operations. Default is \code{FALSE}.}
@@ -165,6 +168,20 @@ handles pinned archives, retries and compatible alternatives.}
 local checkout directories, relative to the selected project or absolute.
 The origin must match and the full locked commit must be available.
 Only the committed tree is used. No sibling directories are searched.}
+
+\item{policy}{Optional named list of one-off rules. Map operation and
+profile names to rule lists in \code{operations} and \code{profiles}, respectively.}
+
+\item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
+Defaults to minor except for updates (major).}
+
+\item{limits}{Package-specific caps as a named character vector or list.}
+
+\item{pins}{Named list of package identity constraints. Combine
+\code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
+\code{sha256} (64 hex) and \code{source} (named renv source fields such as
+\code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
+Explicit values can be supplied without a lock.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package
@@ -265,7 +282,7 @@ report$effective_backends
 renv3_restore_exact()
 
 # Only restore non-GitHub packages
-renv3_restore(github = FALSE)
+renv3_restore(skip = "myData")
 
 # Pass clean = FALSE to renv::restore
 renv3_restore(args_restore = list(clean = FALSE))

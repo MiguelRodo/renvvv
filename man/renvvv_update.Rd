@@ -6,10 +6,10 @@
 \title{Update renv Lockfile Packages}
 \usage{
 renv3_update(
-  github = TRUE,
-  non_github = TRUE,
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
   biocmanager_install = FALSE,
-  skip = character(0),
   skip_if_dep_unavailable = TRUE,
   prompt = FALSE,
   transactional = FALSE,
@@ -22,23 +22,26 @@ renv3_update(
   details = FALSE,
   backend = NULL,
   split_depth = 3L,
-  check = FALSE
+  check = FALSE,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 }
 \arguments{
-\item{github}{Logical. Whether to process GitHub packages. Default is \code{TRUE}.}
+\item{packages}{A character vector of packages to install. Can contain CRAN,
+Bioconductor, or GitHub package references (e.g., \code{"dplyr"}, \code{"user/repo@v1"}).}
 
-\item{non_github}{Logical. Whether to process non-GitHub packages
-(CRAN and Bioconductor). Default is \code{TRUE}.}
+\item{exclude}{Roots to leave out. Dependencies may still require them.}
+
+\item{skip}{Packages protected from changes even as dependencies.}
 
 \item{biocmanager_install}{Logical.
 If \code{TRUE}, Bioconductor packages will be installed using
 \code{BiocManager::install}; otherwise,
 \code{renv::install("bioc::<package_name>")} will be used.
 Default is \code{FALSE}.}
-
-\item{skip}{Character vector. Package names to skip during update.
-Default is \code{character(0)} (no packages skipped).}
 
 \item{skip_if_dep_unavailable}{Logical. If \code{TRUE}, skip installing a
 package when one of its lockfile-listed dependencies previously failed
@@ -146,6 +149,20 @@ project, library or lockfile. Repository metadata may be downloaded.
 Does not simulate builds, cache selection or solver decisions.
 If a worker might target a different library, supply an explicit
 \code{args_update$library}. Conflicting repository candidates are unverified.}
+
+\item{policy}{Optional named list of one-off rules. Map operation and
+profile names to rule lists in \code{operations} and \code{profiles}, respectively.}
+
+\item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
+Defaults to minor except for updates (major).}
+
+\item{limits}{Package-specific caps as a named character vector or list.}
+
+\item{pins}{Named list of package identity constraints. Combine
+\code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
+\code{sha256} (64 hex) and \code{source} (named renv source fields such as
+\code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
+Explicit values can be supplied without a lock.}
 }
 \value{
 With \code{check = TRUE}, a list with \code{preview = TRUE}, \code{status} and

@@ -19,7 +19,14 @@ renv3_populate(
   scan = TRUE,
   bioc = NULL,
   dev = FALSE,
-  extra = character()
+  extra = character(),
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 
 renv3_restore_relaxed(
@@ -32,7 +39,14 @@ renv3_restore_relaxed(
   scan = TRUE,
   bioc = NULL,
   dev = FALSE,
-  extra = character()
+  extra = character(),
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 
 renv3_restore_exact(
@@ -43,8 +57,13 @@ renv3_restore_exact(
   ncpus = NULL,
   details = TRUE,
   packages = NULL,
-  exclude = character(),
-  git_sources = NULL
+  exclude = NULL,
+  skip = NULL,
+  git_sources = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 
 renvvv_populate(
@@ -57,7 +76,14 @@ renvvv_populate(
   scan = TRUE,
   bioc = NULL,
   dev = FALSE,
-  extra = character()
+  extra = character(),
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 
 renvvv_restore_relaxed(
@@ -70,7 +96,14 @@ renvvv_restore_relaxed(
   scan = TRUE,
   bioc = NULL,
   dev = FALSE,
-  extra = character()
+  extra = character(),
+  packages = NULL,
+  exclude = NULL,
+  skip = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 
 renvvv_restore_exact(
@@ -81,8 +114,13 @@ renvvv_restore_exact(
   ncpus = NULL,
   details = TRUE,
   packages = NULL,
-  exclude = character(),
-  git_sources = NULL
+  exclude = NULL,
+  skip = NULL,
+  git_sources = NULL,
+  policy = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 }
 \arguments{
@@ -138,6 +176,22 @@ example helpers loaded dynamically. Project exclusions still apply.}
 
 \item{exclude}{Root names to omit from exact restore. Required dependencies
 can still be restored.}
+
+\item{skip}{Packages protected from changes even as dependencies.}
+
+\item{policy}{Optional named list of one-off rules. Map operation and
+profile names to rule lists in \code{operations} and \code{profiles}, respectively.}
+
+\item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
+Defaults to minor except for updates (major).}
+
+\item{limits}{Package-specific caps as a named character vector or list.}
+
+\item{pins}{Named list of package identity constraints. Combine
+\code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
+\code{sha256} (64 hex) and \code{source} (named renv source fields such as
+\code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
+Explicit values can be supplied without a lock.}
 
 \item{git_sources}{Optional named character vector mapping Git packages to
 local checkout directories, relative to the selected project or absolute.

@@ -34,7 +34,7 @@ test_that("an external lockfile activates only a local project", {
                    RENV_PATHS_SANDBOX = tempfile(tmpdir = dirname(workspace)),
                    RENV_PATHS_RENV = "renv")
         provision <- getExportedValue("renvvv", paste0("renvvv_", operation))
-        report <- provision(github = FALSE, non_github = FALSE, details = TRUE,
+        report <- provision(skip = "digest", details = TRUE,
                             prefer_binaries = FALSE)
         list(
           packages = vapply(report$packages, `[[`, "", "package"),
