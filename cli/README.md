@@ -286,8 +286,15 @@ pending updates. Git, Bioconductor, unavailable candidates and conflicting
 versions are unverified and cause exit 2.
 Staged updates respect the project's `update.filter` binary requirements
 during retries, including dependencies. Inspect `held_back` reasons.
-Install, update and
-prewarm accept `--backend native|auto|pak`. Install, update, setup, upgrade,
+The development CLI lets renvvv choose the same isolated worker as an R
+call for `install`, `update`, `restore --update` and `prewarm`. The
+worker can use private tools without adding them to the project library.
+Inspect `provisioner` and `effective_backends` for the selected engine
+and installers used. Explicit repository controls keep the operation in
+the caller. Set `RENV_CONFIG_PAK_ENABLED=false` to opt out of automatic
+pak use. Prewarm verifies the cache in a disposable library.
+
+Install, update and prewarm accept `--backend native|auto|pak`. Install, update, setup, upgrade,
 `restore` and `restore --exact` accept repeated `--repo NAME=URL`.
 An explicit renv version checks the
 repositories in order, including their archives. The main branch uses GitHub. Use repository

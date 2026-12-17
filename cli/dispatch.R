@@ -208,7 +208,11 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   locked <- req$operation %in% c("restore", "restore_exact")
   setup <- req$operation == "setup"
   worker <- locked || setup || req$operation %in% c("populate", "restore_relaxed")
-  if (!worker) options(renvvv.provision_renv = FALSE)
+  if (req$operation %in% c("install", "update", "prewarm", "restore_and_update")) {
+    options(renvvv.cli.tools = tools)
+    # Cache path eligibility can need fs before the worker is selected.
+    if (!isTRUE(req$check)) requireNamespace("fs", quietly = TRUE)
+  } else if (!worker) options(renvvv.provision_renv = FALSE)
   repos <- unlist(req$repos)
   if (!is.null(repos)) {
     Sys.unsetenv("RENV_CONFIG_REPOS_OVERRIDE")
@@ -278,8 +282,7 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
       on.exit(if (!file.exists(selector)) writeBin(saved, selector), add = TRUE)
     }
   }
-  # The isolated restore worker needs the installed copy of renvvv. Other
-  # operations, including snapshots, inspect only the ambient libraries.
+  # Keep private tools out of native package resolution and inventory.
   if (!worker) .libPaths(ambient)
   library <- req$library
   target <- list(project = project, library = library)
