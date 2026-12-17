@@ -293,7 +293,9 @@ without the feature, the CLI uses renv's normal paths unless configured.
 The CLI keeps `Rscript --vanilla`. It skips user and project startup
 files and never runs the full site profile. On Unix, it runs the installed
 `/usr/local/share/r-packages/profile.R` only when R's `etc/Rprofile.site`
-contains the exact registration below.
+contains the exact registration below. Selecting another site profile with
+`R_PROFILE` (including `/dev/null`) skips the script. The CLI never sources
+the override.
 
 ```r
 source("/usr/local/share/r-packages/profile.R", local = TRUE)

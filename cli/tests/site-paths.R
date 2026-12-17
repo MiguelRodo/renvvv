@@ -15,6 +15,7 @@ for (expr in parse(text = dispatch)) {
   if (is.call(expr) && identical(expr[[2L]], quote(.r_packages))) eval(expr)
 }
 
+writeLines("abi", "abi")
 dir.create("regular")
 dir.create("workspace")
 stopifnot(file.symlink("workspace", storage))
@@ -34,9 +35,24 @@ Sys.setenv(R_PACKAGES_MODE = "off")
 .r_packages()
 stopifnot(!nzchar(Sys.getenv("RENV_PATHS_LIBRARY_ROOT")))
 Sys.unsetenv("R_PACKAGES_MODE")
+.r_packages("/dev/null")
+stopifnot(!nzchar(Sys.getenv("RENV_PATHS_LIBRARY_ROOT")))
 .r_packages()
 stopifnot(.libPaths()[1L] == file.path(root, "regular"),
           Sys.getenv("RENV_PATHS_LIBRARY_ROOT") == file.path(root, "workspace/library/abi"))
+# An ordinary R parent has already sourced the Feature on the first run.
+Sys.unsetenv("RENV_PATHS_LIBRARY_ROOT")
+source(profile, local = TRUE)
+.r_packages(site)
+stopifnot(Sys.getenv("RENV_PATHS_LIBRARY_ROOT") == file.path(root, "workspace/library/abi"))
+Sys.setenv(RENV_PATHS_LIBRARY_ROOT = file.path(storage, "library/abi"))
+stopifnot(dir.create("outside/abi", recursive = TRUE),
+          file.symlink(file.path(root, "outside"), "workspace/library"),
+          inherits(try(.r_packages(), silent = TRUE), "try-error"))
+unlink("workspace/library")
+stopifnot(dir.create("workspace/library"),
+          file.symlink(file.path(root, "outside/abi"), "workspace/library/abi"),
+          inherits(try(.r_packages(), silent = TRUE), "try-error"))
 Sys.setenv(RENV_PATHS_LIBRARY_ROOT = file.path(storage, "library/explicit"))
 .r_packages()
 stopifnot(Sys.getenv("RENV_PATHS_LIBRARY_ROOT") == file.path(storage, "library/explicit"))
