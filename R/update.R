@@ -204,7 +204,6 @@ renv3_update <- function(packages = NULL, exclude = NULL, skip = NULL,
   # An explicitly supplied project or lockfile is used as given, not the
   # project in the working directory.
   explicit <- !is.null(lock_args$project) || !is.null(lock_args$lockfile)
-  if (!check && !explicit) .check_renv_activation()
   path <- lock_args$lockfile
   if (is.null(path)) path <- renv::paths$lockfile(project = settings$root)
   missing_lock <- (check || !is.null(backend)) && is.null(lock_args$lockfile) &&
@@ -226,6 +225,7 @@ renv3_update <- function(packages = NULL, exclude = NULL, skip = NULL,
     if (is.null(backend)) backend <- "native"
   }
   if (!is.null(target_lock)) lock_args$lockfile <- .policy_apply_pins(target_lock)
+  if (!check && !explicit) .check_renv_activation()
   if (check) {
     args <- .update_target_args(args_update, args_install)
     worker_repos <- NULL
@@ -567,9 +567,27 @@ renvvv_update <- renv3_update
   # Holds and unchanged packages bypass staged checks. Verify the final target.
   # A missing package fails usability. A cap alone cannot be violated
   # without an installation, whereas a required pin still needs evidence.
-  pinned <- names(getOption("renvvv.package.policy")$identities)
-  inspect <- active[active %in% pinned | file.exists(file.path(library, active, "DESCRIPTION"))]
-  violations <- inspect[!vapply(inspect, .policy_snapshot_ok, FALSE, library = library)]
+  library <- .provision_library(library)
+  rules <- getOption("renvvv.package.policy")
+  pinned <- names(rules$identities)
+  # A retained newer client may import packages absent from its locked closure.
+  deps <- character()
+  if (length(setdiff(c(pinned, names(rules$limits)), active)) || isTRUE(rules$explicit_limit)) {
+    deps <- setdiff(.recovery_dependents_of(library, active, include_missing = TRUE), rules$skip)
+  }
+  inspect <- union(active, deps)
+  inspect <- inspect[inspect %in% pinned | file.exists(file.path(library, inspect, "DESCRIPTION"))]
+  failed <- inspect[!vapply(inspect, .policy_snapshot_ok, FALSE, library = library)]
+  violations <- intersect(active, failed)
+  if (any(failed %in% deps)) {
+    for (pkg in setdiff(active, violations)) {
+      blocked <- intersect(failed, .recovery_dependents_of(library, pkg, include_missing = TRUE))
+      if (!length(blocked)) next
+      violations <- c(violations, pkg)
+      .provision_note(report, pkg, "policy_failure",
+                      paste("Dependency violates package policy:", paste(blocked, collapse = ", ")))
+    }
+  }
   if (length(violations)) {
     remaining <- union(remaining, violations)
     unexplained <- Filter(function(pkg) is.null(report$notes[[pkg]]$policy_failure), violations)

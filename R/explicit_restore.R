@@ -127,6 +127,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   original <- args$lockfile$Packages[c(names(release$report$substitutions), names(unavailable))]
   args$lockfile <- release$lock
   pin <- .populate_renv(args$lockfile, args$library, project,
+                        skip = union(rules$skip, requirements$remotes$held),
                         project_requires = isTRUE(requirements$renv))
   # Carry the original requests into the shared reporter, never into renv.
   if (!isTRUE(details) || identical(input, args$lockfile)) input <- NULL
