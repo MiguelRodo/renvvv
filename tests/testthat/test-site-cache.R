@@ -153,7 +153,7 @@ test_that("a cold relaxed restore verifies alternatives and publishes detached c
     "could not resolve dependencies for dcABefore 9.0.0; using dependencies from the latest version (1.0.0)"
   )
   expect_false(getOption("renv.config.cache.symlinks"))
-  expect_identical(result$status, "partial")
+  expect_identical(result$status, "complete")
   expect_identical(result$packages[[1L]]$outcome, "substituted")
   expect_identical(tools::md5sum(path), before)
   expect_false(.recovery_is_link(file.path(sb$library, "dcABefore")))

@@ -1762,7 +1762,7 @@
     vapply(result$packages, function(row) identical(row$recovery$state, "exact"), FALSE)
   counted <- outcomes != "skipped"
   usable <- exact | outcomes == "substituted"
-  result$status <- if (all(exact[counted])) "complete" else if (any(usable[counted])) "partial" else "failed"
+  result$status <- if (all(usable[counted])) "complete" else if (any(usable[counted])) "partial" else "failed"
   result$recovery <- list(
     mode = mode,
     cache = list(

@@ -209,7 +209,7 @@ test_that("relaxed restore substitutes a same-repository version and says so", {
     "could not resolve dependencies for dcABefore 9.0.0; using dependencies from the latest version (1.0.0)"
   )
   rows <- .recovery_rows(relaxed)
-  expect_identical(relaxed$status, "partial")
+  expect_identical(relaxed$status, "complete")
   expect_identical(rows$dcABefore$recovery$state, "different@1.0.0")
   expect_identical(rows$dcABefore$outcome, "substituted")
   expect_identical(rows$dcABefore$usability$loadability, "loadable")

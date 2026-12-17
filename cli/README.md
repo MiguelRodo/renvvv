@@ -357,8 +357,11 @@ short diagnostic. Raw logs and URLs are excluded. Population can also report
 
 Exit 0 means the requested
 operation completed, 2 means a partial or failed package result, and 1 means
-a fatal input, configuration or execution error. A restore with substitutions
-is partial even if all packages load. Inventory completion does
+a fatal input, configuration or execution error. Verified substitutions allowed by policy
+can complete with exit 0. A mandatory policy violation exits 2.
+Check `environment_status`, `lockfile_fidelity`, `policy_compliance` and
+`snapshot_outcome` separately. Setup compares against the original pins,
+even after it writes a new snapshot. Inventory completion does
 not imply the environment matches its lockfile. Avoid concurrent writers
 to a project and inspect the project after interruption.
 

@@ -106,8 +106,8 @@
 #'   also accept usable same-repository alternatives (cached or built in a
 #'   disposable library) for records that cannot be restored exactly. Existing
 #'   packages are never replaced. Substitutions and installed but incompatible
-#'   packages are reported and the result is never `complete` unless every
-#'   record is exact. Requires a lockfile in the staged restore's scope (see
+#'   packages are reported separately. Verified substitutions count as
+#'   successes. Requires a lockfile in the staged restore's scope (see
 #'   Details). Default is `FALSE`.
 #' @param skip_incompatible Logical. With `relaxed = TRUE`, do not link an
 #'   absent cached package whose hard dependencies are incompatible in the
@@ -140,7 +140,8 @@
 #' rlang selected in the same pass. The planner revisits candidates when a
 #' prerequisite changes. Publication still requires a compatible, loadable
 #' dependency set. Exact successes and Git pins stay fixed in the second pass.
-#' A restore with substitutions has status `partial`.
+#' Verified, permitted substitutions count toward `complete` and change
+#' `lockfile_fidelity` to `different` when all pins can be assessed.
 #'
 #' Set `options(renvvv.restore_policy = "prefer_cache")` or set
 #' `RENVVV_RESTORE_POLICY=prefer_cache` before starting R. The option wins.
@@ -172,7 +173,8 @@
 #' standard restore exact as well: packages renv could not restore are not
 #' installed by name (which would give an unpinned version), and with
 #' `details = TRUE` the status is `complete` only if every non-skipped locked
-#' record is installed at its locked version and, where locked, commit.
+#' record is installed at its locked version and, where locked, commit,
+#' except for verified repository alternatives allowed by `prefer_cache`.
 #' Repository labels are not compared (the same build may be recorded as
 #' `CRAN` or `RSPM`). Without a backend the legacy best-effort behaviour is
 #' unchanged. The staged restore:
@@ -297,7 +299,7 @@ renv3_restore <- function(github = TRUE,
       result <- .provision_result(.provision_begin("restore", character(),
         library = args_restore$library, use_pak = use_pak))
       result$scope <- scope
-      return(invisible(result))
+      return(invisible(.provision_assess(result)))
     }
     # Keep optional fields and DESCRIPTION Remotes outside the selected lock closure.
     old_scope <- options(renv.settings.package.dependency.fields = .strong_fields,
@@ -562,7 +564,7 @@ renv3_restore <- function(github = TRUE,
       } else if (is.null(selection)) {
         .provision_result(report)
       } else {
-        .provision_exact_status(.provision_result(report))
+        .provision_exact_status(.provision_result(report), prefer_cache)
       }
     }
   ))

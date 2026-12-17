@@ -682,6 +682,10 @@ fn summary(result: &Value) -> String {
         lines.push(line);
     }
     for key in [
+        "environment_status",
+        "lockfile_fidelity",
+        "policy_compliance",
+        "snapshot_outcome",
         "project",
         "profile",
         "libraries",
