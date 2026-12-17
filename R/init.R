@@ -118,7 +118,8 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     # A transitive renv install must be rolled back in a disposable library.
     needs_plan <- length(scan$rejected) > 0L ||
       (discovery && file.exists(file.path(root, "activate.R")) &&
-       is.na(.pkg_installed_version("renv", library)) && any(scan$deps$Package != "renv"))
+       is.na(.pkg_installed_version("renv", library)) &&
+       (any(scan$deps$Package != "renv") || file.exists(file.path(library, "renv", "DESCRIPTION"))))
   }
   if (needs_plan) {
     # Native dependency resolution by name could select a public namesake
@@ -222,9 +223,11 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     }
   }
 
-  if (is.null(planned_result) && !is.null(scan_issue) && isTRUE(details)) {
-    result$scan <- list(discovery_issues = list(scan = scan_issue))
-    if (identical(result$status, "complete")) result$status <- "partial"
+  if (isTRUE(details) && is.null(planned_result)) {
+    if (!is.null(scan_issue)) result$scan$discovery_issues$scan <- scan_issue
+    # Merging retained successes recomputes status from package rows alone.
+    if (length(result$scan$unresolved)) scan_issue <- "Dependency population was incomplete."
+    if (!is.null(scan_issue) && identical(result$status, "complete")) result$status <- "partial"
   }
   written <- FALSE
   snapshot_error <- NULL
@@ -282,7 +285,9 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   plan <- list(requested = packages, repos = repos, discovered = list(deps = deps))
   requirements <- .populate_requirements(args$project, NULL, constraints$dev)
   empty <- .provision_result(.provision_begin("install", character(), library = args$library, use_pak = FALSE))
-  .populate_discover(args, requirements, NULL, empty, prefer_binaries, ncpus, TRUE,
+  empty$renv_pin <- .populate_renv(args$lockfile, args$library, args$project,
+                                  project_requires = requirements$renv)
+  .populate_discover(args, requirements, empty$renv_pin, empty, prefer_binaries, ncpus, TRUE,
                      init_plan = plan, split_depth = split_depth)
 }
 
