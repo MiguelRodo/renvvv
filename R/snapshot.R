@@ -216,15 +216,23 @@ renvvv_snapshot <- renv3_snapshot
   retained <- baseline$Packages[keep]
   locked <- vapply(unlist(baseline$R$Repositories), .recovery_url, "")
   fresh <- vapply(unlist(snapshot$R$Repositories), .recovery_url, "")
-  for (record in retained) {
-    if (identical(record$Source, "Bioconductor")) {
-      release <- baseline$Bioconductor$Version
-      if (is.null(release) || (!is.null(snapshot$Bioconductor$Version) &&
-          !identical(snapshot$Bioconductor$Version, release))) {
-        stop("Cannot preserve the locked Bioconductor release.")
-      }
-      snapshot$Bioconductor <- baseline$Bioconductor
+  is_bioc <- function(record) identical(record$Source, "Bioconductor")
+  bioc <- Filter(is_bioc, retained)
+  if (length(bioc)) {
+    release <- baseline$Bioconductor$Version
+    if (is.null(release) || (!is.null(snapshot$Bioconductor$Version) &&
+        !identical(snapshot$Bioconductor$Version, release))) {
+      stop("Cannot preserve the locked Bioconductor release.")
     }
+    # Release labels resolve through channel names such as BioCsoft.
+    # Renaming a channel would silently redirect a retained record.
+    channels <- intersect(names(.policy_bioc_repos(release)), names(locked))
+    common <- intersect(channels, names(fresh))
+    if (any(fresh[common] != locked[common])) stop("Conflicting Bioconductor repositories.")
+    fresh[channels] <- locked[channels]
+    snapshot$Bioconductor <- baseline$Bioconductor
+  }
+  for (record in retained) {
     if (!identical(record$Source, "Repository")) next
     url <- .recovery_record_repository(record, locked)
     if (is.na(url) || (!is.null(record$RemoteRepos) &&
@@ -243,6 +251,19 @@ renvvv_snapshot <- renv3_snapshot
       }
     }
     fresh[label] <- url
+  }
+  if (length(bioc)) {
+    # Also protect implicit public defaults on either side of the merge.
+    check_origin <- function(record, repos) {
+      origin <- .policy_record_repository(record, repos, release)
+      if (is.na(origin) || !identical(origin, .policy_record_repository(record, fresh, release))) {
+        stop("Cannot preserve the Bioconductor repository for ", record$Package, ".")
+      }
+    }
+    for (record in bioc) check_origin(record, locked)
+    for (record in Filter(is_bioc, snapshot$Packages)) {
+      check_origin(record, unlist(snapshot$R$Repositories))
+    }
   }
   snapshot$R$Repositories <- as.list(fresh)
   if (length(fresh)) .recovery_scope(list(R = snapshot$R), required = TRUE)

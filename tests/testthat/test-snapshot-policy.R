@@ -74,3 +74,57 @@ test_that("standalone snapshot anchors movement to the original lock with or wit
   expect_identical(result$status, "complete", info = result$snapshot_error)
   expect_identical(renv::lockfile_read(path)$Packages$demo$Version, "2.0.0")
 })
+
+test_that("an exact Git root cannot be replaced by a subdirectory at the same commit", {
+  sb <- .recovery_sandbox()
+  old <- options(repos = c(CRAN = .empty_repo()))
+  on.exit(options(old), add = TRUE)
+  record <- list(Package = "demo", Version = "1.0", Source = "GitHub",
+                 RemoteHost = "api.github.com", RemoteType = "github",
+                 RemoteUsername = "owner", RemoteRepo = "monorepo",
+                 RemoteRef = "main", RemoteSha = strrep("a", 40))
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = .empty_repo())),
+               Packages = list(demo = record))
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  before <- tools::md5sum(path)
+  dir.create(file.path(sb$library, "demo"))
+  record$Source <- NULL
+  record$RemoteSubdir <- "other"
+  write.dcf(as.data.frame(record, stringsAsFactors = FALSE), file.path(sb$library, "demo", "DESCRIPTION"))
+  result <- renv3_snapshot(sb$project, sb$library, "demo", pins = list(demo = list(exact = TRUE)))
+  expect_false(identical(result$status, "complete"))
+  expect_match(result$omitted[["demo"]], "policy")
+  expect_identical(tools::md5sum(path), before)
+})
+
+test_that("snapshot retains the resolved private Bioconductor channel of skipped packages", {
+  sb <- .recovery_sandbox()
+  old <- options(repos = c(CRAN = .empty_repo()))
+  on.exit(options(old), add = TRUE)
+  dir.create(file.path(sb$library, "demo"))
+  writeLines(c("Package: demo", "Version: 2.0.0", "Repository: CRAN"),
+             file.path(sb$library, "demo", "DESCRIPTION"))
+  mirror <- "https://private.invalid/packages/3.21/bioc"
+  repos <- list(CRAN = .empty_repo(), BioCsoft = mirror)
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = repos),
+               Bioconductor = list(Version = "3.21"),
+               Packages = list(privateTool = list(Package = "privateTool", Version = "1.0",
+                                                  Source = "Bioconductor")))
+  path <- file.path(sb$project, "renv.lock")
+  origin <- function(x) {
+    .policy_record_repository(x$Packages$privateTool, .policy_repositories(x), x$Bioconductor$Version)
+  }
+  for (label in c("Bioconductor 3.21", "BioCsoft")) {
+    lock$Packages$privateTool$Repository <- label
+    renv::lockfile_write(lock, path)
+    expect_identical(origin(renv::lockfile_read(path)), mirror)
+    result <- renv3_snapshot(sb$project, sb$library, "demo", skip = "privateTool")
+    expect_identical(result$status, "complete", info = result$snapshot_error)
+    expect_identical(origin(renv::lockfile_read(path)), mirror)
+  }
+  fresh <- lock
+  fresh$Packages <- list()
+  fresh$R$Repositories$BioCsoft <- "https://other.invalid/packages/3.21/bioc"
+  expect_error(.snapshot_retain(fresh, lock, "privateTool"), "Conflicting Bioconductor")
+})

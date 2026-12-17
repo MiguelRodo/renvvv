@@ -199,6 +199,7 @@
   }
   source <- pin$source
   if (is.null(source)) return(TRUE)
+  if (.policy_git(source) && .policy_git_conflict(desc, source)) return(FALSE)
   type <- tolower(source$Source)
   if (type == "repository") {
     if (!.recovery_same_origin(desc, record$Package, pin$origin)) return(FALSE)
