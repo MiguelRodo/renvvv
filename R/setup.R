@@ -194,8 +194,13 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     if (phases$snapshot$status == "failed" && !isTRUE(details)) stop(phases$snapshot$reason)
   }
   status <- vapply(phases, `[[`, "", "status")
-  if (update && isTRUE(phases$populate$scan$version_only) && phases$verify$status == "complete") {
-    status["populate"] <- "complete"
+  # Update can repair failed staged discovery. Require final verification
+  # of the same requests, preserving the earlier phase in the report.
+  if (update && status["populate"] != "complete" && phases$verify$status == "complete") {
+    rows <- Filter(function(row) row$outcome != "skipped", phases$populate$packages)
+    requests <- vapply(rows, `[[`, "", "package")
+    if ((length(requests) || isTRUE(phases$populate$scan$version_only)) &&
+        all(requests %in% phases$verify$packages_verified)) status["populate"] <- "complete"
   }
   status <- if (all(status == "complete")) "complete" else if (phases$verify$status == "failed") "failed" else "partial"
   if (identical(phases$snapshot$status, "failed")) status <- "failed"
