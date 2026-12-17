@@ -183,15 +183,16 @@
 #'   together. Pak can partition by repository metadata after solver failure.
 #'   Otherwise unfinished batches are bisected up to `split_depth` times per
 #'   branch before individual native recovery.
-#' * publishes packages whose staged closure is at the locked
-#'   versions, from the locked repository, dependency-compatible and loadable
+#' * publishes packages whose staged closure meets the selected
+#'   version policy, comes from the locked repository and is dependency-compatible and loadable
 #'   in a fresh R process, dependencies first, rolling back on failure;
 #' * in exact mode (unless `retain_installed = TRUE`) also replaces installed
 #'   packages that are not exact: the old entry is backed up, and the
 #'   publication is rolled back unless the replaced packages, and every
 #'   previously usable package depending on them, are usable afterwards;
-#' * otherwise never replaces existing packages; never installs unpinned
-#'   fallback versions in exact mode, and never writes the lockfile;
+#' * under a newer-version policy, allows a compatible prerequisite upgrade
+#'   when needed by a requested client and verified with working dependants.
+#' * preserves the lockfile and excludes unpinned fallbacks in exact mode.
 #' * with `details = TRUE`, reports per package the final `recovery$state`,
 #'   `publication` (`installed`, `replaced`, `retained`, `skipped`, `missing`), `origin`,
 #'   cached versions, and `usability` with separate dependency compatibility,
