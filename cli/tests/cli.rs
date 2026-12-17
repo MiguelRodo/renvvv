@@ -483,12 +483,7 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
             .env("RENVVV_TOOL_DIR", &engine);
         cmd
     };
-    for args in [
-        &["prewarm"][..],
-        &["install", "cliFixture"],
-        &["restore"],
-        &["update"],
-    ] {
+    for args in [&["prewarm"][..], &["install", "cliFixture"], &["update"]] {
         let forced = json(
             eligible()
                 .env("RENV_CACHE_VERSION", "v99")
@@ -517,6 +512,16 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
         "complete",
     );
     assert_eq!(cache["entries"][0]["version"], "1.2.3", "{cache}");
+
+    // Restore always lets R select the backend.
+    let restored = json(
+        eligible()
+            .env("RENV_CACHE_VERSION", "v99")
+            .args(["restore", "--library", "restored"]),
+        "complete",
+    );
+    assert_eq!(restored["selected_backend"], "native", "{restored}");
+    verify_fixture(root, &root.join("restored"));
 
     let lock = root.join("external.lock");
     fs::rename(root.join("project/renv.lock"), &lock).unwrap();
@@ -1608,18 +1613,14 @@ fn invocation_roots_override_saved_install_selection_and_update_preflights() {
     let bytes = fs::read(&lock).unwrap();
     fs::write(&policy, r#"{"operations":{"install":{"packages":["different"]},"update":{"pins":{"cliFixture":{"commit":"locked"}}}}}"#).unwrap();
     let invalid = json(
-        project(MAIN, root).args([
-            "restore",
-            "--update",
-            "--backend",
-            "native",
-            "--library",
-            "invalid",
-        ]),
+        project(MAIN, root).args(["restore", "--update", "--library", "invalid"]),
         "error",
     );
     assert!(
-        invalid["message"].as_str().unwrap().contains("commit"),
+        invalid["message"]
+            .as_str()
+            .unwrap()
+            .contains("commit evidence for package pin cliFixture"),
         "{invalid}"
     );
     assert!(!root.join("invalid/cliFixture").exists());
@@ -1638,5 +1639,40 @@ fn invocation_roots_override_saved_install_selection_and_update_preflights() {
         assert_eq!(result["policy_sources"]["packages"], "argument", "{result}");
         verify_fixture(root, &lib);
     }
+    assert_eq!(fs::read(lock).unwrap(), bytes);
+}
+
+#[test]
+fn update_only_skip_preserves_partial_restore() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &["subset"]);
+    let lock = root.join("project/renv.lock");
+    let bytes = fs::read(&lock).unwrap();
+    fs::write(
+        root.join("project/renvvv.json"),
+        r#"{"operations":{"update":{"skip":["cliMissing"]}}}"#,
+    )
+    .unwrap();
+    let result = json(
+        project(MAIN, root).args(["restore", "--update", "--library", "target"]),
+        "partial",
+    );
+    let phases = &result["phases"];
+    assert_eq!(phases["restore"]["status"], "partial", "{result}");
+    assert_eq!(phases["update"]["status"], "complete", "{result}");
+    let missing = |report: &Value| {
+        report["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["package"] == "cliMissing")
+            .unwrap()["outcome"]
+            .clone()
+    };
+    assert_eq!(missing(&phases["update"]), "skipped", "{result}");
+    assert_eq!(missing(&result), missing(&phases["restore"]), "{result}");
+    assert!(!root.join("target/cliMissing").exists());
+    verify_fixture(root, &root.join("target"));
     assert_eq!(fs::read(lock).unwrap(), bytes);
 }
