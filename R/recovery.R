@@ -960,8 +960,13 @@
     .recovery_same_origin(description, pkg, unname(repo_of[pkg]))
   }
   if (!is.null(policy)) same_origin <- policy$matches
-  state <- function(roots, lib = library, expected = records, imports = NULL) {
-    vapply(roots, function(pkg) {
+  state <- function(roots, lib = library, expected = records, imports = NULL, label = NULL) {
+    start <- proc.time()[["elapsed"]]
+    progress <- .strategy_timer()
+    checked <- 0L
+    values <- vapply(roots, function(pkg) {
+      if (!is.null(label)) progress(label, ". Checked ", checked, " of ", length(roots))
+      checked <<- checked + 1L
       path <- file.path(lib, pkg, "DESCRIPTION")
       if (!file.exists(path)) {
         return(if (.recovery_absent(dirname(path))) "missing" else "unusable")
@@ -978,6 +983,11 @@
       version <- unname(record["Version"])
       if (identical(version, expected[[pkg]]$Version)) "exact" else paste0("different@", version)
     }, "", USE.NAMES = TRUE)
+    if (!is.null(label)) progress(label, ". Checked ", checked, " of ", length(roots), force = TRUE)
+    if (!is.null(report)) {
+      report$verification <- sum(report$verification, proc.time()[["elapsed"]] - start)
+    }
+    values
   }
   attempt <- function(roots, pak, plan = NULL, strategy = "batch") {
     alternative <- !is.null(plan)
@@ -1125,8 +1135,7 @@
     if (!is.null(policy$pin) && !.recovery_link(policy$pin, file.path(stage, "renv"))) {
       stop("Cannot stage the project renv dependency.", call. = FALSE)
     }
-    .strategy("Verifying staged packages and dependencies. Batch size ", length(roots), ".")
-    staged <- state(roots, stage, plan$Packages, imports)
+    staged <- state(roots, stage, plan$Packages, imports, "Verifying staged packages and dependencies")
     if (!is.null(imports) && staged[1L] == "exact") {
       # Carry only namespaces loaded by the isolated probe into later
       # dependent stages. The probe cannot introduce a new lockfile record.
@@ -1462,7 +1471,11 @@
       if (skip_incompatible) "; skip_incompatible", "): {.pkg {names(skipped)}}"
     ))
   }
-  states <- if (prewarm) observed else state(packages)
+  identity <- if (!prewarm && isTRUE(getOption("renvvv.setup.verify"))) .setup_identity(library, base)
+  states <- if (prewarm) observed else state(packages, label = "Verifying published target packages")
+  checks <- if (!is.null(identity)) {
+    list(identity = identity, packages = names(states)[grepl("^(exact|different@)", states)])
+  }
   if (!is.null(policy)) {
     for (pkg in packages) {
       actual <- records[[pkg]]$Version
@@ -1484,7 +1497,7 @@
       "{sum(states == 'exact')} at locked versions. Additional records: {.pkg {extra}}"
     ))
   }
-  list(states = states, rows = rows, variants = variants, repositories = repositories,
+  list(states = states, rows = rows, variants = variants, repositories = repositories, checks = checks,
        diagnostics = report$diagnostics,
        source_failures = union(names(sources$failed), intersect(native_failed, names(states)[states == "missing"])),
        closures = lapply(stats::setNames(packages, packages), closure))
@@ -1856,6 +1869,9 @@
     return(TRUE)
   }
   result <- .recovery_result(.provision_result(report), run, mode)
+  attr(result, "target_checks") <- run$checks
+  result$timings <- list(backend = sum(vapply(report$events, `[[`, 0, "elapsed")),
+                         verification = sum(report$verification))
   if (!is.null(pin)) result$renv_pin <- pin
   if (isTRUE(pin$native_attempted)) result$effective_backends <- I(union("renv", result$effective_backends))
   if (first) result$recovery$mode <- "exact_then_newer"

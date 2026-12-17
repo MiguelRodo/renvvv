@@ -60,6 +60,17 @@ For example, if the lock has 1.0 and DESCRIPTION requires at least 2.0,
 population records the shortfall. If `--update` installs a working 2.0
 and all other checks pass, setup exits successfully.
 
+Setup reuses successful load checks from the last staged restore or
+population in the same call, including projects without a lock. Only checks
+on the published target qualify. Changes to package paths, descriptions or
+installed file metadata trigger fresh checks, as does an update. Project version and
+Git requirements still apply. JSON reports the number of checks reused in
+`phases.verify.reused` and final verification seconds in `phases.verify.elapsed`.
+For staged operations, `phases.restore.timings` and `phases.populate.timings`
+separate recorded backend
+attempt seconds (`backend`) from package state checks (`verification`).
+These times exclude planning and do not sum to total elapsed time.
+
 If renv reports that it cannot parse a script, setup and
 populate keep packages found in readable files and exit 2. Fix the script
 and rerun the command. An incomplete scan prevents `init --snapshot` from

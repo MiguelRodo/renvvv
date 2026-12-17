@@ -172,6 +172,13 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
         event
       })
       result <- .init_merge(result, additions)
+      # The additions pass saw the latest target, including any new dependencies.
+      attr(result, "target_checks") <- attr(additions, "target_checks")
+      if (!is.null(additions$timings)) {
+        for (key in names(additions$timings)) {
+          result$timings[[key]] <- sum(result$timings[[key]], additions$timings[[key]])
+        }
+      }
     }
   }
   if (isTRUE(details)) result <- .remote_failures(result, extra, args$library)
