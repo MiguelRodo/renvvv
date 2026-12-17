@@ -125,11 +125,40 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
          if (valid(requested) && !identical(version, requested)) paste0(" (requested ", requested, ")"))
 }
 
+# Keep --vanilla isolation while accepting the devcontainer's site defaults.
+.site_paths <- function(site) {
+  if (is.null(site)) {
+    etc <- R.home("etc")
+    site <- file.path(etc, .Platform$r_arch, "Renviron.site")
+    if (!file.exists(site)) site <- file.path(etc, "Renviron.site")
+  }
+  # Empty files, devices and pipes have no settings to import.
+  if (!isTRUE(file.size(site) > 0) || dir.exists(site)) return()
+  lines <- trimws(readLines(site, warn = FALSE))
+  suffixes <- c("CACHE", "ROOT", "LIBRARY_ROOT", "SANDBOX")
+  defaults <- paste0("RENV_CACHE_DEFAULT_", suffixes)
+  keys <- c(paste0("RENV_PATHS_", suffixes), defaults)
+  missing <- keys[is.na(Sys.getenv(keys, unset = NA_character_))]
+  lines <- lines[trimws(sub("=.*", "", lines)) %in% missing & grepl("=", lines, fixed = TRUE)]
+  # Permit nested feature defaults, but never expand unrelated credentials.
+  allowed <- paste(c(keys, "RENV_CACHE_RUNTIME"), collapse = "|")
+  refs <- paste0("[$][{](", allowed, ")(:?-|[}])")
+  selected <- lines[!grepl("$", gsub(refs, "", lines), fixed = TRUE) &
+                    nchar(lines, type = "bytes") < 8192L]
+  if (!length(selected)) return()
+  on.exit(Sys.unsetenv(intersect(defaults, missing)))
+  file <- tempfile(tmpdir = dirname(paths[[1L]]))
+  on.exit(unlink(file), add = TRUE)
+  writeLines(selected, file)
+  readRenviron(file)
+}
+
 .dispatch <- function(req) {
   project <- req$project
   if (!dir.exists(project)) stop("Project directory does not exist.")
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
   if (!is.null(req$cache)) Sys.setenv(RENV_PATHS_CACHE = req$cache)
+  .site_paths(req$site)
   options(renv.config.auto.snapshot = FALSE,
           renvvv.quiet = isTRUE(req$quiet),
           renvvv.cli.progress = if (!isTRUE(req$quiet)) file.path(dirname(paths[[1L]]), "progress"))
@@ -228,6 +257,8 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
                            readable = searchable & file.access(cache, 4L) == 0L,
                            writable = searchable & file.access(cache, 2L) == 0L, row.names = NULL)
       list(status = "complete", versions = versions, project = project, profile = profile,
+           library = renv::paths$library(project = project),
+           root = renv::paths$root(), sandbox = renv::paths$sandbox(),
            libraries = I(ambient), cache = I(cache), cache_access = access)
     },
     status = .inventory(project, library, profile, isTRUE(req$check_load)),

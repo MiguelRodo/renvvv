@@ -82,6 +82,7 @@ fn fixture_repo(root: &Path) -> String {
 
 fn isolated<'a>(cmd: &'a mut Command, root: &Path) -> &'a mut Command {
     cmd.current_dir(root)
+        .env("R_ENVIRON", "")
         .env("RENV_PATHS_ROOT", root.join("root"))
         .env("RENV_CONFIG_PAK_ENABLED", "false")
         .env("RENV_PATHS_SANDBOX", root.join("sandbox"))
@@ -108,6 +109,89 @@ fn project(bin: &str, root: &Path) -> Command {
                 .expect("Set RENV3_TEST_TOOL_LIBRARY to the installed renvvv library"),
         );
     cmd
+}
+
+#[test]
+fn site_paths_apply_before_renv_without_running_project_startup() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let site = root.join("Renviron.site");
+    let base = root.to_string_lossy().replace('\\', "/");
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    fs::write(
+        &site,
+        format!(
+            "RENV_CACHE_DEFAULT_CACHE=${{RENV_CACHE_RUNTIME:-/renv/runtime}}/cache{sep}{base}/image\n\
+             RENV_CACHE_DEFAULT_LIBRARY_ROOT=${{RENV_CACHE_RUNTIME:-/renv/runtime}}/library\n\
+             RENV_CACHE_DEFAULT_ROOT=${{RENV_CACHE_RUNTIME:-/renv/runtime}}/state\n\
+             RENV_CACHE_DEFAULT_SANDBOX=${{RENV_CACHE_RUNTIME:-/renv/runtime}}/sandbox\n\
+             RENV_PATHS_CACHE=${{RENV_PATHS_CACHE-${{RENV_CACHE_DEFAULT_CACHE}}}}\n\
+             RENV_PATHS_LIBRARY_ROOT=${{RENV_PATHS_LIBRARY_ROOT-${{RENV_CACHE_DEFAULT_LIBRARY_ROOT}}}}\n\
+             RENV_PATHS_ROOT=${{RENV_PATHS_ROOT-${{RENV_CACHE_DEFAULT_ROOT}}}}\n\
+             RENV_PATHS_SANDBOX=${{RENV_PATHS_SANDBOX-${{RENV_CACHE_DEFAULT_SANDBOX}}}}\n\
+             RENV_PATHS_LIBRARY=poison\nRENV_PROFILE=poison\n\
+             RENV_PATHS_ROOT=${{PRIVATE_VALUE}}\n"
+        ),
+    )
+    .unwrap();
+    fs::write(root.join(".Renviron"), "RENV_PATHS_LIBRARY=poison\n").unwrap();
+    fs::write(root.join(".Rprofile"), "file.create('executed')").unwrap();
+    let command = || {
+        let mut cmd = cli(MAIN);
+        isolated(&mut cmd, root)
+            .env_remove("RENV_PATHS_ROOT")
+            .env_remove("RENV_PATHS_CACHE")
+            .env_remove("RENV_PATHS_SANDBOX")
+            .env("R_ENVIRON", &site)
+            .env("RENV_CACHE_RUNTIME", &base)
+            .env_remove("RENV_CACHE_DEFAULT_ROOT")
+            .env_remove("RENV_CACHE_DEFAULT_CACHE")
+            .env_remove("RENV_CACHE_DEFAULT_LIBRARY_ROOT")
+            .env_remove("RENV_CACHE_DEFAULT_SANDBOX")
+            .env("PRIVATE_VALUE", "poison")
+            .arg("--tool-library")
+            .arg(env::var_os("RENV3_TEST_TOOL_LIBRARY").unwrap());
+        cmd
+    };
+    let doctor = json(command().arg("doctor"), "complete");
+    assert!(!doctor.to_string().contains("poison"));
+    assert_eq!(doctor["root"], format!("{base}/state"));
+    for (path, name) in [
+        (&doctor["sandbox"], "sandbox"),
+        (&doctor["library"], "library"),
+        (&doctor["cache"][0], "cache"),
+        (&doctor["cache"][1], "image"),
+    ] {
+        assert!(
+            path.as_str()
+                .unwrap()
+                .starts_with(&format!("{base}/{name}/")),
+            "{doctor}"
+        );
+    }
+    let status = json(command().arg("status"), "complete");
+    assert_eq!(status["libraries"][0], doctor["library"]);
+    fs::write(
+        &site,
+        format!(
+            "RENV_PATHS_ROOT={base}/site\nRENV_PATHS_CACHE={base}/site\n\
+             RENV_PATHS_LIBRARY_ROOT=${{RENV_PATHS_LIBRARY_ROOT-{base}/libraries}}\n\
+             RENV_PATHS_SANDBOX=${{RENV_PATHS_SANDBOX-{base}/sand}}\n"
+        ),
+    )
+    .unwrap();
+    let text = run(
+        command()
+            .env("RENV_PATHS_ROOT", format!("{base}/exported"))
+            .env("RENV_PATHS_CACHE", format!("{base}/inherited"))
+            .args(["doctor", "--cache", "explicit"]),
+        0,
+    );
+    for name in ["exported", "explicit", "libraries", "sand"] {
+        assert!(text.contains(name), "{text}");
+    }
+    assert!(!text.contains("inherited"));
+    assert!(!root.join("executed").exists());
 }
 
 #[test]

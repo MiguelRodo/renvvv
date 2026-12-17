@@ -2,7 +2,7 @@
 
 Restore a trusted R project from the terminal. The two executable names
 `renv3` and `renvvv` run the same Rust code. Rscript runs the R package
-in a separate process with startup files disabled. You do not need to open
+in a separate process with startup profiles disabled. You do not need to open
 an R session or add renvvv to the analysis project. Installing packages
 can run third-party code, so check unfamiliar projects and sources first.
 
@@ -231,12 +231,12 @@ the installed commands find `../lib/renv3` beside the bin directory. Tools
 must be built for the selected R. A new process cannot inspect packages
 attached in another interactive session.
 
-Run `renv3 doctor` to check which cache directories this R process uses.
-The CLI starts Rscript with `--vanilla`, so a cache configured only in
-`Renviron.site` or `.Renviron` may be missing. Export `RENV_PATHS_CACHE`
-in the environment inherited by the CLI, or pass `--cache DIR` to each
-command to override it. Compare `renv3 --cache DIR doctor` with the
-default. Check each effective path, including renv's R and platform
+Run `renv3 doctor` to check the effective project library, renv root,
+sandbox and cache directories. In JSON, `library` is the project target
+and `libraries` lists the R process's ambient libraries. Export
+`RENV_PATHS_CACHE` to override the site cache or pass `--cache DIR` to
+override both. Compare `renv3 --cache DIR doctor` with the default.
+Check each effective path, including renv's R and platform
 subdirectories. The access checks use existing directories without
 creating files or testing a write. A missing directory might still be
 creatable. JSON includes these checks in `cache_access`.
@@ -271,27 +271,24 @@ DevContainerFeatures. Use `renv3 restore --exact` for an exact restore and
 
 ### Using the r-packages devcontainer feature
 
-The feature prewarms a cache during the image build. It sets the runtime
-storage paths in R's site profile. The CLI runs R with `--vanilla`, so
-it inherits exported variables but skips that profile. In a trusted
-feature image, use the R API from a normal R session or launch the CLI
-from R with the site profile enabled. This example creates the feature's
-library root on first use and resolves its workspace link before setup.
+The feature prewarms a cache during the image build. Images using
+`renv-cache` site environment defaults can run `renv3 doctor` and
+`renv3 setup` directly. Check the library and both cache paths before
+installing. Images that configure paths only in an R profile need to
+export them to the CLI.
 
-```sh
-Rscript --no-environ --no-init-file -e '
-  root <- Sys.getenv("RENV_PATHS_LIBRARY_ROOT")
-  if (nzchar(root)) {
-    if (!dir.exists(root)) dir.create(root, recursive = TRUE, mode = "0700")
-    Sys.setenv(RENV_PATHS_LIBRARY_ROOT = normalizePath(root, mustWork = TRUE))
-  }
-  quit(status = system2("renv3", shQuote(commandArgs(TRUE))))
-' setup
-```
+The CLI keeps `Rscript --vanilla` and skips profiles and user and project
+`.Renviron` files. Before loading renv it reads only `RENV_PATHS_CACHE`,
+`RENV_PATHS_ROOT`, `RENV_PATHS_LIBRARY_ROOT` and `RENV_PATHS_SANDBOX`
+from R's `Renviron.site` (architecture-specific first). An absolute
+`R_ENVIRON` selects a different site file. An empty or relative value
+disables this lookup. Exported values take precedence, including empty
+values. The CLI accepts literal paths and the feature's defaults, including
+its temporary `RENV_CACHE_DEFAULT_*` variables and inherited
+`RENV_CACHE_RUNTIME`. It skips assignments that reference unrelated variables.
 
-Replace `setup` with `status` or `restore --exact` as needed. Check the
-reported library before installing. Project renv upgrades require the
-default project library and refuse an external library root. The feature
+Project renv upgrades require the default project library and refuse an
+external library root. The feature
 does not install the runtime CLI or run a restore for you.
 
 ## Automation

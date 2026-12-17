@@ -190,6 +190,15 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     };
     let mut data =
         json!({"operation":operation, "project":absolute(args.get_one("project").unwrap())?});
+    // --vanilla clears R_ENVIRON. Preserve explicit opt-outs and avoid project-relative files.
+    if let Some(site) = std::env::var_os("R_ENVIRON") {
+        let path = path::Path::new(&site);
+        data["site"] = if path.is_absolute() && path.is_file() {
+            json!(path.to_str().ok_or("The site path must be UTF-8.")?)
+        } else {
+            json!("")
+        };
+    }
     data["quiet"] = json!(args.get_flag("quiet"));
     for key in ["tool-library", "cache"] {
         if let Some(value) = args.get_one(key) {
@@ -718,7 +727,7 @@ fn summary(result: &Value) -> String {
         lines.push(format!("verified  {verified} of {checked} packages"));
     }
     if operation == "doctor" {
-        for key in ["versions", "cache_access"] {
+        for key in ["versions", "root", "sandbox", "cache_access"] {
             lines.push(format!("{key}  {}", human(&result[key])));
         }
     }
