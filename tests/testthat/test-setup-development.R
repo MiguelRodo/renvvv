@@ -37,8 +37,43 @@ test_that("setup verifies personal tools but records project dependencies in the
   expect_identical(.recovery_run_fixture(sb$library, "dcRight"), "1.0.0")
 
   renv::settings$snapshot.type("all", project = sb$project)
-  all <- renv3_setup(sb$project, dev = TRUE, extra = "dcProbeUser", prefer_binaries = FALSE)
+  before <- tools::md5sum(path)
+  checked <- renv3_setup(sb$project, snapshot = FALSE, prefer_binaries = FALSE)
+  expect_true(all(tools %in% checked$phases$verify$packages_verified))
+  expect_identical(tools::md5sum(path), before)
+  all <- renv3_setup(sb$project, prefer_binaries = FALSE)
+  expect_setequal(as.character(all$phases$verify$packages_verified),
+                  as.character(checked$phases$verify$packages_verified))
   expect_identical(all$status, "complete")
   expect_setequal(names(renv::lockfile_read(path)$Packages), c(packages, tools))
   expect_identical(tools::md5sum(names(production)), production)
+})
+
+test_that("explicit setup snapshots keep script-only dependencies out of the lock", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  lock <- .recovery_fixture()$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  renv::settings$snapshot.type("explicit", project = sb$project)
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcRight"),
+             file.path(sb$project, "DESCRIPTION"))
+  writeLines("library(dcZAfter)", file.path(sb$project, "analysis.R"))
+  result <- renv3_setup(sb$project, sb$library, extra = "dcZAfter", prefer_binaries = FALSE)
+  expect_identical(result$status, "complete")
+  expect_true("dcZAfter" %in% result$phases$verify$packages_verified)
+  packages <- c("dcABefore", "dcRight", "dcDep")
+  expect_setequal(names(renv::lockfile_read(path)$Packages), packages)
+
+  renv::settings$snapshot.type("all", project = sb$project)
+  dir.create(file.path(sb$library, "brokenTool"))
+  writeLines(c("Package: brokenTool", "Version: 1.0", "Repository: CRAN"),
+             file.path(sb$library, "brokenTool", "DESCRIPTION"))
+  partial <- renv3_setup(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_true("brokenTool" %in% names(partial$phases$verify$unresolved))
+  expect_identical(partial$snapshot_outcome, "partial")
+  expect_setequal(names(renv::lockfile_read(path)$Packages), c(packages, "dcZAfter"))
 })
