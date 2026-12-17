@@ -295,33 +295,40 @@
   all(vapply(paths, writable, FALSE))
 }
 
-# Same-origin cache entries named by their real versions: candidates, not verified builds.
-.recovery_cache_entries <- function(record, repository, matches = NULL) {
-  if (!renv::config$cache.enabled()) return(stats::setNames(character(), character()))
+# Read each candidate once for this planning pass. Never retain these
+# descriptions across acquisition, staging or verification.
+.recovery_cache_candidates <- function(record) {
+  if (!renv::config$cache.enabled()) return(stats::setNames(list(), character()))
   pkg <- record$Package
   caches <- renv::paths$cache()
   caches <- normalizePath(caches[dir.exists(caches)], winslash = "/", mustWork = TRUE)
-  paths <- unlist(lapply(caches, function(cache) {
+  paths <- unlist(lapply(unique(caches), function(cache) {
     paths <- Sys.glob(file.path(cache, pkg, "*", "*", pkg))
     paths[normalizePath(paths, winslash = "/", mustWork = TRUE) == paths &
             grepl("^[0-9a-f]{32}$", basename(dirname(paths)))]
   }), use.names = FALSE)
-  versions <- vapply(paths, function(path) {
+  candidates <- lapply(paths, function(path) {
     desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
     v <- unname(desc["Version"])
-    verified <- if (is.null(matches)) .recovery_same_origin(desc, pkg, repository) else matches(desc, pkg, path)
-    if (!verified ||
-        !grepl("^[0-9]+([.-][0-9]+)+$", v) ||
+    if (!grepl("^[0-9]+([.-][0-9]+)+$", v) ||
         basename(dirname(dirname(path))) != v ||
         (v == record$Version && !is.null(record$Hash) && basename(dirname(path)) != record$Hash)) {
-      return(NA_character_)
+      return(NULL)
     }
-    v
-  }, "")
-  valid <- !is.na(versions)
-  paths <- stats::setNames(as.character(paths[valid]), versions[valid])
-  if (!length(paths)) return(paths)
-  paths[order(names(paths) == record$Version, numeric_version(names(paths)), decreasing = TRUE)]
+    list(path = path, desc = desc)
+  })
+  candidates <- Filter(Negate(is.null), candidates)
+  versions <- vapply(candidates, function(entry) unname(entry$desc["Version"]), "")
+  names(candidates) <- versions
+  candidates[order(versions == record$Version, numeric_version(versions), decreasing = TRUE)]
+}
+
+# Same-origin paths named by version for callers that need no metadata.
+.recovery_cache_entries <- function(record, repository, matches = NULL) {
+  if (is.null(matches)) matches <- function(desc, pkg, path) .recovery_same_origin(desc, pkg, repository)
+  entries <- Filter(function(entry) matches(entry$desc, record$Package, entry$path),
+                    .recovery_cache_candidates(record))
+  vapply(entries, "[[", "", "path")
 }
 
 # Repositories (named, normalised URLs) when the lockfile is in the engine's
