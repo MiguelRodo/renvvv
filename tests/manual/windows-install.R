@@ -30,7 +30,7 @@ if (args[1] == "wrapper") cat("renvvv", as.character(packageVersion("renvvv")), 
 
 failure_label <- function(e) {
   text <- conditionMessage(e)
-  if (grepl("error reading from connection", text, fixed = TRUE)) return("connection read error")
+  if (grepl(gettext("error reading from connection", domain = "R"), text, fixed = TRUE)) return("connection read error")
   if (grepl("package installation failed", text, fixed = TRUE)) return("package installation failed")
   if (grepl("permission denied|access is denied", text, ignore.case = TRUE)) return("access denied")
   "other error"
