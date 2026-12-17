@@ -351,6 +351,9 @@ renvvv_setup <- renv3_setup
                                           packages = pkgs, repos = repos, prompt = FALSE)
     fresh <- .snapshot_recover(take, changed)$snapshot
     if (is.null(fresh)) stop("Cannot read any installed snapshot records.")
+    for (pkg in intersect(changed, verify$system)) {
+      fresh <- .snapshot_bundled(fresh, pkg, original)
+    }
     # An explicit package update can move a Git branch. Setup never repins it.
     safe <- Filter(function(pkg) {
       record <- fresh$Packages[[pkg]]
