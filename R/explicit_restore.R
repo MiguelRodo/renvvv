@@ -170,7 +170,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     pkg <- deps$package[i]
     if (pkg %in% requirements$remotes$held || !.upgradeable(lock$Packages[[pkg]])) next
     have <- .pkg_installed_version(pkg, args$library)
-    if (!is.na(have) && !.recovery_version_ok(have, deps$operator[i], deps$version[i])) {
+    if (is.na(have) || !.recovery_version_ok(have, deps$operator[i], deps$version[i])) {
       upgrades[[pkg]] <- .upgrade_bound(upgrades[[pkg]], list(
         package = pkg, client = "DESCRIPTION", operator = deps$operator[i], version = deps$version[i]))
     }
@@ -208,9 +208,9 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       }
       additions$packages <- Filter(function(row) {
         row$package %in% names(extra$records) ||
-          (row$package %in% names(upgrades) && row$outcome == "substituted")
+          (row$outcome == "substituted" && row$recovery$publication %in% c("installed", "replaced"))
       }, additions$packages)
-      changed <- intersect(names(upgrades), vapply(additions$packages, `[[`, "", "package"))
+      changed <- intersect(names(lock$Packages), vapply(additions$packages, `[[`, "", "package"))
       result$packages <- Filter(function(row) !row$package %in% changed, result$packages)
       # Provisional requests are not lockfile matches. Keep their attempt
       # identifiers distinct from those of the locked restore.
@@ -488,7 +488,7 @@ renvvv_restore_exact <- renv3_restore_exact
     }, which(required %in% setdiff(names(lock$Packages), "renv")))
     if (length(conflicts) && !remote && all(vapply(conflicts, function(i) {
       hard$operator[i] %in% c(">=", ">") && .upgradeable(lock$Packages[[required[i]]]) &&
-        !is.na(.pkg_installed_version(required[i], library)) && !required[i] %in% remotes$held
+        !required[i] %in% remotes$held
     }, FALSE))) {
       for (i in conflicts) {
         upgrades[[length(upgrades) + 1L]] <- list(

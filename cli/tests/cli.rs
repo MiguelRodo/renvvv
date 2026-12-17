@@ -1115,11 +1115,16 @@ fn setup_adds_an_unpinned_dependency_from_the_cache() {
     let setup = json(
         project(MAIN, root)
             .env("RENV_PATHS_LOCKFILE", "./other.lock")
-            .args(["setup", "--repo"])
+            .args(["setup", "--extra", "cliExact", "--repo"])
             .arg(format!("CRAN={}", fixture_repo(root))),
         "complete",
     );
-    let row = &setup["phases"]["populate"]["packages"][0];
+    let row = setup["phases"]["populate"]["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["package"] == "cliFixture")
+        .unwrap();
     assert_eq!(row["package"], "cliFixture", "{setup}");
     assert_eq!(row["outcome"], "cache_hit_unverified", "{setup}");
     assert_eq!(row["restore_outcome"], "added", "{setup}");
@@ -1129,6 +1134,12 @@ fn setup_adds_an_unpinned_dependency_from_the_cache() {
     assert!(!path.join("renv.lock").exists());
     let saved: Value = serde_json::from_slice(&fs::read(path.join("other.lock")).unwrap()).unwrap();
     assert_eq!(saved["Packages"]["cliFixture"]["Version"], "1.2.3");
+    assert!(saved["Packages"].get("cliExact").is_none());
+    assert!(
+        Path::new(setup["library"].as_str().unwrap())
+            .join("cliExact/DESCRIPTION")
+            .is_file()
+    );
 }
 
 #[test]
@@ -1516,6 +1527,13 @@ fn standalone_status_separates_ambient_packages_from_the_restore_target() {
     assert_eq!(row["ambient"]["version"], "1.2.3");
     let text = run(command().arg("status"), 0);
     assert!(text.contains("ordinary R 1.2.3"), "{text}");
+    let explicit = run(command().args(["status", "--library"]).arg(&ambient), 0);
+    let target = result["restore_target"].as_str().unwrap();
+    assert!(explicit.contains("ordinary"), "{explicit}");
+    assert!(
+        explicit.contains(&format!("Default restore target  {target}")),
+        "{explicit}"
+    );
     assert_eq!(fs::read(path.join("renv.lock")).unwrap(), lock);
     assert!(!path.join("renv").exists());
 }
