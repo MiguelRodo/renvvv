@@ -1,4 +1,4 @@
-# renvvv (development version)
+# renvvv 0.16.0
 
 * Installation instructions cover the CLI on Linux, macOS and Windows,
   the R package inside and outside renv projects, and optional tools.
