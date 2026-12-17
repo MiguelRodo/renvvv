@@ -877,7 +877,8 @@
   probe <- .recovery_probe_script(guard)
   # Installed entries an exact restore may still replace, and those replaced.
   replaceable <- replaced <- character()
-  blocked_upgrades <- list()
+  blocked_upgrades <- policy$blocked_upgrades
+  if (is.null(blocked_upgrades)) blocked_upgrades <- list()
   if (is.null(project)) {
     project <- file.path(guard, "project")
     dir.create(project)
@@ -1684,6 +1685,7 @@
     }
     conflict <- run$blocked_upgrades[[row$package]]
     if (!is.null(conflict) && state == "missing") {
+      row$outcome <- "dependency_blocked"
       row$recovery$blocked_by <- conflict$package
       row$reason <- paste("Blocked because upgrading", conflict$package, conflict$reason)
     } else if (length(row$recovery$blocked_by)) {

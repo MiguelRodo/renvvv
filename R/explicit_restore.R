@@ -164,8 +164,10 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   deps <- requirements$constraints
   for (i in which(deps$operator %in% c(">=", ">"))) {
     pkg <- deps$package[i]
-    if (pkg %in% requirements$remotes$held || !.upgradeable(lock$Packages[[pkg]])) next
+    record <- lock$Packages[[pkg]]
     have <- .pkg_installed_version(pkg, args$library)
+    if (is.null(record) && !is.na(have)) record <- extra$records[[pkg]]
+    if (pkg %in% requirements$remotes$held || !.upgradeable(record)) next
     if (is.na(have) || !.recovery_version_ok(have, deps$operator[i], deps$version[i])) {
       upgrades[[pkg]] <- .upgrade_bound(upgrades[[pkg]], list(
         package = pkg, client = "DESCRIPTION", operator = deps$operator[i], version = deps$version[i]))
