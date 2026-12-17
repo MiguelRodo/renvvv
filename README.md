@@ -26,7 +26,7 @@ You can use both. The CLI keeps its own copy of the R package.
 ### Install the renv3 CLI
 
 Install R (4.0 or later) and make sure `Rscript --version` works in your
-terminal. Use the [v0.16.0 release](https://github.com/MiguelRodo/renvvv/releases/tag/v0.16.0)
+terminal. Use the [v0.17.0 release](https://github.com/MiguelRodo/renvvv/releases/tag/v0.17.0)
 for your system. The prebuilt commands need no Rust compiler.
 
 On **Linux x86-64**, including WSL and Linux devcontainers, run the
@@ -36,7 +36,7 @@ change `linux-amd64` to `darwin-arm64`.
 ```sh
 target=linux-amd64
 bundle=$(mktemp -d)
-curl -fL "https://github.com/MiguelRodo/renvvv/releases/download/v0.16.0/renv3-$target.tar.gz" -o "$bundle/renv3.tar.gz" &&
+curl -fL "https://github.com/MiguelRodo/renvvv/releases/download/v0.17.0/renv3-$target.tar.gz" -o "$bundle/renv3.tar.gz" &&
   tar -xzf "$bundle/renv3.tar.gz" -C "$bundle" &&
   Rscript --vanilla "$bundle/install.R" --prefix "$HOME/.local"
 export PATH="$HOME/.local/bin:$PATH"
@@ -49,7 +49,7 @@ On **Windows x86-64**, use PowerShell with `tar.exe` available.
 ```powershell
 $bundle = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
 $archive = Join-Path $bundle.FullName "renv3.tar.gz"
-Invoke-WebRequest "https://github.com/MiguelRodo/renvvv/releases/download/v0.16.0/renv3-windows-amd64.tar.gz" -OutFile $archive
+Invoke-WebRequest "https://github.com/MiguelRodo/renvvv/releases/download/v0.17.0/renv3-windows-amd64.tar.gz" -OutFile $archive
 tar.exe -xzf $archive -C $bundle.FullName
 Rscript.exe --vanilla (Join-Path $bundle.FullName "install.R") --prefix "$HOME\.local"
 $env:Path = "$HOME\.local\bin;$env:Path"
@@ -74,7 +74,7 @@ Install them first because `repos = NULL` skips dependency resolution.
 ```r
 install.packages(c("renv", "cli"), repos = "https://cloud.r-project.org")
 install.packages(
-  "https://github.com/MiguelRodo/renvvv/releases/download/v0.16.0/renvvv_0.16.0.tar.gz",
+  "https://github.com/MiguelRodo/renvvv/releases/download/v0.17.0/renvvv_0.17.0.tar.gz",
   repos = NULL, type = "source"
 )
 packageVersion("renvvv")
@@ -100,15 +100,14 @@ dependencies into the active library.
 
 ```r
 renv::project()
-renv::install("MiguelRodo/renvvv@v0.16.0", prompt = FALSE, lock = FALSE)
+renv::install("MiguelRodo/renvvv@v0.17.0", prompt = FALSE, lock = FALSE)
 packageVersion("renvvv")
 find.package("renvvv")
 ```
 
 This leaves `renv.lock` unchanged. If renvvv is part of the analysis,
 declare it in the project and review a separate `renv::snapshot()` when
-you are ready to record the change. For a development build, replace
-`@v0.16.0` with `@main`.
+you are ready to record the change.
 
 ### Optional prerequisites
 
@@ -133,11 +132,11 @@ renv::install(c("callr", "fs", "jsonlite", "pak"), prompt = FALSE, lock = FALSE)
 For Bioconductor release migration, add `"BiocManager"` to the package
 list in the command you use.
 
-## Inspect package policy (development version)
+## Inspect package policy
 
 `renvvv::renv3_policy()` resolves package rules without reading or changing
-the lockfile or installing packages. This development API is separate from
-the v0.16.0 release. A policy preview alone does not enforce constraints.
+the lockfile or installing packages. Provisioning applies the rules when
+you run the operation.
 
 renv's `ignored.packages` setting concerns dependency discovery. To express
 per-operation skips, hard pins and movement limits, put an optional
@@ -208,11 +207,12 @@ build calls. A backend must support the requested constraints before use.
 
 ## Restore from the terminal
 
-With the [renv3 CLI](https://github.com/MiguelRodo/renvvv/tree/main/cli)
+With the [renv3 CLI](https://github.com/MiguelRodo/renvvv/tree/v0.17.0/cli)
 installed, run these commands from a trusted project directory.
 
 ```sh
-renv3 setup                    # Prepare and verify a development project
+renv3 setup                    # Prepare, verify and snapshot the project
+renv3 setup --no-snapshot      # Skip the final lockfile write
 renv3 restore                  # Exact first, then repair misses and required prerequisites
 renv3 restore --exact          # Require the locked versions
 renv3 populate                 # Allow alternatives immediately and discover dependencies
@@ -240,9 +240,8 @@ after population. If an update satisfies the project's minimum version,
 the earlier shortfall stays in the population report and final verification
 checks the updated version.
 
-The published v0.16.0 bundle skips the final snapshot. The development
-version of setup snapshots verified packages by default. With the
-development CLI and R package, use
+**Starting in v0.17.0, setup snapshots by default. Even a partial run
+can change the lockfile.** Use
 `renv3 setup --no-snapshot` or `renv3_setup(snapshot = FALSE)` to skip
 the final write. An explicit renv upgrade can still change the pin.
 Setup creates the selected lockfile from verified packages or merges them
@@ -342,7 +341,7 @@ lock-only restoration. Exact restore continues to follow the lock.
 
 ### Keeping development tools out of production
 
-In the development version, `renv3 setup --dev --extra languageserver`
+`renv3 setup --dev --extra languageserver`
 installs and verifies development dependencies and the language server.
 The default implicit snapshot records verified project dependencies from
 scripts such as `library(pkg)`, DESCRIPTION imports and their required
@@ -413,8 +412,8 @@ The report shows each package's source filename, DESCRIPTION field or
 files still contribute packages. Project exclusions apply to extras.
 A malformed version requirement withholds every discovery of that package,
 including duplicate references from scripts and extras.
-Population never snapshots. With a lock, both still restore all
-pins for the selected profile before adding discoveries. Keep a separate
+Population never snapshots. By default, setup and population try all
+pins in the selected profile before adding discoveries. Keep a separate
 production lock for a lean deployment. Exact restoration uses only the lock.
 
 Population keeps the locked Bioconductor release by default. To try a
@@ -433,16 +432,18 @@ result <- renv3_restore(binary_policy = "exact", details = TRUE)
 result$status
 result$packages
 
-# Update all lockfile packages to latest versions
+# Update selected packages within the project rules
 renv3_update()
 
 # Restore first, then update
 renv3_restore_and_update()
 ```
 
-All three functions handle CRAN, Bioconductor, and GitHub packages. Use
-the `github` and `non_github` arguments to control which sources to
-process. For a new project, use `renv3_init(details = TRUE)` to install
+All three functions handle CRAN, Bioconductor and GitHub packages.
+In v0.17.0, `packages`, `exclude` and `skip` replace the `github` and
+`non_github` switches. Select packages by name, for example
+`renv3_update(packages = c("knitr", "rmarkdown"), skip = "digest")`.
+For a new project, use `renv3_init(details = TRUE)` to install
 its dependencies from cache where possible and write a lockfile.
 
 Starting in 0.9.0, `RENV_PATHS_LOCKFILE` can select package records without
@@ -459,7 +460,7 @@ looking up Bioconductor repositories. To avoid changes to your working
 project, inspect updates in a disposable project copy with a separate
 library.
 
-Version 0.16.0 offers a read-only metadata preview. Use the
+Version 0.16.0 introduced a read-only metadata preview. Use the
 top-level `check` argument or run `renv3 update --check`.
 
 ```r
@@ -479,9 +480,8 @@ A complete preview can include pending updates.
 Nested `check = TRUE` requests and previews of a combined restore and
 update are refused before installation.
 
-Use `args_update = list(exclude = c("pkgA", "pkgB"))` to omit roots during
-update retries. Use `skip` for both phases of a combined restore and update.
-Only staged updates protect held packages from transitive changes.
+Use `exclude = c("pkgA", "pkgB")` to omit update roots. Use `skip` to
+protect packages even when another package needs them as dependencies.
 On Windows, renv can report a lost worker connection as an installation
 failure. If the only outstanding repository update fails this way and
 the staged version is unchanged, renvvv retries it once.
@@ -524,7 +524,7 @@ Specify `library` explicitly to restrict snapshot lookup to those paths.
 
 ### Inspect a lock without installing
 
-Version 0.16.0 provides `renv3_status(project)` and
+Version 0.16.0 introduced `renv3_status(project)` and
 `renv3 status`. Both compare R and package versions, available origin
 metadata, hard dependencies and DESCRIPTION constraints offline.
 `result$status` describes the inspection. `result$comparison` is
@@ -534,7 +534,7 @@ source availability. For trusted packages use
 separate processes. See the [disposable restore recipe](cli/README.md#check-a-collaborators-environment)
 for cold and warm verification without changing the working library.
 
-In the development build a standalone lock reports both the restore target
+With a standalone lock, v0.17.0 reports both the restore target
 and the first ordinary installation of each requested package. A missing
 target stays visible on a clean checkout. Use
 `renv3_status(project, library = .libPaths())` to assess the same search path
@@ -744,7 +744,7 @@ requests with their original pins. Leave the cache intact and skip snapshotting.
 
 ### Moving a project offline
 
-Version 0.16.0 supports source-only projects with native staged
+Version 0.16.0 added support for source-only projects with native staged
 renv (tested with 1.3.1). Keep the lockfile and the following inputs together
 when copying the project.
 
@@ -817,21 +817,23 @@ selection. For example, to prepare a report, run one of these calls.
 
 ```r
 roots <- c("knitr", "rmarkdown")
-result <- renvvv::renv3_restore(args_restore = list(packages = roots), details = TRUE)
+result <- renvvv::renv3_restore(packages = roots, details = TRUE)
 result$scope
 renvvv::renv3_restore_exact(packages = roots)
 ```
 
 The selection follows lockfile `Requirements`, `Imports`, `Depends` and
 `LinkingTo` recursively. Supply a lockfile with dependency metadata.
-Omitting `packages` restores the usual full set, `character()` selects
-nothing and an unknown root stops the operation before installation.
-Use `skip` or `args_restore$exclude` to drop independent roots from retries.
-A package needed by a remaining root is still restored. In a subset report,
+Omitting `packages` inherits the project selection, which defaults to all
+roots. An empty `character()` selects nothing. An unknown root stops the
+operation before installation. Use `exclude` to drop roots that may still
+be needed as dependencies. Use `skip` to prevent installation or changes
+even for dependencies. In a subset report,
 `scope$required_exclusions` identifies these dependencies, while
 `scope$excluded` lists exclusions that stayed out. A `complete` result
-applies only to the selected roots and their dependencies. Restore and
-update together still require the full set.
+applies only to the selected roots and their dependencies. For a combined
+restore and update, pass `packages` directly to `renv3_restore_and_update()`
+to select roots for both phases.
 
 The default R summary names failed
 packages and their blocked dependents. Use `details = TRUE` for the full list.

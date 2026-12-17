@@ -1,25 +1,31 @@
-# renvvv (development version)
+# renvvv 0.17.0
 
-* Replace the GitHub and non-GitHub selection switches with common
-  `packages`, `exclude` and `skip` controls in R and the CLI. Excluded roots
-  can still be dependencies. A hard skip prohibits installation and changes.
-  Project and profile rules live in `renvvv.json`. Pin specific identities
-  or restrict movement globally and per package (#185, #188).
-* Ordinary restore tries exact versions first. Recovery can repair a
-  blocking prerequisite, including a necessary major change under implicit
-  defaults. Strict restoration preserves locked identities (#179).
-* Report usability, original lock fidelity, policy compliance and snapshot
-  outcome separately. Permitted substitutions can succeed (#187).
-* Setup follows project snapshot selection. Requesting a personal tool
-  alone leaves it out of an implicit snapshot (#196).
-
-* Managed snapshots include required recommended packages bundled with R
-  when missing from the project library. Explicit snapshot libraries still
-  restrict the search (#177).
-* Setup snapshots verified packages by default, preserving unresolved
-  pins on partial runs. Use `renv3 setup --no-snapshot` or
-  `renv3_setup(snapshot = FALSE)` to skip this step. Population still
-  leaves the lockfile unchanged.
+* **Setup now snapshots by default.** Even a partial run can write verified
+  results to the lockfile. Setup retains unresolved records and follows the
+  project's snapshot settings. Personal extras stay out of implicit snapshots.
+  Use `renv3 setup --no-snapshot` or `renv3_setup(snapshot = FALSE)` to skip
+  the final write. Population still leaves the lockfile unchanged (#196).
+* **Package selection has changed.** Replace `github` and `non_github` with
+  `packages` and `exclude` to select roots by name. Excluded packages may
+  still be dependencies. Use `skip` to prevent installation or changes.
+  R and the CLI support project and profile rules in `renvvv.json`, including
+  identity pins and version limits. Preview rules with `renv3_policy()`
+  (#185, #188).
+* Ordinary restore tries exact versions first. Recovery can upgrade a
+  blocking prerequisite, including across a major version when required
+  under implicit defaults. Explicit limits and pins still apply. Strict
+  restore requires locked identities (#179).
+* Results separate environment usability, fidelity to the original lock,
+  policy compliance and snapshot outcome. Permitted substitutions can
+  succeed even when versions differ from the lock (#187).
+* Managed snapshots can record required recommended packages bundled with
+  R when absent from the project library. Explicit snapshot libraries still
+  restrict the search. Standalone lock status shows ordinary library copies
+  separately from the restore target (#177, #193).
+* Automatic discovery can use an isolated worker for missing repository
+  packages. The CLI reports cache access and progress during long installs.
+  GitHub Enterprise updates verify the repository and ref before publishing
+  a staged package (#162).
 
 # renvvv 0.16.0
 

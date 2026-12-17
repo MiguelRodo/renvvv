@@ -10,8 +10,9 @@ can run third-party code, so check unfamiliar projects and sources first.
 
 For copyable download and install commands, see the [installation guide](../README.md#install-the-renv3-cli).
 
-Install R and put Rscript on PATH. Choose a [release](https://github.com/MiguelRodo/renvvv/releases)
-containing a CLI archive for your system. Versions through v0.13.0 have
+Install R 4.0 or later and put Rscript on PATH. Download the
+[v0.17.0 CLI archive](https://github.com/MiguelRodo/renvvv/releases/tag/v0.17.0)
+for your system. Versions through v0.13.0 have
 only the R package. The release targets are Linux x86-64 (including WSL),
 Apple silicon macOS and native x86-64 Windows. Extract the archive into
 an empty directory and run the installer there. For example, on Linux:
@@ -42,6 +43,7 @@ The CLI has a single command for preparing a working library.
 
 ```sh
 renv3 setup
+renv3 setup --no-snapshot
 renv3 setup --update
 renv3 setup --upgrade
 renv3 setup --upgrade main --update
@@ -55,15 +57,15 @@ pins before compatible alternatives, discovers
 missing development dependencies, optionally updates packages and verifies
 the final library. Discovery reuses the restore result.
 
-The v0.16.0 bundle skips the final snapshot. In the development version,
-setup writes verified dependencies, including updates, to the selected
-lockfile by default. Even a partial run (exit 2) can change the lockfile.
+Starting in v0.17.0, setup writes verified dependencies, including
+updates, to the selected lockfile by default. Even a partial run (exit 2)
+can change the lockfile.
 Setup preserves unresolved records and Git pins. Review the diff before
-committing. Use `renv3 setup --no-snapshot` with the development CLI to
-skip the final snapshot. An explicit `--upgrade` still changes the renv
-pin. Use `renv3 populate` for discovery and installation alone.
+committing. Use `renv3 setup --no-snapshot` to skip the final snapshot.
+An explicit `--upgrade` can still change the renv pin. Use `renv3 populate`
+for discovery and installation alone.
 
-In development builds with `--json`, inspect `phases.verify.unresolved`
+With `--json`, inspect `phases.verify.unresolved`
 for remaining problems and `phases.snapshot` for the lockfile, write
 status and any reason given.
 The top-level `snapshot` flag is true when verified records were written
@@ -130,7 +132,7 @@ renv3 --project "../another analysis" restore --profile work --json
 | `restore --exact` | Require exact pins. Failed pins stay unresolved. | The selected lockfile is required. |
 | `populate` or `restore --relaxed` | Accept compatible newer versions immediately. | Also discover missing dependencies. Without a lock, this can create renv startup files. |
 
-In v0.16.0, `renv3 restore knitr rmarkdown` restores the named
+`renv3 restore knitr rmarkdown` restores the named
 roots and their transitive locked dependencies. Add `--exact` to require
 the pins. Repeat `--exclude NAME` to omit roots. Dependencies of remaining
 roots still take precedence, and `scope.required_exclusions` in JSON lists
@@ -138,9 +140,9 @@ those cases. Check `scope.roots` and `scope.dependencies` for coverage.
 Exit 0 covers that selection only. An unknown root is an error. Omit all
 names for the full lockfile unless project rules select a subset.
 
-### Package rules in the development CLI
+### Package rules
 
-With a matching development build of renvvv, `restore` (including
+In v0.17.0, `restore` (including
 `--relaxed` and `--update`), `setup`, `populate`, `init`, `install`, `update`
 and `snapshot` accept the same package controls.
 
@@ -217,11 +219,11 @@ Use `renv3 setup --dev --extra quarto --extra knitr` for development
 dependencies and helpers missed by static discovery. The same flags work
 with `populate` and `restore --relaxed`. For deployment use
 `renv3 --profile prod populate` with that profile's DESCRIPTION dependencies
-and explicit snapshot type. A lockfile still requests every pin. Inspect
+and explicit snapshot type. By default, all locked pins are requested. Inspect
 `scan.selected` in JSON output (under `phases.populate` for setup) for the
 source of each discovery.
 
-In development builds, `--dev` and `--extra` control installation and
+`--dev` and `--extra` control installation and
 verification. By default the implicit snapshot records verified project
 dependencies from code and DESCRIPTION plus their required dependencies.
 Tools requested only by these flags stay out of the lock. Existing pins
@@ -289,7 +291,7 @@ Each invocation selects one lockfile. Use `renv3 --profile default restore`
 to restore the root lock even when another profile is saved, including on
 Windows. The CLI uses `--profile` first, then
 `RENV_PROFILE`, then the saved selection in `renv/profile`. With
-`RENV_PATHS_RENV=custom`, the v0.16.0 CLI reads `custom/profile`
+`RENV_PATHS_RENV=custom`, the CLI reads `custom/profile`
 relative to the selected project for commands such as `status` and
 `install`. With the v0.14.0 CLI, pass `--profile` explicitly when the
 renv directory has moved. If an older renvvv tool
@@ -334,7 +336,7 @@ creating files or testing a write. A missing directory might still be
 creatable. JSON includes these checks in `cache_access`.
 
 With a lockfile, status inspects the restore target even before it exists.
-When the lock is the only evidence of renv, the development build also shows
+When the lock is the only evidence of renv, status also shows
 the first ordinary installation of each requested package. JSON reports
 `library_context`, `restore_target`, `ambient_libraries` and per-package
 `ambient` evidence. Only the selected library contributes to the comparison.
@@ -343,7 +345,7 @@ packages from R's system library when absent from the project library.
 An explicit `snapshot --library` restricts lookup to the supplied paths.
 To compare a standalone snapshot with your ordinary R library instead,
 pass that library explicitly. Use `--library DIR` for an explicit target, repeatable in search order for
-status and snapshot. Use `--cache DIR` for a cache root. The development command
+status and snapshot. Use `--cache DIR` for a cache root. The command
 `update --check` may download repository indexes. If the selected backend
 could use a worker, the preview also checks candidates against the lockfile
 repositories without starting the worker. A complete review can include
@@ -351,7 +353,7 @@ pending updates. Git, Bioconductor, unavailable candidates and conflicting
 versions are unverified and cause exit 2.
 Staged updates respect the project's `update.filter` binary requirements
 during retries, including dependencies. Inspect `held_back` reasons.
-The development CLI lets renvvv choose the same isolated worker as an R
+The CLI lets renvvv choose the same isolated worker as an R
 call for `install`, `update`, `restore --update` and `prewarm`. The
 worker can use private tools without adding them to the project library.
 Inspect `provisioner` and `effective_backends` for the selected engine
