@@ -581,10 +581,9 @@ renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
       cli::cli_h1("renv environment restoration completed")
       if (is.null(report)) {
         TRUE
-      } else if (is.null(selection)) {
-        .provision_result(report)
       } else {
-        .provision_exact_status(.provision_result(report), prefer_cache)
+        checked <- .recovery_probe_rows(.provision_result(report), report$libraries)
+        if (is.null(selection)) checked else .provision_exact_status(checked, prefer_cache)
       }
     }
   ))

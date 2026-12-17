@@ -573,6 +573,22 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
     assert_eq!(restored["selected_backend"], "native", "{restored}");
     verify_fixture(root, &root.join("restored"));
 
+    let source = root.join("cliFixture").to_string_lossy().replace('\\', "/");
+    for args in [&["install", source.as_str()][..], &["restore", "--update"]] {
+        let target = root.join(args[0]);
+        fs::create_dir(&target).unwrap();
+        let result = json(
+            eligible()
+                .env("R_LIBS_USER", &target)
+                .args(args)
+                .arg("--library")
+                .arg(&target),
+            "complete",
+        );
+        assert!(result["provisioner"].is_null(), "{args:?} {result}");
+        verify_fixture(root, &target);
+    }
+
     let lock = root.join("external.lock");
     fs::rename(root.join("project/renv.lock"), &lock).unwrap();
     let bytes = fs::read(&lock).unwrap();
@@ -581,7 +597,7 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
         eligible()
             .env("RENV_PATHS_LOCKFILE", &lock)
             .arg("install")
-            .arg(root.join("cliFixture").to_string_lossy().replace('\\', "/"))
+            .arg(source)
             .arg("--library")
             .arg(&target),
         "complete",

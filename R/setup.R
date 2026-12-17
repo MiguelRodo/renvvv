@@ -476,7 +476,8 @@ renvvv_setup <- renv3_setup
       type <- renv::settings$snapshot.type(project = project)
       dev <- is.function(renv::settings$snapshot.dev) && renv::settings$snapshot.dev(project = project)
       selected <- if (type %in% c("implicit", "packrat")) {
-        .discover_dependencies(project, dev = dev)$deps$Package
+        # Keep readable dependencies when another script failed to parse.
+        .discover_dependencies(project, library = library, dev = dev)$deps$Package
       } else {
         .snapshot_requests(project, library, NULL, type, dev)
       }

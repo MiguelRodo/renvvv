@@ -1061,6 +1061,17 @@
   attempt <- function(roots, pak, plan = NULL, strategy = "batch") {
     alternative <- !is.null(plan)
     warming <- prewarm || alternative
+    retained <- character()
+    if (!warming && !pak && length(policy$upgrades)) {
+      # Stage selected installed clients with their repairs, even when only
+      # the prerequisite is pending. Never publish a link back to the client.
+      installed <- names(policy$acquisition)[policy$acquisition == "installed"]
+      for (pkg in intersect(closure(roots), names(policy$upgrades))) {
+        clients <- names(.upgrade_requests(policy$upgrades[[pkg]]))
+        retained <- union(retained, intersect(clients, intersect(installed, packages)))
+      }
+      roots <- union(roots, retained)
+    }
     if (is.null(plan)) {
       # renv resolves dependencies before applying exclude. Keep blocked
       # closures out of both its package requests and the disposable lock.
@@ -1242,8 +1253,8 @@
     open[intersect(names(open), rules$skip)] <- FALSE
     candidates <- Filter(function(pkg) {
       deps <- closure(pkg)
-      all(staged[deps] == "exact") && all(live[deps] == "exact" | open[deps])
-    }, names(staged)[staged == "exact" & open])
+      all(staged[deps] == "exact") && all(live[deps] == "exact" | open[deps] | deps %in% retained)
+    }, names(staged)[staged == "exact" & (open | names(staged) %in% retained)])
     # Never publish a prerequisite alone after its client failed or was
     # split into a separate batch. Independent successes can still commit.
     repeat {
@@ -1288,18 +1299,19 @@
         remaining <- setdiff(remaining, group)
       }
     }
-    for (ordered in groups) {
+    for (group in groups) {
+      ordered <- setdiff(group, retained)
       if (!length(ordered)) next
       replacing <- intersect(ordered, replaceable)
       backup <- verify <- NULL
-      if (length(replacing)) {
+      if (length(replacing) || any(group %in% retained)) {
         backup <- tempfile("backup-", tmpdir = guard)
         stopifnot(dir.create(backup))
         dependents <- setdiff(.recovery_dependents(library, replacing), ordered)
         usable <- Filter(function(p) .recovery_usable(p, library, character(), probe), dependents)
         verify <- function() {
           broken <- Filter(function(p) !.recovery_usable(p, library, character(), probe), usable)
-          if (all(state(ordered) == "exact") && !length(broken)) return(TRUE)
+          if (all(state(group) == "exact") && !length(broken)) return(TRUE)
           why <- if (length(broken)) paste("would break", paste(broken, collapse = ", ")) else
             "not verified in the target library"
           for (pkg in intersect(replacing, names(policy$upgrades))) {
@@ -1429,7 +1441,8 @@
 
   preexisting <- if (!prewarm) packages[!.recovery_absent(file.path(library, packages))]
   eligible <- if (replace) preexisting else {
-    requested <- names(attr(lock, "renvvv.upgrades", exact = TRUE))
+    requested <- union(names(attr(lock, "renvvv.upgrades", exact = TRUE)),
+                       attr(lock, "renvvv.discovery", exact = TRUE)$roots)
     intersect(preexisting, intersect(names(policy$upgrades), closure(requested)))
   }
   # Never replace an installed entry with its own temporary link. Verify
@@ -2689,7 +2702,7 @@ renvvv_prewarm <- renv3_prewarm
       row$usability$loadability <- "not-installed"
     } else if (identical(row$usability$dependencies, "compatible") &&
                identical(row$usability$loadability, "unverified") &&
-               (!identical(result$operation, "install") ||
+               (!result$operation %in% c("install", "restore") ||
                 row$outcome %in% c("installed", "updated", "already_satisfied"))) {
       loadable <- .recovery_loadable(row$package, path, script)
       row$usability$loadability <- if (loadable) "loadable" else "unloadable"

@@ -117,3 +117,33 @@ test_that("lockless population and staged updates reject an unloadable current p
     expect_identical(result$environment_status, "partial")
   }
 })
+
+test_that("transactional restore checks retained packages and leaves exclusions unprobed", {
+  skip_on_cran()
+  skip_if_not("transactional" %in% names(formals(renv::restore)))
+  sb <- .recovery_sandbox()
+  repos <- c(CRAN = .recovery_update_fixture(repository = "CRAN")$old)
+  packages <- c("dcStay", "dcUp", "dcSkipped")
+  utils::install.packages(packages, lib = sb$library, repos = repos, type = "source", quiet = TRUE)
+  writeLines('stop("broken")', file.path(sb$library, "dcStay", "R", "dcStay"))
+  records <- lapply(packages, function(pkg) {
+    list(Package = pkg, Version = "1.0.0", Source = "Repository", Repository = "CRAN")
+  })
+  renv::lockfile_write(list(
+    R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
+    Packages = stats::setNames(records, packages)
+  ), file.path(sb$project, "renv.lock"))
+  testthat::local_mocked_bindings(restore = function(transactional = FALSE, ...) NULL,
+                                  .package = "renv")
+  result <- renv3_restore(transactional = TRUE, backend = "native", details = TRUE,
+                          prefer_binaries = FALSE, args_restore = list(
+                            project = sb$project, library = sb$library, exclude = "dcSkipped"))
+  rows <- stats::setNames(result$packages, vapply(result$packages, `[[`, "", "package"))
+  expect_identical(rows$dcStay$usability$loadability, "unloadable")
+  expect_identical(rows$dcUp$usability$loadability, "loadable")
+  expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "1.0.0")
+  expect_identical(rows$dcSkipped$outcome, "skipped")
+  expect_identical(rows$dcSkipped$usability$loadability, "unverified")
+  expect_identical(result$status, "partial")
+  expect_identical(result$environment_status, "partial")
+})

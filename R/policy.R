@@ -515,6 +515,7 @@
       .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path, repositories)
   }
   deps <- lapply(records, .policy_deps)
+  project <- attr(lock, "renvvv.discovery", exact = TRUE)$constraints
   versions <- vapply(records, "[[", "", "Version")
   if (!is.null(pin)) versions["renv"] <- pin_version
   base <- .recovery_base_packages()
@@ -591,10 +592,14 @@
     if (!portable && is.na(origin) && (!git || !isTRUE(grepl("^[[:xdigit:]]{40}$", rec$RemoteSha)))) next
     first_visit <- acquisition[[pkg]] == "unknown"
     bound <- upgrades[[pkg]]
+    limits <- which(project$package == pkg & nzchar(project$operator))
     needs <- NULL
     acceptable <- function(version) {
       if (!pkg %in% rules$skip && !is.null(bound) &&
           !.recovery_version_ok(version, bound$operator, bound$version)) return(FALSE)
+      if (!pkg %in% rules$skip && length(limits) && !all(vapply(limits, function(i) {
+        .recovery_version_ok(version, project$operator[i], project$version[i])
+      }, FALSE))) return(FALSE)
       if (!grepl("^[0-9]+([.-][0-9]+)+$", version)) return(FALSE)
       if (!.policy_allows(rec, version, required = .policy_required(bound))) {
         rejected <<- union(rejected, pkg)
@@ -604,8 +609,7 @@
       if (portable || git || url || policy == "exact" || utils::compareVersion(version, rec$Version) <= 0L) return(FALSE)
       if (length(followup) && !pkg %in% followup && is.null(bound)) return(FALSE)
       # Reverse constraints matter too: an upgrade can break an exact consumer.
-      constraints <- if (is.null(bound)) deps else c(deps, list(bound$constraints))
-      all(vapply(constraints, function(d) {
+      all(vapply(deps, function(d) {
         all(vapply(which(d$package == pkg & nzchar(d$operator)), function(i) {
           .recovery_version_ok(version, d$operator[i], d$version[i])
         }, FALSE))
@@ -810,7 +814,6 @@
         }
         requests[[client]] <- NULL
         weaker <- Reduce(.upgrade_bound, requests, init = NULL)
-        if (!is.null(weaker)) weaker$constraints <- bound$constraints
         upgrades[[pkg]] <- weaker
         pending <- union(intersect(c(pkg, client), names(records)), pending)
       }

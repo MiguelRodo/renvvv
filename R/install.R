@@ -261,14 +261,28 @@ renv3_install <- function(packages,
       .check_cache_final(requested, args_install$library, report, cached)
       if (!isTRUE(details)) return(invisible(TRUE))
       if (!length(cached) && !length(report$events)) return(invisible(delegated))
-      # Retain the caller's before-state and cache events for mixed batches.
+      # Cache attempts precede discovery. Keep the verified target rows,
+      # including failed sources, blocked clients and discovered dependencies.
       for (event in delegated$attempt_log) {
-        event$id <- paste0("install:", length(report$events) + 1L)
+        event$id <- paste0("discovery:", event$id)
         report$events[[length(report$events) + 1L]] <- event
       }
       result <- .backend_record(.provision_result(report), list(
         requested = backend, selected = delegated$selected_backend, reason = delegated$backend_reason
       ))
+      original <- vapply(result$packages, `[[`, "", "package")
+      caller <- c("before", "cache", "attempts", "attempt_ids", "backends")
+      for (row in delegated$packages) {
+        i <- match(row$package, original)
+        if (is.na(i)) {
+          if (length(row$attempt_ids)) row$attempt_ids <- I(paste0("discovery:", row$attempt_ids))
+          i <- length(result$packages) + 1L
+        } else {
+          row[caller] <- result$packages[[i]][caller]
+        }
+        result$packages[[i]] <- row
+      }
+      result$status <- .provision_status(result$packages)
       result$versions <- delegated$versions
       result$provisioner <- delegated$provisioner
       result$renv_pin <- delegated$renv_pin
