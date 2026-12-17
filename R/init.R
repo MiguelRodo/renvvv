@@ -432,7 +432,9 @@ renvvv_init <- renv3_init
                           is.na(numeric_version(deps$Version, strict = FALSE)))
   rejected <- union(deps$Package[invalid], attr(deps, "rejected"))
   if (length(rejected)) {
-    deps <- deps[!deps$Package %in% rejected, , drop = FALSE]
+    # renv can include an attached operator in the package name.
+    packages <- sub("[<>=!].*$", "", deps$Package)
+    deps <- deps[!packages %in% rejected, , drop = FALSE]
     issue <- "Dependency discovery was incomplete. Invalid version requirement."
   }
   reason <- ifelse(is.na(deps$Type), basename(deps$Source), deps$Type)
