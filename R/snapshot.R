@@ -138,7 +138,8 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       if (use_system && identical(location$library, .Library) && !.Library %in% default) {
         locked <- previous_lock$Packages[[pkg]]
         if (!pkg %in% recommended || .policy_git(locked) || .policy_archive_pinned(locked) ||
-            (!is.null(locked) && !identical(locked$Source, "Repository"))) {
+            (!is.null(locked) && !.policy_cran_mirror(
+              .policy_record_repository(locked, .policy_repositories(previous_lock))))) {
           result$omitted[pkg] <- "System package cannot supply the requested source."
           next
         }
