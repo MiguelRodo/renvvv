@@ -213,7 +213,7 @@ To restore a locked Git commit from a checkout in the copied project, run
 Repeat `--git-source PACKAGE=PATH` as needed with plain or exact restore.
 Relative paths start at the selected project. The checkout must have the
 recorded origin and full commit. No working-tree edits are installed.
-For source archives see [Moving a project offline](../README.md#moving-a-project-offline).
+For source archives see [Moving a project offline](https://miguelrodo.github.io/renvvv/articles/sources.html#moving-a-project-offline).
 
 Use `renv3 setup --dev --extra quarto --extra knitr` for development
 dependencies and helpers missed by static discovery. The same flags work
@@ -230,7 +230,7 @@ Tools requested only by these flags stay out of the lock. Existing pins
 remain eligible for restore. Setup follows the profile's renv snapshot
 type and `snapshot.dev` setting. The `all` type can include personal tools.
 The `--no-snapshot` flag skips the whole setup snapshot.
-See [profile and R examples](../README.md#keeping-development-tools-out-of-production).
+See [profile and R examples](https://miguelrodo.github.io/renvvv/articles/workflows.html#keeping-development-tools-out-of-production).
 
 Only `populate` and `restore --relaxed` accept `--bioc RELEASE`. For
 example, `renv3 populate --bioc 3.22` requests a new release in memory

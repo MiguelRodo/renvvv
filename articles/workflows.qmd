@@ -1,0 +1,238 @@
+---
+title: "Projects and profiles"
+---
+
+Use these recipes after [installing renvvv or the CLI](getting-started.qmd).
+Run commands in a trusted project directory. Use a fresh R session when
+switching profiles.
+
+## Set up a project and review the lockfile
+
+Start with `renv3 setup` or the R call below. By default, setup tries the
+locked packages, discovers missing dependencies, verifies the resulting
+library and snapshots verified project dependencies. It can start with no
+lockfile. Even a partial run can create or change the selected lockfile.
+
+```r
+result <- renvvv::renv3_setup()
+result$phases$verify$unresolved
+result$phases$snapshot$omitted
+result$snapshot_outcome
+```
+
+Check the diff before committing. Setup keeps unresolved existing records
+and source information. A package whose source cannot be established may
+be omitted from a new lock. Use repository URLs without credentials,
+queries or fragments. If a script fails to parse, setup reports the
+incomplete scan and continues with readable files. Correct the script and
+run setup again. For `renv3_init()`, an incomplete scan prevents a snapshot.
+
+To upgrade the project's own renv, pass `--upgrade` for the latest stable
+version, `--upgrade main` for rstudio/renv's main branch or a version
+such as `--upgrade 1.3.1`. That step runs before restore. Add `--update`
+for general package updates after population. The following two examples
+request the same sequence.
+
+```sh
+renv3 setup --upgrade main --update
+```
+
+```r
+result <- renvvv::renv3_setup(upgrade = "main", update = TRUE)
+result$phases$verify
+```
+
+Check final verification even when population reported a missing minimum
+version. A later update can satisfy the requirement. See
+[package policy](policy.qmd) to protect specific packages during updates.
+
+## Keeping development tools out of production
+
+`renv3 setup --dev --extra languageserver`
+installs and verifies development dependencies and the language server.
+The default implicit snapshot records verified project dependencies from
+scripts such as `library(pkg)`, DESCRIPTION imports and their required
+dependencies. A personal tool and its dependencies stay out of the lock
+unless the project also needs them or they were already pinned.
+
+Setup follows the selected profile's renv settings. The explicit snapshot
+type uses DESCRIPTION, and `snapshot.dev` controls development dependencies
+independently of `--dev`. The `all` type can also record verified personal
+tools. A later plain restore requests every saved pin. For separate
+libraries and locks, use profiles.
+
+```sh
+renv3 --profile prod setup
+renv3 --profile dev setup --dev --extra languageserver
+renv3 --profile dev restore
+```
+
+With the default paths, the second command writes
+`renv/profiles/dev/renv.lock` and leaves `renv/profiles/prod/renv.lock`
+unchanged. In a fresh R session, select the same development profile with
+`Sys.setenv(RENV_PROFILE = "dev")` before calling
+`renvvv::renv3_setup(dev = TRUE, extra = "languageserver")`.
+
+When `RENV_PROFILE` is unset, R and the CLI use the saved selection in
+`renv/profile` for package policy, the lockfile and the project library.
+Use `Sys.setenv(RENV_PROFILE = "default")` in R or `renv3 --profile default status`
+to select the root even when another profile is saved. This also works on
+Windows, where setting an empty environment variable can unset it.
+R operations restore the caller's environment on exit.
+
+`setup --no-snapshot` (`snapshot = FALSE` in R) skips the entire final
+write, including new project requirements. Setup still installs and
+verifies packages. An explicit renv upgrade can still change the pin.
+
+## Choosing dependencies without a lockfile
+
+Run from the package directory. To limit
+discovery to DESCRIPTION, configure the selected profile once. For example,
+put production-only imports in
+`Config/renv/profiles/prod/dependencies` and run the following in a fresh
+R session.
+
+```r
+Sys.setenv(RENV_PROFILE = "prod")
+renv::settings$snapshot.type("explicit", project = getwd())
+result <- renvvv::renv3_setup()
+result$phases$populate$scan$selected
+```
+
+The default excludes Suggests. Use `dev = TRUE` for development dependencies.
+For a packaged app, renv's `Config/renv/snapshot/include-self: true`
+includes the package name in discovery. The package must be available
+from an installation source. Set `options(renv.snapshot.ignore.self = TRUE)`
+to exclude it.
+
+For an analysis, use implicit discovery from the app directory. List any
+development directories or sibling apps to exclude in its `.renvignore`.
+Include dynamically loaded helpers by name.
+
+```r
+result <- renvvv::renv3_populate(extra = c("knitr", "quarto"))
+result$scan$selected
+```
+
+The report shows each package's source filename, DESCRIPTION field or
+`extra` request. A broken script leaves a discovery issue while readable
+files still contribute packages. Project exclusions apply to extras.
+A malformed version requirement withholds every discovery of that package,
+including duplicate references from scripts and extras.
+Population never snapshots. By default, setup and population try all
+pins in the selected profile before adding discoveries. Keep a separate
+production lock for a lean deployment. Exact restoration uses only the lock.
+
+## Check project requirements
+
+Population reports locked versions that miss DESCRIPTION requirements in
+`result$scan$stale`. A Git commit can be genuine and still be too old.
+An unmet requirement leaves the environment incomplete.
+
+If a package imports renv, inspect `result$renv_pin` from population.
+With a lockfile, the project needs a matching renv pin. Population can
+supply a missing project copy from the verified pin and leaves an existing
+copy alone. Without a lockfile, an installed, compatible and loadable
+project renv can satisfy a discovered dependency. Its report shows
+`action = "present"` and `locked = NA`. If DESCRIPTION directly requires
+renv, check `result$scan$unresolved` for a missing or unusable installation.
+
+## Try a different Bioconductor release
+
+Population keeps the locked Bioconductor release by default. To try a
+newer release compatible with your R, pass its version explicitly, for
+example `renv3_populate(bioc = "3.22")`. This needs BiocManager, a lock
+with a Bioconductor release and access to the official source indexes.
+The migration plan lives in memory. Each migrated package counts as a
+substitution, even if its version stayed the same. Check
+`result$bioconductor` and each package's `lockfile_match` before use.
+
+## Preview updates and hold packages
+
+**In renvvv v0.14.0 and v0.15.0, passing `check = TRUE` to an update wrapper can
+install updates.** In renv 1.3.1, even `renv::update(check = TRUE)` can
+install packages through pak before processing the preview request.
+With pak disabled, renv can still install a missing BiocManager while
+looking up Bioconductor repositories. To avoid changes to your working
+project, inspect updates in a disposable project copy with a separate
+library.
+
+Version 0.16.0 introduced a read-only metadata preview. Use the
+top-level `check` argument or run `renv3 update --check`.
+
+```r
+plan <- renvvv::renv3_update(check = TRUE, skip = "pkgA")
+plan$packages
+```
+
+The preview reads installed versions and source repository indexes. It
+can download index files. It skips project activation, workers and package
+installation. A candidate can still fail to build or resolve. Git,
+Bioconductor and missing index entries appear as `unverified` and make
+the review partial. When an isolated worker might use different repositories,
+the preview checks the lockfile repositories too. It marks conflicting
+candidates as `unverified`. When a mirror or package type setting rules
+out that worker, the preview checks only the selected repositories.
+A complete preview can include pending updates.
+Nested `check = TRUE` requests and previews of a combined restore and
+update are refused before installation.
+
+Use `exclude = c("pkgA", "pkgB")` to omit update roots. Use `skip` to
+protect packages even when another package needs them as dependencies.
+On Windows, renv can report a lost worker connection as an installation
+failure. If the only outstanding repository update fails this way and
+the staged version is unchanged, renvvv retries it once.
+
+To wait for compiled binaries, set the project's `update.filter` with
+`renv::settings$update.filter(c("win.binary", "mac.binary.big-sur-arm64"))`
+on a renv version that exposes that setting. Choose the types your team
+uses. The shorthand `"binary"` checks the Windows and macOS targets for
+the running R series. Missing or unreadable indexes hold updates until
+the required versions can be verified. Packages marked
+`NeedsCompilation: no` are exempt. Check `held_back` reasons for clients
+that need a newer held dependency. Filters require staged updates and
+keep automatic selection in the current session. With renv 1.3.1 the
+wrapper can read a saved filter using jsonlite.
+
+## Snapshot an ordinary R project
+
+Run this from a package or analysis directory.
+You need renv installed, but you can leave the project uninitialised.
+
+```r
+result <- renvvv::renv3_snapshot()
+result$status
+result$packages$cli    # Version, source and other metadata recorded by renv
+result$locations$cli   # Installed and loaded versions, paths and attachment
+```
+
+Without a project library or renv setup, the snapshot uses `.libPaths()`
+in order. A package already loaded in R can differ from the first installation
+on that path. Attaching a package alone adds it to the report without making
+it a project dependency. Only a complete snapshot replaces `renv.lock`.
+Inspect `result$candidate`, `result$omitted` and `result$unresolved` for a
+partial snapshot.
+
+In a managed project, snapshot and setup prefer the project installation.
+When a required recommended package such as MASS is missing there, they
+can record the copy bundled with R from `.Library`. Version requirements
+still apply. The `all` strategy selects project packages and their dependencies.
+Specify `library` explicitly to restrict snapshot lookup to those paths.
+
+## Inspect a lock without installing
+
+Version 0.16.0 introduced `renv3_status(project)` and
+`renv3 status`. Both compare R and package versions, available origin
+metadata, hard dependencies and DESCRIPTION constraints offline.
+`result$status` describes the inspection. `result$comparison` is
+`no_lock`, `incomplete` or `unverified`. A clean inventory cannot prove
+source availability. For trusted packages use
+`renv3_status(project, check_load = TRUE)` to test namespace loading in
+separate processes. See the [disposable restore recipe](https://github.com/MiguelRodo/renvvv/blob/main/cli/README.md#check-a-collaborators-environment)
+for cold and warm verification without changing the working library.
+
+With a standalone lock, v0.17.0 reports both the restore target
+and the first ordinary installation of each requested package. A missing
+target stays visible on a clean checkout. Use
+`renv3_status(project, library = .libPaths())` to assess the same search path
+as a standalone snapshot.

@@ -1,0 +1,153 @@
+---
+title: "Mirrors and local sources"
+---
+
+Use the repository names in the lockfile when choosing a mirror. For
+private dependencies, record the source explicitly. See [binary
+providers](providers.qmd) for repository selection and build types.
+
+## Select a repository or build from source
+
+For a CRAN-only lock, replace the example URL with your internal mirror.
+
+```r
+renvvv::renv3_restore(
+  args_restore = list(repos = c(CRAN = "https://mirror.example/cran")),
+  details = TRUE
+)
+```
+
+Explicit repositories take precedence over `renv.config.repos.override`
+and `RENV_CONFIG_REPOS_OVERRIDE`. A named mirror can replace a label.
+A conflicting private URL pin or a different Bioconductor release in the
+mirror path stops the restore before download. Setting
+`RENV_CONFIG_PPM_ENABLED=FALSE` disables automatic public PPM discovery.
+You can still supply an explicit PPM URL.
+
+To require a direct source build, pass `args_install = list(type = "source")`
+to `renv3_install()`. Select roots with `packages` and omit direct requests
+with `exclude`. A Git request can require a lookup to identify the package
+in a repository or subdirectory. A required dependency can still be
+installed if you excluded it as a root. See [package rules](policy.qmd)
+for stricter controls. When publishing a verified direct source build to
+the cache, renvvv keeps a copy in the target library because concurrent
+writers can publish different code with the same DESCRIPTION hash.
+
+After a failed source install, a public repository package can have the
+same name and version as a pinned Git dependency. Check each requested
+package's final `outcome` and `reason` in `packages`, then inspect
+`attempt_log` for earlier errors.
+
+If a Git commit is recorded in your lockfile, use
+`renvvv::renv3_restore_exact(packages = "privateTools")` with the locked
+package name. See [testing in a separate library](getting-started.qmd#test-exact-restoration-in-a-separate-library)
+to protect your working installation.
+
+The direct Git example below is for an install without skips, hard pins
+or explicit movement limits. Even a saved `"limit": "minor"` applies.
+With those restrictions, direct installation requires package names
+and rejects Git references and the explicit `type` argument before
+installing anything. Keep your protections and use the locked package
+route when applicable. For an unconstrained install, replace
+`owner/repo@ref` with the trusted Git reference.
+
+```r
+result <- renvvv::renv3_install(
+  "owner/repo@ref",
+  args_install = list(type = "source"),
+  details = TRUE
+)
+result$packages
+result$attempt_log
+```
+
+The CLI currently uses the default install path. On Linux, the default
+`pkgType = "source"` does not enable this verification.
+
+If the Git pin still fails verification after any retries, even through
+an already installed intermediate dependency, a newly installed root
+reports `failed`. A root whose previous version and source appear unchanged
+reports `failed_retained`. Neither outcome confirms the requested commit.
+
+On Windows, a failure to resolve the batch can leave the individual
+attempt as a package's first actual installation. For a missing repository
+package in one explicit library, renvvv can retry a generic native
+installation failure once. This retry excludes Git pins, rebuilds and
+interactive requests. Native renv 1.3.1 can report `error reading from connection`
+even after retries. Check the final outcomes and retry only unresolved
+requests with their original pins. Leave the cache intact and skip snapshotting.
+
+## Private dependencies during discovery
+
+Name each private package in DESCRIPTION.
+For example, put the package in Imports and supply its source in Remotes.
+Replace the example SHA with the full commit ID.
+
+```dcf
+Imports: privateTools, cli
+Remotes: privateTools=owner/monorepo/packages/privateTools@0123456789abcdef0123456789abcdef01234567
+```
+
+For a Git server, use
+`privateTools=git::https://git.example.org/team/mono.git:packages/privateTools@<commit>`.
+Supply credentials through Git or renv outside DESCRIPTION. The active
+profile can override a named source with
+`Config/renv/profiles/<profile>/remotes`.
+
+Population, setup and discovery during init use renv's in-memory record
+resolution and staged restore (tested with renv 1.3.1). They check the
+repository, subdirectory, package name and Git commit before using an
+addition. An explicit tag or branch must match the recorded ref. A
+declared fork of a recommended package needs its own project installation.
+Setup keeps declared remote names out of updates, even when resolution
+fails. See `scan$remote_packages` for those names.
+If a named source is inaccessible or conflicts with a public
+lock record, its package fails and hard dependents are blocked while
+independent packages can proceed. See `scan$unresolved` and `packages`.
+An unresolved unnamed remote prevents safe discovery of additions.
+Name it explicitly or supply a matching Git pin in the lock and select
+lock-only restoration. Exact restore continues to follow the lock.
+
+## Moving a project offline
+
+Local inputs can avoid individual downloads. Other requests can still
+reach the network. Test with external access disabled before relying on a
+disconnected machine. Keep these inputs with the lockfile when copying a project.
+
+* For a `Local` record use `Path` or `RemoteUrl` pointing to a package
+  directory or a source `.tar.gz`. Relative paths start at the selected
+  project, even from another working directory. Directories are built with
+  `R CMD build` in temporary storage.
+* For a `Cellar` record keep the exact `pkg_version.tar.gz` under
+  `renv/cellar/` or `renv/cellar/pkg/`. Native renv also checks the
+  corresponding legacy `renv/local/` layouts. A repository pin can use a
+  project cellar archive when its locked checksum or the source DESCRIPTION
+  verifies the repository URL. A package name and version alone cannot
+  establish that origin.
+* If the lockfile pins a local, cellar or repository archive by `SHA256` or `MD5sum`,
+  reuse requires a matching verified checksum in the installed DESCRIPTION.
+  Keep the archive available to rebuild older installations that lack this
+  record. Repository checksums still apply after a cellar archive is
+  removed. Use the default staged restore or select `binary_policy`
+  explicitly. A native transaction or the legacy `prefer_cache` and
+  `relaxed` switches cannot verify these pins.
+* For a Git pin, supply a checkout explicitly. renvvv checks the checkout's
+  origin against the recorded Git URL or public GitHub repository, then
+  archives the locked 40-character commit and any recorded subdirectory.
+  The working tree can be dirty. Neighbouring directories are never searched.
+  Linked files and Git submodules in the selected tree are unsupported.
+
+```r
+report <- renvvv::renv3_restore_exact(
+  project = "analysis",
+  git_sources = c(privateTools = "vendor/monorepo"),
+  prefer_binaries = FALSE
+)
+report$packages
+```
+
+Use trusted checkouts and archives. Supply sources for all dependencies
+that are absent from the installed cache. The mapping keeps that Git
+request local. Other repository requests can still use their locked
+repositories. The report identifies missing sources and records the
+acquisition method. The lockfile stays unchanged.
