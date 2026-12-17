@@ -34,6 +34,16 @@ test_that("setup reuses published probes only through read-only discovery", {
   expect_gt(timings$backend, 0)
   expect_identical(.recovery_run_fixture(sb$library, "dcRight"), "1.0.0")
 
+  before <- tools::md5sum(run$lockfile)
+  calls <- character()
+  again <- renv3_setup(sb$project, sb$library, prefer_binaries = FALSE)
+  expect_identical(again$status, "complete")
+  expect_identical(again$phases$restore$attempts, 0L)
+  expect_identical(again$phases$verify$reused, 2L)
+  expect_identical(sum(calls == sb$library), 2L)
+  expect_identical(again$snapshot_outcome, "unchanged")
+  expect_identical(tools::md5sum(run$lockfile), before)
+
   requirements <- .populate_requirements(sb$project, lock, FALSE)
   evidence <- list(identity = .setup_identity(sb$library, .recovery_base_packages()),
                    packages = names(lock$Packages))
@@ -65,4 +75,31 @@ test_that("a changed runtime context invalidates setup probes", {
   expect_true(same())
   Sys.setenv(RENVVV_VERIFY_PROBE = tempfile())
   expect_false(same())
+})
+
+test_that("snapshot choice leaves setup's runtime checks unchanged", {
+  skip_on_cran()
+  skip_if_not("MASS" %in% .snapshot_recommended())
+  repos <- c(CRAN = .recovery_fixture()$repo)
+  old <- options(renv.config.pak.enabled = FALSE, repos = repos)
+  on.exit(options(old), add = TRUE)
+  check <- function(snapshot) {
+    sb <- .recovery_sandbox()
+    writeLines(c("Package: demo", "Version: 1.0", "Imports: MASS, dcProbeUser"),
+               file.path(sb$project, "DESCRIPTION"))
+    lib <- renv::paths$library(project = sb$project)
+    dir.create(lib, recursive = TRUE)
+    utils::install.packages("dcProbeUser", lib = lib, repos = repos, type = "source", quiet = TRUE)
+    expect_identical(.recovery_run_fixture(lib, "dcProbeUser"), "1.0.0")
+    writeLines('stop("broken")', file.path(lib, "dcProbe", "R", "dcProbe"))
+    run <- renv3_setup(sb$project, repos = repos, prefer_binaries = FALSE, snapshot = snapshot)
+    verify <- run$phases$verify
+    expect_true("MASS" %in% verify$system)
+    expect_true("renv" %in% verify$packages_verified)
+    expect_true("dcProbe" %in% names(verify$unresolved))
+    if (!snapshot) expect_false(file.exists(run$lockfile))
+    c(run[c("environment_status", "policy_compliance", "lockfile_fidelity")],
+      verify[c("packages_verified", "system", "unresolved")])
+  }
+  expect_identical(check(FALSE), check(TRUE))
 })

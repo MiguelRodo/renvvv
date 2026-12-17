@@ -617,7 +617,9 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
         assert_eq!(row("cliExact")["actual_version"], "1.2.3");
         assert_eq!(row("cliBlocked")["recovery"]["blocked_by"], "cliMissing");
         assert_eq!(
-            log.contains("checking compatible newer versions for 3 unresolved"),
+            log.contains(
+                "Checking compatible newer versions and required prerequisites for 3 unresolved"
+            ),
             !strict,
             "{log}"
         );
@@ -646,8 +648,12 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
             "--library",
             "subset",
         ]),
-        "partial",
+        "complete",
     );
+    assert_eq!(subset["environment_status"], "complete");
+    assert_eq!(subset["lockfile_fidelity"], "different");
+    assert_eq!(subset["policy_compliance"], "compliant");
+    assert_eq!(subset["snapshot_outcome"], "skipped");
     assert_eq!(subset["scope"]["roots"], json!(["cliFixture"]));
     assert_eq!(subset["scope"]["excluded"], json!(["cliMissing"]));
     assert_eq!(subset["packages"].as_array().unwrap().len(), 1);
@@ -783,7 +789,7 @@ fn native_prefer_cache_restores_the_selected_project_offline() {
         .remove("Hash");
     let bytes = serde_json::to_vec(&records).unwrap();
     fs::write(&lock, &bytes).unwrap();
-    let result = json(restore().args(["--library", "target"]), "partial");
+    let result = json(restore().args(["--library", "target"]), "complete");
     let row = &result["packages"][0];
     assert_eq!(row["outcome"], "cache_hit_alternative", "{result}");
     assert_eq!(row["restore_outcome"], "substituted", "{result}");
@@ -1428,4 +1434,38 @@ fn managed_snapshots_include_only_required_system_recommendations() {
         "failed",
     );
     assert_eq!(fs::read(&lock).unwrap(), before);
+}
+
+#[test]
+fn standalone_status_separates_ambient_packages_from_the_restore_target() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let ambient = root.join("ordinary");
+    json(
+        project(MAIN, root)
+            .args(["restore", "--exact", "--library"])
+            .arg(&ambient),
+        "complete",
+    );
+    let path = root.join("project");
+    fs::remove_file(path.join("renv.lock")).unwrap();
+    fs::write(path.join("analysis.R"), "library(cliFixture)").unwrap();
+    let command = || {
+        let mut cmd = project(MAIN, root);
+        cmd.env("R_LIBS", &ambient);
+        cmd
+    };
+    json(command().arg("snapshot"), "complete");
+    let lock = fs::read(path.join("renv.lock")).unwrap();
+    let result = json(command().arg("status"), "complete");
+    assert_eq!(result["library_context"], "standalone_lock", "{result}");
+    let row = &result["packages"][0];
+    assert_eq!(row["package"], "cliFixture");
+    assert_eq!(row["version_match"], "missing");
+    assert_eq!(row["ambient"]["version"], "1.2.3");
+    let text = run(command().arg("status"), 0);
+    assert!(text.contains("ordinary R 1.2.3"), "{text}");
+    assert_eq!(fs::read(path.join("renv.lock")).unwrap(), lock);
+    assert!(!path.join("renv").exists());
 }

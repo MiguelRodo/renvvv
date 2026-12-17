@@ -327,6 +327,34 @@ An unresolved unnamed remote prevents safe discovery of additions.
 Name it explicitly or supply a matching Git pin in the lock and select
 lock-only restoration. Exact restore continues to follow the lock.
 
+### Keeping development tools out of production
+
+With the development version, setup records verified development
+dependencies, extras and their required dependencies in the selected lock.
+A later plain restore requests every pin, even without `--dev` or `--extra`.
+Use separate profiles when production should have a smaller lock.
+
+```sh
+renv3 --profile prod setup
+renv3 --profile dev setup --dev --extra languageserver
+renv3 --profile dev restore
+```
+
+With the default paths, the second command writes
+`renv/profiles/dev/renv.lock` and leaves `renv/profiles/prod/renv.lock`
+unchanged. In a fresh R session, select the same development profile with
+`Sys.setenv(RENV_PROFILE = "dev")` before calling
+`renvvv::renv3_setup(dev = TRUE, extra = "languageserver")`.
+
+For personal tools in the same library, run plain setup first to record
+the project, then run `renv3 populate --dev --extra languageserver`
+or `renvvv::renv3_populate(dev = TRUE, extra = "languageserver")`.
+Alternatively, `setup --no-snapshot` (`snapshot = FALSE` in R) skips the
+entire final write, including new project requirements. It still installs
+and verifies packages. An explicit renv upgrade can still change the pin.
+Neither approach removes existing pins. A tool required by the project
+remains a project dependency even if also requested as an extra.
+
 ### Choosing dependencies without a lockfile
 
 Run from the package directory. To limit
@@ -483,6 +511,12 @@ source availability. For trusted packages use
 separate processes. See the [disposable restore recipe](cli/README.md#check-a-collaborators-environment)
 for cold and warm verification without changing the working library.
 
+In the development build a standalone lock reports both the restore target
+and the first ordinary installation of each requested package. A missing
+target stays visible on a clean checkout. Use
+`renv3_status(project, library = .libPaths())` to assess the same search path
+as a standalone snapshot.
+
 ### Install a binary and record it for later
 
 Use a trusted publisher with a schema 1 `releases.json` on its default
@@ -546,8 +580,19 @@ batch splitting where supported. Unresolved packages and the prerequisites
 they need can use compatible newer versions from the same repositories. An
 exact source install takes priority over a newer cached build. Git commits
 and release URLs stay pinned. Use `renv3_restore_exact()` for a strict run.
-A report with substitutions is partial. Inspect `result$packages` before
-deciding whether to take a new snapshot.
+Verified substitutions allowed by policy count as success. Inspect
+`result$packages` to see which versions changed. Setup reports
+`environment_status`, `lockfile_fidelity`, `policy_compliance` and
+`snapshot_outcome` separately. For example, a successful setup can report
+a complete environment, different versions from the original lockfile,
+policy compliance and a written snapshot. Writing the lockfile leaves
+the original fidelity assessment intact.
+
+Check `result$fidelity` for package identity, R version, Bioconductor
+release and build compatibility. These comparisons use the original
+requests. An R version difference alone does not fail provisioning.
+A missing checksum or source required by a pin is unverified. Check each
+package's `fidelity` for the evidence behind the summary.
 
 Both newer-version policies evaluate dependencies together. A newer cached
 vctrs that requires rlang 1.1.7 can use rlang 1.3.0 selected in the same

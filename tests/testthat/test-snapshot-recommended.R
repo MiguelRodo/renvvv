@@ -54,11 +54,13 @@ test_that("managed snapshots use required system recommendations after the proje
     expect_true(length(result$unresolved$DESCRIPTION) > 0L)
     expect_identical(tools::md5sum(first$lockfile), before)
   }
-  imports("MASS")
-  cat("Remotes: MASS=user/private\n", file = desc, append = TRUE)
-  protected <- renv3_snapshot(sb$project)
-  expect_true("MASS" %in% names(protected$omitted))
-  expect_identical(tools::md5sum(first$lockfile), before)
+  for (spec in c("MASS=user/private", paste0("owner/MASS@", strrep("a", 40)))) {
+    imports("MASS")
+    cat("Remotes: ", spec, "\n", file = desc, append = TRUE, sep = "")
+    protected <- renv3_snapshot(sb$project)
+    expect_true("MASS" %in% names(protected$omitted))
+    expect_identical(tools::md5sum(first$lockfile), before)
+  }
   imports("MASS")
   dir.create(file.path(lib, "MASS"))
   writeLines(c("Package: MASS", "Version: 88.1", "Repository: CRAN"), file.path(lib, "MASS", "DESCRIPTION"))

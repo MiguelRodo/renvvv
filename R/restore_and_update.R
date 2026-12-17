@@ -176,7 +176,7 @@ renv3_restore_and_update <- function(github = TRUE,
   result$attempts <- restored$attempts + result$attempts
   result$attempt_log <- c(restored$attempt_log, result$attempt_log)
   result$elapsed <- restored$elapsed + result$elapsed
-  invisible(result)
+  invisible(.provision_assess(result))
 }
 
 #' @export

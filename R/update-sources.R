@@ -180,7 +180,7 @@
 # A private branch may have advanced even when the API still returns the lock SHA.
 .update_branch_tip <- function(record, sha) {
   ref <- record$RemoteRef
-  if (.update_enterprise(record) && !is.null(ref) && !grepl("^HEAD$|^[[:xdigit:]]{7,40}$", ref)) {
+  if (.update_enterprise(record) && !is.null(ref) && !grepl("^[[:xdigit:]]{7,40}$", ref)) {
     return(identical(.update_git_tip(record), sha))
   }
   if (identical(sha, record$RemoteSha)) return(TRUE)
@@ -220,6 +220,12 @@
     if (!identical(.update_ls_remote(git, c("--get-url", shQuote(url))), url)) return(NULL)
     config <- c("-c", shQuote(paste0("http.", url, ".followRedirects=false")))
   }
+  if (.update_enterprise(record) && identical(ref, "HEAD")) {
+    lines <- .update_ls_remote(git, c("--symref", shQuote(url), "HEAD"), config)
+    if (length(lines) == 2L && grepl("^ref: refs/heads/[^[:space:]]+\tHEAD$", lines[1L]) &&
+        grepl("^[[:xdigit:]]{40}\tHEAD$", lines[2L])) return(substr(lines[2L], 1L, 40L))
+    return(NULL)
+  }
   lines <- .update_ls_remote(git, c(shQuote(url), shQuote(c(head, tag, peeled))), config)
   if (!length(lines) || !all(grepl("^[[:xdigit:]]{40}\t", lines))) return(NULL)
   refs <- substring(lines, 42L)
@@ -246,6 +252,8 @@
     if (!.update_github_record_matches(record, d, installed = TRUE) || !is.null(d$RemoteUrl)) {
       return("installed GitHub location or ref does not match the lock")
     }
+    if (identical(record$RemoteRef, "HEAD") && identical(d$RemoteRef, "HEAD") &&
+        is.null(.update_git_tip(record))) return("cannot verify the locked GitHub host's default branch")
   }
   if (grepl("^refs/", record$RemoteRef) && !grepl("^refs/(heads|tags)/.", record$RemoteRef)) {
     return("unsupported GitHub ref")

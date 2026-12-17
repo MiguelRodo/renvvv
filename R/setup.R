@@ -26,7 +26,10 @@
 #'   effective backends. Check `phases$verify` for outstanding requirements.
 #'   If an update resolves the only version shortfall, the population phase
 #'   retains that history and setup can finish with status `"complete"`.
-#'   A substitution leaves the restore phase and overall result partial.
+#'   Permitted substitutions can succeed. `environment_status` reflects final
+#'   verification. `lockfile_fidelity` compares with the input pins before
+#'   any upgrade or snapshot. See [provisioning_results] for `policy_compliance`
+#'   and `snapshot_outcome`.
 #'   `snapshot` indicates that verified records were written or already
 #'   current. See `phases$snapshot` for the write flag and reason.
 #'   With `details = FALSE`, returns invisible `TRUE` after the attempt
@@ -62,7 +65,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   if (snapshot) baseline <- .setup_lock_state(path)
   if (!file.exists(path) && !is.null(library)) stop("Initialisation requires the default project library.")
   if (!is.null(upgrade)) .upgrade_check(project)
-  recommended <- if (snapshot && is.null(library)) .snapshot_recommended() else character()
+  recommended <- if (is.null(library)) .snapshot_recommended() else character()
   target <- .provision_target_args(list(project = project, library = library))
   library <- target$library <- .provision_library(target$library)
   .strategy_start("Setting up the project", project, library, path,
@@ -78,6 +81,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     previous <- options(repos = repos)
     on.exit(options(previous), add = TRUE)
   }
+  input <- if (file.exists(path)) renv::lockfile_read(path)
   phases <- list()
   if (!file.exists(path) && !file.exists(file.path(.project_renv_root(project), "activate.R"))) {
     phases$init <- renv3_init(project, packages = character(), snapshot = FALSE, details = TRUE)
@@ -87,7 +91,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     phases$upgrade <- renv3_upgrade(project, upgrade, repos)
     if (snapshot) baseline <- .setup_lock_state(path)
   }
-  original <- if (file.exists(path)) renv::lockfile_read(path)
+  original <- if (!is.null(upgrade) && file.exists(path)) renv::lockfile_read(path) else input
   lock <- .restore_repositories(original)
   requirements <- .populate_requirements(project, lock, dev, resolve_remotes = !is.null(lock))
   # Compare locally without sending environment values to workers or results.
@@ -154,9 +158,10 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
                                    prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
     }
   }
-  phases$verify <- .setup_verify(phases, library, requirements, evidence, snapshot,
-                                 snapshot && is.null(original) && dir.exists(file.path(library, "renv")),
+  phases$verify <- .setup_verify(phases, library, requirements, evidence,
+                                 is.null(original) && dir.exists(file.path(library, "renv")),
                                  recommended)
+  fidelity <- .setup_fidelity(input, phases, library)
   if (snapshot) {
     sources <- if (!is.null(repos) && update) repos else .policy_repositories(lock)
     phases$snapshot <- .setup_snapshot(project, library, path, baseline, original, phases$verify, sources)
@@ -169,19 +174,51 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   }
   status <- if (all(status == "complete")) "complete" else if (phases$verify$status == "failed") "failed" else "partial"
   if (identical(phases$snapshot$status, "failed")) status <- "failed"
+  publication <- phases$snapshot
+  outcome <- if (is.null(publication)) "skipped" else if (publication$status != "complete") {
+    publication$status
+  } else if (publication$written) "written" else "unchanged"
+  result <- .provision_assess(list(operation = "setup", status = status, phases = phases,
+                                   fidelity = fidelity$report),
+                              phases$verify$status, fidelity$summary, outcome)
+  status <- result$status
   used <- unique(as.character(unlist(lapply(phases, `[[`, "effective_backends"))))
   .strategy("Setup ", status, ". Verified ", phases$verify$verified, " of ", phases$verify$checked,
             " packages.", if (status != "complete") " Review outstanding requirements before relying on this lockfile.")
   if (length(phases$verify$unresolved)) {
     .strategy("Outstanding requirements: ", paste(names(phases$verify$unresolved), collapse = ", "), ".")
   }
-  invisible(if (isTRUE(details)) list(operation = "setup", status = status, project = project,
-    library = library, lockfile = path, profile = profile, phases = phases,
-    effective_backends = I(used), snapshot = isTRUE(phases$snapshot$current)) else TRUE)
+  invisible(if (isTRUE(details)) c(result, list(project = project,
+    library = library, lockfile = path, profile = profile,
+    effective_backends = I(used), snapshot = isTRUE(publication$current))) else TRUE)
 }
 
 #' @export
 renvvv_setup <- renv3_setup
+
+# Use the input lock even when setup explicitly upgrades renv or snapshots
+# the final library. Only compare pins in scope for this setup.
+.setup_fidelity <- function(input, phases, library) {
+  pins <- input$Packages
+  if (!"renv" %in% c(phases$verify$packages_verified, names(phases$verify$unresolved))) {
+    pins$renv <- NULL
+  }
+  rows <- list()
+  for (phase in phases) for (row in phase[["packages"]]) {
+    if (!identical(row$outcome, "skipped")) rows[[row$package]] <- row
+  }
+  evidence <- lapply(pins, function(pin) {
+    pkg <- pin$Package
+    row <- rows[[pkg]]
+    if (!is.null(row$fidelity) && identical(row$lockfile, .provision_identity(pin))) return(row$fidelity)
+    .fidelity_package(pin, .provision_description(pkg, library), file.path(library, pkg), input)
+  })
+  report <- .fidelity_report(evidence, input$R$Version, input$Bioconductor$Version)
+  extra <- setdiff(phases$verify$packages_verified, names(pins))
+  summary <- if (is.null(input)) "not_applicable" else if (length(extra)) "different" else
+    .fidelity_label(report$package_identity)
+  list(summary = summary, report = report)
+}
 
 .setup_context <- function() {
   current <- function() {
@@ -224,7 +261,7 @@ renvvv_setup <- renv3_setup
   }, error = function(e) NULL, warning = function(w) NULL)
 }
 
-.setup_verify <- function(phases, library, requirements, evidence = NULL, snapshot = FALSE,
+.setup_verify <- function(phases, library, requirements, evidence = NULL,
                           include_renv = FALSE, recommended = character()) {
   start <- proc.time()[["elapsed"]]
   rows <- list()
@@ -247,7 +284,7 @@ renvvv_setup <- renv3_setup
   recommended <- intersect(recommended, base)
   selected <- intersect(recommended, names(phases$populate$scan$selected))
   packages <- union(packages, selected)
-  if (snapshot && length(packages)) {
+  if (length(packages)) {
     paths <- c(library, if (length(recommended)) .Library)
     transitive <- .recovery_dependents_of(paths, packages)
     packages <- union(packages, setdiff(transitive, c(setdiff(base, recommended), "renv")))

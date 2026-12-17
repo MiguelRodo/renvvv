@@ -91,15 +91,17 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
                             renv::paths$library(project = project)))
   }
   args <- .provision_target_args(list(project = project, library = library, lockfile = lockfile))
-  args$lockfile <- .restore_repositories(.recovery_lock(args))
+  input <- .recovery_lock(args)
+  args$lockfile <- .restore_repositories(input)
   .strategy_start("Populating the project", project, args$library, lockfile,
                   "Allow compatible newer versions immediately. Preserve Git pins and the lockfile.",
                   if (scan) " Then scan for missing dependencies.", lock = args$lockfile)
-  .populate_locked(args, prefer_binaries, ncpus, details, scan, bioc, dev, extra)
+  .populate_locked(args, prefer_binaries, ncpus, details, scan, bioc, dev, extra, input = input)
 }
 
 .populate_locked <- function(args, prefer_binaries, ncpus, details, scan, bioc, dev, extra,
-                             backend = "auto") {
+                             backend = "auto", input = args$lockfile) {
+  force(input)
   project <- args$project
   old <- options(renvvv.strategy.started = TRUE)
   on.exit(options(old), add = TRUE)
@@ -112,7 +114,8 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   pin <- .populate_renv(args$lockfile, args$library, project,
                         project_requires = isTRUE(requirements$renv))
   # Carry the original requests into the shared reporter, never into renv.
-  attr(args$lockfile, "renvvv.population") <- list(original = original, pin = pin,
+  if (!isTRUE(details) || identical(input, args$lockfile)) input <- NULL
+  attr(args$lockfile, "renvvv.population") <- list(original = original, pin = pin, input = input,
                                                    unavailable = unavailable)
   result <- renvvv_restore(
     args_restore = args, binary_policy = "exact_or_newer", skip = requirements$remotes$held,
@@ -145,7 +148,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   if (!is.null(plan$discovered)) {
     stage <- tempfile("renvvv-discovery-")
     on.exit(.recovery_cleanup(stage), add = TRUE)
-    worker <- .backend_delegate("install", "auto", list(init_misses = TRUE), list(
+    worker <- .backend_delegate("install", "auto", list(init_misses = TRUE, lock = lock), list(
       packages = plan$requested, repos = plan$repos, details = TRUE, ncpus = ncpus,
       prefer_binaries = prefer_binaries, args_install = list(project = project, library = stage)
     ))
@@ -210,7 +213,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       # Provisional requests are not lockfile matches. Keep their attempt
       # identifiers distinct from those of the locked restore.
       additions$packages <- lapply(additions$packages, function(row) {
-        if (!row$package %in% changed) row[c("lockfile", "lockfile_match")] <- list(NULL, NULL)
+        if (!row$package %in% changed) row[c("lockfile", "lockfile_match", "fidelity")] <- list(NULL)
         if (length(row$attempt_ids)) row$attempt_ids <- I(paste0("scan:", row$attempt_ids))
         row
       })
@@ -280,6 +283,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       result$status <- "partial"
     }
     result$scan <- scan
+    result <- .provision_assess(result)
     # Install failures live in the package rows, outside the discovery report.
     .strategy("Population ", result$status, ".",
               if (length(scan$planned)) paste0(" Additional packages planned: ", length(scan$planned), "."),
@@ -542,7 +546,7 @@ renvvv_restore_exact <- renv3_restore_exact
       any(packages %in% c("pak", "renv", names(lock$Packages))) ||
       any(!.recovery_absent(file.path(library, packages)))) return(NULL)
   deps <- plan$discovered$deps
-  allowed <- c(packages, .recovery_base_packages(), "R")
+  allowed <- c(packages, setdiff(.recovery_base_packages(), names(lock$Packages)), "R")
   records <- list()
   for (pkg in packages) {
     path <- file.path(stage, pkg)

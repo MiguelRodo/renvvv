@@ -33,6 +33,24 @@ Invalid configuration detected before provisioning
 (such as a missing lockfile or invalid target library) and unsafe cache
 filesystem errors still raise errors. With details enabled, an incomplete
 cache-preferred result is reported rather than raised as a package error.
+\item \code{environment_status} reports package success independently of snapshot
+publication and mandatory policy failures. Setup uses the final verification.
+\item \code{lockfile_fidelity} is \code{exact}, \code{different}, \code{incomplete} for missing or
+unverified identities, or \code{not_applicable} without pins to compare. Restore
+compares requested pins. Setup also counts additions to the input lockfile.
+\item \code{fidelity} separates \code{package_identity}, \code{r_version}, \code{bioconductor}
+and \code{platform}. A comparison can be \code{match}, \code{different}, \code{unverified}
+when evidence is insufficient, or \code{not_applicable} without a constraint.
+Package rows report version, source, recorded archive checksums, renv
+cache hash and build compatibility. An archive digest is compared with
+installation metadata, without redownloading the archive. A cache hash
+is a separate identity and may be unavailable for a detached copy.
+Build compatibility checks the installed R series and platform. A
+different R version alone does not fail ordinary provisioning.
+\item \code{policy_compliance} is \code{compliant} unless a mandatory violation was
+reported. A violation sets it to \code{violated} and fails the operation.
+\item \code{snapshot_outcome} is \code{written}, \code{unchanged}, \code{skipped}, \code{partial} or
+\code{failed}. A partial setup snapshot can still publish verified records.
 \item \code{packages}: one record per request with \code{package}, \code{reference},
 \code{requested}, target \code{library}, \code{before} and \code{after} metadata read in
 that library, and \code{fallback} metadata if a different library was
@@ -67,7 +85,7 @@ locked repositories. Each row has \code{recovery}: the final \code{state} (\code
 \code{missing}), \code{origin}, \code{cached_versions} (same-origin cache entries; not
 verified builds) and a skipped \code{candidate} path. The result has
 \code{recovery} totals for cache coverage, publication and loadability, and
-\code{status} is \code{complete} only when every requested record is exact.
+\code{status} is \code{complete} when all requested packages meet the selected policy.
 \item \code{attempt_log}: ordered backend calls, counted by \code{attempts}. Each entry
 has an \code{id} referenced by affected package rows, \code{phase}, \code{kind},
 \code{strategy}, \code{packages}, \code{references}, \code{backend}, \code{library}, \code{state},
@@ -120,7 +138,8 @@ version/source. Check \code{usability} before relying on the retained package.
 Other outcomes include \code{skipped}, \code{dependency_blocked}, \code{missing}, \code{failed}
 and \code{unverified}. A relaxed staged restore reports a published usable
 alternative version as \code{substituted} and a cached candidate withheld by
-\code{skip_incompatible} as \code{skipped_incompatible}; neither counts as complete.
+\code{skip_incompatible} as \code{skipped_incompatible}. Only the verified alternative
+counts as success.
 Update recovery reports \code{held_back} when a successful upgrade was not
 published because it would break a previously usable package (or a
 skipped package or the renv pin would have changed); the previous

@@ -211,3 +211,45 @@ test_that("private Git verification overrides a scoped redirect policy and keeps
   rec$RemoteSha <- strrep("b", 40)
   expect_match(.update_enterprise_reason(rec, path), "does not match")
 })
+
+test_that("literal private HEAD is current only with a verified default branch", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  remote <- .recovery_git_fixture()
+  rec <- list(Package = "dcRemote", Version = "1.0.0", Source = "GitHub",
+              RemoteType = "github", RemoteUsername = "org", RemoteRepo = "dcRemote",
+              RemoteHost = "fixture.invalid:8443", RemoteRef = "HEAD", RemoteSha = remote$first)
+  src <- environment(remote$advance)$src
+  fields <- grep("^Remote", names(rec), value = TRUE)
+  cat(paste(fields, unlist(rec[fields]), sep = ": "), file = file.path(src, "DESCRIPTION"),
+      append = TRUE, sep = "\n")
+  utils::install.packages(src, lib = sb$library, repos = NULL, type = "source", quiet = TRUE)
+  lock <- list(Packages = list(dcRemote = rec))
+  run <- function() renv3_update(backend = "native", details = TRUE, prefer_binaries = FALSE,
+    args_update = list(project = sb$project, library = sb$library, lockfile = lock))
+  lookup <- .update_ls_remote
+  offline <- FALSE
+  testthat::local_mocked_bindings(.update_ls_remote = function(git, args, config = NULL) {
+    if (args[1L] == "--get-url") return(lookup(git, args))
+    expect_identical(args, c("--symref", shQuote("https://fixture.invalid:8443/org/dcRemote.git"), "HEAD"))
+    if (offline) return(NULL)
+    args[2L] <- shQuote(remote$url)
+    lookup(git, args, config)
+  })
+  old <- options(repos = c(CRAN = .empty_repo()), renv.gitcreds.enabled = FALSE,
+    renv.download.override = function(url, destfile, ...) {
+      stopifnot(url == "https://fixture.invalid:8443/repos/org/dcRemote/commits/HEAD")
+      writeLines(rec$RemoteSha, destfile)
+      0L
+    })
+  on.exit(options(old), add = TRUE)
+  result <- run()
+  expect_identical(result$status, "complete")
+  expect_identical(result$packages[[1L]]$outcome, "already_current")
+  offline <- TRUE
+  expect_identical(run()$packages[[1L]]$outcome, "held_back")
+  offline <- FALSE
+  remote$advance()
+  expect_identical(run()$packages[[1L]]$outcome, "held_back")
+  expect_identical(.recovery_run_fixture(sb$library, "dcRemote"), "A")
+})

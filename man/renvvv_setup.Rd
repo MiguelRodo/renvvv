@@ -63,7 +63,10 @@ Invisibly, the overall status, selected paths, named \code{phases} and
 effective backends. Check \code{phases$verify} for outstanding requirements.
 If an update resolves the only version shortfall, the population phase
 retains that history and setup can finish with status \code{"complete"}.
-A substitution leaves the restore phase and overall result partial.
+Permitted substitutions can succeed. \code{environment_status} reflects final
+verification. \code{lockfile_fidelity} compares with the input pins before
+any upgrade or snapshot. See \link{provisioning_results} for \code{policy_compliance}
+and \code{snapshot_outcome}.
 \code{snapshot} indicates that verified records were written or already
 current. See \code{phases$snapshot} for the write flag and reason.
 With \code{details = FALSE}, returns invisible \code{TRUE} after the attempt
