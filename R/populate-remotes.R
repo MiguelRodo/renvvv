@@ -85,17 +85,23 @@
 }
 
 .remote_failures <- function(result, scan, library) {
-  if (!length(scan$failed) && !length(scan$blocked)) return(result)
-  packages <- union(scan$failed, scan$blocked)
+  packages <- union(union(scan$failed, scan$blocked), scan$missing)
+  if (!length(packages)) return(result)
   report <- .provision_begin("install", packages, library = library, use_pak = FALSE)
-  failed <- .provision_result(report)
-  failed$packages <- lapply(failed$packages, function(row) {
-    row$outcome <- if (row$package %in% scan$blocked) "dependency_blocked" else "failed"
-    row$reason <- scan$unresolved[[row$package]]
+  report$events <- result$attempt_log
+  rows <- lapply(.provision_result(report)$packages, function(row) {
+    if (row$package %in% scan$blocked) {
+      row$outcome <- "dependency_blocked"
+    } else if (!row$package %in% scan$missing || !is.null(row$after)) {
+      row$outcome <- "failed"
+    }
+    if (row$package %in% names(scan$unresolved)) row$reason <- scan$unresolved[[row$package]]
     row
   })
-  result$packages <- Filter(function(row) !row$package %in% packages, result$packages)
-  .init_merge(result, failed)
+  retained <- Filter(function(row) !row$package %in% packages, result$packages)
+  result$packages <- c(retained, rows)
+  result$status <- .provision_status(result$packages)
+  result
 }
 
 # A bundled recommended package cannot satisfy a project Git pin.
