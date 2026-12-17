@@ -611,7 +611,7 @@
               name %in% names(records) &&
               .upgradeable(records[[name]]) && !name %in% names(local) &&
               !unname(desc["Version"]) %in% rejected_versions[[pkg]] &&
-              (acquisition[[name]] %in% c("installed", "cache") || !is.null(upgrades[[name]]) ||
+              (acquisition[[name]] %in% c("installed", "cache", "binary") || !is.null(upgrades[[name]]) ||
                (acquisition[[name]] == "source" && (!length(followup) || name %in% followup)))) {
             needs <<- list(package = name, client = pkg, operator = d$operator[i],
                            version = d$version[i], candidate = unname(desc["Version"]))
@@ -784,7 +784,7 @@
         weaker <- Reduce(.upgrade_bound, requests, init = NULL)
         if (!is.null(weaker)) weaker$constraints <- bound$constraints
         upgrades[[pkg]] <- weaker
-        pending <- union(c(pkg, client), pending)
+        pending <- union(intersect(c(pkg, client), names(records)), pending)
       }
       next
     }
@@ -798,7 +798,7 @@
       # Wake waiting clients on verification too, including an installed
       # client whose own upgrade was waiting on a deeper dependency.
       if (!identical(selected, versions[[pkg]]) ||
-          (first_visit && acquisition[[pkg]] %in% c("installed", "cache"))) {
+          (first_visit && acquisition[[pkg]] %in% c("installed", "cache", "binary"))) {
         versions[pkg] <- selected
         pending <- union(pending, waiting[[pkg]])
         waiting[[pkg]] <- NULL
