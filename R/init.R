@@ -363,10 +363,13 @@ renvvv_init <- renv3_init
   deps
 }
 
+.valid_dependency_name <- function(x) {
+  !is.na(x) & grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", x)
+}
+
 .check_discovery <- function(dev, extra, scan = TRUE) {
   if (!is.logical(dev) || length(dev) != 1L || is.na(dev)) stop("dev must be TRUE or FALSE.")
-  if (!is.character(extra) || anyNA(extra) ||
-      any(!grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", extra))) {
+  if (!is.character(extra) || !all(.valid_dependency_name(extra))) {
     stop("extra must contain plain package names.")
   }
   if (!scan && (dev || length(extra))) stop("dev and extra require dependency discovery.")
@@ -387,12 +390,16 @@ renvvv_init <- renv3_init
   bounded <- !is.na(deps$Require) & nzchar(deps$Require)
   invalid <- bounded & (!deps$Require %in% c(">=", "<=", "==", "!=", ">", "<") |
                           is.na(numeric_version(deps$Version, strict = FALSE)))
-  rejected <- union(deps$Package[invalid], attr(deps, "rejected"))
-  if (length(rejected)) {
-    # renv can include an attached operator in the package name.
-    packages <- sub("[<>=!].*$", "", deps$Package)
-    deps <- deps[!packages %in% rejected, , drop = FALSE]
-    issue <- "Dependency discovery was incomplete. Invalid version requirement."
+  # renv can include an attached operator in the package name.
+  packages <- sub("[<>=!].*$", "", deps$Package)
+  valid <- .valid_dependency_name(packages)
+  rejected <- union(packages[valid & (invalid | packages != deps$Package)], attr(deps, "rejected"))
+  if (length(rejected) || any(!valid)) {
+    deps <- deps[valid & !packages %in% rejected, , drop = FALSE]
+    # Invalid names can contain paths or credentials. Report only their count.
+    issue <- paste0("Dependency discovery was incomplete.",
+                    if (length(rejected)) " Invalid version requirement.",
+                    if (any(!valid)) paste0(" Invalid package names rejected: ", sum(!valid), "."))
   }
   reason <- ifelse(is.na(deps$Type), basename(deps$Source), deps$Type)
   selected <- lapply(split(reason, deps$Package), unique)
