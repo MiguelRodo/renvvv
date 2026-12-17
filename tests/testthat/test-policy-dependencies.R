@@ -215,8 +215,9 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
         dir.create(lib)
         args <- list(project = sb$project, library = lib, prefer_binaries = FALSE, limit = limit)
         if (identical(operation, renv3_setup)) args$snapshot <- FALSE
-        suppressWarnings(do.call(operation, args))
+        actual <- suppressWarnings(do.call(operation, args))
         if (is.null(limit)) {
+          expect_identical(actual$status, "complete")
           expect_identical(.recovery_run_fixture(lib, "dcPs"), "1.9.3")
         } else {
           expect_false(dir.exists(file.path(lib, "dcPs")))

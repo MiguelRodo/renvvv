@@ -142,6 +142,7 @@ renv3_install <- function(packages,
       stop("Constrained installation requires package names and a project, library or repositories.")
     }
     rules$packages <- unname(roots)
+    rules$sources$effective$packages <- I(rules$packages)
     old_rules <- options(renvvv.package.policy = rules)
     on.exit(options(old_rules), add = TRUE)
     args <- .provision_target_args(args_install)

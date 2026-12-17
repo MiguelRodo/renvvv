@@ -48,6 +48,7 @@
   if (is.null(rules$identities[[pkg]]) && !isTRUE(rules$explicit_limit) &&
       !pkg %in% names(rules$limits)) return(TRUE)
   path <- file.path(library, pkg)
+  if (!file.exists(file.path(path, "DESCRIPTION"))) return(FALSE)
   desc <- tryCatch(read.dcf(file.path(path, "DESCRIPTION"))[1L, ], error = function(e) NULL)
   record <- list(Package = pkg)
   !is.null(desc) && .policy_allows(record, unname(desc["Version"])) &&

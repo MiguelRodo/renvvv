@@ -221,6 +221,13 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     if (phases$snapshot$status == "failed" && !isTRUE(details)) stop(phases$snapshot$reason)
   }
   status <- vapply(phases, `[[`, "", "status")
+  # A project minimum may recover a missing locked prerequisite during
+  # population. Keep the failed first pass in the report, not the exit code.
+  if (!is.null(phases$restore) && status["restore"] != "complete" &&
+      phases$verify$status == "complete" && length(phases$restore$packages)) {
+    requests <- vapply(phases$restore$packages, `[[`, "", "package")
+    if (all(requests %in% phases$verify$packages_verified)) status["restore"] <- "complete"
+  }
   if (update && isTRUE(phases$populate$scan$version_only) && phases$verify$status == "complete") {
     status["populate"] <- "complete"
   }
@@ -447,7 +454,7 @@ renvvv_setup <- renv3_setup
     # Exact pins already contain the authoritative hash and source metadata.
     changed <- Filter(function(pkg) {
       old <- original$Packages[[pkg]]
-      if (is.null(old)) return(TRUE)
+      if (is.null(old) || pkg %in% rules$replacements) return(TRUE)
       desc <- .provision_description(pkg, source(pkg))
       if (!identical(old$Version, desc$Version)) return(TRUE)
       if (.policy_git(old) &&
@@ -464,7 +471,8 @@ renvvv_setup <- renv3_setup
                                           packages = pkgs, repos = repos, prompt = FALSE)
     fresh <- .snapshot_recover(take, changed)$snapshot
     if (is.null(fresh)) stop("Cannot read any installed snapshot records.")
-    # An explicit package update can move a Git branch. Setup never repins it.
+    # Moving a branch alone cannot release a lock pin. Require a deliberate
+    # replacement and verify its evidence against the final installation.
     safe <- Filter(function(pkg) {
       record <- fresh$Packages[[pkg]]
       installed <- .provision_installed(pkg, source(pkg))
@@ -473,13 +481,34 @@ renvvv_setup <- renv3_setup
       if (is.null(record) || is.null(installed) || !identical(record$Version, installed$version) ||
           length(record$Source) != 1L || is.na(record$Source) ||
           tolower(trimws(record$Source)) %in% c("", "unknown") ||
-          .policy_git(old) || .policy_archive_pinned(old) || .policy_release_url(old)) return(FALSE)
+          .policy_release_url(old)) return(FALSE)
+      pin <- rules$identities[[pkg]]
+      if (.policy_git(old) && (!pkg %in% rules$replacements || is.null(pin$commit))) return(FALSE)
+      if (.policy_archive_pinned(old) && (!pkg %in% rules$replacements || is.null(pin$sha256))) return(FALSE)
       if (.policy_git(record) || isTRUE(grepl("^[[:xdigit:]]{40}$", installed$commit))) {
         return(.policy_git(record) && isTRUE(grepl("^[[:xdigit:]]{40}$", installed$commit)) &&
                  identical(.provision_identity(record)$commit, installed$commit))
       }
       TRUE
     }, changed)
+    # A snapshot-only skip or an omitted identity must not leave a new client
+    # with a missing or incompatible prerequisite in the resulting lock.
+    if (length(safe)) {
+      edges <- stats::setNames(lapply(safe, function(pkg) {
+        .snapshot_dependencies(pkg, fresh$Packages[[pkg]], paths)
+      }), safe)
+      base <- c(R = as.character(getRversion()),
+                utils::installed.packages(lib.loc = .Library, priority = "base")[, "Version"])
+      repeat {
+        final <- original$Packages
+        final[safe] <- fresh$Packages[safe]
+        versions <- c(base, vapply(final, `[[`, "", "Version"))
+        viable <- Filter(function(pkg) !length(.snapshot_unresolved(edges[[pkg]], versions, NULL)), safe)
+        if (length(viable) == length(safe)) break
+        safe <- viable
+        if (!length(safe)) break
+      }
+    }
     omitted <- setdiff(changed, safe)
     if (!length(safe)) return(result("partial", "Lockfile unchanged."))
     fresh$Packages <- fresh$Packages[safe]
@@ -487,6 +516,8 @@ renvvv_setup <- renv3_setup
     candidate <- if (is.null(original)) fresh else original
     for (pkg in safe) {
       record <- fresh$Packages[[pkg]]
+      pin <- rules$identities[[pkg]]
+      if (!is.null(pin$sha256)) record$SHA256 <- pin$sha256
       # A new mirror must not redirect a retained record sharing its label.
       if (identical(record$Source, "Repository")) {
         url <- .recovery_record_repository(record, unlist(fresh$R$Repositories))

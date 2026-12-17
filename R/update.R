@@ -570,10 +570,15 @@ renvvv_update <- renv3_update
                      review = review)
   )
   # Holds and unchanged packages bypass staged checks. Verify the final target.
-  violations <- active[!vapply(active, .policy_snapshot_ok, FALSE, library = library)]
+  # A missing package fails usability. A cap alone cannot be violated
+  # without an installation, whereas a required pin still needs evidence.
+  pinned <- names(getOption("renvvv.package.policy")$identities)
+  inspect <- active[active %in% pinned | file.exists(file.path(library, active, "DESCRIPTION"))]
+  violations <- inspect[!vapply(inspect, .policy_snapshot_ok, FALSE, library = library)]
   if (length(violations)) {
     remaining <- union(remaining, violations)
-    .provision_note(report, violations, "policy_failure",
+    unexplained <- Filter(function(pkg) is.null(report$notes[[pkg]]$policy_failure), violations)
+    .provision_note(report, unexplained, "policy_failure",
                     "Installed package does not satisfy the required identity or movement limit.")
     cli::cli_alert_danger("Package policy not satisfied: {.pkg {violations}}")
   } else if (length(references) && !length(remaining)) {
