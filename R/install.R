@@ -128,24 +128,39 @@ renv3_install <- function(packages,
   .scope_profile(project)
   rules <- .operation_policy("install", project, args_install$library, NULL,
                              policy, NULL, exclude, skip, limit, pins, limits)
-  if (.policy_scoped(rules) || .policy_restricted(rules)) {
+  constrained <- .policy_restricted(rules)
+  if (.policy_scoped(rules) || constrained) {
     if (!isTRUE(use_pak) && !isFALSE(use_pak)) stop("use_pak must be TRUE or FALSE.")
-    names <- vapply(packages, .extract_pkg_name, "")
+    if (constrained && (identical(backend, "pak") || isTRUE(use_pak))) {
+      stop("Forced pak cannot enforce package pins, skips or movement limits. Use auto or native.",
+           call. = FALSE)
+    }
+    package_names <- vapply(packages, .extract_pkg_name, "")
     # Direct install requests override saved roots, but nested calls keep
     # the parent operation's scope.
     if (is.null(getOption("renvvv.package.policy"))) {
-      rules$packages <- unname(names)
+      rules$packages <- unname(package_names)
       rules$sources$packages <- "argument"
     }
-    roots <- .policy_roots(names, rules)
-    if (any(!packages[names %in% roots] %in% roots) || isTRUE(prompt) ||
-        length(setdiff(names(args_install), c("project", "library", "repos")))) {
-      stop("Constrained installation requires package names and a project, library or repositories.")
+    roots <- .policy_roots(package_names, rules)
+    keep <- package_names %in% roots
+    if (!all(keep)) {
+      constraints <- attr(packages, "init_constraints")
+      packages <- packages[keep]
+      attr(packages, "init_constraints") <- constraints
     }
     rules$packages <- unname(roots)
     rules$sources$effective$packages <- I(rules$packages)
+    # The worker receives selected references. Do not filter its dependencies again.
+    if (!constrained) rules$packages <- rules$exclude <- NULL
     old_rules <- options(renvvv.package.policy = rules)
     on.exit(options(old_rules), add = TRUE)
+  }
+  if (constrained) {
+    if (any(!packages %in% roots) || isTRUE(prompt) ||
+        length(setdiff(names(args_install), c("project", "library", "repos")))) {
+      stop("Constrained installation requires package names and a project, library or repositories.")
+    }
     args <- .provision_target_args(args_install)
     repos <- .repository_override(args$repos)
     path <- renv::paths$lockfile(project = project)
@@ -179,6 +194,12 @@ renv3_install <- function(packages,
     .check_cache_options(args_install = args_install)
     args_install$project <- attr(packages, "init_constraints")$project
     prefer_cache <- .recovery_cache_enabled(args_install$project)
+  }
+  if (!length(packages)) {
+    args <- .provision_target_args(args_install)
+    if (!isTRUE(details)) return(invisible(TRUE))
+    report <- .provision_begin("install", character(), library = args$library, use_pak = use_pak)
+    return(invisible(.backend_record(.provision_result(report), NULL)))
   }
   provider_opts <- .provider_options(args_install, packages = packages)
   on.exit(options(provider_opts), add = TRUE)

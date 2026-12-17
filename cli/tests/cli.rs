@@ -460,6 +460,7 @@ fn provisioning_commands_let_r_select_the_verified_worker() {
     };
     for args in [
         &["install", "cliFixture"][..],
+        &["install", "cliFixture", "excluded", "--exclude", "excluded"],
         &["update"],
         &["restore", "--update"],
         &["prewarm"],
@@ -488,6 +489,13 @@ fn provisioning_commands_let_r_select_the_verified_worker() {
                 .contains(&json!("pak")),
             "{args:?} {result}"
         );
+        if args.contains(&"--exclude") {
+            assert_eq!(
+                result["policy_sources"]["effective"]["packages"],
+                json!(["cliFixture"])
+            );
+            assert_eq!(result["packages"].as_array().unwrap().len(), 1);
+        }
         if args[0] == "prewarm" {
             assert_eq!(result["packages"][0]["state"], "exact");
             assert!(!root.join("project/renv/library").exists());
@@ -520,7 +528,12 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
             .env("RENVVV_TOOL_DIR", &engine);
         cmd
     };
-    for args in [&["prewarm"][..], &["install", "cliFixture"], &["update"]] {
+    for args in [
+        &["prewarm"][..],
+        &["install", "cliFixture"],
+        &["install", "cliFixture", "--exclude", "unrelated"],
+        &["update"],
+    ] {
         let forced = json(
             eligible()
                 .env("RENV_CACHE_VERSION", "v99")

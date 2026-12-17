@@ -52,3 +52,35 @@ test_that("explicit install roots and repositories override saved selections but
   expect_identical(renv::config$repos.override(), locked)
   expect_identical(tools::md5sum(path), before)
 })
+
+test_that("root exclusions preserve forced backend checks and package references", {
+  skip_if_not_installed("fs")
+  sb <- .recovery_sandbox()
+  args <- list(project = sb$project, library = sb$library)
+  previous <- Sys.getenv("RENV_CACHE_VERSION", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENV_CACHE_VERSION") else
+    Sys.setenv(RENV_CACHE_VERSION = previous), add = TRUE)
+  Sys.setenv(RENV_CACHE_VERSION = "v99")
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(...) "no cache integration",
+    .populate_locked = function(...) stop("unexpected population"),
+    .renv_install_robust_impl = function(packages, ...) {
+      expect_identical(packages, "owner/dcKeep@main")
+      TRUE
+    }
+  )
+  install <- function(...) renv3_install("dcKeep", args_install = args, backend = "pak", ...)
+  expect_error(install(exclude = "unrelated"), "cache version")
+  expect_error(install(skip = "dcHeld"), "Forced pak")
+  expect_error(install(pins = list(dcKeep = list(version = "1.0"))), "Forced pak")
+  expect_error(install(limit = "patch"), "Forced pak")
+  empty <- install(exclude = "dcKeep", details = TRUE)
+  expect_identical(empty$status, "complete")
+  expect_length(empty$packages, 0L)
+  result <- renv3_install(c("owner/dcKeep@main", "dcDrop@1.0"), args_install = args,
+                          exclude = "dcDrop", backend = "native", details = TRUE)
+  expect_identical(result$policy_sources$packages, "argument")
+  expect_identical(as.character(result$policy_sources$effective$packages), "dcKeep")
+  expect_identical(vapply(result$packages, `[[`, "", "package", USE.NAMES = FALSE), "dcKeep")
+  expect_length(list.files(sb$library), 0L)
+})
