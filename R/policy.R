@@ -717,10 +717,10 @@
     binary_only <- names(records)
     acquisition[acquisition == "source"] <- "unknown"
   }
-  list(records = choices, requested = records, repositories = repositories, bioc = bioc,
+  list(records = choices, requested = records, repositories = repositories,
        repo_of = repo_of, matches = matches, pin = pin, acquisition = acquisition, reuse = reuse,
        providers = rbind(providers$providers, pak_index$providers), policy = policy,
-       local_failures = local_failures, binary_only = binary_only,
+       local_failures = local_failures, binary_only = binary_only, bioc = bioc,
        blocked = names(acquisition)[acquisition == "unknown" &
          (is.na(repo_of) | names(repo_of) %in% c(binary_only, names(local_failures)))])
 }
