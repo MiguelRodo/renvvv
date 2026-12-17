@@ -700,7 +700,7 @@ test_that("automatic unlocked setup uses a warm cache without bootstrap", {
   expect_true(file.exists(run$lockfile))
 })
 
-test_that("automatic updates recheck the target renv pin and cache settings", {
+test_that("automatic installs and updates recheck the target renv pin and cache settings", {
   sb <- .recovery_sandbox()
   old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
                  renv.config.cache.enabled = TRUE, renv.config.cache.symlinks = NULL)
@@ -721,11 +721,23 @@ test_that("automatic updates recheck the target renv pin and cache settings", {
   path <- file.path(sb$project, "renv.lock")
   target <- list(project = sb$project, library = sb$library)
   update <- function() renv3_update(args_update = target, args_install = target, skip = "renv")
+  check_worker <- function(expected) {
+    for (operation in c("install", "restore_and_update")) {
+      args <- list(args_install = target)
+      if (operation == "install") args$packages <- "example" else {
+        args$args_restore <- args$args_update <- target
+      }
+      delegated <- .backend_delegate(operation, "auto", list(), args)
+      expect_identical(delegated$selected_backend, expected, info = operation)
+    }
+  }
   renv::lockfile_write(lock, path)
   expect_identical(update()$selected_backend, "native")
+  check_worker(NULL)
   lock$Packages$renv$Version <- installed
   renv::lockfile_write(lock, path)
   expect_identical(update()$selected_backend, "pak")
+  check_worker("pak")
   override <- Sys.getenv("RENV_PATHS_LOCKFILE", unset = NA)
   on.exit(if (is.na(override)) Sys.unsetenv("RENV_PATHS_LOCKFILE") else
             Sys.setenv(RENV_PATHS_LOCKFILE = override), add = TRUE)

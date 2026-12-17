@@ -475,12 +475,7 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
             .env("RENVVV_TOOL_DIR", &engine);
         cmd
     };
-    for args in [
-        &["prewarm"][..],
-        &["install", "cliFixture"],
-        &["restore"],
-        &["update"],
-    ] {
+    for args in [&["prewarm"][..], &["install", "cliFixture"], &["update"]] {
         let forced = json(
             eligible()
                 .env("RENV_CACHE_VERSION", "v99")
@@ -509,6 +504,16 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
         "complete",
     );
     assert_eq!(cache["entries"][0]["version"], "1.2.3", "{cache}");
+
+    // Restore always lets R select the backend.
+    let restored = json(
+        eligible()
+            .env("RENV_CACHE_VERSION", "v99")
+            .args(["restore", "--library", "restored"]),
+        "complete",
+    );
+    assert_eq!(restored["selected_backend"], "native", "{restored}");
+    verify_fixture(root, &root.join("restored"));
 
     let lock = root.join("external.lock");
     fs::rename(root.join("project/renv.lock"), &lock).unwrap();
@@ -1256,6 +1261,25 @@ fn relocated_saved_profile_selects_the_status_and_install_target() {
     assert_eq!(explicit["libraries"], status["libraries"]);
     assert_eq!(explicit["lockfile"], status["lockfile"]);
 
+    if let Some(engine) = env::var_os("RENVVV_TEST_PAK_ENGINE").filter(|p| !p.is_empty()) {
+        let other = path.join("renv/profiles/dev");
+        fs::create_dir_all(&other).unwrap();
+        let mut wrong: Value = serde_json::from_slice(&lock).unwrap();
+        wrong["R"]["Repositories"][0]["URL"] = json!(format!("{}/unused", fixture_repo(root)));
+        fs::write(other.join("renv.lock"), wrong.to_string()).unwrap();
+        let result = json(
+            command()
+                .env_remove("RENV_CONFIG_PAK_ENABLED")
+                .env_remove("RENV_CONFIG_REPOS_OVERRIDE")
+                .env("RENVVV_PROVISION_RENV", "true")
+                .env("RENVVV_TOOL_DIR", engine)
+                .arg("install")
+                .arg(root.join("cliFixture").to_string_lossy().replace('\\', "/")),
+            "complete",
+        );
+        assert!(result["provisioner"].is_null(), "{result}");
+        verify_fixture(root, target);
+    }
     json(
         command()
             .args(["install", "cliFixture", "--backend", "native", "--repo"])

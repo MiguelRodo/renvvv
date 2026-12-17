@@ -211,10 +211,9 @@
 # A failed bootstrap can fall back before the operation starts. Never replay
 # an operation after the worker has started modifying the target.
 .backend_delegate <- function(operation, backend, env, args = NULL) {
-  auto_restore <- backend == "auto" && operation == "restore"
   population <- operation == "restore" && isTRUE(env$pak_population)
   init_misses <- operation == "install" && isTRUE(env$init_misses)
-  project_settings <- operation %in% c("restore", "update", "restore_and_update") || init_misses
+  project_settings <- operation %in% c("install", "restore", "update", "restore_and_update")
   native_policy <- (!is.null(env$binary_policy) || isTRUE(env$configured_exact)) &&
     !isTRUE(env$pak_exact) && !population
   # Cache-first operations can finish locally before a worker would be available.
@@ -311,10 +310,10 @@
     return(give_up("the project uses external libraries"))
   }
   if (!explicit && operation %in% c("restore", "prewarm", "restore_and_update")) {
-    local <- tryCatch(
-      .provision_check_sources(if (population) env$lock else renv::lockfile_read(path)),
-      error = identity
-    )
+    local <- tryCatch({
+      source_lock <- if (population) env$lock else renv::lockfile_read(path)
+      .provision_check_sources(source_lock)
+    }, error = identity)
     if (inherits(local, "error")) {
       return(give_up(conditionMessage(local), "the worker could not verify lockfile sources"))
     }
@@ -322,7 +321,6 @@
   if (is.null(library) && operation != "prewarm") {
     library <- renv::paths$library(project = project)
   }
-  auto_update <- !explicit && operation == "update"
   if (!explicit && (!.recovery_cache_enabled(project) || .recovery_copy_cache(library))) {
     return(give_up("the operation must preserve the caller's cache settings"))
   }
@@ -340,8 +338,15 @@
       }
     }
   }
-  if ((auto_update || auto_restore || isTRUE(env$pak_exact)) && dir.exists(file.path(library, "renv"))) {
-    lock <- if (auto_update) .recovery_lock(args$args_update) else env$lock
+  if (((!explicit && project_settings) || isTRUE(env$pak_exact)) &&
+      dir.exists(file.path(library, "renv"))) {
+    lock <- if (operation == "restore" || init_misses) {
+      env$lock
+    } else if (operation == "restore_and_update") {
+      source_lock
+    } else if (file.exists(path)) {
+      renv::lockfile_read(path)
+    }
     pin <- lock$Packages[["renv"]]$Version
     if (length(pin) && !identical(.pkg_installed_version("renv", library), pin)) {
       return(give_up("the worker requires a matching project renv pin"))
