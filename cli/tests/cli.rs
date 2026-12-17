@@ -858,7 +858,7 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
 }
 
 #[test]
-fn setup_restores_discovers_and_updates_without_snapshotting() {
+fn setup_snapshots_updates_unless_disabled() {
     let dir = tempdir().unwrap();
     let root = dir.path();
     #[cfg(unix)]
@@ -884,12 +884,21 @@ fn setup_restores_discovers_and_updates_without_snapshotting() {
     let log = root.join("progress");
     let setup = json(
         project(ALIAS, root)
-            .args(["setup", "--update", "--library", "target", "--quiet"])
+            .args([
+                "setup",
+                "--no-snapshot",
+                "--update",
+                "--library",
+                "target",
+                "--quiet",
+            ])
             .stderr(fs::File::create(&log).unwrap()),
         "complete",
     );
     assert!(fs::read(&log).unwrap().is_empty());
+    assert_eq!(setup["snapshot"], false);
     let phases = &setup["phases"];
+    assert!(phases.get("snapshot").is_none());
     assert_eq!(
         phases["restore"]["packages"][0]["restore_outcome"], "exact",
         "{setup}"
@@ -928,7 +937,11 @@ fn setup_restores_discovers_and_updates_without_snapshotting() {
     let progress = fs::read_to_string(log).unwrap();
     assert!(progress.contains("Setup complete"), "{progress}");
     assert!(!progress.contains("exact cliFixture 1.2.3"), "{progress}");
-    assert_eq!(fs::read(lock).unwrap(), bytes);
+    assert_eq!(updated["snapshot"], true);
+    assert_eq!(phases["snapshot"]["written"], true);
+    let saved: Value = serde_json::from_slice(&fs::read(lock).unwrap()).unwrap();
+    assert_eq!(saved["Packages"]["cliFixture"]["Version"], "2.3.4");
+    assert_eq!(saved["Packages"]["cliExact"]["Version"], "1.2.3");
     assert_eq!(
         fs::read_to_string(activate).unwrap(),
         "# keep this activation script"
@@ -961,7 +974,33 @@ fn setup_adds_an_unpinned_dependency_from_the_cache() {
     assert_eq!(row["restore_outcome"], "added", "{setup}");
     assert_eq!(setup["phases"]["verify"]["status"], "complete");
     verify_fixture(root, Path::new(setup["library"].as_str().unwrap()));
-    assert!(!path.join("renv.lock").exists());
+    assert_eq!(setup["snapshot"], true);
+    let saved: Value = serde_json::from_slice(&fs::read(path.join("renv.lock")).unwrap()).unwrap();
+    assert_eq!(saved["Packages"]["cliFixture"]["Version"], "1.2.3");
+}
+
+#[test]
+fn partial_setup_adds_verified_dependencies_and_keeps_unresolved_pins() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &["subset"]);
+    let path = root.join("project");
+    let lock = path.join("renv.lock");
+    let before: Value = serde_json::from_slice(&fs::read(&lock).unwrap()).unwrap();
+    fs::write(path.join("analysis.R"), "library(cliExact)").unwrap();
+    let result = json(
+        project(MAIN, root)
+            .args(["setup", "--repo"])
+            .arg(format!("CRAN={}", fixture_repo(root))),
+        "partial",
+    );
+    assert_eq!(result["phases"]["snapshot"]["written"], true, "{result}");
+    let saved: Value = serde_json::from_slice(&fs::read(lock).unwrap()).unwrap();
+    assert_eq!(saved["Packages"]["cliExact"]["Version"], "1.2.3");
+    assert_eq!(
+        saved["Packages"]["cliMissing"],
+        before["Packages"]["cliMissing"]
+    );
 }
 
 #[test]
@@ -1075,8 +1114,30 @@ fn initialising_a_profile_keeps_the_saved_selection() {
         }
         assert_eq!(fs::read_to_string(selector).unwrap(), "work\n");
         assert!(!root.join("project/renv.lock").exists());
-        assert!(!root.join("project/renv/profiles/work/renv.lock").exists());
+        assert_eq!(
+            root.join("project/renv/profiles/work/renv.lock").exists(),
+            args == ["setup"]
+        );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_rejects_linked_lockfiles_before_installing() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("project");
+    fs::create_dir(&path).unwrap();
+    let shared = root.join("shared.lock");
+    fs::write(&shared, "{}").unwrap();
+    std::os::unix::fs::symlink(&shared, path.join("renv.lock")).unwrap();
+    let result = json(project(MAIN, root).arg("setup"), "error");
+    assert_eq!(
+        result["message"],
+        "Unsafe linked project infrastructure path."
+    );
+    assert_eq!(fs::read_to_string(shared).unwrap(), "{}");
+    assert!(!path.join("renv").exists());
 }
 
 #[cfg(unix)]

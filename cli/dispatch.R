@@ -244,6 +244,10 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
     stop("Upgrade requires a dedicated project-local library.")
   }
   snapshot <- req$operation == "snapshot" || isTRUE(req$snapshot)
+  setup_snapshot <- setup && "snapshot" %in% names(formals(renvvv::renv3_setup))
+  if (setup && snapshot && !setup_snapshot) {
+    stop("Install a matching renvvv tool library for setup snapshots or use --no-snapshot.")
+  }
   startup <- upgrade || (req$operation %in% c("restore_relaxed", "populate", "init", "setup") &&
     !file.exists(renv::paths$lockfile(project = project)) &&
     !file.exists(file.path(project, "renv/activate.R")))
@@ -272,6 +276,7 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   if (!worker) .libPaths(ambient)
   library <- req$library
   target <- list(project = project, library = library)
+  if (setup_snapshot) target$snapshot <- snapshot
   if (setup || req$operation %in% c("restore_relaxed", "populate")) {
     # Keep ordinary calls compatible with older installed tool libraries.
     if (isTRUE(req$dev)) target$dev <- TRUE
