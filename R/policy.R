@@ -584,6 +584,7 @@
       records[[pkg]] <- rec
     }
     if (!portable && is.na(origin) && (!git || !isTRUE(grepl("^[[:xdigit:]]{40}$", rec$RemoteSha)))) next
+    first_visit <- acquisition[[pkg]] == "unknown"
     bound <- upgrades[[pkg]]
     needs <- NULL
     acceptable <- function(version) {
@@ -616,9 +617,9 @@
           # needs a higher version and no compatible client is selected.
           if (policy == "exact_or_newer" && !is.null(library) &&
               d$operator[i] %in% c(">=", ">") && is.null(needs) &&
-              is.null(upgrades[[name]]) && name %in% names(records) &&
+              name %in% names(records) &&
               .upgradeable(records[[name]]) && !name %in% names(local) &&
-              identical(acquisition[[name]], "installed")) {
+              (identical(acquisition[[name]], "installed") || !is.null(upgrades[[name]]))) {
             needs <<- list(package = name, client = pkg, operator = d$operator[i],
                            version = d$version[i], candidate = unname(desc["Version"]))
           }
@@ -763,7 +764,7 @@
         acquisition[pkg] <- "binary"
       }
     }
-    if (is.null(desc) && !is.null(bound) && !pkg %in% binary_only && !is.null(dir)) {
+    if (is.null(desc) && is.null(needs) && !is.null(bound) && !pkg %in% binary_only && !is.null(dir)) {
       # A project minimum can require a source version unavailable in cache.
       index <- tryCatch(suppressWarnings(utils::available.packages(repos = origin, type = "source")),
                         error = function(e) {
@@ -777,6 +778,12 @@
         acquisition[pkg] <- "source"
       }
     }
+    if (is.null(desc) && !is.null(needs)) {
+      previous <- upgrades[[needs$package]]
+      merged <- .upgrade_bound(previous, needs)
+      upgrades[[needs$package]] <- merged
+      if (!identical(previous, merged)) pending <- union(needs$package, pending)
+    }
     if (is.null(desc) && !is.null(bound)) {
       if (.policy_required(bound) && pkg %in% rejected) conflicts[[bound$client]] <- pkg
       next
@@ -784,21 +791,31 @@
     if (!is.null(bound) && acquisition[[pkg]] %in% c("source", "binary")) {
       reuse <- reuse[names(reuse) != pkg]
     }
-    if (is.null(desc) && !is.null(needs)) {
-      upgrades[[needs$package]] <- needs
-      pending <- union(needs$package, pending)
-    }
     if (!is.null(desc)) {
-      if (!identical(unname(desc["Version"]), rec$Version)) {
-        rec$Hash <- NULL
-        versions[pkg] <- unname(desc["Version"])
-        # A selected candidate still has to pass staged dependency and load
-        # checks before publication. Never revisit an already selected entry.
-        clients <- waiting[[pkg]]
-        pending <- union(pending, clients[acquisition[clients] %in% c("source", "unknown")])
+      selected <- unname(desc["Version"])
+      if (!identical(selected, rec$Version)) rec$Hash <- NULL
+      # An unrecorded edge can be seen before its installed prerequisite.
+      # Wake waiting clients on verification too, including an installed
+      # client whose own upgrade was waiting on a deeper dependency.
+      if (!identical(selected, versions[[pkg]]) ||
+          (first_visit && acquisition[[pkg]] == "installed")) {
+        versions[pkg] <- selected
+        pending <- union(pending, waiting[[pkg]])
+        waiting[[pkg]] <- NULL
       }
-      rec$Version <- unname(desc["Version"])
-      deps[[pkg]] <- .policy_deps(desc)
+      rec$Version <- selected
+      deps[[pkg]] <- d <- .policy_deps(desc)
+      # A previously selected higher floor may already satisfy this client.
+      # Retain it as another reason to publish the shared prerequisite.
+      for (i in which(d$package %in% names(upgrades) & d$operator %in% c(">", ">="))) {
+        name <- d$package[i]
+        have <- .pkg_installed_version(name, library)
+        if (!is.na(have) && !.recovery_version_ok(have, d$operator[i], d$version[i])) {
+          upgrades[[name]] <- .upgrade_bound(upgrades[[name]], list(
+            package = name, client = pkg, candidate = selected,
+            operator = d$operator[i], version = d$version[i]))
+        }
+      }
     } else {
       if (!pkg %in% binary_only && !isTRUE(grepl("/__linux__/", origin))) acquisition[pkg] <- "source"
     }
