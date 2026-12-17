@@ -75,7 +75,10 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   files <- file.path(project, "renv/activate.R")
   if (!startup && !snapshot && !file.exists(files)) return(invisible(NULL))
   if (startup || snapshot) files <- c(files, file.path(project, ".Rbuildignore"))
-  if (snapshot || upgrade) files <- c(files, renv::paths$lockfile(project = project))
+  if (snapshot || upgrade) {
+    lock <- renv::paths$lockfile(project = project)
+    files <- c(files, gsub("/([.]/)+", "/", lock))
+  }
   if (startup) {
     settings <- renv::paths$settings(project = project)
     files <- c(files, settings, file.path(dirname(settings), ".gitignore"),

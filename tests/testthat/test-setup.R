@@ -674,11 +674,14 @@ test_that("unlocked setup upgrades a cached dependency to meet the active profil
   utils::install.packages(fx$newer, lib = cached, repos = NULL, type = "source", quiet = TRUE)
 
   run <- renv3_setup(sb$project, repos = c(CRAN = .empty_repo()), prefer_binaries = FALSE)
-  expect_identical(run$status, "complete")
+  # The cached local archive meets the version requirement but has no source.
+  expect_identical(run$phases$verify$status, "complete")
+  expect_identical(run$status, "partial")
+  expect_identical(as.character(run$phases$snapshot$omitted), "dcNew")
   expect_identical(run$library, dev)
   expect_identical(.recovery_run_fixture(dev, "dcNew"), "3.0.0")
   expect_identical(.recovery_run_fixture(default, "dcNew"), "1.0.0")
-  expect_identical(renv::lockfile_read(run$lockfile)$Packages$dcNew$Version, "3.0.0")
+  expect_null(renv::lockfile_read(run$lockfile)$Packages$dcNew)
   expect_false(file.exists(file.path(sb$project, "renv.lock")))
 })
 
@@ -716,7 +719,9 @@ test_that("unlocked setup uses the target project's cache when the active projec
   }, list(root, sb$project, .empty_repo()), wd = active, user_profile = FALSE,
   env = c(callr::rcmd_safe_env(), RENV_PROJECT = active))
   expect_false(result$caller_cache)
-  expect_identical(result$run$status, "complete")
+  expect_identical(result$run$phases$verify$status, "complete")
+  expect_identical(result$run$status, "partial")
+  expect_identical(as.character(result$run$phases$snapshot$omitted), "dcNew")
   expect_identical(.recovery_run_fixture(renv::paths$library(project = sb$project), "dcNew"), "3.0.0")
   expect_true(file.exists(result$run$lockfile))
   expect_identical(result$active, active)
