@@ -193,9 +193,8 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       if (isTRUE(details)) result$renv_pin <- pin
     }
     attr(args$lockfile, "renvvv.population") <- list(pin = pin, attempts = worker$attempt_log)
-    for (pkg in names(upgrades)) {
-      upgrades[[pkg]]$constraints <- deps[deps$package == pkg, ]
-    }
+    # A selected client can introduce another minimum during planning.
+    attr(args$lockfile, "renvvv.discovery") <- list(roots = names(extra$records), constraints = deps)
     attr(args$lockfile, "renvvv.upgrades") <- upgrades
     additions <- renvvv_restore(
       args_restore = args, binary_policy = "exact_or_newer",
