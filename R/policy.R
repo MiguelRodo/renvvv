@@ -546,7 +546,9 @@
   }
   # Plan prerequisites first. A candidate can also introduce an edge absent
   # from the lock. Revisit just the clients waiting on a changed version.
-  rejected <- character()
+  deferred <- setdiff(discovery$restored, c(pending, rules$skip))
+  if (!is.null(permitted)) deferred <- deferred[repo_of[deferred] %in% permitted]
+  rejected <- absent_clients <- character()
   conflicts <- list()
   waiting <- upgrades <- unavailable <- rejected_versions <- list()
   if (policy == "exact_or_newer" && !is.null(library)) {
@@ -616,7 +618,7 @@
       if (portable || git || url || policy == "exact" || utils::compareVersion(version, rec$Version) <= 0L) return(FALSE)
       if (length(followup) && !pkg %in% followup && is.null(bound)) return(FALSE)
       # Reverse constraints matter too: an upgrade can break an exact consumer.
-      all(vapply(deps, function(d) {
+      all(vapply(deps[setdiff(names(deps), absent_clients)], function(d) {
         all(vapply(which(d$package == pkg & nzchar(d$operator)), function(i) {
           .recovery_version_ok(version, d$operator[i], d$version[i])
         }, FALSE))
@@ -637,7 +639,8 @@
               name %in% names(records) &&
               .upgradeable(records[[name]]) && !name %in% names(local) &&
               !unname(desc["Version"]) %in% rejected_versions[[pkg]] &&
-              (acquisition[[name]] %in% c("installed", "cache", "binary") || !is.null(upgrades[[name]]) ||
+              (name %in% deferred || !is.null(upgrades[[name]]) ||
+               acquisition[[name]] %in% c("installed", "cache", "binary") ||
                (acquisition[[name]] == "source" && (!length(followup) || name %in% followup)))) {
             needs <<- list(package = name, client = pkg, operator = d$operator[i],
                            version = d$version[i], candidate = unname(desc["Version"]))
@@ -818,6 +821,11 @@
         requests <- .upgrade_requests(bound)
         if (identical(records[[client]]$Version, bound$candidate)) {
           unavailable[[client]] <- requests[[client]]
+          # An absent, rejected discovery cannot veto a surviving client's retry.
+          if (client %in% discovery$roots && .policy_git(records[[client]]) &&
+              .recovery_absent(file.path(library, client))) {
+            absent_clients <- union(absent_clients, client)
+          }
         }
         requests[[client]] <- NULL
         weaker <- Reduce(.upgrade_bound, requests, init = NULL)
