@@ -60,6 +60,12 @@ test_that("discovery delegates the in-memory plan before looking for binaries", 
   expect_identical(tools::md5sum(path), before)
 })
 
+.discovery_setup <- function(project) {
+  args <- list(project = project)
+  if ("snapshot" %in% names(formals(renv3_setup))) args$snapshot <- FALSE
+  do.call(renv3_setup, args)
+}
+
 test_that("ordinary lockless setup delegates only cache misses", {
   sb <- .recovery_sandbox()
   old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
@@ -79,7 +85,7 @@ test_that("ordinary lockless setup delegates only cache misses", {
       list(engine = engine, result = list(selected_backend = "pak"))
     }
   )
-  result <- renv3_setup(sb$project)
+  result <- .discovery_setup(sb$project)
   expect_identical(result$phases$populate$provisioner$commit, "fixture")
   expect_false(file.exists(result$lockfile))
 
@@ -97,7 +103,7 @@ test_that("ordinary lockless setup delegates only cache misses", {
       native <<- TRUE
     }
   )
-  renv3_setup(sb$project)
+  .discovery_setup(sb$project)
   expect_true(native)
 })
 
@@ -119,7 +125,7 @@ test_that("a verified worker populates lockless and stale projects and reuses it
   writeLines(c("Package: demo", "Version: 1.0", "Imports: dcRemote, dcABefore",
                paste0("Remotes: dcRemote=git::", remote$url, "@", remote$first)),
              file.path(sb$project, "DESCRIPTION"))
-  result <- renv3_setup(sb$project)
+  result <- .discovery_setup(sb$project)
   expect_identical(result$status, "complete")
   expect_identical(result$phases$populate$provisioner$backend, "pak")
   rows_by_name <- function(x) stats::setNames(x$packages, vapply(x$packages, `[[`, "", "package"))
