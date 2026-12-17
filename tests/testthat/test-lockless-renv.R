@@ -123,3 +123,26 @@ test_that("a worker rechecks its private copy of a linked project runtime", {
   })
   expect_true(.recovery_is_link(target))
 })
+
+test_that("repeated lockless setup checks the retained project renv pin", {
+  sb <- .recovery_sandbox()
+  old <- options(repos = c(CRAN = .empty_repo()), renv.config.pak.enabled = FALSE,
+                 renv.config.cache.enabled = FALSE, renv.tests.running = FALSE)
+  on.exit(options(old), add = TRUE)
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: renv"),
+             file.path(sb$project, "DESCRIPTION"))
+  first <- renv3_setup(sb$project, snapshot = FALSE)
+  expect_identical(first$status, "complete")
+  files <- c(file.path(first$library, "renv/DESCRIPTION"), file.path(sb$project, "renv/activate.R"))
+  before <- tools::md5sum(files)
+  for (snapshot in c(FALSE, TRUE)) {
+    run <- renv3_setup(sb$project, snapshot = snapshot, pins = list(renv = list(version = "99.0.0")))
+    expect_identical(run$status, "failed")
+    expect_identical(run$policy_compliance, "violated")
+    expect_true("renv" %in% names(run$phases$populate$policy_failures))
+    expect_true("renv" %in% names(run$phases$verify$unresolved))
+    expect_false(file.exists(run$lockfile))
+    expect_identical(tools::md5sum(files), before)
+  }
+  expect_true(.populate_renv_usable(first$library))
+})

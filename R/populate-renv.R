@@ -32,9 +32,14 @@
     version <- NA_character_
     path <- file.path(library, "renv")
     installed <- .pkg_installed_version("renv", library)
-    if (!.recovery_package_destination(path, "renv") ||
-        !isTRUE(grepl("^[0-9]+([.-][0-9]+)+$", installed)) ||
-        !.policy_built(read.dcf(file.path(path, "DESCRIPTION"))[1L, ], .policy_installed_files(path)) ||
+    desc <- if (.recovery_package_destination(path, "renv")) {
+      read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+    }
+    if (!.policy_pin_matches(list(Package = "renv"), desc, path)) {
+      return(result("blocked", "Project renv does not satisfy the required identity."))
+    }
+    if (is.null(desc) || !isTRUE(grepl("^[0-9]+([.-][0-9]+)+$", installed)) ||
+        !.policy_built(desc, .policy_installed_files(path)) ||
         !.populate_renv_usable(library)) {
       return(result("blocked", "Missing or unusable unpinned renv in the project library."))
     }

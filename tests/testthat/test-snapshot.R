@@ -74,6 +74,8 @@ test_that("failed discovery and failed publication cannot empty the lockfile", {
   result <- snapshot(sb$project, sb$library, "cli")
   expect_identical(result$status, "failed")
   expect_match(result$snapshot_error, "Cannot replace")
+  expect_identical(result$policy_compliance, "compliant")
+  expect_length(result$policy_failures, 0L)
   expect_identical(tools::md5sum(lock), before)
   expect_length(list.files(sb$project, pattern = "incomplete"), 0L)
 })
@@ -546,4 +548,27 @@ test_that("a newer lock wins if it appears or changes while snapshot is staging"
     expect_false(dir.exists(paste0(path, ".renvvv-stage")))
     expect_length(list.files(sb$project, pattern = "incomplete"), 0L)
   }
+})
+
+test_that("snapshot reports the applied pin independently of publication errors", {
+  sb <- .recovery_sandbox()
+  old <- options(repos = c(CRAN = .empty_repo()))
+  on.exit(options(old), add = TRUE)
+  dir.create(file.path(sb$library, "demo"))
+  writeLines(c("Package: demo", "Version: 2.0.0", "Repository: CRAN"),
+             file.path(sb$library, "demo", "DESCRIPTION"))
+  snapshot <- function(version) {
+    result <- renv3_snapshot(sb$project, sb$library, "demo", pins = list(demo = list(version = version)))
+    expect_identical(result$policy_sources$pins$demo$version, "argument")
+    expect_identical(result$policy_sources$effective$pins$demo$version, version)
+    result
+  }
+  rejected <- snapshot("1.2.0")
+  expect_identical(rejected$policy_compliance, "violated")
+  expect_identical(rejected$policy_failures$demo, rejected$omitted[["demo"]])
+  expect_false(file.exists(rejected$lockfile))
+  matched <- snapshot("2.0.0")
+  expect_identical(matched$status, "complete")
+  expect_identical(matched$policy_compliance, "compliant")
+  expect_length(matched$policy_failures, 0L)
 })

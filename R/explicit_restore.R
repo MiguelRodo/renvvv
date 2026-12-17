@@ -280,7 +280,10 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     if (!is.null(worker)) extra$missing <- setdiff(worker_requests, names(extra$records))
     result <- .remote_failures(result, extra, args$library)
   }
-  if (requirements$renv && identical(pin$action, "blocked")) extra$unresolved["renv"] <- pin$reason
+  if (identical(pin$action, "blocked") &&
+      (requirements$renv || !is.null(getOption("renvvv.package.policy")$identities[["renv"]]))) {
+    extra$unresolved["renv"] <- pin$reason
+  }
   .populate_finish(result, details, requirements, args$library, extra)
 }
 

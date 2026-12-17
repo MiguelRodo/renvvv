@@ -25,7 +25,10 @@
 #'   and other attached non-base packages), `omitted` (named reasons),
 #'   `unresolved` (missing or incompatible dependencies by package
 #'   or under `DESCRIPTION` for the project)
-#'   and `snapshot_error` (NULL or diagnostic).
+#'   and `snapshot_error` (NULL or diagnostic). `policy_sources` records the
+#'   effective rules and their origins. `policy_compliance` is `violated` when
+#'   any required identity or movement check fails, otherwise `compliant`.
+#'   `policy_failures` gives the reason for each affected package.
 #' @examples
 #' \dontrun{
 #' result <- renv3_snapshot()
@@ -66,7 +69,8 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   result <- list(status = "failed", lockfile = target, candidate = NULL,
                  libraries = library, locations = list(),
                  packages = list(), omitted = character(), unresolved = list(),
-                 snapshot_error = NULL)
+                 policy_sources = rules$sources, policy_compliance = "compliant",
+                 policy_failures = list(), snapshot_error = NULL)
   path <- tempfile("renv-incomplete-", dirname(target), ".lock")
   on.exit(if (is.null(result$candidate)) unlink(path), add = TRUE)
   tryCatch({
@@ -128,11 +132,15 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     for (pkg in reported) {
       location <- .snapshot_location(pkg, library, loaded, attached)
       result$locations[[pkg]] <- location
-      if (is.null(snapshot$Packages[[pkg]]) || pkg %in% rules$skip) next
+      if (pkg %in% rules$skip) next
+      if (is.null(snapshot$Packages[[pkg]]) && !pkg %in% requested) next
       if (!.policy_snapshot_ok(pkg, location$library)) {
-        result$omitted[pkg] <- "Installed identity does not satisfy the package policy."
+        result$policy_compliance <- "violated"
+        result$policy_failures[[pkg]] <- "Installed identity does not satisfy the package policy."
+        result$omitted[pkg] <- result$policy_failures[[pkg]]
         next
       }
+      if (is.null(snapshot$Packages[[pkg]])) next
       if (use_system && identical(location$library, .Library) && !.Library %in% default) {
         bundled <- TRUE
         if (pkg %in% recommended) snapshot <- .snapshot_bundled(snapshot, pkg, baseline)
