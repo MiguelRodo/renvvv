@@ -622,6 +622,9 @@ test_that("automatic restores keep custom profile locks and cache opt-outs", {
   }
   result <- renv3_restore_exact(sb$project, prefer_binaries = FALSE)
   expect_identical(result$status, "complete")
+  expect_error(renv3_prewarm(project = sb$project, backend = "pak"), "default renv directory")
+  warm <- renv3_prewarm(project = sb$project, prefer_binaries = FALSE)
+  expect_identical(vapply(warm$packages, `[[`, "", "package", USE.NAMES = FALSE), "dcABefore")
   target <- renv::paths$library(project = sb$project)
   expect_identical(.recovery_run_fixture(target, "dcABefore"), "1.0.0")
 })

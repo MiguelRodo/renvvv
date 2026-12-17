@@ -145,7 +145,8 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
 }
 
 .populate_discover <- function(args, requirements, pin, result, prefer_binaries, ncpus, details,
-                               dev = FALSE, extra = character(), backend = "auto") {
+                               dev = FALSE, extra = character(), backend = "auto",
+                               init_plan = NULL, split_depth = 3L) {
   # Isolate the locked restore from solver repairs triggered by new packages.
   # Only a verified minimum can authorise a prerequisite replacement.
   project <- args$project
@@ -163,17 +164,19 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   }
   worker <- NULL
   if (.policy_restricted()) .strategy("Checking package constraints before acquiring discovery requests.")
-  plan <- scan(identical(backend, "auto") && !.policy_restricted())
+  plan <- if (is.null(init_plan)) scan(identical(backend, "auto") && !.policy_restricted()) else init_plan
   if (!is.null(plan$discovered)) {
     stage <- tempfile("renvvv-discovery-")
     on.exit(.recovery_cleanup(stage), add = TRUE)
     worker <- .backend_delegate("install", "auto", list(init_misses = TRUE, lock = lock), list(
       packages = plan$requested, repos = plan$repos, details = TRUE, ncpus = ncpus,
+      split_depth = split_depth,
       prefer_binaries = prefer_binaries, args_install = list(project = project, library = stage)
     ))
+    if (is.null(worker) && !is.null(init_plan)) return(NULL)
     if (!is.null(worker)) {
       backend <- "native"
-      if (!isTRUE(worker$pin_rollback)) {
+      if (!isTRUE(worker$pin_rollback) && length(plan$repos) == 1L) {
         plan$records <- .scan_staged(stage, plan, lock, args$library)
       }
       if (!length(plan$records)) {
@@ -570,9 +573,7 @@ renvvv_restore_exact <- renv3_restore_exact
 .scan_cached <- function(pkg, library, repos, bioc, acceptable) {
   record <- list(Package = pkg, Version = "0.0", Source = "Repository")
   installed <- file.path(library, pkg)
-  installed_desc <- if (file.exists(file.path(installed, "DESCRIPTION"))) {
-    read.dcf(file.path(installed, "DESCRIPTION"))[1L, ]
-  }
+  installed_desc <- .recovery_description(installed, pkg)
   cached <- NULL
   for (name in names(repos)) {
     matches <- function(desc, path) {

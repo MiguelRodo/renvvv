@@ -85,6 +85,22 @@ test_that("development scan extends only the in-memory request and reuses cached
   expect_setequal(warm$scan$planned, run$scan$planned)
   expect_identical(.recovery_run_fixture(fresh, "dcProbeUser"), "1.0.0")
   expect_identical(tools::md5sum(path), before)
+
+  unlink(script)
+  lock$Packages <- list()
+  for (bad in list(character(), "malformed DCF")) {
+    target <- tempfile(tmpdir = sb$root)
+    dir.create(file.path(target, "dcInvalid"), recursive = TRUE)
+    file <- file.path(target, "dcInvalid", "DESCRIPTION")
+    writeLines(bad, file)
+    result <- suppressWarnings(renv3_populate(sb$project, target, lockfile = lock,
+      prefer_binaries = FALSE, extra = c("dcInvalid", "dcABefore")))
+    expect_identical(result$status, "partial")
+    expect_true("dcInvalid" %in% names(result$scan$unresolved))
+    expect_identical(readLines(file), bad)
+    expect_identical(.recovery_run_fixture(target, "dcABefore"), "1.0.0")
+    expect_identical(tools::md5sum(path), before)
+  }
 })
 
 test_that("a scan cannot replace Git records, alter pinned dependencies or mask missing records", {
