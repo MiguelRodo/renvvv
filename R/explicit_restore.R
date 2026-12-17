@@ -280,6 +280,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       result$status <- "partial"
     }
     result$scan <- scan
+    result <- .provision_assess(result)
     # Install failures live in the package rows, outside the discovery report.
     .strategy("Population ", result$status, ".",
               if (length(scan$planned)) paste0(" Additional packages planned: ", length(scan$planned), "."),

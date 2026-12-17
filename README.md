@@ -486,8 +486,13 @@ batch splitting where supported. Unresolved packages and the prerequisites
 they need can use compatible newer versions from the same repositories. An
 exact source install takes priority over a newer cached build. Git commits
 and release URLs stay pinned. Use `renv3_restore_exact()` for a strict run.
-A report with substitutions is partial. Inspect `result$packages` before
-deciding whether to take a new snapshot.
+Verified substitutions allowed by policy count as success. Inspect
+`result$packages` to see which versions changed. Setup reports
+`environment_status`, `lockfile_fidelity`, `policy_compliance` and
+`snapshot_outcome` separately. For example, a successful setup can report
+a complete environment, different versions from the original lockfile,
+policy compliance and a written snapshot. Writing the lockfile leaves
+the original fidelity assessment intact.
 
 Both newer-version policies evaluate dependencies together. A newer cached
 vctrs that requires rlang 1.1.7 can use rlang 1.3.0 selected in the same

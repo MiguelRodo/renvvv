@@ -563,8 +563,12 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
             "--library",
             "subset",
         ]),
-        "partial",
+        "complete",
     );
+    assert_eq!(subset["environment_status"], "complete");
+    assert_eq!(subset["lockfile_fidelity"], "different");
+    assert_eq!(subset["policy_compliance"], "compliant");
+    assert_eq!(subset["snapshot_outcome"], "skipped");
     assert_eq!(subset["scope"]["roots"], json!(["cliFixture"]));
     assert_eq!(subset["scope"]["excluded"], json!(["cliMissing"]));
     assert_eq!(subset["packages"].as_array().unwrap().len(), 1);
@@ -699,7 +703,7 @@ fn native_prefer_cache_restores_the_selected_project_offline() {
         .remove("Hash");
     let bytes = serde_json::to_vec(&records).unwrap();
     fs::write(&lock, &bytes).unwrap();
-    let result = json(restore().args(["--library", "target"]), "partial");
+    let result = json(restore().args(["--library", "target"]), "complete");
     let row = &result["packages"][0];
     assert_eq!(row["outcome"], "cache_hit_alternative", "{result}");
     assert_eq!(row["restore_outcome"], "substituted", "{result}");

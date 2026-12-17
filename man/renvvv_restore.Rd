@@ -124,8 +124,8 @@ with pak (see \code{split_depth}), then package by package with native renv.}
 also accept usable same-repository alternatives (cached or built in a
 disposable library) for records that cannot be restored exactly. Existing
 packages are never replaced. Substitutions and installed but incompatible
-packages are reported and the result is never \code{complete} unless every
-record is exact. Requires a lockfile in the staged restore's scope (see
+packages are reported separately. Verified substitutions count as
+successes. Requires a lockfile in the staged restore's scope (see
 Details). Default is \code{FALSE}.}
 
 \item{skip_incompatible}{Logical. With \code{relaxed = TRUE}, do not link an
@@ -187,7 +187,8 @@ for their dependencies. For example, a newer cached vctrs can use a newer
 rlang selected in the same pass. The planner revisits candidates when a
 prerequisite changes. Publication still requires a compatible, loadable
 dependency set. Exact successes and Git pins stay fixed in the second pass.
-A restore with substitutions has status \code{partial}.
+Verified, permitted substitutions count toward \code{complete} and change
+\code{lockfile_fidelity} to \code{different} when all pins can be assessed.
 
 Set \code{options(renvvv.restore_policy = "prefer_cache")} or set
 \code{RENVVV_RESTORE_POLICY=prefer_cache} before starting R. The option wins.
@@ -221,7 +222,8 @@ restore runs with the selected backend. Supplying a backend makes that
 standard restore exact as well: packages renv could not restore are not
 installed by name (which would give an unpinned version), and with
 \code{details = TRUE} the status is \code{complete} only if every non-skipped locked
-record is installed at its locked version and, where locked, commit.
+record is installed at its locked version and, where locked, commit,
+except for verified repository alternatives allowed by \code{prefer_cache}.
 Repository labels are not compared (the same build may be recorded as
 \code{CRAN} or \code{RSPM}). Without a backend the legacy best-effort behaviour is
 unchanged. The staged restore:

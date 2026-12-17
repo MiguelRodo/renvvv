@@ -25,6 +25,15 @@
 #'   (such as a missing lockfile or invalid target library) and unsafe cache
 #'   filesystem errors still raise errors. With details enabled, an incomplete
 #'   cache-preferred result is reported rather than raised as a package error.
+#' - `environment_status` reports package success independently of snapshot
+#'   publication and mandatory policy failures. Setup uses the final verification.
+#' - `lockfile_fidelity` is `exact`, `different`, `incomplete` for missing or
+#'   unverified identities, or `not_applicable` without pins to compare. Restore
+#'   compares requested pins. Setup also counts additions to the input lockfile.
+#' - `policy_compliance` is `compliant` unless a mandatory violation was
+#'   reported. A violation sets it to `violated` and fails the operation.
+#' - `snapshot_outcome` is `written`, `unchanged`, `skipped`, `partial` or
+#'   `failed`. A partial setup snapshot can still publish verified records.
 #' - `packages`: one record per request with `package`, `reference`,
 #'   `requested`, target `library`, `before` and `after` metadata read in
 #'   that library, and `fallback` metadata if a different library was
@@ -59,7 +68,7 @@
 #'   `missing`), `origin`, `cached_versions` (same-origin cache entries; not
 #'   verified builds) and a skipped `candidate` path. The result has
 #'   `recovery` totals for cache coverage, publication and loadability, and
-#'   `status` is `complete` only when every requested record is exact.
+#'   `status` is `complete` when all requested packages meet the selected policy.
 #' - `attempt_log`: ordered backend calls, counted by `attempts`. Each entry
 #'   has an `id` referenced by affected package rows, `phase`, `kind`,
 #'   `strategy`, `packages`, `references`, `backend`, `library`, `state`,
@@ -109,7 +118,8 @@
 #' Other outcomes include `skipped`, `dependency_blocked`, `missing`, `failed`
 #' and `unverified`. A relaxed staged restore reports a published usable
 #' alternative version as `substituted` and a cached candidate withheld by
-#' `skip_incompatible` as `skipped_incompatible`; neither counts as complete.
+#' `skip_incompatible` as `skipped_incompatible`. Only the verified alternative
+#' counts as success.
 #' Update recovery reports `held_back` when a successful upgrade was not
 #' published because it would break a previously usable package (or a
 #' skipped package or the renv pin would have changed); the previous
@@ -407,14 +417,14 @@ NULL
   "match"
 }
 
-# A restore with a backend is exact: it is complete only if every non-skipped
-# locked record is installed at its locked version (and commit, where one is
-# locked). Repository labels are not compared, because the same build is
-# recorded as "CRAN" or "RSPM" depending on the mirror.
-.provision_exact_status <- function(result) {
+# Enforce versions and commits on the native fallback. A verified cache
+# alternative may satisfy an explicit cache preference for a repository pin.
+.provision_exact_status <- function(result, prefer_cache = FALSE) {
   exact <- vapply(result$packages, function(row) {
     lock <- row$lockfile
     if (identical(row$outcome, "skipped") || is.null(lock)) return(TRUE)
+    if (prefer_cache && identical(row$outcome, "cache_hit_alternative") && is.na(lock$commit) &&
+        identical(row$usability$loadability, "loadable")) return(TRUE)
     after <- row$after
     !is.null(after) && !is.na(lock$version) && identical(after$version, lock$version) &&
       (is.na(lock$commit) || identical(tolower(after$commit), tolower(lock$commit)))
@@ -584,7 +594,7 @@ NULL
          lockfile = row$lock, lockfile_match = if (!is.null(row$lock)) {
            .provision_compare(row$lock, after)
          },
-         outcome = outcome, reason = reason, cache = cache,
+         outcome = outcome, reason = reason, cache = cache, policy_failure = note$policy_failure,
          usability = list(dependencies = dependency_status, loadability = "unverified",
                           reason = inspection_errors[[package]]),
          attempts = length(events),
@@ -629,7 +639,7 @@ NULL
   outcomes <- vapply(rows, `[[`, character(1), "outcome")
   # update_unavailable is only recorded when the repository index was read
   # successfully and has no candidate: the package is unchanged, not failed.
-  success <- outcomes %in% c("installed", "updated", "already_satisfied",
+  success <- outcomes %in% c("substituted", "installed", "updated", "already_satisfied",
                              "already_current", "update_unavailable", "cache_hit_exact",
                              "cache_hit_alternative", "cache_hit_unverified")
   success <- success & vapply(rows, function(row) {
@@ -642,4 +652,34 @@ NULL
   } else {
     "failed"
   }
+}
+
+# Compare only requested pins. An incomplete scan and a changed pin answer
+# different questions, so neither is inferred from overall success.
+.provision_fidelity <- function(rows) {
+  locked <- Filter(function(row) !is.null(row$lockfile) && !identical(row$outcome, "skipped"), rows)
+  if (!length(locked)) return("not_applicable")
+  matches <- vapply(locked, function(row) {
+    if (identical(row$outcome, "substituted")) return("different")
+    if (identical(row$recovery$state, "unverified") || is.null(row$lockfile_match)) return("unverified")
+    row$lockfile_match
+  }, "")
+  if (any(matches %in% c("missing", "unverified"))) "incomplete" else
+    if (all(matches == "match")) "exact" else "different"
+}
+
+.provision_assess <- function(result, environment = result$status,
+                              fidelity = .provision_fidelity(result$packages),
+                              snapshot = "skipped") {
+  violated <- function(phase) {
+    length(phase$policy_failures) || identical(phase$policy_compliance, "violated") ||
+      any(vapply(phase[["packages"]], function(row) length(row$policy_failure) > 0L, FALSE))
+  }
+  failed <- violated(result) || any(vapply(result$phases, violated, FALSE))
+  result$environment_status <- environment
+  result$lockfile_fidelity <- fidelity
+  result$policy_compliance <- if (failed) "violated" else "compliant"
+  result$snapshot_outcome <- snapshot
+  if (failed) result$status <- "failed"
+  result
 }

@@ -22,7 +22,7 @@ test_that("ordinary restore tries exact first and relaxes only unresolved versio
   on.exit(options(opts), add = TRUE)
   result <- suppressWarnings(renv3_restore(args_restore = list(project = sb$project,
     lockfile = path, library = sb$library), details = TRUE))
-  expect_identical(result$status, "partial")
+  expect_identical(result$status, "complete")
   rows <- stats::setNames(result$packages, vapply(result$packages, `[[`, "", "package"))
   expect_identical(rows$dcABefore$recovery$state, "exact")
   expect_identical(rows$dcABefore$recovery$publication, "installed")
