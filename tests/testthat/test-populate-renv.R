@@ -45,6 +45,14 @@ test_that("population privately copies the exact cached renv pin for a runtime d
   repo <- file.path(sb$root, "repo", "src", "contrib")
   dir.create(repo, recursive = TRUE)
   utils::tar(file.path(repo, "pinClient_1.0.0.tar.gz"), "pinClient", compression = "gzip", tar = "internal")
+  dir.create("pinRoot/R", recursive = TRUE)
+  writeLines(c("Package: pinRoot", "Version: 1.0.0", "Title: Root",
+               "Description: Use the locked client.", "Imports: pinClient",
+               "Author: Test", "Maintainer: Test <test@example.invalid>", "License: MIT"),
+             "pinRoot/DESCRIPTION")
+  writeLines("export(fixture)", "pinRoot/NAMESPACE")
+  writeLines("fixture <- function() pinClient::fixture()", "pinRoot/R/f.R")
+  utils::tar(file.path(repo, "pinRoot_1.0.0.tar.gz"), "pinRoot", compression = "gzip", tar = "internal")
   tools::write_PACKAGES(repo, type = "source")
   lock$R$Repositories$fixture <- .recovery_file_url(file.path(sb$root, "repo"))
   path <- file.path(sb$project, "renv.lock")
@@ -73,15 +81,6 @@ test_that("population privately copies the exact cached renv pin for a runtime d
   expect_identical(tools::md5sum(c(path, desc)), before)
   expect_identical(.populate_renv(lock, sb$library, sb$project)$action, "present")
   # A newly selected root reaches a locked client through Imports alone.
-  dir.create("pinRoot/R", recursive = TRUE)
-  writeLines(c("Package: pinRoot", "Version: 1.0.0", "Title: Root",
-               "Description: Use the locked client.", "Imports: pinClient",
-               "Author: Test", "Maintainer: Test <test@example.invalid>", "License: MIT"),
-             "pinRoot/DESCRIPTION")
-  writeLines("export(fixture)", "pinRoot/NAMESPACE")
-  writeLines("fixture <- function() pinClient::fixture()", "pinRoot/R/f.R")
-  utils::tar(file.path(repo, "pinRoot_1.0.0.tar.gz"), "pinRoot", compression = "gzip", tar = "internal")
-  tools::write_PACKAGES(repo, type = "source")
   scoped <- lock
   scoped$R$Repositories$CRAN <- NULL
   target <- file.path(sb$root, "scoped")
