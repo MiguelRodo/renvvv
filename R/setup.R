@@ -472,7 +472,8 @@ renvvv_setup <- renv3_setup
                                     renv::settings$snapshot.dev(project = project)) {
   if (type %in% c("implicit", "packrat")) {
     # Keep readable dependencies when another script failed to parse.
-    .discover_dependencies(project, library = library, dev = dev)$deps$Package
+    # Select actual uses first. The preceding phase may have unrelated roots or skips.
+    .discover_dependencies(project, library = library, dev = dev, rules = NULL)$deps$Package
   } else {
     .snapshot_requests(project, library, NULL, type, dev)
   }

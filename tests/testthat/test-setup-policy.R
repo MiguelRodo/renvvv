@@ -176,3 +176,35 @@ test_that("snapshot-only digest evidence is checked even for an unchanged versio
     }
   }
 })
+
+test_that("implicit snapshot.dev selection is independent of update roots and skips", {
+  skip_on_cran()
+  skip_if_not(is.function(renv::settings$snapshot.dev))
+  sb <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  old <- options(renv.config.pak.enabled = FALSE, repos = c(CRAN = fx$repo))
+  on.exit(options(old), add = TRUE)
+  lock <- fx$cases$consistent
+  lock$Packages <- lock$Packages["dcABefore"]
+  path <- file.path(sb$project, "renv.lock")
+  renv::lockfile_write(lock, path)
+  renv3_restore_exact(sb$project, sb$library, prefer_binaries = FALSE)
+  lock$Packages <- list()
+  renv::lockfile_write(lock, path)
+  renv::settings$snapshot.type("implicit", project = sb$project)
+  renv::settings$snapshot.dev(TRUE, project = sb$project)
+  for (used in c(FALSE, TRUE)) {
+    writeLines(c("Package: demo", "Version: 1.0", if (used) "Suggests: dcABefore"),
+               file.path(sb$project, "DESCRIPTION"))
+    rule <- if (used) "skip" else "packages"
+    writeLines(sprintf('{"operations":{"update":{"%s":["dcABefore"]}}}', rule),
+               file.path(sb$project, "renvvv.json"))
+    for (snapshot in c(FALSE, TRUE)) {
+      run <- renv3_setup(sb$project, sb$library, update = TRUE, snapshot = snapshot,
+                         prefer_binaries = FALSE)
+      expect_identical(run$status, "complete")
+      expect_identical("dcABefore" %in% run$phases$verify$packages_verified, used)
+      expect_identical("dcABefore" %in% names(renv::lockfile_read(path)$Packages), used && snapshot)
+    }
+  }
+})

@@ -493,7 +493,7 @@ renvvv_init <- renv3_init
   }
 }
 
-.discover_dependencies <- function(project, ...) {
+.discover_dependencies <- function(project, ..., rules = getOption("renvvv.package.policy")) {
   progress <- .strategy_timer()
   progress("Discovering project dependencies")
   issue <- NULL
@@ -502,7 +502,6 @@ renvvv_init <- renv3_init
       issue <<- "Dependency discovery was incomplete."
     }
   )
-  rules <- getOption("renvvv.package.policy")
   if (.policy_scoped(rules) || length(rules$skip)) {
     selected <- .policy_roots(union(deps$Package, rules$packages), rules)
     deps <- deps[deps$Package %in% selected, , drop = FALSE]
