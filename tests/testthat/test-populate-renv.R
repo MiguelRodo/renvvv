@@ -379,3 +379,59 @@ test_that("bare initialisation respects a skipped project renv before writing st
   expect_true(result$unchanged)
   expect_true(result$activated)
 })
+
+test_that("bare init checks only the selected renv identity before activation", {
+  sb <- .recovery_sandbox()
+  project <- sb$project
+  library <- renv::paths$library(project = project)
+  stopifnot(startsWith(library, paste0(project, "/")))
+  old <- options(repos = c(local = .empty_repo()), renv.config.cache.enabled = FALSE,
+                 renv.config.pak.enabled = FALSE, renv.tests.running = FALSE)
+  on.exit(options(old), add = TRUE)
+  init <- function(pin) {
+    renv3_init(project, packages = character(), snapshot = FALSE, details = TRUE,
+               pins = list(renv = pin, unused = list(version = "99.0.0")))
+  }
+  expect_error(init(list(version = "99.0.0")), "Cannot verify the renv pin")
+  expect_error(init(list(sha256 = strrep("a", 64L))), "Cannot verify the renv pin")
+  config <- file.path(project, "renvvv.json")
+  writeLines('{"operations":{"init":{"pins":{"renv":{"version":"99.0.0"}}}}}', config)
+  expect_error(renv3_setup(project, snapshot = FALSE), "Cannot verify the renv pin")
+  unlink(config)
+  expect_length(list.files(project, all.files = TRUE, no.. = TRUE), 0L)
+
+  version <- as.character(getNamespaceVersion("renv"))
+  run <- init(list(version = version))
+  expect_identical(run$status, "complete")
+  expect_identical(.pkg_installed_version("renv", library), version)
+  expect_true(.populate_renv_usable(library))
+})
+
+test_that("bare setup validates the retained project copy's origin and checksum", {
+  sb <- .recovery_sandbox()
+  project <- sb$project
+  library <- renv::paths$library(project = project)
+  stopifnot(startsWith(library, paste0(project, "/")))
+  dir.create(library, recursive = TRUE)
+  repo <- .empty_repo()
+  old <- options(repos = c(local = repo), renv.config.pak.enabled = FALSE)
+  on.exit(options(old), add = TRUE)
+  file <- .pin_copy(library, list(Source = "Repository", Repository = "local"))
+  desc <- read.dcf(file)[1L, ]
+  desc["RemoteRepos"] <- repo
+  desc["RemoteArchiveSHA256"] <- strrep("b", 64L)
+  write.dcf(t(desc), file)
+  before <- tools::md5sum(file)
+  pin <- list(version = unname(desc["Version"]), sha256 = strrep("b", 64L),
+              source = list(Source = "Repository", Repository = "local"))
+  setup <- function(pin) renv3_setup(project, pins = list(renv = pin), snapshot = FALSE)
+  bad <- pin
+  bad$sha256 <- strrep("a", 64L)
+  expect_error(setup(bad), "Cannot verify the renv pin")
+  options(repos = c(local = .recovery_file_url(sb$root)))
+  expect_error(setup(pin), "Cannot verify the renv pin")
+  expect_false(any(file.exists(file.path(project, c("renv/activate.R", ".Rprofile")))))
+  options(repos = c(local = repo))
+  expect_identical(setup(pin)$status, "complete")
+  expect_identical(tools::md5sum(file), before)
+})

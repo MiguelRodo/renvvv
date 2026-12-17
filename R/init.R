@@ -8,8 +8,8 @@
 #'
 #' If the project has neither a lockfile nor `renv/activate.R`, it is set up
 #' with `renv::init(bare = TRUE)`. A new library receives a copy of the
-#' loaded renv. If policy skips renv and the project copy is missing, bare
-#' initialisation stops before writing startup files.
+#' loaded renv. Bare initialisation stops before writing startup files if
+#' the required copy is skipped or the selected renv cannot satisfy its pin.
 #' If a working project renv is already installed, initialisation
 #' preserves it and configures activation for that version. Initialisation
 #' stops if the existing installation cannot be verified. An existing project, including
@@ -378,18 +378,28 @@ renvvv_init <- renv3_init
   if ("load" %in% names(formals(renv::init))) args$load <- FALSE
   library <- renv::paths$library(project = project)
   path <- file.path(library, "renv")
-  if (.recovery_absent(path)) {
-    if ("renv" %in% getOption("renvvv.package.policy")$skip) {
-      stop("Bare initialisation requires project renv, but package policy prohibits installing it.",
-           call. = FALSE)
+  missing <- .recovery_absent(path)
+  rules <- getOption("renvvv.package.policy")
+  if (missing && "renv" %in% rules$skip) {
+    stop("Bare initialisation requires project renv, but package policy prohibits installing it.",
+         call. = FALSE)
+  }
+  # Bare init copies the loaded namespace, which may be outside .libPaths().
+  candidate <- if (missing) getNamespaceInfo("renv", "path") else path
+  file <- file.path(candidate, "DESCRIPTION")
+  desc <- if (file.exists(file)) tryCatch(read.dcf(file)[1L, ], error = function(e) NULL)
+  if (!.policy_pin_matches(list(Package = "renv"), desc, candidate)) {
+    stop("Cannot verify the renv pin before bare initialisation.", call. = FALSE)
+  }
+  if (missing) {
+    do.call(renv::init, args)
+    if (!is.null(rules$identities[["renv"]]) && !.policy_snapshot_ok("renv", library)) {
+      stop("Cannot verify the installed project renv against its pin.", call. = FALSE)
     }
-    return(do.call(renv::init, args))
+    return(invisible(project))
   }
 
-  # Bare init copies the running renv, even over a working project installation.
-  # Redirect that copy and point the generated bootstrap at the original pin.
-  file <- file.path(path, "DESCRIPTION")
-  desc <- if (file.exists(file)) tryCatch(read.dcf(file)[1L, ], error = function(e) NULL)
+  # Redirect the bootstrap copy and keep the existing project installation.
   version <- unname(desc["Version"])
   sha <- if (isTRUE(grepl("^[[:xdigit:]]{40}$", desc["RemoteSha"]))) unname(desc["RemoteSha"])
   if (!identical(unname(desc["Package"]), "renv") ||
