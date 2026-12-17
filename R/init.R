@@ -93,12 +93,18 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   on.exit(options(old), add = TRUE)
   lockfile <- renv::paths$lockfile(project = project)
   library <- renv::paths$library(project = project)
-  rules <- .operation_policy("init", project, library, NULL, policy, packages,
+  roots <- if (!is.null(packages)) unname(vapply(packages, .extract_pkg_name, ""))
+  rules <- .operation_policy("init", project, library, NULL, policy, roots,
                              exclude, skip, limit, pins, limits)
   old_rules <- options(renvvv.package.policy = rules)
   on.exit(options(old_rules), add = TRUE)
-  constrained <- (.policy_restricted() || .policy_scoped(rules)) &&
+  # Explicit requests already select the roots. Keep their install references
+  # and cache options unless we need a staged plan to enforce constraints.
+  constrained <- (.policy_restricted() || (is.null(packages) && .policy_scoped(rules))) &&
     (is.null(packages) || length(packages))
+  if (constrained && !is.null(packages) && any(packages != roots)) {
+    stop("Constrained initialisation requires package names. Supply identities as pins.")
+  }
   prefer_cache <- isTRUE(prefer_cache) && .recovery_cache_enabled(project)
   .strategy_start("Initialise", project, NULL, lockfile,
     if (is.null(packages)) "Discover dependencies and retain versions meeting project requirements." else
@@ -212,11 +218,16 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   # project library, or the project cannot load them and the snapshot fails.
   attempted <- character()
   while (check_dependencies) {
-    missing <- setdiff(.init_missing_deps(library), attempted)
+    missing <- setdiff(.init_missing_deps(library, rules), attempted)
     if (!length(missing)) break
     attempted <- c(attempted, missing)
     .strategy("Adding ", length(missing), " dependencies missing from the project library.")
-    result <- .init_merge(result, install(missing))
+    # A root selection must not filter out those roots' required dependencies.
+    deps_policy <- rules
+    deps_policy$packages <- deps_policy$exclude <- NULL
+    opts <- options(renvvv.package.policy = deps_policy)
+    addition <- tryCatch(install(missing), finally = options(opts))
+    result <- .init_merge(result, addition)
   }
 
   if (length(retained) && isTRUE(details)) {
@@ -347,10 +358,12 @@ renvvv_init <- renv3_init
 
 # Hard dependencies of the packages in `library` that it does not contain,
 # except base packages and recommendations provided by setup.
-.init_missing_deps <- function(library) {
+.init_missing_deps <- function(library, rules = NULL) {
   installed <- list.files(library)
   installed <- installed[file.exists(file.path(library, installed, "DESCRIPTION"))]
-  deps <- unique(unlist(lapply(file.path(library, installed), .recovery_dep_names)))
+  edges <- setNames(lapply(file.path(library, installed), .recovery_dep_names), installed)
+  selected <- .restore_closure(.policy_roots(installed, rules), edges)
+  deps <- unique(unlist(edges[selected]))
   base <- rownames(utils::installed.packages(lib.loc = .Library, priority = "base"))
   setdiff(deps, c(installed, base, getOption("renvvv.setup.recommended")))
 }

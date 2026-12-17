@@ -136,10 +136,13 @@ test_that("restore reports skips and blocked dependencies without changing the l
     .package = "renv"
   )
 
+  # Exercise legacy renv exclusion and its separate fallback library. A hard
+  # skip instead requires staged installation to protect transitive requests.
   result <- suppressMessages(renvvv_restore(backend = NULL,
-    args_restore = list(project = project, library = target, lockfile = lock),
+    args_restore = list(project = project, library = target, lockfile = lock,
+                        exclude = "resultskip"),
     args_install = list(library = fallback), prefer_binaries = FALSE,
-    skip = "resultskip", details = TRUE
+    details = TRUE
   ))
   rows <- .result_rows(result)
   expect_identical(result$status, "partial")
