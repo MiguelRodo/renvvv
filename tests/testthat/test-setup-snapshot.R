@@ -16,7 +16,9 @@ test_that("setup records known sources and omits untraceable local installations
   sb <- .recovery_sandbox()
   lib <- renv::paths$library(project = sb$project)
   dir.create(lib, recursive = TRUE)
-  stopifnot(file.copy(find.package("cli"), lib, recursive = TRUE))
+  # Keep installed packages on the retention path. An activated project without
+  # renv stages discovery and rejects unknown sources before snapshot selection.
+  stopifnot(all(file.copy(find.package(c("renv", "cli")), lib, recursive = TRUE)))
   writeLines("# existing project", file.path(sb$project, "renv/activate.R"))
   src <- file.path(sb$root, "localOnly")
   dir.create(file.path(src, "R"), recursive = TRUE)
