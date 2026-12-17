@@ -102,9 +102,31 @@ test_that("a worker solves shared dependencies before the caller reads an index"
                           extra = c("ddNeedsRenv", "ddIndependent"))
   expect_identical(needs$status, "partial")
   expect_identical(needs$renv_pin$action, "blocked")
+  expect_true("pak" %in% needs$effective_backends)
+  pak_attempts <- Filter(function(event) {
+    identical(event$backend, "pak") && "ddNeedsRenv" %in% event$packages
+  }, needs$attempt_log)
+  expect_gt(length(pak_attempts), 0L)
+  expect_gte(needs$elapsed, sum(vapply(pak_attempts, `[[`, 0, "elapsed")))
+  expect_equal(needs$attempts, length(needs$attempt_log))
   expect_identical(.recovery_run_fixture(sb$library, "ddIndependent"), "1.2.0")
   expect_false(any(dir.exists(file.path(sb$library, c("renv", "ddNeedsRenv")))))
   expect_identical(tools::md5sum(path), before)
+
+  cold <- .recovery_sandbox()
+  dir.create(file.path(cold$project, "renv"))
+  activate <- file.path(cold$project, "renv", "activate.R")
+  writeLines("# existing project", activate)
+  target <- renv::paths$library(project = cold$project)
+  lockless <- renv3_populate(cold$project, ncpus = 1L,
+                             extra = c("ddNeedsRenv", "ddIndependent"))
+  expect_identical(lockless$status, "partial")
+  expect_identical(lockless$renv_pin$action, "blocked")
+  expect_true("pak" %in% lockless$effective_backends)
+  expect_identical(.recovery_run_fixture(target, "ddIndependent"), "1.2.0")
+  expect_false(any(dir.exists(file.path(target, c("renv", "ddNeedsRenv")))))
+  expect_identical(readLines(activate), "# existing project")
+  expect_false(file.exists(file.path(cold$project, "renv.lock")))
 })
 
 test_that("a staged dependency cannot displace pins or bypass project constraints", {

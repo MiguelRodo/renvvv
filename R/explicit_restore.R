@@ -151,7 +151,9 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
     ))
     if (!is.null(worker)) {
       backend <- "native"
-      plan$records <- .scan_staged(stage, plan, lock, args$library)
+      if (!isTRUE(worker$pin_rollback)) {
+        plan$records <- .scan_staged(stage, plan, lock, args$library)
+      }
       if (!length(plan$records)) {
         .strategy("Checking incomplete or incompatible worker results with native discovery.")
       }

@@ -115,7 +115,10 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   needs_plan <- inherits(desc, "error") || length(.project_remotes(desc))
   if (is.null(packages) && !needs_plan) {
     scan <- .discover_dependencies(project, dev = dev, extra = extra)
-    needs_plan <- length(scan$rejected) > 0L
+    # A transitive renv install must be rolled back in a disposable library.
+    needs_plan <- length(scan$rejected) > 0L ||
+      (discovery && file.exists(file.path(root, "activate.R")) &&
+       is.na(.pkg_installed_version("renv", library)) && any(scan$deps$Package != "renv"))
   }
   if (needs_plan) {
     # Native dependency resolution by name could select a public namesake
