@@ -217,6 +217,9 @@ test_that("a worker solves shared dependencies before the caller reads an index"
   bad <- .recovery_sandbox()
   dir.create(file.path(bad$project, "renv"))
   writeLines("# existing project", file.path(bad$project, "renv/activate.R"))
+  # Keep renv on the same project library as the direct requirements change.
+  desc <- file.path(bad$project, "DESCRIPTION")
+  writeLines(c("Type: Project", "Imports: renv, ddIndependent"), desc)
   target <- renv::paths$library(project = bad$project)
   dir.create(target, recursive = TRUE)
   utils::install.packages(file.path(contrib, "renv_1.2.0.tar.gz"), lib = target,
@@ -226,8 +229,6 @@ test_that("a worker solves shared dependencies before the caller reads an index"
   writeLines("import(renvvvNonexistentDependency)", file.path(runtime, "NAMESPACE"))
   before <- tools::md5sum(file.path(runtime, c("DESCRIPTION", "NAMESPACE")))
   expect_identical(.pkg_installed_version("renv", target), "1.2.0")
-  desc <- file.path(bad$project, "DESCRIPTION")
-  writeLines(c("Package: demo", "Version: 1.0", "Imports: renv, ddIndependent"), desc)
   for (request in c("cold", "mixed", "retained")) {
     extra <- if (request == "mixed") "ddShared" else character()
     direct <- renv3_populate(bad$project, ncpus = 1L, extra = extra)
@@ -239,7 +240,7 @@ test_that("a worker solves shared dependencies before the caller reads an index"
     expect_match(direct$scan$unresolved[["renv"]], "unusable")
     expect_identical(.recovery_run_fixture(target, "ddIndependent"), "1.2.0")
   }
-  unlink(desc)
+  writeLines("Type: Project", desc)
   indirect <- renv3_populate(bad$project, ncpus = 1L, extra = c("ddNeedsRenv", "ddIndependent"))
   expect_identical(indirect$status, "partial")
   expect_identical(indirect$renv_pin$action, "blocked")
@@ -249,7 +250,7 @@ test_that("a worker solves shared dependencies before the caller reads an index"
   expect_identical(.recovery_run_fixture(target, "ddSuccess"), "1.2.0")
   expect_identical(.recovery_run_fixture(target, "ddIndependent"), "1.2.0")
   expect_identical(tools::md5sum(names(before)), before)
-  writeLines(c("Package: demo", "Version: 1.0", "Imports: renv"), desc)
+  writeLines(c("Type: Project", "Imports: renv"), desc)
   writeLines("malformed DCF", file.path(runtime, "DESCRIPTION"))
   invalid <- renv3_populate(bad$project, ncpus = 1L)
   expect_identical(invalid$status, "partial")
