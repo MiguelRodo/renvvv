@@ -115,7 +115,10 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   needs_plan <- inherits(desc, "error") || length(.project_remotes(desc))
   if (is.null(packages) && !needs_plan) {
     scan <- .discover_dependencies(project, dev = dev, extra = extra)
-    needs_plan <- length(scan$rejected) > 0L
+    # A transitive renv install must be rolled back in a disposable library.
+    needs_plan <- length(scan$rejected) > 0L ||
+      (discovery && file.exists(file.path(root, "activate.R")) &&
+       is.na(.pkg_installed_version("renv", library)) && any(scan$deps$Package != "renv"))
   }
   if (needs_plan) {
     # Native dependency resolution by name could select a public namesake
@@ -409,9 +412,11 @@ renvvv_init <- renv3_init
   bounded <- !is.na(deps$Require) & nzchar(deps$Require)
   invalid <- bounded & (!deps$Require %in% c(">=", "<=", "==", "!=", ">", "<") |
                           is.na(numeric_version(deps$Version, strict = FALSE)))
-  rejected <- unique(deps$Package[invalid])
+  rejected <- union(deps$Package[invalid], attr(deps, "rejected"))
   if (length(rejected)) {
-    deps <- deps[!deps$Package %in% rejected, , drop = FALSE]
+    # renv can include an attached operator in the package name.
+    packages <- sub("[<>=!].*$", "", deps$Package)
+    deps <- deps[!packages %in% rejected, , drop = FALSE]
     issue <- "Dependency discovery was incomplete. Invalid version requirement."
   }
   reason <- ifelse(is.na(deps$Type), basename(deps$Source), deps$Type)
@@ -438,8 +443,14 @@ renvvv_init <- renv3_init
   if (length(ignored)) deps <- deps[!deps$Package %in% ignored, , drop = FALSE]
   # A custom renv directory may expose the bootstrap's own imports to discovery.
   activate <- file.path(.project_renv_root(project), "activate.R")
-  if (!file.exists(activate)) return(deps)
-  deps[!deps$Source %in% normalizePath(activate, winslash = "/"), , drop = FALSE]
+  if (file.exists(activate)) {
+    deps <- deps[!deps$Source %in% normalizePath(activate, winslash = "/"), , drop = FALSE]
+  }
+  # renv may drop a malformed bound while retaining the bare package name.
+  declared <- .project_description_deps(desc, Sys.getenv("RENV_PROFILE"), dev)
+  rejected <- setdiff(attr(declared, "rejected"), ignored)
+  if (length(rejected)) attr(deps, "rejected") <- rejected
+  deps
 }
 
 .project_infrastructure_check <- function(project, upgrade = FALSE) {
