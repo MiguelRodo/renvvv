@@ -68,7 +68,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   if (snapshot) baseline <- .setup_lock_state(path)
   if (!file.exists(path) && !is.null(library)) stop("Initialisation requires the default project library.")
   if (!is.null(upgrade)) .upgrade_check(project)
-  recommended <- if (snapshot && is.null(library)) .snapshot_recommended() else character()
+  recommended <- if (is.null(library)) .snapshot_recommended() else character()
   target <- .provision_target_args(list(project = project, library = library))
   library <- target$library <- .provision_library(target$library)
   .strategy_start("Setting up the project", project, library, path,
@@ -182,8 +182,8 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
                                    prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
     }
   }
-  phases$verify <- .setup_verify(phases, library, requirements, evidence, snapshot,
-                                 snapshot && is.null(original) && dir.exists(file.path(library, "renv")),
+  phases$verify <- .setup_verify(phases, library, requirements, evidence,
+                                 is.null(original) && dir.exists(file.path(library, "renv")),
                                  recommended)
   if (!is.null(input)) input$Packages <- .policy_records(input$Packages, rules$restore)
   fidelity <- .setup_fidelity(input, phases, library)
@@ -289,7 +289,7 @@ renvvv_setup <- renv3_setup
   }, error = function(e) NULL, warning = function(w) NULL)
 }
 
-.setup_verify <- function(phases, library, requirements, evidence = NULL, snapshot = FALSE,
+.setup_verify <- function(phases, library, requirements, evidence = NULL,
                           include_renv = FALSE, recommended = character()) {
   start <- proc.time()[["elapsed"]]
   rows <- list()
@@ -312,7 +312,7 @@ renvvv_setup <- renv3_setup
   recommended <- intersect(recommended, base)
   selected <- intersect(recommended, names(phases$populate$scan$selected))
   packages <- union(packages, selected)
-  if (snapshot && length(packages)) {
+  if (length(packages)) {
     paths <- c(library, if (length(recommended)) .Library)
     transitive <- .recovery_dependents_of(paths, packages)
     packages <- union(packages, setdiff(transitive, c(setdiff(base, recommended), "renv")))
