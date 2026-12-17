@@ -1172,3 +1172,18 @@ test_that("real renv cache installs over an older target package", {
   )
   expect_identical(.libPaths(), old_libpaths)
 })
+
+test_that("explicit init follows only required dependencies of selected roots", {
+  sb <- .recovery_sandbox()
+  write <- function(pkg, fields) {
+    path <- file.path(sb$library, pkg)
+    dir.create(path)
+    writeLines(fields, file.path(path, "DESCRIPTION"))
+  }
+  write("good", c("Package: good", "Imports: needed"))
+  write("unrelated", "not a DCF line")
+  scope <- list(packages = "good", exclude = "needed")
+  expect_identical(.init_missing_deps(sb$library, scope), "needed")
+  write("needed", c("Package: needed", "Imports: deeper"))
+  expect_identical(.init_missing_deps(sb$library, scope), "deeper")
+})

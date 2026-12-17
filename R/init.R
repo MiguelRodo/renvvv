@@ -361,9 +361,8 @@ renvvv_init <- renv3_init
 .init_missing_deps <- function(library, rules = NULL) {
   installed <- list.files(library)
   installed <- installed[file.exists(file.path(library, installed, "DESCRIPTION"))]
-  edges <- setNames(lapply(file.path(library, installed), .recovery_dep_names), installed)
-  selected <- .restore_closure(.policy_roots(installed, rules), edges)
-  deps <- unique(unlist(edges[selected]))
+  roots <- .policy_roots(installed, rules)
+  deps <- .recovery_dependents_of(library, roots, include_missing = TRUE)
   base <- rownames(utils::installed.packages(lib.loc = .Library, priority = "base"))
   setdiff(deps, c(installed, base, getOption("renvvv.setup.recommended")))
 }
