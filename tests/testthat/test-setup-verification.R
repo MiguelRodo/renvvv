@@ -1,5 +1,6 @@
 test_that("setup reuses published probes only through read-only discovery", {
   skip_on_cran()
+  skip_if_not_installed("fs")
   skip_if_not(all(c("strict", "retry") %in% names(formals(renv::restore))))
   sb <- .recovery_sandbox()
   progress <- file.path(sb$root, "progress")
@@ -10,7 +11,12 @@ test_that("setup reuses published probes only through read-only discovery", {
   renv::lockfile_write(lock, file.path(sb$project, "renv.lock"))
   original <- .recovery_loadable
   calls <- character()
+  env <- c("PKG_CRAN_MIRROR", "RENV_CONFIG_PAK_ENABLED")
+  marker <- Sys.getenv(env, unset = NA_character_)
   testthat::local_mocked_bindings(.recovery_loadable = function(pkg, lib, script, ...) {
+    if (identical(lib, sb$library)) {
+      expect_identical(Sys.getenv(env, unset = NA_character_), marker)
+    }
     calls <<- c(calls, lib)
     original(pkg, lib, script, ...)
   })
@@ -33,6 +39,14 @@ test_that("setup reuses published probes only through read-only discovery", {
                    packages = names(lock$Packages))
   verify <- function(phases = run$phases) .setup_verify(phases, sb$library, requirements, evidence)
   expect_identical(verify(c(run$phases, list(update = list())))$reused, 0L)
+  nested <- file.path(sb$library, "dcDep", "extdata", "input")
+  dir.create(dirname(nested), recursive = TRUE)
+  writeLines("working", nested)
+  evidence$identity <- .setup_identity(sb$library, .recovery_base_packages())
+  expect_identical(verify()$reused, 2L)
+  writeLines("now broken", nested)
+  expect_identical(verify()$reused, 0L)
+  evidence$identity <- .setup_identity(sb$library, .recovery_base_packages())
   path <- file.path(sb$library, "dcDep", "DESCRIPTION")
   cat("RemoteSha: changed\n", file = path, append = TRUE)
   calls <- character()
@@ -41,4 +55,14 @@ test_that("setup reuses published probes only through read-only discovery", {
   evidence$identity <- .setup_identity(sb$library, .recovery_base_packages())
   writeLines('stop("broken")', file.path(sb$library, "dcDep", "R", "dcDep"))
   expect_true("dcRight" %in% names(verify()$unresolved))
+})
+
+test_that("a changed runtime context invalidates setup probes", {
+  previous <- Sys.getenv("RENVVV_VERIFY_PROBE", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENVVV_VERIFY_PROBE") else
+    Sys.setenv(RENVVV_VERIFY_PROBE = previous))
+  same <- .setup_context()
+  expect_true(same())
+  Sys.setenv(RENVVV_VERIFY_PROBE = tempfile())
+  expect_false(same())
 })

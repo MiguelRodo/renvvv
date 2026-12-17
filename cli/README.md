@@ -63,7 +63,8 @@ and all other checks pass, setup exits successfully.
 Setup reuses successful load checks from the last staged restore or
 population in the same call, including projects without a lock. Only checks
 on the published target qualify. Changes to package paths, descriptions or
-installed file metadata trigger fresh checks, as does an update. Project version and
+nested file metadata trigger fresh checks. A different working directory,
+environment, isolated worker or update also requires fresh checks. Project version and
 Git requirements still apply. JSON reports the number of checks reused in
 `phases.verify.reused` and final verification seconds in `phases.verify.elapsed`.
 For staged operations, `phases.restore.timings` and `phases.populate.timings`
