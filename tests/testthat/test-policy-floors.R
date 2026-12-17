@@ -15,7 +15,7 @@ test_that("offline repair follows shared, nested and newly discovered minima in 
   add("dcDep", "1.0")
   add("dcDep", "2.0")
   add("dcDep", "3.0")
-  add("dcLower", "2.0", "dcDep (>= 2.0)")
+  add("dcLower", "2.0", "dcDep (>= 2.0.0)")
   add("dcHigher", "2.0", "dcDep (> 2.0)")
   add("dcMid", "1.0")
   add("dcMid", "2.0", "dcDep (>= 2.0)")
@@ -52,5 +52,30 @@ test_that("offline repair follows shared, nested and newly discovered minima in 
     expect_true(all(nested$acquisition == "cache"))
     expect_identical(nested$records$dcDep$Version, "2.0")
   }
+  empty <- tempfile(tmpdir = sb$root)
+  dir.create(empty)
+  lock$Packages <- records("dcDep")
+  scan <- .restore_scan(sb$project, lock, empty, remotes = list(),
+                        discovered = list(deps = data.frame(Package = "dcLower", Require = "")))
+  expect_identical(scan$upgrades$dcDep$version, "2.0.0")
   expect_identical(probes, 0L)
+})
+
+test_that("a missing locked prerequisite receives its DESCRIPTION minimum", {
+  sb <- .recovery_sandbox()
+  lock <- list(R = list(Repositories = list(CRAN = .recovery_file_url(sb$root))),
+               Packages = list(dcDep = list(Package = "dcDep", Version = "1.0",
+                                            Source = "Repository", Repository = "CRAN")))
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcDep (>= 2.0)"),
+             file.path(sb$project, "DESCRIPTION"))
+  bound <- NULL
+  testthat::local_mocked_bindings(renvvv_restore = function(args_restore, ...) {
+    bound <<- attr(args_restore$lockfile, "renvvv.upgrades")$dcDep
+    TRUE
+  })
+  args <- list(project = sb$project, library = sb$library, lockfile = lock)
+  suppressWarnings(.populate_discover(args, .populate_requirements(sb$project, lock),
+                                      NULL, TRUE, FALSE, NULL, FALSE, backend = "native"))
+  expect_identical(bound$client, "DESCRIPTION")
+  expect_identical(bound$version, "2.0")
 })

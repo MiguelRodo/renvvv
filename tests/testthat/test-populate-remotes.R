@@ -73,6 +73,39 @@ test_that("named private Git dependencies are isolated from repository namesakes
     expect_match(rows$dcDep$reason, "package=owner")
     if (locked) expect_identical(tools::md5sum(path), before) else expect_false(file.exists(path))
   }
+
+  # Exercise publication separately. Discovery withholds a conflicting locked source.
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcProbe",
+               paste0("Remotes: dcProbe=git::", url, ":dcProbe@", sha)),
+             file.path(sb$project, "DESCRIPTION"))
+  lock$Packages <- fx$cases$policy$Packages["dcProbe"]
+  renv::lockfile_write(lock, path)
+  expect_identical(lock$Packages$dcProbe$Version, unname(desc["Version"]))
+  verify <- run$phases$verify
+  verify$packages_verified <- intersect(verify$packages_verified, "dcProbe")
+  verify$unresolved <- list()
+  fidelity <- .setup_fidelity(lock, list(verify = verify), sb$library)
+  expect_identical(fidelity$summary, "different")
+  repos <- c(CRAN = fx$repo)
+  published <- .setup_snapshot(sb$project, sb$library, path, .setup_lock_state(path),
+                               lock, verify, repos)
+  expect_true(published$written, info = published$reason)
+  saved <- renv::lockfile_read(path)$Packages$dcProbe
+  expect_true(.policy_git(saved))
+  expect_identical(saved$RemoteUrl, url)
+  expect_identical(saved$RemoteSubdir, "dcProbe")
+  expect_identical(saved$RemoteSha, sha)
+
+  before <- tools::md5sum(path)
+  for (snapshot in c(FALSE, TRUE)) {
+    again <- renv3_setup(sb$project, sb$library, snapshot = snapshot, repos = repos,
+                         prefer_binaries = FALSE)
+    expect_identical(again$environment_status, "complete")
+    expect_identical(again$snapshot_outcome, if (snapshot) "unchanged" else "skipped")
+    expect_identical(again$phases$restore$attempts, 0L)
+    expect_identical(tools::md5sum(path), before)
+    expect_identical(.recovery_run_fixture(sb$library, "dcProbe"), "private")
+  }
 })
 
 test_that("reading requirements does not try to resolve unlabelled remotes", {

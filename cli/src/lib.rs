@@ -856,6 +856,11 @@ fn summary(result: &Value) -> String {
             if result["library_context"] == "standalone_lock" {
                 lines.push("Checking the restore target. Ordinary R libraries are shown separately. Use --library DIR to check one.".into());
             }
+            if let Some(target) = result["restore_target"].as_str()
+                && result["libraries"][0].as_str() != Some(target)
+            {
+                lines.push(format!("Default restore target  {target}"));
+            }
             if let Some(comparison) = result["comparison"].as_str() {
                 lines.push(format!(
                     "Comparison  {comparison}  R {}  locked {}  source availability not checked",

@@ -339,10 +339,18 @@ lock-only restoration. Exact restore continues to follow the lock.
 
 ### Keeping development tools out of production
 
-With the development version, setup records verified development
-dependencies, extras and their required dependencies in the selected lock.
-A later plain restore requests every pin, even without `--dev` or `--extra`.
-Use separate profiles when production should have a smaller lock.
+In the development version, `renv3 setup --dev --extra languageserver`
+installs and verifies development dependencies and the language server.
+The default implicit snapshot records verified project dependencies from
+scripts such as `library(pkg)`, DESCRIPTION imports and their required
+dependencies. A personal tool and its dependencies stay out of the lock
+unless the project also needs them or they were already pinned.
+
+Setup follows the selected profile's renv settings. The explicit snapshot
+type uses DESCRIPTION, and `snapshot.dev` controls development dependencies
+independently of `--dev`. The `all` type can also record verified personal
+tools. A later plain restore requests every saved pin. For separate
+libraries and locks, use profiles.
 
 ```sh
 renv3 --profile prod setup
@@ -356,14 +364,9 @@ unchanged. In a fresh R session, select the same development profile with
 `Sys.setenv(RENV_PROFILE = "dev")` before calling
 `renvvv::renv3_setup(dev = TRUE, extra = "languageserver")`.
 
-For personal tools in the same library, run plain setup first to record
-the project, then run `renv3 populate --dev --extra languageserver`
-or `renvvv::renv3_populate(dev = TRUE, extra = "languageserver")`.
-Alternatively, `setup --no-snapshot` (`snapshot = FALSE` in R) skips the
-entire final write, including new project requirements. It still installs
-and verifies packages. An explicit renv upgrade can still change the pin.
-Neither approach removes existing pins. A tool required by the project
-remains a project dependency even if also requested as an extra.
+`setup --no-snapshot` (`snapshot = FALSE` in R) skips the entire final
+write, including new project requirements. Setup still installs and
+verifies packages. An explicit renv upgrade can still change the pin.
 
 ### Choosing dependencies without a lockfile
 

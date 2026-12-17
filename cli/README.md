@@ -211,12 +211,13 @@ and explicit snapshot type. A lockfile still requests every pin. Inspect
 `scan.selected` in JSON output (under `phases.populate` for setup) for the
 source of each discovery.
 
-Development setup records verified tools in the selected lock by default.
-Use `renv3 --profile dev setup --dev --extra languageserver` to keep them
-in the development profile. A later `renv3 --profile dev restore` requests
-them too. To record the usual project requirements and install personal
-tools separately, run plain setup followed by `renv3 populate --dev --extra
-languageserver`. The `--no-snapshot` flag skips the whole setup snapshot.
+In development builds, `--dev` and `--extra` control installation and
+verification. By default the implicit snapshot records verified project
+dependencies from code and DESCRIPTION plus their required dependencies.
+Tools requested only by these flags stay out of the lock. Existing pins
+remain eligible for restore. Setup follows the profile's renv snapshot
+type and `snapshot.dev` setting. The `all` type can include personal tools.
+The `--no-snapshot` flag skips the whole setup snapshot.
 See [profile and R examples](../README.md#keeping-development-tools-out-of-production).
 
 Only `populate` and `restore --relaxed` accept `--bioc RELEASE`. For
