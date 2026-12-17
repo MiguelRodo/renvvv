@@ -11,9 +11,11 @@ test_that("GitHub Enterprise port and subdirectory survive a same-version branch
   # Keep Git's actual --get-url check. Serve only the expected lookup locally.
   ls_remote <- .update_ls_remote
   lookups <- 0L
+  offline <- FALSE
   testthat::local_mocked_bindings(.update_ls_remote = function(git, args, config = NULL) {
     if (identical(args[1L], shQuote(paste0(base, "/org/dcRemote.git")))) {
       lookups <<- lookups + 1L
+      if (offline) return(NULL)
       args[1L] <- shQuote(remote$url)
     }
     ls_remote(git, args, config)
@@ -40,6 +42,10 @@ test_that("GitHub Enterprise port and subdirectory survive a same-version branch
   download <- function(url, destfile, ...) {
     requests <<- c(requests, url)
     prefix <- paste0(base, "/repos/org/dcRemote/")
+    if (identical(url, sub("/$", "", prefix))) {
+      writeLines('{"default_branch":"main"}', destfile)
+      return(0L)
+    }
     stopifnot(startsWith(url, prefix))
     endpoint <- substring(url, nchar(prefix) + 1L)
     refs <- c("main", "refs/heads/main", sha, substr(sha, 1, 8))
@@ -68,7 +74,29 @@ test_that("GitHub Enterprise port and subdirectory survive a same-version branch
   result <- run()
   expect_identical(result$packages[[1L]]$outcome, "installed", info = paste(requests, collapse = " "))
   check("A")
+  head_run <- function(pin = remote$first) {
+    lock$Packages$dcRemote$RemoteRef <- "HEAD"
+    lock$Packages$dcRemote$RemoteSha <- pin
+    renv3_update(backend = "native", prefer_binaries = FALSE, details = TRUE,
+      args_update = list(project = sb$project, library = sb$library, lockfile = lock))
+  }
+  expect_true(.recovery_cleanup(file.path(sb$library, rec$Package)))
+  expect_identical(head_run(strrep("0", 40))$packages[[1L]]$outcome, "held_back")
+  expect_false(dir.exists(file.path(sb$library, rec$Package)))
+  expect_identical(head_run()$packages[[1L]]$outcome, "installed")
+  expect_true(paste0(base, "/repos/org/dcRemote") %in% requests)
+  desc <- file.path(sb$library, rec$Package, "DESCRIPTION")
+  expect_identical(as.list(read.dcf(desc)[1L, ])$RemoteRef, "main")
+  expect_identical(head_run()$packages[[1L]]$outcome, "already_current")
+  check("A")
+  requests <- character()
+  offline <- TRUE
+  expect_identical(head_run()$packages[[1L]]$outcome, "held_back")
+  expect_length(requests, 0L)
+  offline <- FALSE
   next_sha <- remote$advance()
+  expect_identical(head_run()$packages[[1L]]$outcome, "held_back")
+  expect_length(requests, 0L)
   expect_false(.update_source_matches(file.path(sb$library, rec$Package), rec, NULL))
   expect_identical(run()$packages[[1L]]$outcome, "held_back")
   check("A")
@@ -87,6 +115,7 @@ test_that("GitHub Enterprise port and subdirectory survive a same-version branch
   bare <- file.path(dirname(root), "dcRemote.git")
   expect_identical(system2("git", c("-C", shQuote(bare), "tag", "main", sha)), 0L)
   expect_identical(run()$packages[[1L]]$outcome, "held_back")
+  expect_identical(head_run(sha)$packages[[1L]]$outcome, "held_back")
   expect_length(requests, 0L)
   check("B")
 

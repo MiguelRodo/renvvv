@@ -186,7 +186,7 @@
   identical(.update_git_tip(record), sha)
 }
 
-.update_git_tip <- function(record) {
+.update_git_tip <- function(record, branch_only = FALSE) {
   ref <- record$RemoteRef
   git <- Sys.which("git")
   if (!nzchar(git)) return(NULL)
@@ -222,6 +222,7 @@
   if (anyDuplicated(refs)) return(NULL)
   sha <- substr(lines, 1L, 40L)
   if (identical(refs, head)) return(sha)
+  if (branch_only) return(NULL)
   # An annotated tag's own object ID is distinct from the commit it points to.
   target <- if (identical(refs, tag)) sha else if (setequal(refs, c(tag, peeled))) sha[refs == peeled]
   if (identical(target, record$RemoteSha)) target
@@ -240,6 +241,14 @@
     d <- as.list(read.dcf(path)[1L, ])
     if (!.update_github_record_matches(record, d, installed = TRUE) || !is.null(d$RemoteUrl)) {
       return("installed GitHub location or ref does not match the lock")
+    }
+    # Native update queries the installed branch, even when the lock says HEAD.
+    if (identical(record$RemoteRef, "HEAD") && !identical(d$RemoteRef, "HEAD")) {
+      record$RemoteRef <- d$RemoteRef
+      if (!identical(.update_git_tip(record, branch_only = TRUE), record$RemoteSha)) {
+        return("cannot verify the installed default branch at the locked commit")
+      }
+      return(NULL)
     }
   }
   if (grepl("^refs/", record$RemoteRef) && !grepl("^refs/(heads|tags)/.", record$RemoteRef)) {
@@ -261,5 +270,6 @@
   on.exit(options(old))
   if (!identical(renv::config$github.host(), record$RemoteHost)) return(NULL)
   spec <- sub("^github@[^:]+:[0-9]+::", "", spec)
-  .remote_record(project, spec, record$Package)
+  # Let renv resolve the default branch. The caller checks its full commit.
+  .remote_record(project, sub("@HEAD$", "", spec), record$Package)
 }
