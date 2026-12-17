@@ -400,11 +400,13 @@ renvvv_provision <- renv3_provision
   }
   result <- tryCatch(.provision_keep_renv(library, pin, {
     fun <- get(paste0("renvvv_", operation))
-    do.call(fun, args)
+    # The pin guard may signal during on.exit, after the install completed.
+    attempt <- do.call(fun, args)
   }), renvvv_pin_rollback = function(e) {
     # Only disposable discovery may retry natively after a successful rollback.
     if (!discovery) stop(e)
-    NULL
+    attempt$pin_rollback <- TRUE
+    attempt
   })
   invisible(list(engine = engine, result = result))
 }

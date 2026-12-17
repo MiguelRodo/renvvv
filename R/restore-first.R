@@ -34,3 +34,23 @@
     !.policy_git(record) && is.null(record$Path) && is.null(record$RemoteUrl) &&
     !length(.policy_archive_fields(record))
 }
+
+# Keep the strongest floor for selection and each requesting client for
+# publication, even if a different client introduced the strongest floor.
+.upgrade_requests <- function(bound) {
+  if (is.null(bound)) return(list())
+  if (!is.null(bound$requests)) return(bound$requests)
+  stats::setNames(list(bound), bound$client)
+}
+
+.upgrade_bound <- function(bound, request) {
+  requests <- .upgrade_requests(bound)
+  requests[[request$client]] <- request
+  cmp <- if (is.null(bound)) 1L else utils::compareVersion(request$version, bound$version)
+  if (cmp > 0L || (cmp == 0L && request$operator == ">" && bound$operator == ">=")) {
+    request$constraints <- bound$constraints
+    bound <- request
+  }
+  bound$requests <- requests
+  bound
+}

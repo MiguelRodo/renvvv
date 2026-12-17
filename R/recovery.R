@@ -165,10 +165,15 @@
   fields <- .dependency_entries(fields)
   entries <- trimws(unlist(strsplit(fields[!is.na(fields)], ",", fixed = TRUE)))
   entries <- entries[nzchar(entries)]
-  utils::strcapture(
+  parsed <- utils::strcapture(
     "^([A-Za-z](?:[A-Za-z0-9.]*[A-Za-z0-9])?)([[:space:]]*\\([[:space:]]*(>=|<=|==|!=|>|<)[[:space:]]*([0-9]+(?:[.-][0-9]+)*)[[:space:]]*\\))?$",
     entries, list(package = "", condition = "", operator = "", version = ""), perl = TRUE
   )
+  if (anyNA(parsed$package)) {
+    bad <- sub("[[:space:](<>=!].*$", "", entries[is.na(parsed$package)])
+    attr(parsed, "rejected") <- bad[grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", bad)]
+  }
+  parsed
 }
 
 # Hard-dependency compatibility: TRUE, FALSE (a known version/absence conflict)
@@ -1215,10 +1220,11 @@
     # split into a separate batch. Independent successes can still commit.
     repeat {
       withheld <- Filter(function(pkg) {
-        bound <- policy$upgrades[[pkg]]
-        !identical(bound$client, "DESCRIPTION") &&
-          (!bound$client %in% candidates ||
-           !identical(records[[bound$client]]$Version, bound$candidate))
+        !any(vapply(.upgrade_requests(policy$upgrades[[pkg]]), function(request) {
+          identical(request$client, "DESCRIPTION") ||
+            (request$client %in% candidates &&
+             identical(records[[request$client]]$Version, request$candidate))
+        }, FALSE))
       }, intersect(candidates, names(policy$upgrades)))
       if (!length(withheld)) break
       candidates <- Filter(function(pkg) !any(closure(pkg) %in% withheld), candidates)
@@ -1250,8 +1256,9 @@
           why <- if (length(broken)) paste("would break", paste(broken, collapse = ", ")) else
             "not verified in the target library"
           for (pkg in intersect(replacing, names(policy$upgrades))) {
-            client <- policy$upgrades[[pkg]]$client
-            blocked_upgrades[[client]] <<- list(package = pkg, reason = why)
+            for (client in names(.upgrade_requests(policy$upgrades[[pkg]]))) {
+              blocked_upgrades[[client]] <<- list(package = pkg, reason = why)
+            }
           }
           cli::cli_alert_warning("Rolled back replacement of {.pkg {replacing}}: {why}")
           FALSE
@@ -1374,8 +1381,8 @@
 
   preexisting <- if (!prewarm) packages[!.recovery_absent(file.path(library, packages))]
   eligible <- if (replace) preexisting else {
-    intersect(preexisting, intersect(names(policy$upgrades),
-                                    names(attr(lock, "renvvv.upgrades", exact = TRUE))))
+    requested <- names(attr(lock, "renvvv.upgrades", exact = TRUE))
+    intersect(preexisting, intersect(names(policy$upgrades), closure(requested)))
   }
   # Never replace an installed entry with its own temporary link. Verify
   # these packages once in the final library, after dependency repairs.
@@ -2314,8 +2321,7 @@ renvvv_prewarm <- renv3_prewarm
       if (length(call_args$include) && !batch %in% call_args$include) return(invisible())
       call_args$include <- batch
       record <- lockfile_packages[[batch]]
-      if (.update_enterprise(record) &&
-          (grepl(":", record$RemoteHost) || !identical(record$RemoteRef, "HEAD"))) {
+      if (.update_enterprise(record)) {
         resolved <- .update_enterprise_record(record, args$project)
         if (is.null(resolved) || !.update_github_record_matches(record, resolved)) {
           held[[batch]] <<- "cannot verify the GitHub host, package or ref"

@@ -53,3 +53,23 @@ test_that("keyed requirements survive a real renv lockfile read", {
   expect_setequal(.deps_from_requirements_pkg(lock$Packages$A), c("foo", "bar"))
   expect_setequal(as.character(.restore_subset(lock, "A", character())$dependencies), c("foo", "bar"))
 })
+
+test_that("discovery cannot drop a malformed project bound and install the bare name", {
+  sb <- .recovery_sandbox()
+  lock <- list(R = list(Repositories = list(CRAN = .recovery_file_url(sb$root))), Packages = list())
+  testthat::local_mocked_bindings(.scan_cached = function(pkg, ...) {
+    expect_identical(pkg, "bar")
+    list(desc = list(Package = pkg, Version = "1.0"), repo = "CRAN")
+  })
+  for (imports in c("foo (bad), bar", "foo>=1.0, bar")) {
+    writeLines(c("Package: Example", "Version: 1.0", paste("Imports:", imports),
+                 "Suggests: baz (bad)"), file.path(sb$project, "DESCRIPTION"))
+    scan <- .restore_scan(sb$project, lock, sb$library)
+    expect_identical(names(scan$records), "bar")
+    expect_match(scan$unresolved[["foo"]], "Invalid version requirement")
+    expect_false("baz" %in% names(scan$unresolved))
+  }
+  if ("dev" %in% names(formals(renv::dependencies))) {
+    expect_setequal(.discover_dependencies(sb$project, dev = TRUE)$rejected, c("foo", "baz"))
+  }
+})

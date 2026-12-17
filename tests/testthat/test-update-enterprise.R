@@ -13,6 +13,10 @@ test_that("GitHub Enterprise port and subdirectory survive a same-version branch
   lookups <- 0L
   offline <- FALSE
   testthat::local_mocked_bindings(.update_ls_remote = function(git, args, config = NULL) {
+    if (identical(args[1L], "--symref") && identical(args[2L], shQuote(paste0(base, "/org/dcRemote.git")))) {
+      if (offline) return(NULL)
+      args[2L] <- shQuote(remote$url)
+    }
     if (identical(args[1L], shQuote(paste0(base, "/org/dcRemote.git")))) {
       lookups <<- lookups + 1L
       if (offline) return(NULL)
@@ -140,6 +144,15 @@ test_that("GitHub Enterprise port and subdirectory survive a same-version branch
     renv3_update(backend = "native", details = TRUE, prefer_binaries = FALSE,
       args_update = list(project = sb$project, library = missing, lockfile = lock))
   }
+  for (private in c("fixture.invalid", host)) {
+    lock$Packages$dcRemote$RemoteHost <- private
+    offline <- TRUE
+    result <- run_missing("HEAD")
+    expect_identical(result$packages[[1L]]$outcome, "held_back")
+    expect_length(result$attempt_log, 0L)
+    expect_length(requests, 0L)
+  }
+  offline <- FALSE
   expect_identical(run_missing("refs/tags/v1")$packages[[1L]]$outcome, "held_back")
   expect_length(requests, 0L)
   expect_identical(run_missing("refs/tags/absent")$packages[[1L]]$outcome, "held_back")
@@ -200,6 +213,9 @@ test_that("private Git verification overrides a scoped redirect policy and keeps
     policy <- system2(git, c("-c", "http.https://mixed.invalid/org/.followRedirects=true",
       config, "config", "--get-urlmatch", "http.followRedirects", shQuote(url)), stdout = TRUE)
     expect_identical(policy, "false")
+    if (identical(args[1L], "--symref")) {
+      return(c("ref: refs/heads/main\tHEAD", paste(rec$RemoteSha, "HEAD", sep = "\t")))
+    }
     paste(rec$RemoteSha, "refs/heads/main", sep = "\t")
   })
   expect_null(.update_enterprise_reason(rec, tempfile()))
