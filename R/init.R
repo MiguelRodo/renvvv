@@ -152,6 +152,12 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     base <- rownames(utils::installed.packages(priority = "base"))
     packages <- setdiff(unique(deps$Package), c("renv", base))
     bounds <- .init_bounds(deps, lockfile, dev)
+    bundled <- intersect(packages, getOption("renvvv.setup.recommended"))
+    satisfied <- Filter(function(pkg) {
+      .recovery_absent(file.path(library, pkg)) &&
+        .init_satisfies(.pkg_installed_version(pkg, .Library), bounds[[pkg]])
+    }, bundled)
+    packages <- setdiff(packages, satisfied)
     retained <- packages[vapply(packages, function(pkg) {
       .init_satisfies(.pkg_installed_version(pkg, library), bounds[[pkg]])
     }, logical(1))]
@@ -321,13 +327,13 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
 renvvv_init <- renv3_init
 
 # Hard dependencies of the packages in `library` that it does not contain,
-# other than base packages (recommended ones are installed, as renv does).
+# except base packages and recommendations provided by setup.
 .init_missing_deps <- function(library) {
   installed <- list.files(library)
   installed <- installed[file.exists(file.path(library, installed, "DESCRIPTION"))]
   deps <- unique(unlist(lapply(file.path(library, installed), .recovery_dep_names)))
   base <- rownames(utils::installed.packages(lib.loc = .Library, priority = "base"))
-  setdiff(deps, c(installed, base))
+  setdiff(deps, c(installed, base, getOption("renvvv.setup.recommended")))
 }
 
 # Combine the results of successive installations into one.
@@ -405,10 +411,13 @@ renvvv_init <- renv3_init
   deps
 }
 
+.valid_dependency_name <- function(x) {
+  !is.na(x) & grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", x)
+}
+
 .check_discovery <- function(dev, extra, scan = TRUE) {
   if (!is.logical(dev) || length(dev) != 1L || is.na(dev)) stop("dev must be TRUE or FALSE.")
-  if (!is.character(extra) || anyNA(extra) ||
-      any(!grepl("^[A-Za-z]([A-Za-z0-9.]*[A-Za-z0-9])?$", extra))) {
+  if (!is.character(extra) || !all(.valid_dependency_name(extra))) {
     stop("extra must contain plain package names.")
   }
   if (!scan && (dev || length(extra))) stop("dev and extra require dependency discovery.")
@@ -431,10 +440,16 @@ renvvv_init <- renv3_init
   bounded <- !is.na(deps$Require) & nzchar(deps$Require)
   invalid <- bounded & (!deps$Require %in% c(">=", "<=", "==", "!=", ">", "<") |
                           is.na(numeric_version(deps$Version, strict = FALSE)))
-  rejected <- unique(deps$Package[invalid])
-  if (length(rejected)) {
-    deps <- deps[!deps$Package %in% rejected, , drop = FALSE]
-    issue <- "Dependency discovery was incomplete. Invalid version requirement."
+  # renv can include an attached operator in the package name.
+  packages <- sub("[<>=!].*$", "", deps$Package)
+  valid <- .valid_dependency_name(packages)
+  rejected <- union(packages[valid & (invalid | packages != deps$Package)], attr(deps, "rejected"))
+  if (length(rejected) || any(!valid)) {
+    deps <- deps[valid & !packages %in% rejected, , drop = FALSE]
+    # Invalid names can contain paths or credentials. Report only their count.
+    issue <- paste0("Dependency discovery was incomplete.",
+                    if (length(rejected)) " Invalid version requirement.",
+                    if (any(!valid)) paste0(" Invalid package names rejected: ", sum(!valid), "."))
   }
   reason <- ifelse(is.na(deps$Type), basename(deps$Source), deps$Type)
   selected <- lapply(split(reason, deps$Package), unique)
@@ -460,8 +475,14 @@ renvvv_init <- renv3_init
   if (length(ignored)) deps <- deps[!deps$Package %in% ignored, , drop = FALSE]
   # A custom renv directory may expose the bootstrap's own imports to discovery.
   activate <- file.path(.project_renv_root(project), "activate.R")
-  if (!file.exists(activate)) return(deps)
-  deps[!deps$Source %in% normalizePath(activate, winslash = "/"), , drop = FALSE]
+  if (file.exists(activate)) {
+    deps <- deps[!deps$Source %in% normalizePath(activate, winslash = "/"), , drop = FALSE]
+  }
+  # renv may drop a malformed bound while retaining the bare package name.
+  declared <- .project_description_deps(desc, Sys.getenv("RENV_PROFILE"), dev)
+  rejected <- setdiff(attr(declared, "rejected"), ignored)
+  if (length(rejected)) attr(deps, "rejected") <- rejected
+  deps
 }
 
 .project_infrastructure_check <- function(project, upgrade = FALSE) {
@@ -470,7 +491,10 @@ renvvv_init <- renv3_init
   files <- c(file.path(project, c(".Rprofile", ".Rbuildignore")),
              file.path(root, c("profile", "activate.R", ".gitignore")),
              settings, file.path(dirname(settings), ".gitignore"))
-  if (upgrade) files <- c(files, renv::paths$lockfile(project = project))
+  if (upgrade) {
+    lock <- renv::paths$lockfile(project = project)
+    files <- c(files, gsub("/([.]/)+", "/", lock))
+  }
   if (any(dir.exists(files))) stop("Expected project infrastructure files.")
   library <- renv::paths$library(project = project)
   paths <- c(files, if (upgrade || startsWith(library, paste0(project, "/"))) library)

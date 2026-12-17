@@ -81,7 +81,12 @@ test_that("population privately copies the exact cached renv pin for a runtime d
     expect_identical(added$renv_pin$action, "copied")
     expect_identical(added$renv_pin$dependents, "pinClient")
     expect_identical(.recovery_run_fixture(target, "pinClient"), pin$Version)
-    expect_identical(tools::md5sum(c(path, desc)), before)
+    if (setup) {
+      records <- renv::lockfile_read(path)$Packages
+      expect_identical(records$renv, scanned$Packages$renv)
+      expect_identical(records$pinClient$Version, "1.0.0")
+      expect_identical(tools::md5sum(desc), before[desc])
+    } else expect_identical(tools::md5sum(c(path, desc)), before)
   }
   lock$Packages$renv$RemoteSha <- strrep("c", 40L)
   expect_identical(.populate_renv(lock, sb$library, sb$project)$action, "blocked")

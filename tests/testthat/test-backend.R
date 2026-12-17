@@ -692,7 +692,7 @@ test_that("automatic unlocked setup uses a warm cache without bootstrap", {
   run <- renv3_setup(sb$project, prefer_binaries = FALSE)
   expect_identical(run$status, "complete")
   expect_identical(.recovery_run_fixture(run$library, "dcABefore"), "1.0.0")
-  expect_false(file.exists(run$lockfile))
+  expect_true(file.exists(run$lockfile))
 })
 
 test_that("automatic updates recheck the target renv pin and cache settings", {

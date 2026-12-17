@@ -3,7 +3,7 @@
 \name{renv3_setup}
 \alias{renv3_setup}
 \alias{renvvv_setup}
-\title{Set up a development project without taking a snapshot}
+\title{Set up a development project and snapshot verified packages}
 \usage{
 renv3_setup(
   project = getwd(),
@@ -15,7 +15,8 @@ renv3_setup(
   prefer_binaries = TRUE,
   ncpus = NULL,
   dev = FALSE,
-  extra = character()
+  extra = character(),
+  snapshot = TRUE
 )
 }
 \arguments{
@@ -26,10 +27,9 @@ and upgrading use the project's default library.}
 
 \item{upgrade}{Leave the project pin alone by default. Use \code{TRUE} or
 \code{"stable"} for the latest released renv, \code{"main"} for rstudio/renv on
-GitHub, or a release version. Only this step may change the lockfile.}
+GitHub, or a release version. Only this step may change an existing renv pin.}
 
-\item{update}{If \code{TRUE}, run \code{\link[=renv3_update]{renv3_update()}} after population. No automatic
-snapshot is taken, so installed versions can differ from the lockfile.}
+\item{update}{If \code{TRUE}, run \code{\link[=renv3_update]{renv3_update()}} after population.}
 
 \item{repos}{Optional named repositories for initialisation, upgrade and
 update. Restoration uses the project's recorded origins.}
@@ -52,6 +52,11 @@ otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 
 \item{extra}{Additional package names to request during discovery, for
 example helpers loaded dynamically. Project exclusions still apply.}
+
+\item{snapshot}{Write verified packages to the selected lockfile by default.
+Preserve unresolved records and report outstanding requirements even
+when a partial setup writes a lockfile. A partial result does not
+guarantee a reproducible restore. Set to \code{FALSE} to skip this step.}
 }
 \value{
 Invisibly, the overall status, selected paths, named \code{phases} and
@@ -59,7 +64,10 @@ effective backends. Check \code{phases$verify} for outstanding requirements.
 If an update resolves the only version shortfall, the population phase
 retains that history and setup can finish with status \code{"complete"}.
 A substitution leaves the restore phase and overall result partial.
-With \code{details = FALSE}, invisibly returns \code{TRUE} after the attempt.
+\code{snapshot} indicates that verified records were written or already
+current. See \code{phases$snapshot} for the write flag and reason.
+With \code{details = FALSE}, returns invisible \code{TRUE} after the attempt
+and raises an error if snapshot publication fails.
 }
 \description{
 Initialise a new project if needed, optionally upgrade its renv pin,

@@ -439,7 +439,10 @@ renvvv_unify <- renv3_unify
 .unify_read_snapshot <- function(project, library, repos, path) {
   renv::snapshot(project = project, library = library, lockfile = path, repos = repos,
                  packages = .unify_installed(library), force = FALSE, prompt = FALSE)
-  snapshot <- renv::lockfile_read(path)
+  .snapshot_origins(renv::lockfile_read(path), library)
+}
+
+.snapshot_origins <- function(snapshot, library, system = character()) {
   repositories <- unlist(snapshot$R$Repositories)
   caches <- renv::paths$cache()
   cache_prefixes <- paste0(normalizePath(caches[dir.exists(caches)], winslash = "/"), "/",
@@ -449,7 +452,7 @@ renvvv_unify <- renv3_unify
   # renv's install metadata, before exporting the lockfile.
   for (pkg in names(snapshot$Packages)) {
     record <- snapshot$Packages[[pkg]]
-    package_path <- file.path(library, pkg)
+    package_path <- file.path(if (pkg %in% system) .Library else library, pkg)
     # Newer renv snapshot formats omit the Hash for ordinary repository
     # records. A cache link provides the hash of the actual installed build.
     real <- .recovery_link_target(package_path)
