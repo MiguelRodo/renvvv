@@ -26,6 +26,41 @@ fn command() -> Command {
         .value_name("PACKAGE")
         .num_args(1..)
         .value_parser(NonEmptyStringValueParser::new());
+    let rules = || {
+        let repeated = |name, help| option(name, help).global(false).action(ArgAction::Append);
+        [
+            repeated("roots", "Select package roots (repeatable)")
+                .long("packages")
+                .value_name("PACKAGE")
+                .value_delimiter(',')
+                .num_args(1..),
+            repeated(
+                "exclude",
+                "Omit a root unless needed as a dependency (repeatable)",
+            )
+            .value_name("PACKAGE")
+            .value_delimiter(','),
+            repeated(
+                "skip",
+                "Protect a package even as a dependency (repeatable)",
+            )
+            .value_name("PACKAGE")
+            .value_delimiter(','),
+            repeated(
+                "limit",
+                "Cap movement at exact, patch, minor or major (repeatable)",
+            )
+            .value_name("[PACKAGE=]LIMIT"),
+            repeated(
+                "pin",
+                "Require a version or the original lock record (repeatable)",
+            )
+            .value_name("PACKAGE=VERSION|exact"),
+            option("policy", "Read one-off rules from a JSON file")
+                .global(false)
+                .value_name("FILE"),
+        ]
+    };
     let backend = Arg::new("backend")
         .long("backend")
         .value_parser(["native", "auto", "pak"])
@@ -76,19 +111,19 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("snapshot")
+                .args(rules())
                 .arg(library.clone())
                 .about("Snapshot installed packages into the project lockfile")
-                .arg(packages.clone()),
+                .arg(packages.clone().conflicts_with("roots")),
         )
         .subcommand(
             Command::new("restore")
+                .args(rules())
                 .arg(library.clone())
                 .about("Try exact pins first, then repair unresolved packages and their required prerequisites")
                 .after_help("Plain restore honors RENVVV_RESTORE_POLICY (default exact_then_newer).")
                 .arg(repo.clone().conflicts_with_all(["relaxed", "update"]))
-                .arg(packages.clone().conflicts_with_all(["relaxed", "update"]).help("Restore only these roots and their locked dependencies"))
-                .arg(option("exclude", "Omit a root unless required as a dependency (repeatable)")
-                    .global(false).action(ArgAction::Append).requires("packages"))
+                .arg(packages.clone().conflicts_with("roots").help("Restore only these roots and their dependencies"))
                 .arg(Arg::new("git-source")
                     .long("git-source")
                     .value_name("PACKAGE=PATH")
@@ -105,14 +140,16 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("install")
+                .args(rules())
                 .arg(library.clone())
                 .about("Install requested packages")
-                .arg(packages.clone().required(true))
+                .arg(packages.clone().required_unless_present("roots").conflicts_with("roots"))
                 .arg(backend.clone())
                 .arg(repo.clone()),
         )
         .subcommand(
             Command::new("populate")
+                .args(rules())
                 .arg(dev.clone())
                 .arg(extra.clone())
                 .arg(bioc)
@@ -121,6 +158,7 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("update")
+                .args(rules())
                 .arg(library.clone())
                 .about("Update project packages")
                 .arg(clap::arg!(--check "Review repository candidates without installing packages"))
@@ -134,6 +172,7 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("init")
+                .args(rules())
                 .about("Initialize the project")
                 .arg(clap::arg!(--snapshot "Also snapshot the project")),
         )
@@ -155,6 +194,7 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("setup")
+                .args(rules())
                 .arg(dev)
                 .arg(extra)
                 .about("Initialize, restore, populate and snapshot verified packages even on partial success")
@@ -307,11 +347,41 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
         data["check"] = json!(true);
     }
     let leaf = cmd.subcommand().map_or(cmd, |(_, sub)| sub);
-    if let Ok(Some(packages)) = leaf.try_get_many::<String>("packages") {
-        data["packages"] = json!(packages.collect::<Vec<_>>());
+    for key in ["packages", "roots", "exclude", "skip"] {
+        if let Ok(Some(values)) = leaf.try_get_many::<String>(key) {
+            let field = if key == "roots" { "packages" } else { key };
+            data[field] = json!(values.collect::<Vec<_>>());
+        }
     }
-    if let Ok(Some(exclude)) = leaf.try_get_many::<String>("exclude") {
-        data["exclude"] = json!(exclude.collect::<Vec<_>>());
+    if let Ok(Some(path)) = cmd.try_get_one("policy") {
+        data["policy"] = json!(absolute(path)?);
+    }
+    for (key, field) in [("limit", "limits"), ("pin", "pins")] {
+        if let Ok(Some(values)) = cmd.try_get_many::<String>(key) {
+            let mut rules = serde_json::Map::new();
+            for value in values {
+                if let Some((pkg, bound)) = value.split_once('=') {
+                    if pkg.is_empty() || bound.is_empty() || rules.contains_key(pkg) {
+                        return Err("Expected a unique package and nonempty value for each rule.");
+                    }
+                    let rule = match (key, bound) {
+                        ("limit", _) => json!(bound),
+                        ("pin", "exact") => json!({"exact": true}),
+                        _ => json!({"version": bound}),
+                    };
+                    rules.insert(pkg.to_owned(), rule);
+                } else if key == "limit" && data["limit"].is_null() {
+                    data["limit"] = json!(value);
+                } else {
+                    return Err(
+                        "Expected at most one global limit and PACKAGE=VALUE for other rules.",
+                    );
+                }
+            }
+            if !rules.is_empty() {
+                data[field] = Value::Object(rules);
+            }
+        }
     }
     Ok(data)
 }
@@ -871,6 +941,49 @@ mod tests {
     }
 
     #[test]
+    fn package_rules_are_shared_by_provisioning_commands() {
+        for cmd in [
+            "restore", "install", "update", "populate", "setup", "snapshot", "init",
+        ] {
+            let req = parse(&[
+                cmd,
+                "--packages",
+                "a,b",
+                "--exclude",
+                "b",
+                "--skip",
+                "c",
+                "--limit",
+                "minor",
+                "--limit",
+                "a=patch",
+                "--pin",
+                "a=1.2",
+                "--pin",
+                "c=exact",
+                "--policy",
+                "rules.json",
+            ])
+            .unwrap();
+            assert_eq!(req["packages"], json!(["a", "b"]));
+            assert_eq!(req["exclude"], json!(["b"]));
+            assert_eq!(req["skip"], json!(["c"]));
+            assert_eq!(req["limit"], "minor");
+            assert_eq!(req["limits"], json!({"a":"patch"}));
+            assert_eq!(
+                req["pins"],
+                json!({"a":{"version":"1.2"},"c":{"exact":true}})
+            );
+            assert!(path::Path::new(req["policy"].as_str().unwrap()).is_absolute());
+        }
+        assert!(parse(&["install", "a", "--packages", "b"]).is_err());
+        assert!(parse(&["snapshot", "--pin", "x"]).is_err());
+        assert!(parse(&["restore", "--pin", "a=1.0", "--pin", "a=2.0"]).is_err());
+        assert!(parse(&["restore", "--limit", "minor", "--limit", "major"]).is_err());
+        assert!(parse(&["prewarm", "--skip", "a"]).is_err());
+    }
+
+    #[test]
     fn git_checkout_remains_relative_to_the_selected_project() {
         let request =
             parse(&["restore", "--exact", "--git-source", "pkg=vendor/checkout"]).unwrap();
@@ -1019,9 +1132,18 @@ mod tests {
         let subset = parse(&["restore", "--exact", "a", "b", "--exclude", "b"]).unwrap();
         assert_eq!(subset["packages"], json!(["a", "b"]));
         assert_eq!(subset["exclude"], json!(["b"]));
-        assert!(parse(&["restore", "--relaxed", "a"]).is_err());
-        assert!(parse(&["restore", "--update", "a"]).is_err());
-        assert!(parse(&["restore", "--exclude", "a"]).is_err());
+        assert_eq!(
+            parse(&["restore", "--relaxed", "a"]).unwrap()["packages"],
+            json!(["a"])
+        );
+        assert_eq!(
+            parse(&["restore", "--update", "a"]).unwrap()["packages"],
+            json!(["a"])
+        );
+        assert_eq!(
+            parse(&["restore", "--exclude", "a"]).unwrap()["exclude"],
+            json!(["a"])
+        );
         assert!(parse(&["restore", ""]).is_err());
         assert!(parse(&["restore", "--exact", "--relaxed"]).is_err());
         assert!(parse(&["restore", "--exact", "--update"]).is_err());

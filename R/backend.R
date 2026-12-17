@@ -234,6 +234,14 @@
     if (discovery && backend == "auto") .strategy("Skipping isolated renv because ", reason, ".")
     return(NULL)
   }
+  # The CLI hides its tool library during native provisioning. Expose it
+  # only while launching the isolated worker, including its eligibility checks.
+  tools <- getOption("renvvv.cli.tools")
+  if (length(tools)) {
+    ambient <- .libPaths()
+    on.exit(.libPaths(ambient), add = TRUE)
+    .libPaths(c(tools, ambient))
+  }
   explicit <- backend == "pak"
   give_up <- function(reason, explanation = reason) {
     .strategy("Skipping isolated renv because ", explanation, ".")

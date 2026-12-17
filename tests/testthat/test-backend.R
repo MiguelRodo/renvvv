@@ -82,7 +82,9 @@ test_that("automatic tools are scoped to the operation, including errors", {
   skip_if_not_installed("fs")
   skip_if_not_installed("jsonlite")
   sb <- .recovery_sandbox()
-  old <- options(renvvv.provision_renv = NULL, renv.config.pak.enabled = NULL, renv.consent = NULL)
+  ambient <- .libPaths()
+  old <- options(renvvv.provision_renv = NULL, renv.config.pak.enabled = NULL, renv.consent = NULL,
+                 renvvv.cli.tools = sb$library)
   on.exit(options(old), add = TRUE)
   previous <- Sys.getenv("RENVVV_PROVISION_RENV", unset = NA)
   Sys.unsetenv("RENVVV_PROVISION_RENV")
@@ -92,6 +94,7 @@ test_that("automatic tools are scoped to the operation, including errors", {
   testthat::local_mocked_bindings(
     .backend_pak_problem = function(renv_only = FALSE) "no cache support",
     .backend_engine = function(scratch) {
+      expect_identical(.libPaths()[1L], sb$library)
       path <<- scratch
       dir.create(path)
       list(library = path, version = "1.3.1.9000", commit = "fixture", backend = "pak")
@@ -105,9 +108,11 @@ test_that("automatic tools are scoped to the operation, including errors", {
   run <- function() renvvv_install("fixture", args_install = list(project = sb$project),
                                     details = TRUE)
   expect_identical(run()$requested_backend, "auto")
+  expect_identical(.libPaths(), ambient)
   expect_false(dir.exists(path))
   fail <- TRUE
   expect_error(run(), "worker interrupted")
+  expect_identical(.libPaths(), ambient)
   expect_false(dir.exists(path))
   options(renvvv.provision_renv = FALSE)
   expect_null(.backend_delegate("restore", "auto", .backend_test_env("auto", list())))
