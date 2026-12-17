@@ -337,6 +337,7 @@ NULL
     requested <- if (operation == "install") .provision_request(reference) else lock
     if (operation == "update") {
       requested$version <- requested$commit <- NA_character_
+      if (is.null(report$input)) lock <- NULL
     }
     list(
       package = package, reference = reference, requested = requested, lock = lock,

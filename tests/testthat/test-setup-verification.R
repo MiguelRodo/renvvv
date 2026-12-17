@@ -103,3 +103,26 @@ test_that("snapshot choice leaves setup's runtime checks unchanged", {
   }
   expect_identical(check(FALSE), check(TRUE))
 })
+
+test_that("setup verifies a broken recommendation in an explicit library", {
+  skip_on_cran()
+  skip_if_not("MASS" %in% .snapshot_recommended())
+  sb <- .recovery_sandbox()
+  repos <- c(CRAN = .empty_repo())
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: MASS"),
+             file.path(sb$project, "DESCRIPTION"))
+  dir.create(file.path(sb$library, "MASS"))
+  writeLines(c("Package: MASS", "Version: 1.0", "Repository: CRAN"),
+             file.path(sb$library, "MASS", "DESCRIPTION"))
+  renv::lockfile_write(list(
+    R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
+    Packages = list()
+  ), file.path(sb$project, "renv.lock"))
+  for (snapshot in c(FALSE, TRUE)) {
+    run <- renv3_setup(sb$project, sb$library, repos = repos, snapshot = snapshot,
+                       prefer_binaries = FALSE)
+    expect_identical(run$environment_status, "failed")
+    expect_length(run$phases$verify$system, 0L)
+    expect_true("MASS" %in% names(run$phases$verify$unresolved))
+  }
+})

@@ -65,7 +65,8 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   if (snapshot) baseline <- .setup_lock_state(path)
   if (!file.exists(path) && !is.null(library)) stop("Initialisation requires the default project library.")
   if (!is.null(upgrade)) .upgrade_check(project)
-  recommended <- if (is.null(library)) .snapshot_recommended() else character()
+  allow_system <- is.null(library)
+  recommended <- .snapshot_recommended()
   target <- .provision_target_args(list(project = project, library = library))
   library <- target$library <- .provision_library(target$library)
   .strategy_start("Setting up the project", project, library, path,
@@ -96,7 +97,8 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   requirements <- .populate_requirements(project, lock, dev, resolve_remotes = !is.null(lock))
   # Compare locally without sending environment values to workers or results.
   same_context <- if (!update) .setup_context()
-  verify_opts <- options(renvvv.setup.verify = same_context, renvvv.setup.recommended = recommended)
+  verify_opts <- options(renvvv.setup.verify = same_context,
+                         renvvv.setup.recommended = if (allow_system) recommended else character())
   on.exit(options(verify_opts), add = TRUE)
   if (!is.null(lock)) {
     # A locked runtime dependency on renv must be met by the project, never by the worker.
@@ -160,7 +162,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   }
   phases$verify <- .setup_verify(phases, library, requirements, evidence,
                                  is.null(original) && dir.exists(file.path(library, "renv")),
-                                 recommended)
+                                 recommended, allow_system)
   fidelity <- .setup_fidelity(input, phases, library)
   if (snapshot) {
     sources <- if (!is.null(repos) && update) repos else .policy_repositories(lock)
@@ -262,7 +264,7 @@ renvvv_setup <- renv3_setup
 }
 
 .setup_verify <- function(phases, library, requirements, evidence = NULL,
-                          include_renv = FALSE, recommended = character()) {
+                          include_renv = FALSE, recommended = .snapshot_recommended(), allow_system = FALSE) {
   start <- proc.time()[["elapsed"]]
   rows <- list()
   failures <- c("failed", "failed_retained", "unverified", "missing", "dependency_blocked", "skipped_incompatible")
@@ -285,11 +287,11 @@ renvvv_setup <- renv3_setup
   selected <- intersect(recommended, names(phases$populate$scan$selected))
   packages <- union(packages, selected)
   if (length(packages)) {
-    paths <- c(library, if (length(recommended)) .Library)
+    paths <- c(library, if (allow_system) .Library)
     transitive <- .recovery_dependents_of(paths, packages)
     packages <- union(packages, setdiff(transitive, c(setdiff(base, recommended), "renv")))
   }
-  system <- intersect(packages, recommended)
+  system <- if (allow_system) intersect(packages, recommended) else character()
   system <- system[.recovery_absent(file.path(library, system))]
   progress <- .strategy_timer()
   reusable <- character()
