@@ -180,8 +180,15 @@
 
 # Neither an isolated worker nor a local pak subprocess inherits R hooks.
 .backend_session_reason <- function(prefer_binaries) {
-  if (!is.null(getOption("renv.download.headers")) || !is.null(getOption("renv.download.override"))) {
+  # Relative roots would be resolved inside the worker's disposable directory.
+  cache <- Sys.getenv("RENV_PATHS_CACHE", Sys.getenv("RENV_PATHS_ROOT"))
+  roots <- strsplit(cache, if (.Platform$OS.type == "windows") ";" else "[:;]")[[1L]]
+  if (any(grepl("^renv[.]auth([.]|$)", names(options()))) ||
+      !is.null(getOption("renv.download.headers")) || !is.null(getOption("renv.download.override"))) {
     "download hooks require native renv in this session"
+  } else if (length(roots) && (!requireNamespace("fs", quietly = TRUE) ||
+                               !all(fs::is_absolute_path(roots)))) {
+    "the session uses a relative cache path"
   } else if (nzchar(Sys.getenv("RENV_CACHE_VERSION"))) {
     "the session selects the renv cache version"
   } else if (any(nzchar(Sys.getenv(c("RENV_PATHS_CELLAR", "RENV_PATHS_LOCAL"))))) {

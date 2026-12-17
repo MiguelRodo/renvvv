@@ -3,6 +3,7 @@ test_that("lockless discovery preserves the caller's native and repository polic
   old <- options(renvvv.provision_renv = TRUE, renv.config.pak.enabled = NULL,
                  renv.config.repos.override = NULL, repos = c(CRAN = .empty_repo()),
                  renv.download.headers = NULL, renv.download.override = NULL,
+                 renv.auth = NULL, renv.auth.plain = NULL,
                  renvvv.providers = NULL)
   on.exit(options(old), add = TRUE)
   vars <- c("RENVVV_PROVIDER_PROFILE", "RENVVV_PROVIDER_URLS", "RENVVV_PROVIDER_TEAM_URLS",
@@ -63,7 +64,15 @@ test_that("lockless discovery preserves the caller's native and repository polic
   options(renv.download.headers = NULL, renv.download.override = hook)
   check()
   expect_identical(getOption("renv.download.override"), hook)
-  options(renv.download.override = NULL, renvvv.providers = hook)
+  options(renv.download.override = NULL, renv.auth = hook)
+  check()
+  options(renv.auth = NULL, renv.auth.plain = hook)
+  check()
+  options(renv.auth.plain = NULL)
+  Sys.setenv(RENV_PATHS_CACHE = paste(sb$cache, "./shared", sep = .Platform$path.sep))
+  check()
+  Sys.setenv(RENV_PATHS_CACHE = sb$cache)
+  options(renvvv.providers = hook)
   check()
   options(renvvv.providers = NULL)
   universe <- "https://sample.r-universe.dev"
