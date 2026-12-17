@@ -251,7 +251,7 @@
     }
     NULL
   }
-  if (!explicit && operation %in% c("prewarm", "update", "restore_and_update")) {
+  if (operation %in% c("prewarm", "update", "restore_and_update")) {
     reason <- .backend_session_reason(env$prefer_binaries)
     if (!is.null(reason)) return(give_up(reason))
   }
