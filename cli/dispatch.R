@@ -178,9 +178,13 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   if (any(nzchar(Sys.readlink(c(dirname(root), root)), keepNA = TRUE), na.rm = TRUE)) {
     stop("Unsafe linked project infrastructure path.")
   }
-  if (isTRUE(nzchar(Sys.readlink(storage), keepNA = TRUE))) {
-    Sys.setenv(RENV_PATHS_LIBRARY_ROOT = file.path(normalizePath(storage, mustWork = TRUE),
-                                                   "library", abi))
+  target <- Sys.readlink(storage)
+  if (isTRUE(nzchar(target, keepNA = TRUE))) {
+    if (!endsWith(target, "/.r-packages/renv") ||
+        !identical(target, normalizePath(storage, mustWork = TRUE))) {
+      stop("Unexpected r-packages workspace link.")
+    }
+    Sys.setenv(RENV_PATHS_LIBRARY_ROOT = file.path(target, "library", abi))
   }
 }
 
@@ -189,7 +193,7 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   if (!dir.exists(project)) stop("Project directory does not exist.")
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
   if (!is.null(req$cache)) Sys.setenv(RENV_PATHS_CACHE = req$cache)
-  .site_paths(req$site)
+  .site_paths(req[["site"]])
   tools <- .libPaths()
   .libPaths(initial)
   .r_packages(req$site_profile)
