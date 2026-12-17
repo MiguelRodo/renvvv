@@ -32,6 +32,15 @@ test_that(".check_renv_activation returns NULL when project is already active", 
   expect_null(result)
 })
 
+test_that("fixture teardown restores implicit project selection", {
+  before <- renv::project(default = getwd())
+  ctx <- .setup_renv_project()
+  .teardown_renv_project(ctx)
+  expect_identical(renv::project(default = getwd()), before)
+  expect_identical(Sys.getenv(names(ctx$old_env), unset = NA), ctx$old_env)
+  expect_error(.provision_project(ctx$dir), "Invalid renv project directory")
+})
+
 test_that(".check_renv_activation works in activated project for restore", {
   .skip_unless_remote_tests()
   skip_if_not(
