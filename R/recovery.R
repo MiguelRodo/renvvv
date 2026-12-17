@@ -849,6 +849,7 @@
   use_pak <- backend == "pak"
   .recovery_check_args(split_depth, mode, skip_incompatible, replace)
   policy <- plan
+  rules <- getOption("renvvv.package.policy")
   repositories <- if (is.null(policy)) .recovery_scope(lock, required = TRUE) else policy$repositories
   if (use_pak && !requireNamespace("pak", quietly = TRUE)) {
     stop("The pak backend requires the pak package.", call. = FALSE)
@@ -1008,7 +1009,11 @@
       }
       record <- tryCatch(read.dcf(path)[1L, ], error = function(e) NULL)
       if (is.null(record)) return("unusable")
-      if (!same_origin(record, pkg, dirname(path))) return("unverified")
+      if (!same_origin(record, pkg, dirname(path)) ||
+          !.policy_pin_matches(records[[pkg]], record, dirname(path)) ||
+          !.policy_allows(records[[pkg]], unname(record["Version"]), .policy_required(policy$upgrades[[pkg]]))) {
+        return("unverified")
+      }
       allowed <- c(closure(pkg), if (!is.null(policy$pin)) "renv")
       compatible <- .recovery_deps_ok(pkg, lib, allowed, base, origin = same_origin)
       if (is.na(compatible) || !attr(compatible, "verified")) return("unverified")
@@ -1207,6 +1212,7 @@
     }
     live <- state(roots)
     open <- stats::setNames(live == "missing" | names(live) %in% replaceable, names(live))
+    open[intersect(names(open), rules$skip)] <- FALSE
     candidates <- Filter(function(pkg) {
       deps <- closure(pkg)
       all(staged[deps] == "exact") && all(live[deps] == "exact" | open[deps])
@@ -1873,7 +1879,9 @@
   # Plan the project's exact pass even for a plain repository lock to preserve
   # installed, cached and bundled packages and enforce allowed origins.
   policy <- !is.null(binary_policy) &&
-    (!first || is.null(args_restore$lockfile) || selection$selected == "native" ||
+    (!first || length(getOption("renvvv.package.policy")$pins) ||
+       length(getOption("renvvv.package.policy")$skip) || is.null(args_restore$lockfile) ||
+       selection$selected == "native" ||
        !is.null(getOption("renvvv.provision.allowed_repos")) ||
        !is.null(.recovery_blocker(lock)))
   run <- .with_fast_options(prefer_binaries = FALSE, ncpus = ncpus, code = {
@@ -2198,6 +2206,8 @@ renvvv_prewarm <- renv3_prewarm
                              report, lockfile_packages, skip = character(), bioc = NULL,
                              review = NULL, windows = .Platform$OS.type == "windows") {
   .recovery_check_args(split_depth, "exact", FALSE)
+  rules <- getOption("renvvv.package.policy")
+  skip <- union(skip, rules$skip)
   # Named references (package names) keep remote specs unambiguous.
   names <- names(references)
   if (is.null(names)) names <- vapply(references, .extract_pkg_name, "")
@@ -2482,6 +2492,19 @@ renvvv_prewarm <- renv3_prewarm
   }
 
   revert(intersect(changes(), c(skip, "renv")), "skipped packages and the renv pin are not changed")
+  # Verify solver-added dependencies too, including packages absent from
+  # the index used for preview. Revert before probing clients for breakage.
+  if (!is.null(rules)) for (p in changes()) {
+    rec <- lockfile_packages[[p]]
+    if (is.null(rec)) rec <- list(Package = p)
+    path <- file.path(stage, p)
+    desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+    if (!.policy_allows(rec, unname(desc["Version"])) || !.policy_pin_matches(rec, desc, path)) {
+      reason <- "Staged package does not satisfy the required identity or movement limit."
+      revert(p, reason)
+      .provision_note(report, p, "policy_failure", reason)
+    }
+  }
   for (p in intersect(changes(), names(lockfile_packages))) {
     if (!.update_source_matches(file.path(stage, p), lockfile_packages[[p]], bioc)) {
       revert(p, "could not verify the recorded remote or Bioconductor release")

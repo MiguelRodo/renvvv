@@ -466,6 +466,8 @@
 }
 
 .policy_plan <- function(lock, library, policy, prefer_binaries, skip, dir, followup = NULL) {
+  rules <- getOption("renvvv.package.policy")
+  lock <- .policy_apply_pins(lock)
   repositories <- .policy_repositories(lock)
   override <- .repository_override()
   settings <- getOption("renvvv.provider.settings", .provider_settings())
@@ -505,6 +507,7 @@
   matches <- function(desc, pkg, path) {
     if (pkg == "renv") return(!is.null(pin) && identical(normalizePath(path, winslash = "/"), pin))
     !is.null(records[[pkg]]) &&
+      .policy_pin_matches(records[[pkg]], desc, path) &&
       .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path, repositories)
   }
   deps <- lapply(records, .policy_deps)
@@ -536,6 +539,8 @@
   }
   # Plan prerequisites first. A candidate can also introduce an edge absent
   # from the lock. Revisit just the clients waiting on a changed version.
+  rejected <- character()
+  conflicts <- list()
   waiting <- upgrades <- list()
   if (policy == "exact_or_newer" && !is.null(library)) {
     upgrades <- attr(lock, "renvvv.upgrades", exact = TRUE)
@@ -580,7 +585,11 @@
     acceptable <- function(version) {
       if (!is.null(bound) && !.recovery_version_ok(version, bound$operator, bound$version)) return(FALSE)
       if (!grepl("^[0-9]+([.-][0-9]+)+$", version)) return(FALSE)
-      if (identical(version, rec$Version)) return(TRUE)
+      if (!.policy_allows(rec, version, required = .policy_required(bound))) {
+        rejected <<- union(rejected, pkg)
+        return(FALSE)
+      }
+      if (identical(version, rec$Version) || pkg %in% rules$skip) return(TRUE)
       if (portable || git || url || policy == "exact" || utils::compareVersion(version, rec$Version) <= 0L) return(FALSE)
       if (length(followup) && !pkg %in% followup && is.null(bound)) return(FALSE)
       # Reverse constraints matter too: an upgrade can break an exact consumer.
@@ -623,6 +632,11 @@
         reuse[pkg] <- file.path(library, pkg)
         acquisition[pkg] <- "installed"
       }
+    }
+    # A hard skip may satisfy an edge only from the target library.
+    if (pkg %in% rules$skip && is.null(desc)) {
+      if (.policy_required(bound)) conflicts[[bound$client]] <- pkg
+      next
     }
     # renv::restore() includes .Library in its snapshot and does nothing
     # when a bundled package already matches, even with rebuild = TRUE.
@@ -699,7 +713,8 @@
       rec[grepl("^Remote", names(rec))] <- NULL
     }
     release <- releases$assets[[pkg]]
-    if (is.null(desc) && prefer_binaries && (!git || !is.null(release))) {
+    if (is.null(desc) && prefer_binaries && !.policy_archive_pinned(rec) &&
+        (!git || !is.null(release))) {
       if (!is.null(release)) {
         selected <- releases$provider
         origin <- releases$origins[[pkg]]
@@ -758,7 +773,10 @@
         acquisition[pkg] <- "source"
       }
     }
-    if (is.null(desc) && !is.null(bound)) next
+    if (is.null(desc) && !is.null(bound)) {
+      if (.policy_required(bound) && pkg %in% rejected) conflicts[[bound$client]] <- pkg
+      next
+    }
     if (!is.null(bound) && acquisition[[pkg]] %in% c("source", "binary")) {
       reuse <- reuse[names(reuse) != pkg]
     }
@@ -793,12 +811,17 @@
     version <- choices[[bound$package]]$Version
     .recovery_version_ok(version, bound$operator, bound$version)
   }, upgrades)
+  forbidden <- Filter(function(pkg) {
+    (pkg %in% rules$skip && acquisition[[pkg]] != "installed") ||
+      !.policy_allows(records[[pkg]], choices[[pkg]]$Version, .policy_required(upgrades[[pkg]]))
+  }, names(records))
   list(records = choices, requested = records, upgrades = upgrades, repositories = repositories,
+       rejected = union(rejected, forbidden), conflicts = conflicts,
        repo_of = repo_of, matches = matches, pin = pin, acquisition = acquisition, reuse = reuse,
        providers = rbind(providers$providers, pak_index$providers), policy = policy,
        local_failures = local_failures, binary_only = binary_only, bioc = bioc,
-       blocked = names(acquisition)[acquisition == "unknown" &
-         (is.na(repo_of) | names(repo_of) %in% c(binary_only, names(local_failures)))])
+       blocked = union(forbidden, names(acquisition)[acquisition == "unknown" &
+         (is.na(repo_of) | names(repo_of) %in% c(binary_only, names(local_failures)))]))
 }
 
 
@@ -894,7 +917,8 @@
   # missing shared library). Retry failed alternatives once at locked source.
   failed <- names(run$states)[!grepl("^(exact|different@|substituted@)", run$states)]
   retry <- Filter(function(pkg) {
-    if (pkg %in% names(run$blocked_upgrades) ||
+    if (pkg %in% getOption("renvvv.package.policy")$skip ||
+        pkg %in% names(run$blocked_upgrades) ||
         pkg %in% names(attr(lock, "renvvv.local")) || pkg %in% plan$binary_only ||
         .policy_release_url(plan$records[[pkg]])) return(FALSE)
     # Keep a dependent's selected archive when only a prerequisite failed.
@@ -953,6 +977,8 @@
       plan$acquisition[pkg] <- "source"
     }
   }
+  run$rejected <- plan$rejected
+  run$conflicts <- plan$conflicts
   run$upgrades <- plan$upgrades
   run$local_failures <- plan$local_failures
   run$providers <- plan$providers
@@ -977,6 +1003,25 @@
     pkg <- row$package
     if (pkg %in% names(run$local_failures) && row$outcome != "skipped") {
       row$reason <- run$local_failures[[pkg]]
+    }
+    rules <- getOption("renvvv.package.policy")
+    if (row$outcome %in% c("blocked", "failed")) {
+      unavailable <- intersect(run$closures[[pkg]], rules$skip)
+      unavailable <- unavailable[run$states[unavailable] != "exact"]
+      if (!is.null(run$conflicts[[pkg]])) {
+        row$recovery$blocked_by <- run$conflicts[[pkg]]
+        row$policy_failure <- paste("Required upgrade forbidden by policy for", run$conflicts[[pkg]])
+        row$outcome <- "blocked"
+      } else if (length(unavailable)) {
+        row$policy_failure <- paste("Requires skipped dependency", unavailable[1L])
+        row$recovery$blocked_by <- unavailable
+        row$outcome <- "blocked"
+      } else if (pkg %in% names(rules$pins)) {
+        row$policy_failure <- "Could not verify the required package identity."
+      } else if (pkg %in% run$rejected) {
+        row$policy_failure <- "No verified version within the movement limit."
+      }
+      if (!is.null(row$policy_failure)) row$reason <- row$policy_failure
     }
     bound <- run$upgrades[[pkg]]
     if (!is.null(bound) && identical(row$outcome, "substituted")) {

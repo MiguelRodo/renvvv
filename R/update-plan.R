@@ -112,6 +112,8 @@
   repos <- args$repos
   if (is.null(repos)) repos <- renv::config$repos.override()
   if (is.null(repos)) repos <- getOption("repos")
+  rules <- getOption("renvvv.package.policy")
+  skip <- union(skip, rules$skip)
   roots <- setdiff(names(records), skip)
   plain <- Filter(function(pkg) {
     rec <- records[[pkg]]
@@ -132,8 +134,14 @@
   updates <- Filter(function(pkg) {
     is.na(current[pkg]) || utils::compareVersion(current[pkg], source[pkg, "Version"]) < 0L
   }, setdiff(candidates, skip))
-  held <- list()
+  held <- policy_failures <- list()
   for (pkg in updates) {
+    rec <- records[[pkg]]
+    if (is.null(rec)) rec <- list(Package = pkg)
+    if (!.policy_allows(rec, source[pkg, "Version"])) {
+      held[[pkg]] <- "Candidate exceeds the movement limit or conflicts with the pinned version."
+      next
+    }
     held[[pkg]] <- .update_binary_hold(pkg, source[pkg, "Version"], binaries, source[pkg, ])
   }
   # Propagate holds only when the installed dependency cannot satisfy a client.
@@ -147,6 +155,9 @@
         if (is.na(installed) || (nzchar(deps$operator[i]) &&
             !.recovery_version_ok(installed, deps$operator[i], deps$version[i]))) {
           held[[pkg]] <- trimws(paste("Requires held dependency", dep, deps$condition[i]))
+          if (dep %in% rules$skip || dep %in% names(policy_failures)) {
+            policy_failures[[pkg]] <- held[[pkg]]
+          }
           break
         }
       }
@@ -154,7 +165,7 @@
     if (length(held) == before) break
   }
   list(source = source, repos = repos, binaries = binaries, held = held, installed = current,
-       updates = updates, plain = plain)
+       updates = updates, plain = plain, policy_failures = policy_failures)
 }
 
 .update_preview <- function(records, args, skip, types, github, non_github, worker_repos) {
