@@ -89,7 +89,10 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   original <- if (file.exists(path)) renv::lockfile_read(path)
   lock <- .restore_repositories(original)
   requirements <- .populate_requirements(project, lock, dev, resolve_remotes = !is.null(lock))
-  verify_opts <- options(renvvv.setup.verify = !update)
+  # Compare locally. Never put environment values in results or send them
+  # to a worker. The final probe must run here if the context changed.
+  same_context <- if (!update) .setup_context()
+  verify_opts <- options(renvvv.setup.verify = same_context)
   on.exit(options(verify_opts), add = TRUE)
   if (!is.null(lock)) {
     # A locked runtime dependency on renv must be met by the project, never by the worker.
@@ -179,6 +182,22 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
 #' @export
 renvvv_setup <- renv3_setup
 
+.setup_context <- function() {
+  current <- function() {
+    env <- Sys.getenv()
+    list(directory = getwd(), variables = env[order(names(env))])
+  }
+  initial <- current()
+  pak <- Sys.getenv("RENV_CONFIG_PAK_ENABLED", unset = NA)
+  function(restore_backend = FALSE) {
+    # .with_backend() also scopes the choice outside .recovery_run().
+    if (restore_backend) {
+      if (is.na(pak)) Sys.unsetenv("RENV_CONFIG_PAK_ENABLED") else Sys.setenv(RENV_CONFIG_PAK_ENABLED = pak)
+    }
+    identical(initial, current())
+  }
+}
+
 # Only bridge a read-only discovery scan. Include the entire target because
 # even a package outside the lock can affect namespace resolution.
 .setup_identity <- function(library, base) {
@@ -190,13 +209,16 @@ renvvv_setup <- renv3_setup
     paths <- c(paths, file.path(.Library, base))
     description <- file.path(paths, "DESCRIPTION")
     hashes <- tools::md5sum(description)
-    files <- c(paths, list.files(paths, full.names = TRUE),
-               list.files(file.path(paths, "Meta"), full.names = TRUE),
-               list.files(file.path(paths, "R"), full.names = TRUE),
-               list.files(file.path(paths, "libs"), full.names = TRUE))
+    if (!requireNamespace("fs", quietly = TRUE)) return(NULL)
+    # Follow the verified package root only. Links below it could point to
+    # mutable files outside the tree, so use fresh probes in that case.
+    roots <- normalizePath(paths, winslash = "/", mustWork = TRUE)
+    children <- fs::dir_ls(roots, recurse = TRUE, all = TRUE)
+    if (any(fs::is_link(children))) return(NULL)
+    files <- c(roots, children)
     info <- file.info(files, extra_cols = FALSE)[c("size", "mtime", "ctime")]
     if (anyNA(hashes) || anyNA(info)) return(NULL)
-    list(paths = normalizePath(paths, winslash = "/", mustWork = TRUE),
+    list(paths = roots,
          hashes = hashes, files = info)
   }, error = function(e) NULL, warning = function(w) NULL)
 }
@@ -227,7 +249,9 @@ renvvv_setup <- renv3_setup
   }
   progress <- .strategy_timer()
   reusable <- character()
+  context <- getOption("renvvv.setup.verify")
   if (!is.null(evidence$identity) && is.null(phases$update) &&
+      (is.null(context) || context()) &&
       identical(evidence$identity, .setup_identity(library, base))) {
     reusable <- evidence$packages
   }
