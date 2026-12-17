@@ -143,14 +143,16 @@ test_that("a cold relaxed restore verifies alternatives and publishes detached c
   fx <- .recovery_fixture()
   sb <- .recovery_sandbox()
   path <- file.path(sb$project, "renv.lock")
-  renv::lockfile_write(fx$cases$unavailable, path)
+  lock <- fx$cases$unavailable
+  lock$Packages$dcABefore$Version <- "1.0.1"
+  renv::lockfile_write(lock, path)
   before <- tools::md5sum(path)
   old <- options(renv.config.cache.symlinks = FALSE)
   on.exit(options(old), add = TRUE)
   result <- .fixture_diagnostics(
     renv3_restore(backend = "native", relaxed = TRUE, details = TRUE,
                   args_restore = list(project = sb$project, library = sb$library, lockfile = path)),
-    "could not resolve dependencies for dcABefore 9.0.0; using dependencies from the latest version (1.0.0)"
+    "could not resolve dependencies for dcABefore 1.0.1; using dependencies from the latest version (1.0.0)"
   )
   expect_false(getOption("renv.config.cache.symlinks"))
   expect_identical(result$status, "complete")

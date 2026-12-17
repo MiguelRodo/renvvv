@@ -88,7 +88,8 @@ test_that("a replacement that would break a working package is rolled back", {
     output <- testthat::capture_messages(result <- renvvv_restore(
       args_restore = list(lockfile = fx$cases$incompatible, library = sb$library,
                           project = sb$project),
-      details = TRUE, backend = "native", split_depth = 0L, retain_installed = retain
+      details = TRUE, backend = "native", split_depth = 0L, retain_installed = retain,
+      limits = c(dcDep = "major")
     ))
     rows <- .recovery_rows(result)
     expect_identical(result$status, "partial", info = as.character(retain))
@@ -105,7 +106,7 @@ test_that("a replacement that would break a working package is rolled back", {
   }
 })
 
-test_that("an exact restore replaces a wrong installed version unless retained", {
+test_that("ordinary restore replaces a wrong installed version unless retained", {
   .recovery_skip()
   fx <- .recovery_fixture()
   for (retain in c(FALSE, TRUE)) {
@@ -113,7 +114,7 @@ test_that("an exact restore replaces a wrong installed version unless retained",
     .recovery_restore_public(sb, fx$cases$left, backend = "native")
     unlink(file.path(sb$library, "dcLeft"), recursive = TRUE)
     result <- .recovery_restore_public(sb, fx$cases$right, backend = "native",
-                                       retain_installed = retain)
+                                       retain_installed = retain, limits = c(dcDep = "major"))
     rows <- .recovery_rows(result)
     if (retain) {
       expect_identical(rows$dcDep$outcome, "failed_retained")
@@ -197,16 +198,27 @@ test_that("relaxed restore substitutes a same-repository version and says so", {
   lock_path <- file.path(sb$project, "renv.lock")
   before <- .recovery_write_lock(fx$cases$unavailable, lock_path)
 
-  exact <- .fixture_diagnostics(
-    .recovery_restore_public(sb, lock_path, backend = "native"),
+  blocked <- .fixture_diagnostics(
+    .recovery_restore_public(sb, lock_path, backend = "native", relaxed = TRUE),
     "could not resolve dependencies for dcABefore 9.0.0; using dependencies from the latest version (1.0.0)"
   )
-  expect_identical(exact$status, "failed")
+  expect_identical(blocked$status, "failed")
+  expect_false(file.exists(file.path(sb$library, "dcABefore")))
+  expect_identical(unname(tools::md5sum(lock_path)), before)
+
+  lock <- fx$cases$unavailable
+  lock$Packages$dcABefore$Version <- "1.0.1"
+  before <- .recovery_write_lock(lock, lock_path)
+  ordinary <- .fixture_diagnostics(
+    .recovery_restore_public(sb, lock_path, backend = "native"),
+    "could not resolve dependencies for dcABefore 1.0.1; using dependencies from the latest version (1.0.0)"
+  )
+  expect_identical(ordinary$status, "failed")
   expect_false(file.exists(file.path(sb$library, "dcABefore")))
 
   relaxed <- .fixture_diagnostics(
     .recovery_restore_public(sb, lock_path, backend = "native", relaxed = TRUE),
-    "could not resolve dependencies for dcABefore 9.0.0; using dependencies from the latest version (1.0.0)"
+    "could not resolve dependencies for dcABefore 1.0.1; using dependencies from the latest version (1.0.0)"
   )
   rows <- .recovery_rows(relaxed)
   expect_identical(relaxed$status, "complete")
@@ -291,6 +303,8 @@ test_that("skip_incompatible changes publication only, offline over a shared cac
   }
   cache_before <- cache_state()
   marker <- file.path(shared$root, "probe-origins.log")
+  lock <- fx$cases$policy
+  lock$Packages$dcABefore$Version <- "1.0.1"
   results <- list()
   for (policy in c("permissive", "skip")) {
     sb <- .recovery_sandbox(cache = shared$cache)
@@ -307,7 +321,7 @@ test_that("skip_incompatible changes publication only, offline over a shared cac
     Sys.setenv(DC_PROBE_MARKER = marker)
     results[[policy]] <- .fixture_diagnostics(
       .recovery_restore_public(
-        sb, fx$cases$policy, backend = "native", relaxed = TRUE,
+        sb, lock, backend = "native", relaxed = TRUE,
         skip_incompatible = policy == "skip"
       ),
       "/repo/src/contrib/PACKAGES"
