@@ -82,7 +82,7 @@ test_that("a retained client respects pins on dependencies added after the lock"
   repos <- c(CRAN = fx$new)
   old <- options(repos = repos, renv.config.repos.override = repos)
   on.exit(options(old))
-  utils::install.packages(c("dcSkipped", "dcWant"), lib = sb$library, repos = repos,
+  utils::install.packages("dcSkipped", lib = sb$library, repos = repos,
                           type = "source", quiet = TRUE)
   update <- function(version, skip = character()) {
     renv3_update(args_update = list(project = sb$project, library = sb$library),
@@ -91,6 +91,31 @@ test_that("a retained client respects pins on dependencies added after the lock"
   }
   path <- file.path(sb$library, "dcSkipped", "DESCRIPTION")
   before <- tools::md5sum(path)
+  held <- update("locked", "dcSkipped")
+  expect_identical(held$attempts, 0L)
+  expect_identical(held$packages[[1L]]$outcome, "held_back")
+  expect_match(held$packages[[1L]]$reason, "dcSkipped")
+  expect_identical(.recovery_run_fixture(sb$library, "dcWant"), "1.0.0")
+
+  # A stale preview may omit a dependency present in the actual package.
+  stale_update <- function() {
+    index <- .update_index
+    testthat::local_mocked_bindings(.update_index = function(repos, type) {
+      db <- index(repos, type)
+      db["dcWant", "Imports"] <- NA_character_
+      db
+    })
+    update("locked", "dcSkipped")
+  }
+  staged <- stale_update()
+  expect_gt(staged$attempts, 0L)
+  expect_identical(staged$packages[[1L]]$outcome, "held_back")
+  expect_match(staged$packages[[1L]]$reason, "dcSkipped")
+  expect_identical(.recovery_run_fixture(sb$library, "dcWant"), "1.0.0")
+
+  allowed <- update("2.0.0", "dcSkipped")
+  expect_identical(allowed$packages[[1L]]$outcome, "updated")
+  expect_identical(.recovery_run_fixture(sb$library, "dcWant"), "2.0.0")
   for (skip in list(character(), "dcSkipped")) {
     result <- update("locked", skip)
     expect_identical(result$attempts, 0L)
