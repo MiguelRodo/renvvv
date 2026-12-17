@@ -21,7 +21,8 @@
   repo <- .recovery_file_url(file.path(workspace, "repo"))
   imports_by_package <- list()
   make <- function(name, version = "1.0.0", imports = NULL, c_body = NULL,
-                   directory = contrib, linking = NULL, r_extra = NULL) {
+                   directory = contrib, linking = NULL, r_extra = NULL, suggests = NULL,
+                   remotes = NULL) {
     dir.create(file.path(name, "R"), recursive = TRUE, showWarnings = FALSE)
     writeLines(c(
       paste("Package:", name), paste("Version:", version),
@@ -29,6 +30,8 @@
       "Author: Fixture Author",
       "Maintainer: Fixture Author <fixture@example.invalid>", "License: CC0",
       if (!is.null(imports)) paste("Imports:", paste(imports, collapse = ", ")),
+      if (!is.null(suggests)) paste("Suggests:", suggests),
+      if (!is.null(remotes)) paste("Remotes:", remotes),
       if (!is.null(linking)) paste("LinkingTo:", paste(linking, collapse = ", "))
     ), file.path(name, "DESCRIPTION"))
     dep <- sub(" .*", "", imports)
@@ -80,6 +83,7 @@
     "}"
   ))
   make("dcProbeUser", imports = "dcProbe (>= 1.0.0)")
+  make("dcSuggests", suggests = "dcProbe", remotes = "dcProbe@1.0.0")
   make("dcMixed", imports = "dcProbe (>= 1.0.0)", linking = "dcDep (== 1.0.0)")
   shared <- sprintf("dcShare%02d", seq_len(8L))
   if (wide) {
@@ -183,8 +187,8 @@
 
 # Two repositories for update recovery: `old` serves 1.0.0 releases, `new`
 # serves upgrades, including a deliberately broken one.
-.recovery_update_fixture <- function() {
-  if (!is.null(.recovery_fixture_env$update)) return(.recovery_fixture_env$update)
+.recovery_update_fixture <- function(repository = NULL) {
+  if (is.null(repository) && !is.null(.recovery_fixture_env$update)) return(.recovery_fixture_env$update)
   workspace <- normalizePath(tempfile("renvvv-update-"), winslash = "/", mustWork = FALSE)
   dir.create(workspace)
   old <- setwd(workspace)
@@ -197,6 +201,7 @@
     dir.create(file.path(src, "R"), recursive = TRUE)
     writeLines(c(paste("Package:", name), paste("Version:", version),
                  "Title: Update Fixture", "Description: Synthetic update fixture.",
+                 if (!is.null(repository)) paste("Repository:", repository),
                  "Author: Fixture Author",
                  "Maintainer: Fixture Author <fixture@example.invalid>", "License: CC0",
                  if (!is.null(imports)) paste("Imports:", imports)),
@@ -236,7 +241,7 @@
   }
   value <- list(old = .recovery_file_url(file.path(workspace, "old")),
                 new = .recovery_file_url(file.path(workspace, "new")), newer = newer)
-  .recovery_fixture_env$update <- value
+  if (is.null(repository)) .recovery_fixture_env$update <- value
   value
 }
 
@@ -268,16 +273,18 @@
 # (https://fixture.invalid/org/ -> file://...). dcRemote 1.0.0 starts at
 # commit `first` (fixture() returns "A"); `advance()` pushes a second commit
 # at the same version (returning "B") and returns its SHA.
-.recovery_git_fixture <- function(env = parent.frame()) {
+.recovery_git_fixture <- function(env = parent.frame(), subdir = NULL, imports = NULL) {
   if (!nzchar(Sys.which("git"))) testthat::skip("git is required for the remote fixture")
   workspace <- normalizePath(tempfile("renvvv-git-"), winslash = "/", mustWork = FALSE)
   src <- file.path(workspace, "src")
-  dir.create(file.path(src, "R"), recursive = TRUE)
+  pkg <- if (is.null(subdir)) src else file.path(src, subdir)
+  dir.create(file.path(pkg, "R"), recursive = TRUE)
   writeLines(c("Package: dcRemote", "Version: 1.0.0", "Title: Remote Fixture",
+               if (!is.null(imports)) paste("Imports:", imports),
                "Description: Synthetic remote fixture.", "Author: Fixture Author",
                "Maintainer: Fixture Author <fixture@example.invalid>", "License: CC0"),
-             file.path(src, "DESCRIPTION"))
-  writeLines("export(fixture)", file.path(src, "NAMESPACE"))
+             file.path(pkg, "DESCRIPTION"))
+  writeLines("export(fixture)", file.path(pkg, "NAMESPACE"))
   git <- function(...) {
     out <- system2("git", c("-C", shQuote(src), "-c", "user.email=f@example.invalid",
                             "-c", "user.name=fixture", ...), stdout = TRUE, stderr = TRUE)
@@ -285,7 +292,7 @@
     out
   }
   commit <- function(value) {
-    writeLines(sprintf('fixture <- function() "%s"', value), file.path(src, "R", "f.R"))
+    writeLines(sprintf('fixture <- function() "%s"', value), file.path(pkg, "R", "f.R"))
     git("add", "-A")
     git("commit", "-q", "-m", value)
     git("rev-parse", "HEAD")
@@ -294,7 +301,9 @@
   first <- commit("A")
   bare <- file.path(workspace, "dcRemote.git")
   stopifnot(system2("git", c("clone", "-q", "--bare", shQuote(src), shQuote(bare))) == 0L)
-  advance <- function() {
+  advance <- function(package = "dcRemote") {
+    path <- file.path(pkg, "DESCRIPTION")
+    writeLines(sub("^Package: .*", paste("Package:", package), readLines(path)), path)
     second <- commit("B")
     git("push", "-q", shQuote(bare), "main")
     second

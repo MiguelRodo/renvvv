@@ -43,6 +43,15 @@
   any(tolower(c(record$Source, record$RemoteType)) %in% c("git", "github", "gitlab", "bitbucket"))
 }
 
+.policy_git_conflict <- function(desc, record) {
+  type <- tolower(unname(desc["RemoteType"]))
+  providers <- c("github", "gitlab", "bitbucket")
+  pinned <- intersect(tolower(c(record$Source, record$RemoteType)), providers)
+  (!is.na(type) && !type %in% c("git", providers)) ||
+    (type %in% providers && any(pinned != type)) ||
+    (is.null(record$RemoteSubdir) && !is.na(desc["RemoteSubdir"]) && nzchar(desc["RemoteSubdir"]))
+}
+
 # These endpoints publish the same public CRAN release stream. Never
 # generalize this across snapshots, custom repositories, or PPM /all.
 .policy_cran_mirror <- function(url) {
@@ -52,16 +61,21 @@
   ), url))
 }
 
-.policy_bioc_repos <- function(bioc) {
+.policy_bioc_repos <- function(bioc, repositories = NULL) {
   urls <- paste0("https://bioconductor.org/packages/", bioc, "/",
                  c("bioc", "data/annotation", "data/experiment", "workflows", "books",
                    "container-binaries/bioconductor_docker"))
   names(urls) <- c("BioCsoft", "BioCann", "BioCexp", "BioCworkflows", "BioCbooks", "BioCcontainers")
+  labels <- intersect(names(urls), names(repositories))
+  if (length(labels)) urls[labels] <- repositories[labels]
   urls
 }
 
-.policy_bioc_source <- function(record, bioc) {
-  urls <- .policy_bioc_repos(bioc)
+.policy_bioc_source <- function(record, bioc, repositories = NULL) {
+  urls <- .policy_bioc_repos(bioc, repositories)
+  if (isTRUE(record$Repository %in% setdiff(names(urls), "BioCcontainers"))) {
+    return(urls[[record$Repository]])
+  }
   remote <- record$RemoteRepos
   if (isTRUE(remote %in% urls) && remote != urls[["BioCcontainers"]]) return(remote)
   if (isTRUE(grepl("/data/annotation/", record$git_url))) return(urls[["BioCann"]])
@@ -69,21 +83,44 @@
   urls[["BioCsoft"]]
 }
 
+.policy_is_bioc <- function(record, repository, bioc, repositories) {
+  identical(record$Source, "Bioconductor") ||
+    (!is.null(bioc) && .policy_bioc_origin(repository, .policy_bioc_repos(bioc, repositories)))
+}
+
+.policy_bioc_origin <- function(repository, channels) {
+  repository %in% channels || isTRUE(startsWith(repository, "https://bioconductor.org/"))
+}
+
+# NA distinguishes missing or malformed revision evidence from a known conflict.
+.policy_bioc_identity <- function(desc, record, bioc) {
+  if (!is.null(bioc) && isTRUE(startsWith(desc["Repository"], "Bioconductor ")) &&
+      desc["Repository"] != paste("Bioconductor", bioc)) return(FALSE)
+  for (field in c("git_url", "git_branch")) {
+    if (!is.null(record[[field]]) && !is.na(desc[field]) &&
+        !identical(record[[field]], unname(desc[field]))) return(FALSE)
+  }
+  if (is.null(record$git_last_commit)) return(TRUE)
+  expected <- tolower(record$git_last_commit)
+  actual <- tolower(unname(desc["git_last_commit"]))
+  if (length(expected) != 1L || !all(grepl("^[[:xdigit:]]{7,40}$", c(expected, actual)))) return(NA)
+  startsWith(expected, actual) || startsWith(actual, expected)
+}
+
 # Crossing transports or accepting a development marker left on a release
 # tarball requires the exact upstream revision, even on a release branch.
-.policy_bioc_branch <- function(desc, record, repository, bioc) {
+.policy_bioc_branch <- function(desc, record, repository, bioc, repositories = NULL) {
   branch <- unname(desc["git_branch"])
   release <- paste0("RELEASE_", chartr(".", "_", bioc))
-  urls <- .policy_bioc_repos(bioc)
+  urls <- .policy_bioc_repos(bioc, repositories)
   software <- urls[c("BioCsoft", "BioCcontainers")]
   origins <- c(record$RemoteRepos, unname(desc["RemoteRepos"]))
   origins <- origins[!is.na(origins)]
   allowed <- if (repository %in% software) software else repository
   if (!repository %in% urls || any(!origins %in% allowed) ||
       (identical(record$Source, "Bioconductor") && !is.null(record$Repository) &&
-       !identical(record$Repository, paste("Bioconductor", bioc))) ||
-      (!is.na(desc["Repository"]) && startsWith(desc["Repository"], "Bioconductor ") &&
-       desc["Repository"] != paste("Bioconductor", bioc)) ||
+       !record$Repository %in% c(paste("Bioconductor", bioc), repository, names(urls)[urls == repository])) ||
+      !isTRUE(.policy_bioc_identity(desc, record, bioc)) ||
       (!is.null(record$RemoteSha) && !identical(record$RemoteSha, record$Version)) ||
       (identical(record$Package, "BiocVersion") &&
        !isTRUE(startsWith(unname(desc["Version"]), paste0(bioc, "."))))) return(FALSE)
@@ -127,9 +164,37 @@
     (target[5L] == "plain" || identical(releases[!is.na(releases)], sub("^Bioc", "", target[5L])))
 }
 
-.policy_origin <- function(desc, record, repository, bioc, path = NULL) {
+.policy_archive_pinned <- function(record) {
+  identical(record$Source, "Repository") && !.policy_git(record) &&
+    (!is.null(record$SHA256) || !is.null(record$MD5sum))
+}
+
+# renv copies these fields into DESCRIPTION for verified archives.
+.policy_archive_fields <- function(record) {
+  keys <- intersect(c("SHA256", "MD5sum"), names(record))
+  fields <- lapply(record[keys], tolower)
+  if (length(keys)) names(fields) <- paste0("RemoteArchive", keys)
+  fields
+}
+
+# The archive may have left the cellar since installation. A missing
+# digest is unverified, whereas a recorded mismatch is a known conflict.
+.policy_archive_identity <- function(desc, record) {
+  if (!isTRUE(record$Source %in% c("Local", "Cellar", "Repository")) ||
+      .policy_git(record) || !identical(unname(desc["Version"]), record$Version)) return(TRUE)
+  fields <- .policy_archive_fields(record)
+  all(vapply(names(fields), function(key) tolower(desc[key]) == fields[[key]], FALSE))
+}
+
+.policy_origin <- function(desc, record, repository, bioc, path = NULL, repositories = NULL) {
   if (!identical(unname(desc["Package"]), record$Package) ||
-      !.policy_built(desc, .policy_installed_files(path))) return(FALSE)
+      !.policy_built(desc, .policy_installed_files(path)) ||
+      !isTRUE(.policy_archive_identity(desc, record))) return(FALSE)
+  if (identical(record$Source, "Local") && identical(record$RemoteType, "local")) {
+    return(!is.na(record$RemoteUrl) && identical(unname(desc["Version"]), record$Version) &&
+             identical(unname(desc["RemoteType"]), "local") &&
+             identical(unname(desc["RemoteUrl"]), record$RemoteUrl))
+  }
   if (identical(record$Source, "URL")) {
     fields <- c("Version", "RemoteType", "RemoteUrl", "RemotePkgRef",
                 "X-Binary-Source", "X-Binary-Revision", "X-Binary-Source-SHA256")
@@ -150,6 +215,7 @@
     return(TRUE)
   }
   if (.policy_git(record)) {
+    if (.policy_git_conflict(desc, record)) return(FALSE)
     sha <- record$RemoteSha
     fields <- intersect(names(record), c("RemoteUrl", "RemoteHost", "RemoteRepo",
                                          "RemoteUsername", "RemoteSubdir"))
@@ -165,10 +231,11 @@
   }
   if (!is.na(desc["RemoteSha"]) && desc["RemoteSha"] != desc["Version"]) return(FALSE)
   if (!is.null(bioc) && !is.na(repository) &&
-      startsWith(repository, paste0("https://bioconductor.org/packages/", bioc, "/"))) {
-    if (!.policy_bioc_branch(desc, record, repository, bioc)) return(FALSE)
+      .policy_is_bioc(record, repository, bioc, repositories)) {
+    if (!.policy_bioc_branch(desc, record, repository, bioc, repositories)) return(FALSE)
     if (is.na(desc["RemoteRepos"])) {
-      return(identical(unname(desc["Repository"]), paste("Bioconductor", bioc)))
+      return(repository %in% .policy_bioc_repos(bioc) &&
+               identical(unname(desc["Repository"]), paste("Bioconductor", bioc)))
     }
     return(TRUE)
   }
@@ -242,7 +309,7 @@
   list(path = path, desc = desc)
 }
 
-.policy_binary <- function(record, origin, providers, acceptable, compatible, dir, bioc) {
+.policy_binary <- function(record, origin, providers, acceptable, compatible, dir, bioc, repositories = NULL) {
   p <- providers$providers
   candidates <- list()
   for (i in which(p$selected & (p$origin == origin | startsWith(p$name, "extra")))) {
@@ -274,17 +341,30 @@
     desc <- archive$desc
     if (!is.na(desc["RemoteRepos"]) && !.recovery_url(desc["RemoteRepos"]) %in%
         c(origin, .recovery_url(provider$url))) next
-    if (!is.null(bioc) && startsWith(origin, "https://bioconductor.org/") &&
-        !.policy_bioc_branch(desc, record, origin, bioc)) next
+    if (!is.null(bioc) && .policy_is_bioc(record, origin, bioc, repositories) &&
+        !.policy_bioc_branch(desc, record, origin, bioc, repositories)) next
     return(archive)
   }
   NULL
 }
 
+# A named mirror can omit the release, but it cannot select a conflicting one.
+.policy_bioc_mirror_matches <- function(url, bioc) {
+  release <- regmatches(url, regexec("/packages/([0-9]+[.][0-9]+)(/|$)", url))[[1L]]
+  !length(release) || release[2L] == bioc
+}
+
 .policy_record_repository <- function(rec, repositories, bioc = NULL, pak_channel = NULL) {
   if (.policy_git(rec) || !is.null(rec$Path)) return(NA_character_)
   if (identical(rec$Source, "Bioconductor") && !is.null(bioc)) {
-    return(.policy_bioc_source(rec, bioc))
+    url <- .policy_bioc_source(rec, bioc, repositories)
+    if (!is.null(rec$Repository) && !rec$Repository %in%
+        c(paste("Bioconductor", bioc), url, names(repositories)[repositories == url])) return(NA_character_)
+    if (!.policy_bioc_mirror_matches(url, bioc)) return(NA_character_)
+    if (!is.null(rec$RemoteRepos) && !identical(.recovery_url(rec$RemoteRepos), url) &&
+        !(identical(url, .policy_bioc_repos(bioc)[["BioCsoft"]]) &&
+          identical(rec$RemoteRepos, .policy_bioc_repos(bioc)[["BioCcontainers"]]))) return(NA_character_)
+    return(url)
   }
   if (!identical(rec$Source, "Repository")) return(NA_character_)
   url <- .recovery_record_repository(rec, repositories)
@@ -294,6 +374,8 @@
                      .policy_cran_mirror(rec$Repository)) &&
       .policy_cran_mirror(repositories["CRAN"])) url <- unname(repositories["CRAN"])
   if (!is.null(bioc)) {
+    if (!is.na(url) && .policy_is_bioc(rec, url, bioc, repositories) &&
+        !.policy_bioc_mirror_matches(url, bioc)) return(NA_character_)
     prefix <- paste0("https://bioconductor.org/packages/", bioc, "/")
     if (identical(rec$Repository, paste0(prefix, "container-binaries/bioconductor_docker")) ||
         identical(url, paste0(prefix, "container-binaries/bioconductor_docker"))) {
@@ -317,6 +399,8 @@
   desc <- tryCatch(read.dcf(file)[1L, ], error = function(e) NULL)
   if (!identical(unname(desc["Version"]), record$Version)) return(NULL)
   url <- .policy_record_repository(record, repositories)
+  local <- attr(record, "renvvv.pin_repos", exact = TRUE)
+  if (is.na(url) && length(local)) url <- .policy_record_repository(record, local)
   if (!.policy_git(record)) {
     if (is.na(url)) return(NULL)
     # A CRAN bootstrap may have only the repository label in DESCRIPTION.
@@ -369,8 +453,24 @@
   repositories
 }
 
+.policy_pending <- function(records, skip, deps = lapply(records, .policy_deps)) {
+  pending <- setdiff(names(records), skip)
+  repeat {
+    needed <- unique(unlist(lapply(records[pending], "[[", "Requirements")))
+    pending_deps <- unlist(lapply(deps[pending], "[[", "package"))
+    more <- intersect(setdiff(c(needed, pending_deps), pending), names(records))
+    if (!length(more)) break
+    pending <- c(pending, more)
+  }
+  pending
+}
+
 .policy_plan <- function(lock, library, policy, prefer_binaries, skip, dir, followup = NULL) {
   repositories <- .policy_repositories(lock)
+  override <- .repository_override()
+  settings <- getOption("renvvv.provider.settings", .provider_settings())
+  type <- getOption("renvvv.provider.type", .provider_type())
+  if (identical(type, "source")) prefer_binaries <- FALSE
   # Apply the same URL, name and version validation as staged recovery.
   .recovery_scope(list(R = list(Repositories = repositories)), required = TRUE)
   records <- lock$Packages[setdiff(names(lock$Packages), "renv")]
@@ -387,6 +487,7 @@
       if (!.policy_release_target(rec, bioc)) return(NA_character_)
       return(rec$RemoteUrl)
     }
+    if (identical(rec$Source, "Bioconductor") && !settings$bioc) return(NA_character_)
     .policy_record_repository(rec, repositories, bioc, pak_channel)
   }, "")
   pin <- .policy_project_renv(lock$Packages[["renv"]], library, repositories)
@@ -394,12 +495,15 @@
   pak_index <- NULL
   matches <- function(desc, pkg, path) {
     if (pkg == "renv") return(!is.null(pin) && identical(normalizePath(path, winslash = "/"), pin))
-    !is.null(records[[pkg]]) && .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path)
+    !is.null(records[[pkg]]) &&
+      .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path, repositories)
   }
   deps <- lapply(records, .policy_deps)
   versions <- vapply(records, "[[", "", "Version")
   if (!is.null(pin)) versions["renv"] <- lock$Packages[["renv"]]$Version
   base <- .recovery_base_packages()
+  local <- attr(lock, "renvvv.local", exact = TRUE)
+  local_failures <- character()
   choices <- records
   acquisition <- stats::setNames(rep("unknown", length(records)), names(records))
   reuse <- character()
@@ -407,14 +511,12 @@
   releases <- if (is.null(library)) getOption("renvvv.release_provider")
   if (is.null(library)) followup <- getOption("renvvv.warm_missing")
   binary_only <- union(binary_only, names(releases$assets))
-  pending <- setdiff(names(records), skip)
-  repeat {
-    needed <- unique(unlist(lapply(records[pending], "[[", "Requirements")))
-    pending_deps <- unlist(lapply(deps[pending], "[[", "package"))
-    more <- intersect(setdiff(c(needed, pending_deps), pending), names(records))
-    if (!length(more)) break
-    pending <- c(pending, more)
+  if (identical(type, "binary")) binary_only <- names(records)
+  if (identical(type, "source")) {
+    binary_only <- union(binary_only, names(repo_of)[grepl("/__linux__/|/bin/linux/", repo_of) |
+                                                   vapply(records, .policy_release_url, FALSE)])
   }
+  pending <- .policy_pending(records, skip, deps)
   permitted <- getOption("renvvv.provision.allowed_repos")
   if (!is.null(permitted)) {
     if (any(!is.na(repo_of[pending]) & !repo_of[pending] %in% permitted)) {
@@ -439,11 +541,18 @@
     origin <- repo_of[[pkg]]
     git <- .policy_git(rec)
     url <- .policy_release_url(rec)
-    if (is.na(origin) && (!git || !isTRUE(grepl("^[[:xdigit:]]{40}$", rec$RemoteSha)))) next
+    portable <- pkg %in% names(local)
+    if (portable && !git && !identical(rec$Source, "Repository")) {
+      rec$Source <- "Local"
+      rec$RemoteType <- "local"
+      rec$RemoteUrl <- local[[pkg]]
+      records[[pkg]] <- rec
+    }
+    if (!portable && is.na(origin) && (!git || !isTRUE(grepl("^[[:xdigit:]]{40}$", rec$RemoteSha)))) next
     acceptable <- function(version) {
       if (!grepl("^[0-9]+([.-][0-9]+)+$", version)) return(FALSE)
       if (identical(version, rec$Version)) return(TRUE)
-      if (git || url || policy == "exact" || utils::compareVersion(version, rec$Version) <= 0L) return(FALSE)
+      if (portable || git || url || policy == "exact" || utils::compareVersion(version, rec$Version) <= 0L) return(FALSE)
       if (length(followup) && !pkg %in% followup) return(FALSE)
       # Reverse constraints matter too: an upgrade can break an exact consumer.
       all(vapply(deps, function(d) {
@@ -502,8 +611,44 @@
         break
       }
     }
+    if (portable) {
+      if (is.null(desc) && pkg %in% binary_only) {
+        local_failures[pkg] <- "A local source cannot satisfy a binary-only request."
+        next
+      }
+      if (is.null(desc)) {
+        path <- tryCatch(suppressWarnings(.local_archive(rec, local[[pkg]], dir, origin)), error = function(e) {
+          if (.recovery_fatal(e)) stop(e)
+          NULL
+        })
+        if (is.null(path)) {
+          local_failures[pkg] <- if (git) {
+            "Missing checkout, mismatched origin or unavailable Git commit. Supply the full locked SHA."
+          } else if (identical(rec$Source, "Repository")) {
+            "Cannot verify cellar archive. Supply the locked repository URL in DESCRIPTION or a lock checksum."
+          } else "Missing or mismatched local package source or cellar archive."
+          next
+        }
+        if (identical(rec$Source, "Repository")) {
+          rec$RemoteType <- "standard"
+          rec$RemoteRepos <- origin
+        }
+        if (!git) {
+          fields <- .policy_archive_fields(rec)
+          rec[names(fields)] <- fields
+        }
+        rec$Path <- path
+        rec$Source <- "Local"
+        rec$Cacheable <- FALSE
+        acquisition[pkg] <- if (git) "git_checkout" else if (identical(lock$Packages[[pkg]]$Source, "Local"))
+          "local" else "cellar"
+      }
+      rec$Requirements <- unique(c(unlist(rec$Requirements), deps[[pkg]]$package))
+      choices[[pkg]] <- rec
+      next
+    }
     if (url) {
-      if (is.null(desc)) acquisition[pkg] <- "binary"
+      if (is.null(desc) && !identical(type, "source")) acquisition[pkg] <- "binary"
       rec$Requirements <- unique(c(unlist(rec$Requirements), deps[[pkg]]$package))
       choices[[pkg]] <- rec
       next
@@ -518,12 +663,14 @@
       if (!is.null(release)) {
         selected <- releases$provider
         origin <- releases$origins[[pkg]]
-      } else if (pkg %in% binary_only) {
+      } else if (identical(origin, pak_channel)) {
         pak_index <- .policy_pak_index(origin)
         selected <- pak_index
       } else {
         if (is.null(providers)) {
-          discover <- getOption("renvvv.providers", function() renvvv_providers(repositories, bioc))
+          discover <- getOption("renvvv.providers", function() {
+            .binary_providers(repositories, bioc, explicit = !is.null(override))
+          })
           providers <- discover()
         }
         selected <- providers
@@ -531,7 +678,8 @@
       candidate <- if (length(followup)) function(v) {
         !identical(v, rec$Version) && acceptable(v)
       } else acceptable
-      archive <- .policy_binary(records[[pkg]], origin, selected, candidate, compatible, dir, bioc)
+      archive <- .policy_binary(records[[pkg]], origin, selected, candidate, compatible, dir, bioc,
+                                repositories)
       if (is.null(archive) && !is.null(release)) stop("Rejected staged release for ", pkg)
       if (!is.null(archive)) {
         desc <- archive$desc
@@ -572,8 +720,9 @@
   list(records = choices, requested = records, repositories = repositories,
        repo_of = repo_of, matches = matches, pin = pin, acquisition = acquisition, reuse = reuse,
        providers = rbind(providers$providers, pak_index$providers), policy = policy,
-       binary_only = binary_only, blocked = names(acquisition)[acquisition == "unknown" &
-         (is.na(repo_of) | names(repo_of) %in% binary_only)])
+       local_failures = local_failures, binary_only = binary_only,
+       blocked = names(acquisition)[acquisition == "unknown" &
+         (is.na(repo_of) | names(repo_of) %in% c(binary_only, names(local_failures)))])
 }
 
 
@@ -583,11 +732,22 @@
   dir <- tempfile("renvvv-binaries-")
   if (!dir.create(dir, mode = "0700")) stop("Cannot create the binary staging directory.")
   on.exit(.recovery_cleanup(dir))
+  if (length(attr(lock, "renvvv.local"))) {
+    # Local source downloads can share renv's package/version destination
+    # across checkouts. Keep intermediate archives out of the shared store.
+    source <- Sys.getenv("RENV_PATHS_SOURCE", unset = NA)
+    on.exit(if (is.na(source)) Sys.unsetenv("RENV_PATHS_SOURCE") else
+      Sys.setenv(RENV_PATHS_SOURCE = source), add = TRUE)
+    Sys.setenv(RENV_PATHS_SOURCE = file.path(dir, "source"))
+  }
   unresolved <- names(previous$states)[previous$states != "exact"]
+  type <- getOption("renvvv.provider.type")
   if (is.null(previous)) {
+    if (identical(type, "source")) prefer_binaries <- FALSE
     .strategy(if (renv::config$cache.enabled()) "Check installed packages and cache entries first. " else
                 "Check installed packages first. ",
-              if (prefer_binaries) "Prefer verified binaries before building locked sources." else
+              if (identical(type, "binary")) "Only verified binaries may be acquired." else
+                if (prefer_binaries) "Prefer verified binaries before building locked sources." else
                 "Binary discovery disabled. Use locked sources for misses.")
   }
   plan <- .policy_plan(lock, library, binary_policy, prefer_binaries, skip, dir, unresolved)
@@ -595,17 +755,20 @@
     plan <- .restore_alternatives(plan, previous, unresolved)
     if (is.null(plan)) return(previous)
   }
-  .strategy("Planned candidates by source. Local ", length(plan$reuse), ", binary ",
+  warming <- is.null(library)
+  verify_sources <- identical(type, "source") || !is.null(.repository_override())
+  plan <- .policy_prepare_archives(plan, dir, warming, verify_sources)
+  .strategy("Planned candidates by source. Local ",
+            length(plan$reuse) + sum(plan$acquisition %in% c("local", "cellar", "git_checkout")), ", binary ",
             sum(plan$acquisition == "binary"), ", source ", sum(plan$acquisition == "source"),
             ". Verify before publication.")
-  warming <- is.null(library)
   if (!warming) plan$sources <- new.env(parent = emptyenv())
   # renv can infer Bioconductor from biocViews even for a local archive.
   # Supplying just the approved release origins prevents an implicit
   # BiocManager installation before offline verification.
   bioc <- character()
   if (!is.null(lock$Bioconductor$Version)) {
-    urls <- .policy_bioc_repos(lock$Bioconductor$Version)
+    urls <- .policy_bioc_repos(lock$Bioconductor$Version, plan$repositories)
     selected <- plan$repo_of[plan$acquisition != "unknown"]
     bioc <- urls[urls %in% selected]
   }
@@ -625,14 +788,15 @@
   # missing shared library). Retry failed alternatives once at locked source.
   failed <- names(run$states)[!grepl("^(exact|different@|substituted@)", run$states)]
   retry <- Filter(function(pkg) {
-    if (pkg %in% plan$binary_only || .policy_release_url(plan$records[[pkg]])) return(FALSE)
+    if (pkg %in% names(attr(lock, "renvvv.local")) || pkg %in% plan$binary_only ||
+        .policy_release_url(plan$records[[pkg]])) return(FALSE)
     # Keep a dependent's selected archive when only a prerequisite failed.
     if (length(intersect(setdiff(run$closures[[pkg]], pkg), failed))) return(FALSE)
     plan$acquisition[[pkg]] == "binary" ||
       (plan$acquisition[[pkg]] %in% c("cache", "installed") &&
        !.policy_git(plan$records[[pkg]]) && !warming)
   }, failed)
-  candidates <- if (!warming && is.null(previous)) {
+  candidates <- if (!warming && is.null(previous) && !verify_sources) {
     setdiff(failed[plan$acquisition[failed] == "source"], run$source_failures)
   }
   archives <- lapply(plan$requested[candidates], function(record) {
@@ -666,6 +830,7 @@
       }, setdiff(names(run$states), failed))
       plan$reuse[ready] <- file.path(normalizePath(library), ready)
     }
+    plan <- .policy_prepare_archives(plan, dir, warming, verify_sources)
     run <- attempt()
     # A retry sees the first publication as pre-existing. Keep the new
     # verification evidence but report publication relative to the caller.
@@ -675,6 +840,7 @@
       }
     }
   }
+  run$local_failures <- plan$local_failures
   run$providers <- plan$providers
   run$acquisition <- plan$acquisition
   run$origin <- plan$repo_of
@@ -695,6 +861,9 @@
   result$providers <- run$providers
   result$packages <- lapply(result$packages, function(row) {
     pkg <- row$package
+    if (pkg %in% names(run$local_failures) && row$outcome != "skipped") {
+      row$reason <- run$local_failures[[pkg]]
+    }
     row$requested_version <- row$requested$version
     row$actual_version <- if (is.null(row$after)) NA_character_ else row$after$version
     row$acquisition <- if (row$outcome == "skipped") "skipped" else if (is.null(row$after)) {

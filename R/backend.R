@@ -43,6 +43,10 @@
 .backend_select <- function(backend, packages = character()) {
   reason <- if (backend == "native") {
     NULL
+  } else if (backend == "auto" && (!is.null(.repository_override()) ||
+                                    !is.null(getOption("renvvv.provider.type")) ||
+                                    identical(getOption("renvvv.provider.settings")$bioc, FALSE))) {
+    "repository or package type settings require native renv"
   } else if (backend == "auto" && .backend_opted_out()) {
     "pak is disabled by renv.config.pak.enabled or RENV_CONFIG_PAK_ENABLED"
   } else {
@@ -174,6 +178,12 @@
     any(nzchar(Sys.getenv(c("RENV_CACHE_ACLS", "RENV_CACHE_MODE", "RENV_CACHE_USER"))))
 }
 
+# The worker cannot inherit the caller's repository and package type policy.
+.backend_requires_session <- function(providers) {
+  !is.null(.repository_override()) || !is.null(.provider_type()) ||
+    !providers$bioc || length(providers$ignored) > 0L
+}
+
 # A failed bootstrap can fall back before the operation starts. Never replay
 # an operation after the worker has started modifying the target.
 .backend_delegate <- function(operation, backend, env) {
@@ -211,8 +221,9 @@
     "prewarming in the worker uses the project's lockfile, not a supplied one"
   } else if (identical(project, NA_character_) || identical(library, NA_character_)) {
     "the operation targets more than one project or library"
-  } else if (any(vapply(args[routes], function(x) {
-    length(setdiff(names(x), c("library", "project")))
+  } else if (any(vapply(routes, function(route) {
+    subset <- operation == "restore" && route == "args_restore" && !is.null(env$scope)
+    length(setdiff(names(args[[route]]), c("library", "project", if (subset) c("packages", "exclude"))))
   }, 0L) > 0L)) {
     "args_* contains entries the worker controls"
   } else if (isTRUE(args$prompt) || isTRUE(args$biocmanager_install)) {
@@ -221,6 +232,10 @@
   if (is.null(project)) project <- renv::project(default = NULL)
   if (is.null(blocker) && is.null(project)) blocker <- "no renv project is active or supplied"
   if (!is.null(blocker)) return(give_up(blocker))
+  providers <- getOption("renvvv.provider.settings", .provider_settings(project))
+  if (.backend_requires_session(providers)) {
+    return(give_up("the operation must preserve the caller's repository or package type settings"))
+  }
   if (identical(getOption("renv.consent"), FALSE)) stop("renv consent has been withdrawn")
   if (!explicit && operation != "install") {
     path <- renv::paths$lockfile(project = project)
@@ -246,10 +261,11 @@
   if (!explicit && (!.recovery_cache_enabled(project) || .recovery_copy_cache(library))) {
     return(give_up("the operation must preserve the caller's cache settings"))
   }
+  if (operation %in% c("restore", "update", "restore_and_update") &&
+      Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
+    return(give_up("the worker uses the default renv directory"))
+  }
   if (!explicit && operation %in% c("restore", "update")) {
-    if (Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
-      return(give_up("the worker uses the default renv directory"))
-    }
     target_path <- .provision_library(library)
     if (target_path %in% .libPaths()) {
       if (!.provision_active_library(normalizePath(project, winslash = "/"), target_path)) {
@@ -283,6 +299,7 @@
     return(give_up(reason, .strategy_reason(reason)))
   }
   if (!explicit) engine$fallback_native <- TRUE
+  engine$ppm_enabled <- providers$ppm
   if (interactive() && is.null(getOption("renv.consent")) &&
       !nzchar(Sys.getenv("RENV_PATHS_ROOT")) && !nzchar(Sys.getenv("RENV_PATHS_CACHE")) &&
       !dir.exists(renv::paths$root())) renv::consent()
@@ -290,7 +307,9 @@
   args[c("backend", "use_pak", "prompt", "biocmanager_install", "lockfile", "project")] <- NULL
   # The caller already resolved the lock and library for this profile. An
   # empty profile selects the root even when a different profile is saved.
-  if (operation == "restore" || auto_update) args$profile <- Sys.getenv("RENV_PROFILE")
+  if (operation %in% c("restore", "update", "restore_and_update")) {
+    args$profile <- Sys.getenv("RENV_PROFILE")
+  }
   previous <- options(renvvv.strategy.started = TRUE)
   on.exit(options(previous), add = TRUE)
   run <- do.call(renvvv_provision, c(

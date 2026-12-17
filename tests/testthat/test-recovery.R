@@ -543,7 +543,9 @@ test_that("pak update recovery bisects, falls back to native and keeps failures"
     lock_md5 <- unname(tools::md5sum(.recovery_update_project(sb, fx)))
     old <- setwd(sb$root)
     on.exit(setwd(old), add = TRUE)
-    options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new)
+    # An explicit mirror override forces native resolution. This test exercises
+    # automatic pak on the same local repository recorded in the lock.
+    options(repos = c(CRAN = fx$new), renv.config.repos.override = NULL)
     result <- renvvv_update(args_update = list(project = sb$project, library = sb$library),
                             details = TRUE, prefer_binaries = FALSE, backend = "auto",
                             skip = "dcSkipped")
@@ -612,6 +614,15 @@ test_that("update recovery updates an installed git remote at the same version",
     ))
   )
   path <- file.path(sb$project, "renv.lock")
+  pinned <- lock
+  pinned$Packages$dcRemote$RemoteRef <- remote$first
+  lock_md5 <- .recovery_write_lock(pinned, path)
+  result <- .recovery_update_public(sb, NULL, backend = "native", details = TRUE)
+  expect_identical(.recovery_rows(result)$dcRemote$outcome, "held_back")
+  expect_identical(.recovery_run_fixture(sb$library, "dcRemote"), "A")
+  expect_identical(.provision_installed("dcRemote", sb$library)$commit, remote$first)
+  expect_identical(unname(tools::md5sum(path)), lock_md5)
+
   lock_md5 <- .recovery_write_lock(lock, path)
   for (details in c(TRUE, FALSE)) {
     result <- .recovery_update_public(sb, NULL, backend = "native", details = details)
@@ -636,6 +647,103 @@ test_that("update recovery updates an installed git remote at the same version",
                                     RemoteSubdir = "pkg", RemoteRef = "v1"), "pkg"),
     "org/mono/pkg@v1"
   )
+})
+
+test_that("update recovery rejects a renamed git package without losing independent installs", {
+  .recovery_skip()
+  existing <- .recovery_sandbox()
+  fx <- .recovery_fixture()
+  remote <- .recovery_git_fixture(imports = "dcZAfter")
+  lock <- fx$cases$consistent
+  lock$Packages <- list(
+    dcRemote = list(Package = "dcRemote", Version = "1.0.0", Source = "git", RemoteType = "git",
+                    RemoteUrl = remote$url, RemoteRef = "main", RemoteSha = remote$first),
+    dcABefore = lock$Packages$dcABefore
+  )
+  path <- file.path(existing$project, "renv.lock")
+  lock_md5 <- .recovery_write_lock(lock, path)
+  run <- function(sb) .recovery_update_public(sb, list(new = fx$repo), backend = "native", details = TRUE)
+  run(existing)
+  expect_identical(.recovery_run_fixture(existing$library, "dcRemote"), "A")
+  expect_identical(.recovery_run_fixture(existing$library, "dcZAfter"), "1.0.0")
+
+  remote$advance("dcOther")
+  result <- run(existing)
+  expect_false(dir.exists(file.path(existing$library, "dcOther")))
+  expect_identical(.recovery_run_fixture(existing$library, "dcRemote"), "A")
+  expect_identical(unname(tools::md5sum(path)), lock_md5)
+
+  sb <- .recovery_sandbox()
+  path <- file.path(sb$project, "renv.lock")
+  lock_md5 <- .recovery_write_lock(lock, path)
+  result <- run(sb)
+  expect_identical(.recovery_rows(result)$dcRemote$outcome, "missing")
+  expect_false(dir.exists(file.path(sb$library, "dcOther")))
+  expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
+  expect_identical(unname(tools::md5sum(path)), lock_md5)
+})
+
+test_that("update recovery installs an absent pinned git subdirectory", {
+  .recovery_skip()
+  sb <- .recovery_sandbox()
+  remote <- .recovery_git_fixture(subdir = "packages/dcRemote")
+  remote$advance()
+  record <- list(Package = "dcRemote", Version = "1.0.0", Source = "git", RemoteType = "git",
+                 RemoteUrl = remote$url, RemoteSubdir = "packages/dcRemote",
+                 RemoteRef = remote$first, RemoteSha = remote$first)
+  expect_identical(.recovery_update_reference(record, "dcRemote"),
+                   paste0("git::", remote$url, ":packages/dcRemote@", remote$first))
+  path <- file.path(sb$project, "renv.lock")
+  lock <- list(R = list(Version = as.character(getRversion()),
+                        Repositories = list(CRAN = "file:///nonexistent-renvvv-repo")),
+               Packages = list(dcRemote = record))
+  lock_md5 <- .recovery_write_lock(lock, path)
+  result <- .recovery_update_public(sb, NULL, backend = "native", details = TRUE)
+  expect_identical(.recovery_rows(result)$dcRemote$outcome, "installed")
+  desc <- as.list(read.dcf(file.path(sb$library, "dcRemote", "DESCRIPTION"))[1L, ])
+  expect_identical(desc$RemoteUrl, remote$url)
+  expect_identical(desc$RemoteSubdir, record$RemoteSubdir)
+  expect_identical(desc$RemoteSha, remote$first)
+  expect_identical(.recovery_run_fixture(sb$library, "dcRemote"), "A")
+  expect_identical(unname(tools::md5sum(path)), lock_md5)
+})
+
+test_that("update recovery verifies generic git refs on staged dependencies", {
+  .recovery_skip()
+  remote <- .recovery_git_fixture()
+  old <- Sys.getenv("GIT_ALLOW_PROTOCOL", unset = NA)
+  on.exit(if (is.na(old)) Sys.unsetenv("GIT_ALLOW_PROTOCOL") else
+    Sys.setenv(GIT_ALLOW_PROTOCOL = old), add = TRUE)
+  Sys.setenv(GIT_ALLOW_PROTOCOL = "file")
+  second <- remote$advance()
+  path <- tempfile()
+  dir.create(path)
+  on.exit(unlink(path, recursive = TRUE), add = TRUE)
+  record <- list(Source = "git", RemoteType = "git", RemoteUrl = remote$url,
+                 RemoteRef = "main", RemoteSha = remote$first)
+  stage <- function(ref, sha = second) {
+    write.dcf(data.frame(RemoteType = "git", RemoteUrl = remote$url,
+                         RemoteRef = ref, RemoteSha = sha), file.path(path, "DESCRIPTION"))
+  }
+  matches <- function(rec) .update_source_matches(path, rec, NULL)
+  stage("main")
+  expect_true(matches(record))
+  expect_false(matches(utils::modifyList(record, list(RemoteUrl = paste0(remote$url, "x")))))
+  expect_false(matches(utils::modifyList(record, list(RemoteSubdir = "R/pkg"))))
+  stage("other")
+  expect_false(matches(record))
+  for (ref in c(remote$first, substr(remote$first, 1, 8), "refs/tags/v1", "v1")) {
+    record$RemoteRef <- ref
+    stage(ref)
+    expect_false(matches(record))
+    stage(ref, remote$first)
+    expect_true(matches(record))
+  }
+  for (invalid in c("../pkg", "/pkg", "pkg@main", "a:b", "a//b", "")) {
+    expect_false(.update_supported(utils::modifyList(record, list(RemoteSubdir = invalid))))
+    expect_false(.update_supported(utils::modifyList(record, list(RemoteRef = invalid))))
+  }
+  expect_false(.update_supported(utils::modifyList(record, list(RemoteRef = second))))
 })
 
 test_that("final update changes never downgrade or change the source of installed packages", {

@@ -12,17 +12,27 @@
 #'   Bioconductor, or GitHub package references (e.g., `"dplyr"`, `"user/repo@v1"`).
 #' @param prompt Logical. Whether to prompt for user confirmation during
 #'   installation. Default is `FALSE`.
-#' @param args_install List. Arbitrary arguments to pass down to `renv::install()`.
-#' @param prefer_binaries Logical. If `TRUE` (default), temporarily configures
-#'   binary package repositories (Posit Package Manager on supported Linux
-#'   distros, `pkgType = "both"` on macOS/Windows) and enables
-#'   `renv.config.ppm.enabled` for faster installations.
+#' @param args_install List. Arguments for [renv::install()]. With
+#'   `type = "source"` and renv 1.3.1, `include` and `exclude` select the
+#'   requested package names before retrieval. Selected packages still
+#'   require their dependencies. An explicit version or Git pin applies
+#'   even when that dependency is excluded as a direct request. For a
+#'   private Git repository whose name differs from its package name,
+#'   use `"package=owner/repository@ref"` so the name is known even if
+#'   the metadata lookup fails.
+#' @param prefer_binaries Logical. If `TRUE` (default), look for compatible
+#'   binaries within the caller's repository and package type settings.
+#'   On Linux, use `args_install = list(type = "source")` to request source,
+#'   since the default `pkgType = "source"` also serves Linux binaries.
 #' @param ncpus Integer or `NULL`. Number of CPUs for parallel source builds.
 #'   When `NULL` (default), respects any existing `getOption("Ncpus")`,
 #'   otherwise uses scheduler environment variables (`SLURM_CPUS_PER_TASK`,
 #'   `PBS_NP`, `NSLOTS`, `MC_CORES`) or caps at `min(4L, cores - 1L)`.
 #' @param use_pak Logical. If `TRUE` and the `pak` package is installed,
 #'   temporarily enables `renv.config.pak.enabled`. Default is `FALSE`.
+#'   A source-only request uses native renv to verify the downloaded
+#'   archives. In that case `use_pak = TRUE` is a preference and
+#'   `backend = "pak"` is rejected before installation.
 #' @param prefer_cache Logical. If `TRUE`, first install the newest version
 #'   available in the global renv cache by package name, even if it differs
 #'   from the requested version or source. Cache misses use the normal
@@ -40,8 +50,8 @@
 #'   It cannot be combined with
 #'   transactional installation or different target libraries. With this
 #'   option, use only `library` in `args_install`, `args_restore`, and
-#'   `args_update`. Standalone [renv3_restore()] also accepts
-#'   `args_restore$project` to select the project. Other arguments such
+#'   `args_update`. Standalone [renv3_restore()] and [renv3_update()] also accept
+#'   `args_restore$project` and `args_update$project`, respectively. Other arguments such
 #'   as `rebuild`, `lock`, and `clean` are rejected. If specifying a fallback or
 #'   update library for a restore, also supply it in `args_restore$library`.
 #'   The newest cached version of each package and of its cached hard
@@ -110,17 +120,31 @@ renv3_install <- function(packages,
                            split_depth = 3L) {
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  native_reason <- .check_operation_controls("install", args_install = args_install,
+                                             backend = backend, use_pak = use_pak)
+  if (!is.null(native_reason) && is.null(backend)) backend <- "native"
   if (isTRUE(prefer_cache)) {
     .check_cache_options(args_install = args_install)
     args_install$project <- attr(packages, "init_constraints")$project
     prefer_cache <- .recovery_cache_enabled(args_install$project)
   }
+  provider_opts <- .provider_options(args_install, packages = packages)
+  on.exit(options(provider_opts), add = TRUE)
+  if (is.null(native_reason) && identical(getOption("renvvv.provider.type"), "source")) {
+    if (identical(backend, "pak")) {
+      stop('backend = "pak" cannot install verified source archives. Use "auto" or "native".',
+           call. = FALSE)
+    }
+    native_reason <- "verified source archives require native renv"
+  }
   .strategy_start("Installing packages", args_install$project, args_install$library, NULL,
     "Try a batch first and retry only missing or unchanged packages after an error.",
     if (isTRUE(prefer_cache)) " Prefer the newest eligible cached versions, even across sources.",
-    if (isTRUE(prefer_binaries)) " Prefer binaries when available." else " Use session package types.",
+    .strategy_package_type(prefer_binaries),
+    if (!is.null(native_reason) && !identical(getOption("renvvv.provider.type"), "source"))
+      " Bypass the installed-package cache during native rebuilds.",
     if (isTRUE(args_install$lock)) " Allow renv to update the lockfile." else " No snapshot requested.")
-  if (!is.null(backend)) {
+  if (!is.null(backend) && is.null(native_reason)) {
     delegated <- .backend_delegate("install", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }
@@ -130,9 +154,14 @@ renv3_install <- function(packages,
 
   .check_renv()
   .ensure_cli()
-  selection <- if (!is.null(backend)) {
+  selection <- if (!is.null(native_reason)) {
+    requested <- if (!is.null(backend)) backend else if (isTRUE(use_pak)) "pak" else "renv"
+    list(requested = requested, selected = "native", reason = native_reason)
+  } else if (!is.null(backend)) {
     .backend_select(backend, vapply(packages, .extract_pkg_name, character(1)))
   }
+
+  if (!is.null(native_reason)) .strategy_backend(selection)
 
   # Resolve the target the same way with or without details, so version
   # checks and fallbacks use the library renv installs into.
@@ -165,11 +194,10 @@ renv3_install <- function(packages,
       .backend_record(.provision_result(report), selection)))
   }
 
-  .provision_ensure_library(report, args_install$library)
   result <- .with_backend(selection$selected, .with_fast_options(
     prefer_binaries = prefer_binaries,
     ncpus = ncpus,
-    use_pak = use_pak,
+    use_pak = is.null(selection) && isTRUE(use_pak),
     .renv_install_robust_impl(
       packages = packages,
       prompt = prompt,
@@ -190,11 +218,95 @@ renv3_install <- function(packages,
 #' @export
 renvvv_install <- renv3_install
 
+# renv maps a standalone "*" to NA, its wildcard for every package.
+.rebuild_requested <- function(pkg, rebuild) {
+  isTRUE(rebuild) || identical(rebuild, "*") || any(c(NA_character_, pkg) %in% rebuild)
+}
+
 .renv_install_robust_impl <- function(packages, prompt, args_install, report = NULL,
-                                      selection = NULL, split_depth = 3L) {
+                                      selection = NULL, split_depth = 3L,
+                                      windows = .Platform$OS.type == "windows") {
   # Extract pure package names from references (e.g. "user/repo@v1" -> "repo")
   pkg_names <- vapply(packages, .extract_pkg_name, character(1))
+  pins <- list()
+  # Native renv filters roots before building the dependency graph. Filter
+  # before logging attempts so individual retries honour the same selection.
+  if (identical(getOption("renvvv.provider.type"), "source")) {
+    # Git repositories can declare a different package name. Resolve once,
+    # before filtering, so retries use both the same name and the same commit.
+    git <- which(grepl("/", packages, fixed = TRUE))
+    if (length(git) && !.source_can_retrieve()) {
+      if (length(args_install$include) || length(args_install$exclude)) {
+        stop("Filtered Git installs require renv::retrieve(destdir = ...).", call. = FALSE)
+      }
+      git <- integer()
+    }
+    requests <- list()
+    for (i in union(git, which(grepl("::|@", packages)))) {
+      spec <- packages[[i]]
+      if (i %in% git) {
+        # renv strips a package= prefix before resolving the remote.
+        declared <- NULL
+        if (grepl("^[A-Za-z][A-Za-z0-9.]*[[:space:]]*=", spec)) {
+          declared <- trimws(sub("=.*", "", spec))
+          spec <- trimws(sub("^[^=]+=", "", spec))
+        }
+        record <- tryCatch(suppressWarnings(renv::record(
+          spec, project = args_install$project, lockfile = list(), enrich = FALSE
+        )$Packages[[1L]]), error = function(e) NULL)
+        if (!.policy_git(record) || (!is.null(declared) && !identical(record$Package, declared))) {
+          # Block only clients of this name, without fetching a public namesake.
+          if (is.null(declared)) declared <- sub("[.]git$", "", pkg_names[[i]])
+          problem <- if (.policy_git(record)) {
+            paste0("Git metadata does not match the declared package ", declared, ".")
+          } else {
+            paste0("Git metadata is unavailable for ", declared, ".")
+          }
+          # Without a Remote field, renv matches installed dependencies by name alone.
+          record <- list(Package = declared, Source = "Local", RemoteType = "renvvv-unresolved",
+                         Path = tempfile("unresolved-remote-"))
+          attr(record, "renvvv.remote_error") <- problem
+        }
+        pkg <- record$Package
+      } else {
+        if (!grepl("^([^:/@=]+::)?[A-Za-z][A-Za-z0-9.]*(@[0-9_.-]+)?$", spec)) next
+        pkg <- sub("@.*", "", sub("^[^:]+::", "", spec))
+        # record() resolves unversioned strings eagerly, even for omitted
+        # roots. Keep the label and defer lookup until a client needs it.
+        record <- if (grepl("@", spec, fixed = TRUE)) {
+          spec
+        } else if (startsWith(spec, "bioc::")) {
+          list(Package = pkg, Source = "Bioconductor")
+        } else {
+          list(Package = pkg, Source = "Repository", Repository = sub("::.*", "", spec))
+        }
+      }
+      if (!is.null(requests[[pkg]]) && !identical(requests[[pkg]], spec)) {
+        stop("Conflicting source pins for ", pkg, ". Supply one source per package.", call. = FALSE)
+      }
+      requests[[pkg]] <- spec
+      pins[[pkg]] <- record
+      if (i %in% git || !identical(pkg, pkg_names[[i]])) {
+        packages[i] <- pkg_names[i] <- pkg
+        if (!is.null(report)) {
+          report$packages[[i]]$package <- pkg
+          report$packages[[i]]["before"] <- list(.provision_installed(pkg, report$library))
+          if (is.list(record) && .policy_git(record)) {
+            report$packages[[i]]$requested <- .provision_identity(record)
+          }
+        }
+      }
+    }
+    keep <- !pkg_names %in% args_install$exclude
+    if (length(args_install$include)) keep <- keep & pkg_names %in% args_install$include
+    .provision_note(report, pkg_names[!keep], "skipped", "Filtered by include or exclude.")
+    if (!any(keep)) return(invisible(TRUE))
+    packages <- packages[keep]
+    pkg_names <- pkg_names[keep]
+  }
 
+  # .libPaths() drops missing directories, which can shift the install target.
+  .provision_ensure_library(args_install$library)
   # Record installed versions for requested packages before installation
   old_versions <- vapply(
     pkg_names, .pkg_installed_version, character(1), library = args_install$library
@@ -210,22 +322,51 @@ renvvv_install <- renv3_install
     call_args$library <- .backend_pak_libraries(call_args$library, TRUE, tools)
   }
 
-  install_failed <- FALSE
-  tryCatch(
-    .provision_attempt(report, packages, args_install$library, "renv", "install",
-                       do.call(renv::install, call_args)),
-    error = function(e) {
-      .strategy("Batch install failed. Checking for missing or unchanged packages before retrying.")
-      message("Error: ", .condition_message(e))
-      install_failed <<- TRUE
+  # A later retry can repair a pin for a sibling that was never retried.
+  check_pins <- function() {
+    if (!length(failed_pins)) return(character())
+    library <- .provision_library(args_install$library)
+    failures <- .source_pin_failures(library, failed_pins, pin_repos)
+    repaired <- names(Filter(function(pins) !any(pins %in% names(failures)), individual_pins))
+    .provision_note(report, repaired, "pins_repaired", TRUE)
+    blocked <- character()
+    if (!length(failures)) return(blocked)
+    libraries <- if (is.null(args_install$library)) .libPaths() else c(args_install$library, .Library)
+    fields <- .source_dependency_fields(args_install)
+    for (pkg in unique(pkg_names)) {
+      if (!file.exists(file.path(library, pkg, "DESCRIPTION"))) next
+      deps <- if (length(fields)) {
+        tryCatch(.recovery_dependents_of(libraries, pkg, include_missing = TRUE, fields = fields),
+                 error = function(e) character())
+      }
+      affected <- intersect(c(pkg, deps, individual_pins[[pkg]]), names(failures))
+      if (!length(affected)) next
+      reason <- paste(failures[affected], collapse = "\n")
+      blocked <- c(blocked, pkg)
+      .provision_note(report, pkg, "pin_error", reason)
+      if (is.null(report)) {
+        cli::cli_alert_danger("Unresolved source requirements for {.pkg {pkg}} ({.pkg {affected}}).")
+      }
     }
-  )
+    blocked
+  }
 
-  if (!install_failed) {
+  batch_error <- tryCatch({
+    .provision_attempt(report, packages, args_install$library, "renv", "install",
+                       .install_request(call_args, pins))
+    NULL
+  }, error = identity)
+
+  if (is.null(batch_error)) {
     if (is.null(report)) .strategy("The install batch returned without error.")
     return(invisible(TRUE))
   }
 
+  failed_pins <- attr(batch_error, "renvvv.failed_pins")
+  pin_repos <- attr(batch_error, "renvvv.pin_repos")
+  individual_pins <- list()
+  .strategy("Batch install failed. Checking for missing or unchanged packages before retrying.")
+  message("Error: ", .condition_message(batch_error))
   new_versions <- vapply(
     pkg_names, .pkg_installed_version, character(1), library = args_install$library
   )
@@ -257,7 +398,11 @@ renvvv_install <- renv3_install
   }
 
   if (length(pkgs_to_retry) == 0L) {
-    if (is.null(report)) .strategy("The batch check found no missing or unchanged packages.")
+    unresolved <- length(check_pins())
+    if (is.null(report)) {
+      if (unresolved) .strategy(unresolved, " installed with unresolved source requirements.")
+      else .strategy("The batch check found no missing or unchanged packages.")
+    }
     return(invisible(TRUE))
   }
 
@@ -274,7 +419,7 @@ renvvv_install <- renv3_install
       call_args$packages <- batch
       tryCatch(
         .provision_attempt(report, batch, args_install$library, "pak", "install",
-                           strategy = "bisection", do.call(renv::install, call_args)),
+                           strategy = "bisection", .install_request(call_args, pins)),
         error = function(e) {
           if (.recovery_fatal(e)) stop(e)
           cli::cli_alert_warning("Batch installation failed for {.pkg {batch}}.")
@@ -297,7 +442,16 @@ renvvv_install <- renv3_install
             if (!is.null(selection)) " with native renv", ".")
 
   failed_final <- character(0)
+  rebuild_errors <- character()
+  unresolved <- character()
 
+  # When source resolution failed, the individual call is the first install.
+  retry_worker <- windows && isTRUE(attr(batch_error, "renvvv.resolution_failed")) &&
+    !isTRUE(attr(batch_error, "renvvv.install_attempted")) &&
+    !.recovery_fatal(batch_error) && identical(selection$selected, "native") &&
+    length(args_install$library) == 1L && isFALSE(prompt) &&
+    is.null(args_install$transactional) && !isTRUE(args_install$lock) &&
+    (is.null(args_install$rebuild) || isFALSE(args_install$rebuild))
   for (i in seq_along(pkgs_to_retry)) {
     rem <- pkgs_to_retry[i]
     nm <- names_to_retry[i]
@@ -307,14 +461,23 @@ renvvv_install <- renv3_install
     single_call_args <- c(list(packages = rem, prompt = prompt), args_install)
     single_call_args <- single_call_args[!duplicated(names(single_call_args))]
 
+    install_one <- function() .with_backend(
+      if (!is.null(selection)) "native",
+      .provision_attempt(report, rem, args_install$library, "renv", "install",
+                         strategy = if (!is.null(selection)) "native_fallback" else "individual",
+                         .install_request(single_call_args, pins))
+    )
     tryCatch(
       {
-        .with_backend(
-          if (!is.null(selection)) "native",
-          .provision_attempt(report, rem, args_install$library, "renv", "install",
-                             strategy = if (!is.null(selection)) "native_fallback" else "individual",
-                             do.call(renv::install, single_call_args))
-        )
+        tryCatch(install_one(), error = function(e) {
+          if (!retry_worker || !grepl("^[A-Za-z][A-Za-z0-9.]*$", rem) || nm %in% names(pins) ||
+              sum(names_to_retry == nm) != 1L || !is.na(old_versions[[nm]]) ||
+              isTRUE(attr(e, "renvvv.resolution_failed")) ||
+              !identical(conditionMessage(e), paste0("package installation failed\n- ", nm)) ||
+              !isTRUE(.recovery_absent(file.path(args_install$library, nm)))) stop(e)
+          .strategy("Retrying the failed native installation of ", nm, " once.")
+          install_one()
+        })
 
         # Validate successful installation natively without loading namespaces
         if (is.na(.pkg_installed_version(nm, args_install$library))) {
@@ -325,11 +488,29 @@ renvvv_install <- renv3_install
         }
       },
       error = function(e) {
+        failed <- attr(e, "renvvv.failed_pins")
+        if (length(failed)) {
+          failed_pins[names(failed)] <<- failed
+          pin_repos <<- attr(e, "renvvv.pin_repos")
+          individual_pins[[nm]] <<- names(failed)
+        }
         # Trust but verify on JSON errors
         if (is.na(.pkg_installed_version(nm, args_install$library))) {
           cli::cli_alert_danger("Error installing {.pkg {nm}}.")
           message("Error: ", .condition_message(e))
           failed_final <<- c(failed_final, nm)
+        } else if (.rebuild_requested(nm, args_install$rebuild) &&
+                   (!length(failed) || !is.null(e$parent))) {
+          rebuild_errors <<- c(rebuild_errors, nm)
+          .provision_note(report, nm, "rebuild_error", .condition_message(e))
+          cli::cli_alert_danger("Failed to rebuild {.pkg {nm}}.")
+          message("Error: ", .condition_message(e))
+        } else if (length(failed)) {
+          if (!is.null(e$parent)) message("Error: ", .condition_message(e$parent))
+        } else if (isTRUE(attr(e, "renvvv.resolution_failed"))) {
+          unresolved <<- c(unresolved, nm)
+          cli::cli_alert_danger("Could not resolve source requirements for {.pkg {nm}}.")
+          message("Error: ", .condition_message(e))
         } else {
           cli::cli_alert_warning("renv reported an error, but {.pkg {nm}} is installed.")
         }
@@ -337,11 +518,14 @@ renvvv_install <- renv3_install
     )
   }
 
+  unresolved <- length(union(unresolved, check_pins()))
   if (length(failed_final) > 0L) {
     cli::cli_alert_danger("The following package(s) ultimately failed to install: {.pkg {failed_final}}")
   }
   if (is.null(report)) .strategy("Install finished after individual retries. ",
-                                 length(failed_final), " still missing.")
+                                 length(failed_final), " still missing.",
+                                 if (length(rebuild_errors)) paste0(" ", length(rebuild_errors), " failed to rebuild."),
+                                 if (unresolved) paste0(" ", unresolved, " installed with unresolved source requirements."))
 
   invisible(TRUE)
 }

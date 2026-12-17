@@ -13,7 +13,9 @@ renv3_setup(
   repos = NULL,
   details = TRUE,
   prefer_binaries = TRUE,
-  ncpus = NULL
+  ncpus = NULL,
+  dev = FALSE,
+  extra = character()
 )
 }
 \arguments{
@@ -35,15 +37,21 @@ update. Restoration uses the project's recorded origins.}
 \item{details}{Logical. If \code{TRUE}, return a machine-readable
 \link[=provisioning_results]{provisioning result} instead of \code{TRUE}.}
 
-\item{prefer_binaries}{Logical. If \code{TRUE} (default), temporarily configures
-binary package repositories (Posit Package Manager on supported Linux
-distros, \code{pkgType = "both"} on macOS/Windows) and enables
-\code{renv.config.ppm.enabled} for faster installations.}
+\item{prefer_binaries}{Logical. If \code{TRUE} (default), look for compatible
+binaries within the caller's repository and package type settings.
+On Linux, use \code{args_install = list(type = "source")} to request source,
+since the default \code{pkgType = "source"} also serves Linux binaries.}
 
 \item{ncpus}{Integer or \code{NULL}. Number of CPUs for parallel source builds.
 When \code{NULL} (default), respects any existing \code{getOption("Ncpus")},
 otherwise uses scheduler environment variables (\code{SLURM_CPUS_PER_TASK},
 \code{PBS_NP}, \code{NSLOTS}, \code{MC_CORES}) or caps at \code{min(4L, cores - 1L)}.}
+
+\item{dev}{Include development dependencies discovered by
+\code{\link[renv:dependencies]{renv::dependencies()}}, including DESCRIPTION Suggests.}
+
+\item{extra}{Additional package names to request during discovery, for
+example helpers loaded dynamically. Project exclusions still apply.}
 }
 \value{
 Invisibly, the overall status, selected paths, named \code{phases} and

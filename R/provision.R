@@ -120,6 +120,10 @@ renv3_provision <- function(engine, operation, project, library, ...,
     if (!identical(as.character(getNamespaceVersion(ns)), version)) {
       stop("The worker requires the same installed version of renvvv as the caller.")
     }
+    if (operation == "restore" && !is.null(args$args_restore[["packages"]]) &&
+        !"packages" %in% names(formals(get("renv3_restore_exact", ns)))) {
+      stop("The worker requires an installed renvvv with subset restore support.")
+    }
     get(".provision_execute", ns)(engine, operation, project, library, cache, profile,
                                   repos, args, protected, getwd(),
                                   getOption("renvvv.provision.original_root"))
@@ -154,6 +158,13 @@ renvvv_provision <- renv3_provision
   paste0(sub("/+$", "", path), "/")
 }
 
+# A package replacement can remove either the link or its destination.
+.provision_file_dirs <- function(files) {
+  files <- files[file.exists(files)]
+  dirs <- dirname(c(files, normalizePath(files, winslash = "/", mustWork = TRUE)))
+  vapply(unique(dirs), .provision_library, "")
+}
+
 .provision_check_project_library <- function(project, library, lockfile = NULL) {
   target <- .provision_prefix(library)
   if (startsWith(.provision_prefix(project), target)) {
@@ -165,9 +176,7 @@ renvvv_provision <- renv3_provision
   profiles <- .provision_library(file.path(root, "profiles"))
   files <- c(renv::paths$lockfile(project = project), renv::paths$settings(project = project),
              if (is.character(lockfile)) lockfile)
-  files <- files[file.exists(files)]
-  dirs <- dirname(c(files, normalizePath(files, winslash = "/", mustWork = TRUE)))
-  protected <- c(root, profiles, vapply(unique(dirs), .provision_library, ""))
+  protected <- c(root, profiles, .provision_file_dirs(files))
   if (any(startsWith(.provision_prefix(protected), target)) ||
       .provision_prefix(dirname(library)) == .provision_prefix(profiles)) {
     stop("The target library must not contain project metadata or a lockfile.", call. = FALSE)
@@ -188,6 +197,9 @@ renvvv_provision <- renv3_provision
     stop("Use unique, named arguments for the selected renvvv operation.")
   }
   if (operation %in% c("update", "restore_and_update")) {
+    if (!is.null(args$check) && !isFALSE(args$check)) {
+      stop("Use renv3_update(check = TRUE) directly for a read-only plan.")
+    }
     .update_args(args$args_update)
     .update_args(args$args_install)
   }
@@ -206,6 +218,9 @@ renvvv_provision <- renv3_provision
       stop("Invalid or worker-controlled entries in ", arg, ".")
     }
   }
+  if (isTRUE(args$transactional)) stop("The worker cannot promise a transactional restore.")
+  .check_operation_controls(operation, args_restore = args$args_restore,
+                            args_update = args$args_update, args_install = args$args_install)
 }
 
 .provision_execute <- function(engine, operation, project, library, cache, profile,
@@ -316,7 +331,8 @@ renvvv_provision <- renv3_provision
   providers <- function() {
     .binary_providers(repos, lock$Bioconductor$Version, image_repos, explicit_repos)
   }
-  options(repos = repos, renv.config.repos.override = repos, renvvv.providers = providers)
+  options(repos = repos, renv.config.repos.override = repos, renvvv.providers = providers,
+          renvvv.provision.ppm = engine$ppm_enabled)
   if (operation == "install") {
     packages <- args$packages
     if (!is.character(packages) || !length(packages) || anyNA(packages)) {

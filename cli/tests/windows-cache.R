@@ -26,6 +26,21 @@ exercise <- function(other) {
           renv.config.sysreqs.check = FALSE, pkgType = "source")
   dir.create("project")
   source(fixture, local = TRUE)
+  # A short user or temp directory can be followed by a long project name.
+  parent <- normalizePath(root, winslash = "/")
+  short <- chartr("\\", "/", utils::shortPathName(parent))
+  child <- "long repository name"
+  dir.create(child)
+  long_url <- paste0("file:///", file.path(parent, child))
+  mixed_url <- paste0("file:///", file.path(short, child))
+  same_origin <- function(actual, expected) {
+    desc <- c(Package = "cliFixture", RemoteRepos = actual)
+    renvvv:::.recovery_same_origin(desc, "cliFixture", expected)
+  }
+  stopifnot(same_origin(mixed_url, long_url), same_origin(long_url, mixed_url),
+            !same_origin(mixed_url, url), !same_origin("file://host/share/ABC~1", long_url),
+            !same_origin("https://host/ABC~1", long_url))
+
   Sys.unsetenv("RENV_PATHS_LIBRARY")
   project <- normalizePath("project", winslash = "/")
   bytes <- tools::md5sum("project/renv.lock")

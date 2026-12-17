@@ -17,6 +17,7 @@
 #'   snapshot is taken, so installed versions can differ from the lockfile.
 #' @param repos Optional named repositories for initialisation, upgrade and
 #'   update. Restoration uses the project's recorded origins.
+#' @inheritParams renv3_populate
 #' @inheritParams renv3_restore
 #' @return Invisibly, the overall status, selected paths, named `phases` and
 #'   effective backends. Check `phases$verify` for outstanding requirements.
@@ -33,7 +34,9 @@
 #' @rdname renvvv_setup
 #' @aliases renvvv_setup
 renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, update = FALSE,
-                        repos = NULL, details = TRUE, prefer_binaries = TRUE, ncpus = NULL) {
+                        repos = NULL, details = TRUE, prefer_binaries = TRUE, ncpus = NULL,
+                        dev = FALSE, extra = character()) {
+  .check_discovery(dev, extra)
   .provision_project(project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
   if (!is.logical(update) || length(update) != 1L || is.na(update)) stop("update must be TRUE or FALSE.")
@@ -74,13 +77,14 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     .strategy("Upgrading project renv to ", upgrade, " before installing packages.")
     phases$upgrade <- renv3_upgrade(project, upgrade, repos)
   }
-  lock <- if (file.exists(path)) renv::lockfile_read(path)
-  requirements <- .populate_requirements(project, lock)
+  lock <- if (file.exists(path)) .restore_repositories(renv::lockfile_read(path))
+  requirements <- .populate_requirements(project, lock, dev, resolve_remotes = !is.null(lock))
   if (!is.null(lock)) {
     # A locked runtime dependency on renv must be met by the project, never by the worker.
     pin <- .populate_renv(lock, library, project, project_requires = requirements$renv)
     .strategy("Restoring locked packages. Only unresolved requests may use compatible newer versions.")
-    phases$restore <- renv3_restore(args_restore = target, skip = "renv", details = TRUE,
+    phases$restore <- renv3_restore(args_restore = target, skip = c("renv", requirements$remotes$held),
+                                   details = TRUE,
                                    prefer_binaries = prefer_binaries, ncpus = ncpus)
     if (!is.null(pin)) phases$restore$renv_pin <- pin
     if (isTRUE(pin$native_attempted)) {
@@ -88,7 +92,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     }
     empty <- .provision_result(.provision_begin("populate", character(), library = library, use_pak = FALSE))
     phases$populate <- .populate_discover(c(target, list(lockfile = lock)), requirements, pin,
-                                         empty, prefer_binaries, ncpus, TRUE)
+                                         empty, prefer_binaries, ncpus, TRUE, dev, extra)
   }
   if (!is.null(repos) && (is.null(lock) || update)) {
     # Apply explicit repositories only after locked restoration and discovery.
@@ -96,7 +100,8 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     on.exit(options(repo_opts), add = TRUE)
   }
   if (is.null(lock)) {
-    phases$populate <- renv3_populate(project, prefer_binaries = prefer_binaries, ncpus = ncpus)
+    phases$populate <- renv3_populate(project, prefer_binaries = prefer_binaries, ncpus = ncpus,
+                                      dev = dev, extra = extra)
     phases$populate$operation <- "populate"
   }
   if (update) {
@@ -120,7 +125,8 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
       if (!is.null(repos)) {
         .strategy("Use the supplied update repositories in the current session.")
       }
-      phases$update <- renv3_update(args_update = args, args_install = target, skip = "renv",
+      phases$update <- renv3_update(args_update = args, args_install = target,
+                                   skip = c("renv", phases$populate$scan$remote_packages, requirements$remotes$held),
                                    backend = if (missing_override) "native" else "auto",
                                    prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
     }
@@ -155,7 +161,8 @@ renvvv_setup <- renv3_setup
   pin <- phases$populate$renv_pin
   if (is.null(pin)) pin <- phases$restore$renv_pin
   deps <- requirements$direct
-  base <- .recovery_base_packages()
+  remotes <- phases$populate$scan$remote_packages
+  base <- .populate_base(remotes)
   packages <- union(names(rows), setdiff(deps$package, c("R", base)))
   if (!is.null(phases$upgrade) || !is.null(pin)) packages <- union(packages, "renv")
   .strategy("Verifying the target library and project requirements.")
@@ -171,6 +178,9 @@ renvvv_setup <- renv3_setup
       issues[[pkg]] <- pin$reason
     } else if (!is.null(row) && row$outcome %in% failures) {
       issues[[pkg]] <- if (is.null(row$reason)) "Could not verify the package." else row$reason
+    } else if (pkg %in% remotes && (!isTRUE(grepl("^[[:xdigit:]]{40}$", row$requested$commit)) ||
+                                    !identical(.provision_installed(pkg, library)$commit, row$requested$commit))) {
+      issues[[pkg]] <- "Could not verify the declared Git commit in the final library."
     } else if (!.recovery_usable(pkg, library, character(), probe, base)) {
       issues[[pkg]] <- "Missing or unusable in the final library."
     }

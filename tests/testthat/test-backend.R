@@ -554,9 +554,16 @@ test_that("the worker uses the caller's profile and protects search path librari
     .policy_run = function(...) list(states = c(rootOnly = "missing"), rows = list()),
     .renv_update_recover = function(lock_packages, selection, ...) list(selected_backend = selection$selected)
   )
-  update <- function() renv3_update(args_update = list(project = sb$project), skip = "renv")
+  update <- function(backend = "auto") {
+    renv3_update(args_update = list(project = sb$project), skip = "renv", backend = backend)
+  }
   expect_identical(renv3_restore_exact(sb$project)$selected_backend, "pak")
-  expect_identical(update()$selected_backend, "pak")
+  for (backend in c("auto", "pak")) {
+    expect_identical(update(backend)$selected_backend, "pak")
+    args <- list(project = sb$project)
+    expect_true(renv3_restore_and_update(args_restore = args, args_update = args,
+                                        backend = backend)$selected_backend == "pak")
+  }
   dir.create(target, recursive = TRUE)
   .libPaths(c(target, paths))
   expect_identical(renv3_restore_exact(sb$project)$selected_backend, "native")

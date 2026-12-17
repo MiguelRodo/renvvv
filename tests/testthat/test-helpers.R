@@ -607,7 +607,9 @@ test_that(".detect_linux_p3m_codename parses Ubuntu, Debian, and RHEL", {
   expect_null(.detect_linux_p3m_codename(tmp_other))
 })
 
-test_that(".binary_options configures P3M on Linux and pkgType on macOS", {
+test_that(".binary_options configures P3M on Linux and respects pkgType", {
+  old <- options(renv.config.ppm.enabled = TRUE, pkgType = "source")
+  on.exit(options(old), add = TRUE)
   tmp_ubuntu <- tempfile()
   writeLines(c('ID=ubuntu', 'VERSION_CODENAME=jammy'), tmp_ubuntu)
   on.exit(unlink(tmp_ubuntu), add = TRUE)
@@ -627,7 +629,7 @@ test_that(".binary_options configures P3M on Linux and pkgType on macOS", {
     repos = c(CRAN = "https://cloud.r-project.org"),
     user_agent = NULL
   )
-  expect_true(linux_opts$renv.config.ppm.enabled)
+  expect_null(linux_opts$renv.config.ppm.enabled)
   expect_equal(
     linux_opts$repos[["PPM"]],
     "https://packagemanager.posit.co/cran/__linux__/jammy/latest"
@@ -647,7 +649,7 @@ test_that(".binary_options configures P3M on Linux and pkgType on macOS", {
   expect_null(p3m_opts$HTTPUserAgent)
 
   mac_opts <- .binary_options(sysname = "Darwin")
-  expect_equal(mac_opts$pkgType, "both")
+  expect_null(mac_opts$pkgType)
 })
 
 test_that(".resolve_ncpus respects explicit value, option, and env vars", {

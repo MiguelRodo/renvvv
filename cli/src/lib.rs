@@ -36,6 +36,13 @@ fn command() -> Command {
     )
     .global(false)
     .value_name("RELEASE");
+    let dev = clap::arg!(--dev "Include development dependencies such as Suggests");
+    let extra = Arg::new("extra")
+        .long("extra")
+        .value_name("PACKAGE")
+        .value_parser(NonEmptyStringValueParser::new())
+        .action(ArgAction::Append)
+        .help("Discover an additional package by name (repeatable)");
     let repo = Arg::new("repo")
         .long("repo")
         .value_name("NAME=URL")
@@ -78,9 +85,21 @@ fn command() -> Command {
                 .arg(library.clone())
                 .about("Restore from a required lockfile, trying compatible newer versions only for unresolved pins by default")
                 .after_help("Plain restore honors RENVVV_RESTORE_POLICY (default exact_then_newer).")
+                .arg(repo.clone().conflicts_with_all(["relaxed", "update"]))
+                .arg(packages.clone().conflicts_with_all(["relaxed", "update"]).help("Restore only these roots and their locked dependencies"))
+                .arg(option("exclude", "Omit a root unless required as a dependency (repeatable)")
+                    .global(false).action(ArgAction::Append).requires("packages"))
+                .arg(Arg::new("git-source")
+                    .long("git-source")
+                    .value_name("PACKAGE=PATH")
+                    .action(ArgAction::Append)
+                    .conflicts_with_all(["relaxed", "update"])
+                    .help("Read the locked commit from a matching local checkout (repeatable)"))
                 .arg(clap::arg!(--exact "Restore only exact lockfile pins"))
                 .arg(clap::arg!(--relaxed "Allow compatible alternatives and discover dependencies even without a lockfile"))
                 .arg(clap::arg!(--update "Run restore and update"))
+                .arg(dev.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
+                .arg(extra.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
                 .arg(bioc.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
                 .group(clap::ArgGroup::new("mode").args(["exact", "relaxed", "update"])),
         )
@@ -94,6 +113,8 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("populate")
+                .arg(dev.clone())
+                .arg(extra.clone())
                 .arg(bioc)
                 .arg(library.clone())
                 .about("Populate a development library without snapshotting"),
@@ -102,6 +123,7 @@ fn command() -> Command {
             Command::new("update")
                 .arg(library.clone())
                 .about("Update project packages")
+                .arg(clap::arg!(--check "Review repository candidates without installing packages"))
                 .arg(backend.clone())
                 .arg(repo.clone()),
         )
@@ -128,10 +150,13 @@ fn command() -> Command {
         .subcommand(
             Command::new("status")
                 .arg(library.clone())
-                .about("Compare installed packages with project requirements"),
+                .arg(clap::arg!(--load "Try loading trusted packages in separate R processes"))
+                .about("Compare installed, locked and required packages offline"),
         )
         .subcommand(
             Command::new("setup")
+                .arg(dev)
+                .arg(extra)
                 .about("Initialize, restore, populate and verify a development library without snapshotting")
                 .arg(library)
                 .arg(repo.clone())
@@ -204,6 +229,19 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
         }
         data["library"] = json!(libraries);
     }
+    if let Ok(Some(sources)) = cmd.try_get_many::<String>("git-source") {
+        let mut entries = serde_json::Map::new();
+        for pair in sources {
+            let (name, path) = pair
+                .split_once('=')
+                .ok_or("Expected --git-source PACKAGE=PATH.")?;
+            if name.is_empty() || path.is_empty() || entries.contains_key(name) {
+                return Err("Expected unique package names and nonempty Git checkout paths.");
+            }
+            entries.insert(name.to_owned(), json!(path));
+        }
+        data["git_sources"] = Value::Object(entries);
+    }
     if let Ok(Some(bioc)) = cmd.try_get_one::<String>("bioc") {
         data["bioc"] = json!(bioc);
     }
@@ -235,15 +273,30 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
         }
         data["upgrade"] = json!(version);
     }
+    if name == "status" {
+        data["check_load"] = json!(cmd.get_flag("load"));
+    }
+    if matches!(operation, "setup" | "populate" | "restore_relaxed") {
+        data["dev"] = json!(cmd.get_flag("dev"));
+        if let Some(extra) = cmd.get_many::<String>("extra") {
+            data["extra"] = json!(extra.collect::<Vec<_>>());
+        }
+    }
     if name == "setup" {
         data["update"] = json!(cmd.get_flag("update"));
     }
     if name == "init" && cmd.get_flag("snapshot") {
         data["snapshot"] = json!(true);
     }
+    if name == "update" && cmd.get_flag("check") {
+        data["check"] = json!(true);
+    }
     let leaf = cmd.subcommand().map_or(cmd, |(_, sub)| sub);
     if let Ok(Some(packages)) = leaf.try_get_many::<String>("packages") {
         data["packages"] = json!(packages.collect::<Vec<_>>());
+    }
+    if let Ok(Some(exclude)) = leaf.try_get_many::<String>("exclude") {
+        data["exclude"] = json!(exclude.collect::<Vec<_>>());
     }
     Ok(data)
 }
@@ -529,6 +582,9 @@ fn package_lines(rows: &[Value]) -> Vec<String> {
             .or(if outcome == "exact" { requested } else { None })
             .unwrap_or(version);
         let mut line = format!("  {package}  {actual}  {outcome}");
+        if let Some(candidate) = row["candidate"].as_str() {
+            line.push_str(&format!(" (candidate {candidate})"));
+        }
         if let Some(need) = requested
             && need != actual
         {
@@ -614,6 +670,8 @@ fn summary(result: &Value) -> String {
         "libraries",
         "library",
         "lockfile",
+        "preview",
+        "scope",
         "renv_pin",
         "candidate",
         "snapshot",
@@ -674,12 +732,22 @@ fn summary(result: &Value) -> String {
         lines.push(format!("{} records", records.len()));
     } else if let Some(rows) = result["packages"].as_array() {
         if operation == "status" {
+            if let Some(comparison) = result["comparison"].as_str() {
+                lines.push(format!(
+                    "Comparison  {comparison}  R {}  locked {}  source availability not checked",
+                    human(&result["r"]["current"]),
+                    result["r"]["locked"].as_str().unwrap_or("-")
+                ));
+                if !result["issues"].is_null() {
+                    lines.push(human(&result["issues"]));
+                }
+            }
             lines.push(format!(
                 "{:<24} {:<14} {:<14} Discovered",
                 "Package", "Installed", "Locked"
             ));
             for row in rows {
-                lines.push(format!(
+                let mut line = format!(
                     "{:<24} {:<14} {:<14} {}",
                     row["package"].as_str().unwrap_or("?"),
                     row["installed"].as_str().unwrap_or("-"),
@@ -689,7 +757,28 @@ fn summary(result: &Value) -> String {
                     } else {
                         "no"
                     }
-                ));
+                );
+                if let Some(version) = row["version_match"].as_str() {
+                    line.push_str(&format!(
+                        "  {version}  source {}  dependencies {}  load {}",
+                        human(&row["source_match"]),
+                        human(&row["requirements"]),
+                        human(&row["loadability"])
+                    ));
+                    if let Some(blockers) = row["blocked_by"].as_array().filter(|b| !b.is_empty()) {
+                        line.push_str(&format!(
+                            "  blocked by {}",
+                            blockers.iter().map(human).collect::<Vec<_>>().join(", ")
+                        ));
+                    }
+                    if let Some(required) = row["stale"]["required"].as_str() {
+                        line.push_str(&format!(
+                            "  stale lock, need {} {required}",
+                            human(&row["stale"]["operator"])
+                        ));
+                    }
+                }
+                lines.push(line);
             }
             lines.push(format!("{} total", rows.len()));
         } else {
@@ -756,6 +845,16 @@ mod tests {
             .try_get_matches_from(["renv3"].iter().chain(args))
             .map_err(|_| "invalid")?;
         request(&matches)
+    }
+
+    #[test]
+    fn git_checkout_remains_relative_to_the_selected_project() {
+        let request =
+            parse(&["restore", "--exact", "--git-source", "pkg=vendor/checkout"]).unwrap();
+        assert_eq!(request["git_sources"]["pkg"], "vendor/checkout");
+        assert!(parse(&["restore", "--git-source", "pkg"]).is_err());
+        assert!(parse(&["restore", "--git-source", "pkg=x", "--git-source", "pkg=y"]).is_err());
+        assert!(parse(&["restore", "--relaxed", "--git-source", "pkg=x"]).is_err());
     }
 
     #[test]
@@ -894,10 +993,25 @@ mod tests {
             parse(&["restore", "--update"]).unwrap()["operation"],
             "restore_and_update"
         );
+        let subset = parse(&["restore", "--exact", "a", "b", "--exclude", "b"]).unwrap();
+        assert_eq!(subset["packages"], json!(["a", "b"]));
+        assert_eq!(subset["exclude"], json!(["b"]));
+        assert!(parse(&["restore", "--relaxed", "a"]).is_err());
+        assert!(parse(&["restore", "--update", "a"]).is_err());
+        assert!(parse(&["restore", "--exclude", "a"]).is_err());
+        assert!(parse(&["restore", ""]).is_err());
         assert!(parse(&["restore", "--exact", "--relaxed"]).is_err());
         assert!(parse(&["restore", "--exact", "--update"]).is_err());
         assert!(parse(&["restore", "--relaxed", "--update"]).is_err());
         assert!(parse(&["restore", "--backend", "pak"]).is_err());
+        assert_eq!(
+            parse(&["restore", "--exact", "--repo", "CRAN=file:///mirror"]).unwrap()["repos"]["CRAN"],
+            "file:///mirror"
+        );
+        assert!(parse(&["restore", "--relaxed", "--repo", "a=1"]).is_err());
+        assert!(parse(&["restore", "--update", "--repo", "a=1"]).is_err());
+        assert_eq!(parse(&["update", "--check"]).unwrap()["check"], true);
+        assert!(parse(&["restore", "--update", "--check"]).is_err());
         assert!(parse(&["restore", "--library", "a", "--library", "b"]).is_err());
         assert!(parse(&["--library", "a", "restore", "--library", "b"]).is_err());
         assert!(parse(&["upgrade", "--library", "a"]).is_err());
@@ -925,6 +1039,21 @@ mod tests {
         assert!(text.contains("example=Missing from library."));
         let upgrade = json!({"operation":"upgrade","status":"complete","commit":"a".repeat(40)});
         assert!(summary(&upgrade).contains(&format!("rstudio/renv@{}", "a".repeat(40))));
+    }
+
+    #[test]
+    fn discovery_options_are_limited_to_population() {
+        for args in [&["setup"][..], &["populate"], &["restore", "--relaxed"]] {
+            let input = [args, &["--dev", "--extra", "a", "--extra", "b"]].concat();
+            let data = parse(&input).unwrap();
+            assert_eq!(data["dev"], true);
+            assert_eq!(data["extra"], json!(["a", "b"]));
+        }
+        assert!(parse(&["restore", "--dev"]).is_err());
+        for flag in ["--exact", "--update"] {
+            assert!(parse(&["restore", flag, "--extra", "a"]).is_err());
+            assert!(parse(&["restore", flag, "--dev"]).is_err());
+        }
     }
 
     #[test]

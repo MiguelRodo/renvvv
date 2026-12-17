@@ -24,7 +24,8 @@ renv3_restore(
   skip_incompatible = FALSE,
   split_depth = 3L,
   retain_installed = FALSE,
-  binary_policy = NULL
+  binary_policy = NULL,
+  git_sources = NULL
 )
 }
 \arguments{
@@ -45,22 +46,30 @@ Default is \code{character(0)} (no packages skipped).}
 \item{prompt}{Logical. Whether to prompt for user confirmation during renv
 operations. Default is \code{FALSE}.}
 
-\item{transactional}{Logical. Whether to use transactional package
-restoration. Default is \code{FALSE}.}
+\item{transactional}{Logical. \code{TRUE} requests a native transaction for
+each restore call. A later retry can succeed independently. For one
+transaction across the entire request, use \code{\link[renv:restore]{renv::restore()}} directly.}
 
 \item{args_restore}{List of arguments for \code{renv::restore()}. Use the
 top-level \code{prompt} and \code{transactional} arguments. Use \code{skip} to exclude
 packages. An \code{exclude} entry keeps independent packages out of retries,
-subject to renv's recursive dependency rules. A non-NULL \code{packages}
-entry is rejected. Use \code{renv::restore(packages = ...)} for a subset.}
+subject to renv's recursive dependency rules. Set \code{packages} to locked
+root names to restore just those roots and their transitive locked
+dependencies. Missing names are errors and \code{character()} selects nothing.
+Both \code{exclude} and \code{skip} remove roots. A dependency still required by
+another root is restored and listed in \code{scope$required_exclusions}.
+With \code{details = TRUE}, \code{scope} identifies the subset. A complete result
+covers only that subset. The project renv pin is checked separately
+when required and cannot be selected as a root.}
 
 \item{args_install}{List. Arbitrary arguments to pass down to \code{renv::install()}
-when fallback installations occur.}
+when fallback installations occur. A \code{type} of \code{"source"} or \code{"binary"}
+also constrains staged acquisition. A binary-only miss stays unresolved.}
 
-\item{prefer_binaries}{Logical. If \code{TRUE} (default), temporarily configures
-binary package repositories (Posit Package Manager on supported Linux
-distros, \code{pkgType = "both"} on macOS/Windows) and enables
-\code{renv.config.ppm.enabled} for faster installations.}
+\item{prefer_binaries}{Logical. If \code{TRUE} (default), look for compatible
+binaries within the caller's repository and package type settings.
+On Linux, use \code{args_install = list(type = "source")} to request source,
+since the default \code{pkgType = "source"} also serves Linux binaries.}
 
 \item{ncpus}{Integer or \code{NULL}. Number of CPUs for parallel source builds.
 When \code{NULL} (default), respects any existing \code{getOption("Ncpus")},
@@ -148,6 +157,11 @@ Requires renv with \code{restore(strict, retry)}. For both exact-first and
 exact-only restores the automatic backend can use cache-aware pak for
 eligible repository packages in the project lockfile. Native renv
 handles pinned archives, retries and compatible alternatives.}
+
+\item{git_sources}{Optional named character vector mapping Git packages to
+local checkout directories, relative to the selected project or absolute.
+The origin must match and the full locked commit must be available.
+Only the committed tree is used. No sibling directories are searched.}
 }
 \value{
 Invisibly returns \code{TRUE} by default, even after recoverable package
@@ -186,6 +200,13 @@ packages retain the selected policy. Use \code{binary_policy} instead
 of \code{prefer_cache} or \code{relaxed} with these pins. This requires a compatible
 machine and a trusted release host, as with native \code{renv::restore()}.
 The catalogue and archive checksum are not rechecked.
+
+Repository records with a locked \code{SHA256} or \code{MD5sum} require staged
+verification, even if a project cellar archive has since been removed.
+Reuse requires evidence for every locked checksum. Keep the source
+archive available to rebuild older installations. Use \code{binary_policy}
+to select the restore policy for these records. The legacy \code{prefer_cache}
+and \code{relaxed} switches and native transactions are unavailable here.
 }
 
 \section{Staged restore}{
@@ -222,8 +243,10 @@ cached versions, and \code{usability} with separate dependency compatibility,
 dependency provenance, namespace loadability and named issues.
 }
 
-The lockfile's repositories are used for every attempt; binary
-preferences do not replace them, so the installed origin can be verified.
+Staged attempts use \code{args_restore$repos}, then the effective
+\code{renv::config$repos.override()}, then the lockfile repositories.
+Supply named mirrors matching the lockfile. A conflicting pinned private
+URL stops the operation before retrieval. Overrides apply in memory only.
 }
 
 \examples{

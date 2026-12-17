@@ -70,6 +70,43 @@ test_that("install records each attempt but verifies only the target library", {
   )
 })
 
+test_that("a matching version can still verify an ordinary installer error", {
+  skip_if_not_installed("testthat", "3.1.7")
+  sb <- .recovery_sandbox()
+  .result_fixture(sb$library, "resultgood", "1.0")
+  testthat::local_mocked_bindings(.install_request = function(...) stop("installer output error"))
+  result <- suppressMessages(renv3_install("resultgood@1.0", backend = "native", details = TRUE,
+    args_install = list(project = sb$project, library = sb$library)))
+  expect_identical(result$attempts, 2L)
+  expect_identical(result$attempt_log[[2L]]$error$category, "unclassified")
+  expect_identical(result$packages[[1L]]$outcome, "already_satisfied")
+  expect_identical(result$status, "complete")
+})
+
+test_that("only forced rebuilds fail when matching pins survive installer errors", {
+  skip_if_not_installed("testthat", "3.1.7")
+  sb <- .recovery_sandbox()
+  .result_fixture(sb$library, "resultgood", "1.0")
+  .result_fixture(sb$library, "resultbad", "1.0")
+  testthat::local_mocked_bindings(.install_request = function(args, ...) {
+    if (length(args$packages) > 1L) stop("batch failed")
+    stop("individual error for ", args$packages)
+  })
+  run <- function(rebuild) suppressMessages(renv3_install(
+    c("resultbad@1.0", "resultgood@1.0"), backend = "native", details = TRUE,
+    args_install = list(project = sb$project, library = sb$library, rebuild = rebuild)
+  ))
+  result <- run(c("other", "resultbad"))
+  rows <- .result_rows(result)
+  expect_identical(result$status, "partial")
+  expect_identical(rows$resultgood$outcome, "already_satisfied")
+  expect_identical(rows$resultbad$outcome, "failed_retained")
+  expect_identical(rows$resultbad$reason, "individual error for resultbad@1.0")
+  for (rebuild in list(TRUE, "*", c("other", NA_character_))) {
+    expect_identical(run(rebuild)$status, "failed")
+  }
+})
+
 test_that("restore reports skips and blocked dependencies without changing the lockfile", {
   skip_if_not_installed("testthat", "3.1.7")
   project <- .result_tempdir()
@@ -115,7 +152,8 @@ test_that("restore reports skips and blocked dependencies without changing the l
   expect_identical(rows$resultskip$attempts, 0L)
   expect_identical(tools::md5sum(lock), original)
   expect_error(renvvv_restore(backend = NULL,
-    args_restore = list(lockfile = paste0(lock, ".missing")), details = TRUE
+    args_restore = list(project = project, library = target, lockfile = paste0(lock, ".missing")),
+    details = TRUE
   ), "Cannot read the requested renv lockfile")
 })
 
@@ -347,7 +385,9 @@ test_that("the documented JSON encoding preserves arrays and null values", {
   encode <- function(result) {
     jsonlite::toJSON(result, auto_unbox = TRUE, null = "null", na = "null")
   }
-  empty <- suppressMessages(renvvv_install(character(), details = TRUE))
+  empty <- suppressMessages(renvvv_install(
+    character(), args_install = list(library = target), details = TRUE
+  ))
   for (field in c("packages", "attempt_log", "effective_backends")) {
     expect_match(encode(empty), paste0('"', field, '":[]'), fixed = TRUE)
   }

@@ -72,9 +72,17 @@ test_that("pak update verifies Bioconductor release and same-version GitHub comm
            direct = c(TRUE, TRUE), metadata = list(b, g))
     }
   )
+  args <- list(project = sb$project, library = sb$library)
   for (outcome in c("updated", "already_current")) {
+    # The same release may also be recorded as a named repository.
+    if (outcome == "already_current") {
+      args$lockfile <- lock
+      args$lockfile$R$Repositories$BioCsoft <- b[["RemoteRepos"]]
+      args$lockfile$Packages$dcDep$Source <- "Repository"
+      args$lockfile$Packages$dcDep$Repository <- "BioCsoft"
+    }
     result <- renv3_update(backend = "pak", details = TRUE, prefer_binaries = FALSE,
-                           args_update = list(project = sb$project, library = sb$library))
+                           args_update = args)
     expect_length(result$attempt_log, 1L)
     expect_identical(result$attempt_log[[1]]$backend, "pak")
     for (row in result$packages) expect_identical(row$outcome, outcome)
@@ -119,23 +127,43 @@ test_that("fixed refs and release aliases cannot silently follow another SHA", {
 
 test_that("a branch advance requires unambiguous git evidence", {
   skip_on_cran()
-  skip_on_os("windows")
   remote <- .recovery_git_fixture()
   gh <- .update_github_fixture()
   gh$RemoteRepo <- "dcRemote"
   gh$RemoteSha <- remote$first
   sha <- remote$advance()
   # Reuse the fixture's insteadOf mapping. Forbid network transports.
-  old <- Sys.getenv("GIT_ALLOW_PROTOCOL", unset = NA)
-  on.exit(if (is.na(old)) Sys.unsetenv("GIT_ALLOW_PROTOCOL") else
-    Sys.setenv(GIT_ALLOW_PROTOCOL = old), add = TRUE)
+  old <- Sys.getenv(c("GIT_ALLOW_PROTOCOL", "GIT_TERMINAL_PROMPT"), unset = NA)
+  on.exit({
+    Sys.unsetenv(names(old)[is.na(old)])
+    if (any(!is.na(old))) do.call(Sys.setenv, as.list(old[!is.na(old)]))
+  }, add = TRUE)
   Sys.setenv(GIT_ALLOW_PROTOCOL = "file", GIT_CONFIG_VALUE_0 = "https://github.com/owner/")
-  expect_true(.update_branch_tip(gh, sha))
+  stage <- tempfile()
+  dir.create(stage)
+  on.exit(unlink(stage, recursive = TRUE), add = TRUE)
+  matches <- function(record, commit) {
+    installed <- record
+    installed$RemoteSha <- commit
+    write.dcf(as.data.frame(installed), file.path(stage, "DESCRIPTION"))
+    .update_source_matches(stage, record, NULL)
+  }
+  Sys.unsetenv("GIT_TERMINAL_PROMPT")
+  expect_true(matches(gh, sha))
+  expect_identical(Sys.getenv("GIT_TERMINAL_PROMPT", unset = NA), NA_character_)
+  expect_false(matches(utils::modifyList(gh, list(RemoteHost = "ghe.example.org")), sha))
+  Sys.setenv(GIT_TERMINAL_PROMPT = "1")
   expect_false(.update_branch_tip(gh, strrep("f", 40)))
+  expect_identical(Sys.getenv("GIT_TERMINAL_PROMPT"), "1")
   path <- sub("^url.file://", "", Sys.getenv("GIT_CONFIG_KEY_0"))
+  path <- sub("^/([A-Za-z]:/)", "\\1", path)
   bare <- file.path(sub("/[.]insteadOf$", "", path), "dcRemote.git")
   expect_identical(system2("git", c("-C", shQuote(bare), "tag", "main", remote$first)), 0L)
-  expect_false(.update_branch_tip(gh, sha))
+  expect_false(matches(gh, sha))
+  gh$RemoteRef <- "v1.2"
+  expect_identical(system2("git", c("-C", shQuote(bare), "tag", gh$RemoteRef, sha)), 0L)
+  expect_false(matches(gh, sha))
+  expect_true(matches(gh, remote$first))
 })
 
 test_that("ambiguous missing remotes are never guessed or fetched from CRAN", {
@@ -182,4 +210,95 @@ test_that("Bioconductor resolution must agree with installed provenance", {
   expect_false(.update_source_matches(path, record, "3.20"))
   write(Repository = "CRAN")
   expect_false(.update_source_matches(path, record, "3.21"))
+})
+
+test_that("legacy updates stage GitHub records that owner/package cannot express", {
+  sb <- .recovery_sandbox()
+  sha <- strrep("a", 40)
+  gh <- .update_github_fixture(sha)
+  args <- list(project = sb$project, library = sb$library,
+               lockfile = list(Packages = list(dcABefore = gh)))
+  requests <- includes <- character()
+  testthat::local_mocked_bindings(
+    install = function(packages, include = NULL, ...) {
+      requests <<- c(requests, unname(packages))
+      includes <<- c(includes, unname(include))
+      invisible(NULL)
+    },
+    .package = "renv"
+  )
+  renv3_update(backend = NULL, args_update = args, prefer_binaries = FALSE)
+  expect_identical(unique(requests), paste0("owner/mono/R/pkg@", sha))
+  expect_identical(unique(includes), gh$Package)
+  expect_error(renv3_update(backend = NULL, args_update = args, prompt = TRUE),
+               "requires staged updates")
+})
+
+test_that("only plain public GitHub HEAD requests fit the legacy updater", {
+  gh <- .update_github_fixture("HEAD")
+  gh$RemoteRepo <- gh$Package
+  gh$RemoteSubdir <- NULL
+  expect_true(.update_supported(gh, staged = FALSE))
+  for (change in list(list(RemoteRef = "main"), list(RemoteRepo = "mono"),
+                      list(RemoteSubdir = "R/pkg"), list(RemoteHost = "ghe.example.org"),
+                      list(RemoteType = "gitlab"), list(RemoteRepo = NULL),
+                      list(RemotePkgRef = "owner/dcABefore@*release"))) {
+    expect_false(.update_supported(utils::modifyList(gh, change), staged = FALSE))
+  }
+})
+
+test_that("GitHub updates keep the locked host across legacy, pak and native retries", {
+  sb <- .recovery_sandbox()
+  old <- options(renv.config.github.host = "ghe.example.org")
+  on.exit(options(old), add = TRUE)
+  gh <- .update_github_fixture("HEAD")
+  gh$RemoteRepo <- gh$Package
+  gh$RemoteSubdir <- NULL
+  expect_false(.update_supported(gh, staged = FALSE))
+  installs <- updates <- character()
+  testthat::local_mocked_bindings(
+    .backend_pak_problem = function(renv_only = FALSE) NULL,
+    .backend_pak_libraries = function(library, pak, dir) library
+  )
+  testthat::local_mocked_bindings(
+    install = function(packages, include = NULL, ...) {
+      installs <<- c(installs, unname(packages))
+      invisible(NULL)
+    },
+    update = function(packages, ...) {
+      updates <<- c(updates, unname(packages))
+      invisible(NULL)
+    },
+    .package = "renv"
+  )
+  run <- function(backend) {
+    renv3_update(backend = backend, prefer_binaries = FALSE, details = TRUE,
+      args_update = list(project = sb$project, library = sb$library,
+                         lockfile = list(Packages = list(dcABefore = gh))))
+  }
+  for (backend in list(NULL, "native", "pak")) {
+    installs <- character()
+    run(backend)
+    expect_identical(unique(installs), "github@api.github.com::owner/dcABefore@HEAD")
+  }
+  expect_identical(unique(updates), "owner/dcABefore")
+  updates <- installs <- character()
+  gh$RemoteHost <- "private.example.org"
+  run("pak")
+  expect_length(updates, 0L)
+  expect_identical(installs, "github@private.example.org::owner/dcABefore@HEAD")
+
+  # Native update uses the installed DESCRIPTION, even when the lock disagrees.
+  path <- file.path(sb$library, gh$Package)
+  dir.create(path)
+  for (change in list(list(RemoteHost = "api.github.com"), list(RemoteType = "gitlab"),
+                      list(RemoteUsername = "other"), list(RemoteRepo = "other"),
+                      list(RemoteSubdir = "other"))) {
+    installed <- utils::modifyList(gh, change)
+    write.dcf(as.data.frame(installed), file.path(path, "DESCRIPTION"))
+    updates <- character()
+    result <- run("native")
+    expect_length(updates, 0L)
+    expect_identical(result$packages[[1]]$outcome, "held_back")
+  }
 })

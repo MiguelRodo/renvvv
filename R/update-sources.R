@@ -15,19 +15,37 @@
   .update_github_reason(record, public = TRUE)
 }
 
+.update_scalar <- function(x, pattern) {
+  is.character(x) && length(x) == 1L && !is.na(x) && grepl(pattern, x)
+}
+
+.update_git_valid <- function(record) {
+  ref <- record$RemoteRef
+  sha <- record$RemoteSha
+  if (!.update_scalar(record$RemoteUrl, "^((https?|git|ssh|file)://|git@)[^[:space:]]+$") ||
+      !.update_subdir_valid(record$RemoteSubdir) ||
+      (!is.null(sha) && !.update_scalar(sha, "^[[:xdigit:]]{40}$"))) return(FALSE)
+  if (is.null(ref)) return(TRUE)
+  if (!.update_scalar(ref, "^[A-Za-z0-9_][A-Za-z0-9_./-]*$") ||
+      grepl("[.][.]|/[.]|//|[./]$|[.]lock(/|$)", ref)) return(FALSE)
+  if (grepl("^[[:xdigit:]]{7,40}$", ref)) return(!is.null(sha) && startsWith(sha, ref))
+  !startsWith(ref, "refs/tags/") || !is.null(sha)
+}
+
+.update_subdir_valid <- function(x) {
+  is.null(x) || .update_scalar(x, "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$")
+}
+
 .update_github_reason <- function(record, public = FALSE) {
-  scalar <- function(x, pattern) is.character(x) && length(x) == 1L &&
-    !is.na(x) && grepl(pattern, x)
   if (!identical(record$Source, "GitHub") ||
       !identical(record$RemoteType, "github") ||
-      !scalar(record$RemoteHost, "^[a-zA-Z0-9.-]+(:[0-9]+)?$") ||
+      !.update_scalar(record$RemoteHost, "^[a-zA-Z0-9.-]+(:[0-9]+)?$") ||
       (public && !identical(record$RemoteHost, "api.github.com"))) return("unsupported or ambiguous remote source")
-  if (!scalar(record$RemoteUsername, "^[A-Za-z0-9-]+$") ||
-      !scalar(record$RemoteRepo, "^[A-Za-z0-9_.-]+$") ||
-      (!is.null(record$RemoteSubdir) &&
-       !scalar(record$RemoteSubdir, "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$")) ||
-      !scalar(record$RemoteRef, "^[A-Za-z0-9_][A-Za-z0-9_./-]*$") ||
-      !scalar(record$RemoteSha, "^[[:xdigit:]]{40}$")) return("incomplete or ambiguous GitHub metadata")
+  if (!.update_scalar(record$RemoteUsername, "^[A-Za-z0-9-]+$") ||
+      !.update_scalar(record$RemoteRepo, "^[A-Za-z0-9_.-]+$") ||
+      !.update_subdir_valid(record$RemoteSubdir) ||
+      !.update_scalar(record$RemoteRef, "^[A-Za-z0-9_][A-Za-z0-9_./-]*$") ||
+      !.update_scalar(record$RemoteSha, "^[[:xdigit:]]{40}$")) return("incomplete or ambiguous GitHub metadata")
   if (isTRUE(grepl("@[*]", record$RemotePkgRef))) return("ambiguous GitHub release alias")
   if (grepl("^[[:xdigit:]]{7,40}$", record$RemoteRef) &&
       !startsWith(record$RemoteSha, record$RemoteRef)) return("conflicting GitHub commit")
@@ -67,7 +85,7 @@
   fields <- c("RemoteType", "RemoteHost", "RemoteUsername", "RemoteRepo", "RemoteSubdir",
               "RemoteRef", "RemoteSha")
   all(vapply(fields, function(key) identical(meta[[key]], d[[key]]), TRUE)) &&
-    .update_source_matches(dirname(path), record, bioc) && .update_branch_tip(record, d$RemoteSha)
+    .update_source_matches(dirname(path), record, bioc)
 }
 
 .update_bioc_url <- function(url, bioc) {
@@ -96,8 +114,15 @@
 # Native retries and transitive changes must not circumvent the source checks
 # on a direct request. Native renv may only record Repository or git_branch.
 .update_source_matches <- function(path, record, bioc) {
-  if (is.null(record$Source) || !record$Source %in% c("Bioconductor", "GitHub")) return(TRUE)
+  if (!.update_supported(record)) return(FALSE)
+  if (identical(record$Source, "Repository")) return(identical(.recovery_origin(path), "repository"))
   d <- as.list(read.dcf(file.path(path, "DESCRIPTION"))[1L, ])
+  if (record$Source %in% c("git", "Git")) {
+    return(.update_git_location_matches(record, d) &&
+             isTRUE(grepl("^[[:xdigit:]]{40}$", d$RemoteSha)) &&
+             (is.null(record$RemoteRef) ||
+               (identical(d$RemoteRef, record$RemoteRef) && .update_branch_tip(record, d$RemoteSha))))
+  }
   if (identical(record$Source, "Bioconductor")) {
     if (.recovery_origin(path) != "bioconductor") return(FALSE)
     if (is.null(bioc)) return(TRUE)
@@ -112,27 +137,47 @@
   }
   if (isTRUE(grepl("@[*]", record$RemotePkgRef)) &&
       !identical(d$RemoteSha, record$RemoteSha)) return(FALSE)
-  keys <- c("RemoteUsername", "RemoteRepo", "RemoteHost", "RemoteRef", "RemoteSubdir")
-  all(vapply(keys, function(k) identical(d[[k]], record[[k]]), TRUE)) &&
-    identical(d$RemoteType, "github") && isTRUE(grepl("^[[:xdigit:]]{40}$", d$RemoteSha)) &&
-    (!isTRUE(grepl("^[[:xdigit:]]{7,40}$|^refs/tags/", record$RemoteRef)) ||
-       identical(d$RemoteSha, record$RemoteSha))
+  if (!.update_github_location_matches(record, d) ||
+      !.update_scalar(d$RemoteSha, "^[[:xdigit:]]{40}$")) return(FALSE)
+  ref <- record$RemoteRef
+  pinned <- identical(d$RemoteSha, record$RemoteSha)
+  if (identical(d$RemoteRef, ref)) {
+    return(.update_branch_tip(record, d$RemoteSha))
+  }
+  # renv can resolve implicit HEAD to a branch or expand a commit prefix.
+  # A different ref spelling needs the exact locked commit.
+  if (!pinned) return(FALSE)
+  if (identical(ref, "HEAD")) {
+    return(.update_scalar(d$RemoteRef, "^[A-Za-z0-9_][A-Za-z0-9_./-]*$") &&
+             !grepl("^refs/|^[[:xdigit:]]{7,40}$", d$RemoteRef))
+  }
+  .update_scalar(ref, "^[[:xdigit:]]{7,39}$") && startsWith(d$RemoteSha, ref) &&
+    identical(d$RemoteRef, d$RemoteSha)
 }
 
-# An unqualified GitHub ref may name either a tag or a branch. Only
-# consult git if pak resolved a different SHA. Do not guess from the name.
+# An unqualified Git ref may name either a tag or a branch. Only
+# consult git if the update resolved a different SHA. Do not guess from the name.
 .update_branch_tip <- function(record, sha) {
   ref <- record$RemoteRef
-  if (identical(sha, record$RemoteSha) || identical(ref, "HEAD") ||
-      startsWith(ref, "refs/heads/")) return(TRUE)
+  if (identical(sha, record$RemoteSha)) return(TRUE)
+  if (is.null(ref)) return(FALSE)
+  if (identical(ref, "HEAD") || startsWith(ref, "refs/heads/")) return(TRUE)
   if (startsWith(ref, "refs/") || grepl("^[[:xdigit:]]{7,40}$", ref)) return(FALSE)
   git <- Sys.which("git")
   if (!nzchar(git)) return(FALSE)
-  url <- paste0("https://github.com/", record$RemoteUsername, "/", record$RemoteRepo, ".git")
+  url <- if (identical(record$Source, "GitHub")) {
+    if (!is.null(.update_github_reason(record, public = TRUE))) return(FALSE)
+    paste0("https://github.com/", record$RemoteUsername, "/", record$RemoteRepo, ".git")
+  } else record$RemoteUrl
   head <- paste0("refs/heads/", ref)
+  # On Windows system2(env = ...) requires the executable to parse assignments.
+  old <- Sys.getenv("GIT_TERMINAL_PROMPT", unset = NA)
+  on.exit(if (is.na(old)) Sys.unsetenv("GIT_TERMINAL_PROMPT") else
+    Sys.setenv(GIT_TERMINAL_PROMPT = old), add = TRUE)
+  Sys.setenv(GIT_TERMINAL_PROMPT = "0")
   lines <- tryCatch(suppressWarnings(system2(git, c("ls-remote", "--refs",
     shQuote(url), shQuote(head), shQuote(paste0("refs/tags/", ref))),
-    env = "GIT_TERMINAL_PROMPT=0", stdout = TRUE, stderr = FALSE, timeout = 15)),
+    stdout = TRUE, stderr = FALSE, timeout = 15)),
     error = function(e) character())
   identical(lines, paste(sha, head, sep = "\t"))
 }

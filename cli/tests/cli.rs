@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{env, fs, path::Path, process::Command};
 use tempfile::tempdir;
 
@@ -70,6 +70,9 @@ fn both_launchers_work_without_r_and_reject_invalid_options() {
 }
 
 fn fixture_repo(root: &Path) -> String {
+    // Match fixture.R's normalizePath even when TMPDIR uses macOS's /var alias.
+    #[cfg(unix)]
+    let root = root.canonicalize().unwrap();
     format!(
         "file://{}{}/repo",
         if cfg!(windows) { "/" } else { "" },
@@ -124,6 +127,10 @@ fn status_and_doctor_leave_the_project_untouched() {
     );
     assert_eq!(status["packages"][0]["package"], "missingFixture");
     assert_eq!(status["packages"][0]["discovered"], true);
+    assert_eq!(status["comparison"], "no_lock");
+    assert_eq!(status["packages"][0]["version_match"], "missing");
+    assert_eq!(status["packages"][0]["loadability"], "not_checked");
+    assert_eq!(status["packages"][0]["source_availability"], "not_checked");
     assert!(status["packages"][0]["installed"].is_null());
     let doctor = json(
         project(ALIAS, root).args(["doctor", "--rscript", "Rscript"]),
@@ -193,6 +200,37 @@ fn verify_fixture_version(root: &Path, target: &Path, version: &str) {
 }
 
 #[test]
+fn locked_restores_honor_repository_overrides_before_delegation() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let lock = root.join("project/renv.lock");
+    let bytes = fs::read(&lock).unwrap();
+    let mirror = root.join("mirror");
+    fs::create_dir(&mirror).unwrap();
+    fs::rename(root.join("repo"), mirror.join("repo")).unwrap();
+    let selected = format!("CRAN={}", fixture_repo(&mirror));
+    for name in ["ordinary", "strict"] {
+        let target = root.join(name);
+        let mut cmd = project(MAIN, root);
+        cmd.env_remove("RENV_CONFIG_PAK_ENABLED").arg("restore");
+        if name == "ordinary" {
+            cmd.env("RENV_CONFIG_REPOS_OVERRIDE", &selected);
+        } else {
+            // The explicit mirror must beat the now unavailable ambient URL.
+            cmd.args(["--exact", "cliFixture", "--repo"]).arg(&selected);
+        }
+        let result = json(cmd.arg("--library").arg(&target), "complete");
+        assert_eq!(result["selected_backend"], "native", "{result}");
+        if name == "strict" {
+            assert_eq!(result["scope"]["roots"], json!(["cliFixture"]));
+        }
+        verify_fixture(root, &target);
+        assert_eq!(fs::read(&lock).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn locked_restores_use_verified_pak_engine() {
     let Some(engine) = env::var_os("RENVVV_TEST_PAK_ENGINE").filter(|p| !p.is_empty()) else {
         eprintln!("Skipping pak restore without RENVVV_TEST_PAK_ENGINE");
@@ -206,7 +244,7 @@ fn locked_restores_use_verified_pak_engine() {
 fn check_pak_restore(engine: &Path, flags: &[&str]) {
     let dir = tempdir().unwrap();
     let root = dir.path();
-    restore_fixture(root, &[]);
+    restore_fixture(root, &["subset"]);
     let profile = root.join("project/renv/profiles/fast");
     fs::create_dir_all(&profile).unwrap();
     let lock = profile.join("renv.lock");
@@ -217,15 +255,18 @@ fn check_pak_restore(engine: &Path, flags: &[&str]) {
     let result = json(
         project(MAIN, root)
             .env_remove("RENV_CONFIG_PAK_ENABLED")
+            .env_remove("RENV_CONFIG_REPOS_OVERRIDE")
             .env_remove("RENVVV_PROVISION_RENV")
             .env("RENVVV_TOOL_DIR", engine)
-            .args(["--profile", "fast", "restore"])
+            .args(["--profile", "fast", "restore", "cliFixture"])
             .args(flags)
             .arg("--library")
             .arg(&target)
             .stderr(fs::File::create(&progress).unwrap()),
         "complete",
     );
+    assert_eq!(result["scope"]["roots"], json!(["cliFixture"]));
+    assert_eq!(result["packages"].as_array().unwrap().len(), 1);
     assert_eq!(result["selected_backend"], "pak", "{result}");
     assert_eq!(
         result["provisioner"]["commit"],
@@ -242,9 +283,10 @@ fn check_pak_restore(engine: &Path, flags: &[&str]) {
     let result = json(
         project(ALIAS, root)
             .env_remove("RENV_CONFIG_PAK_ENABLED")
+            .env_remove("RENV_CONFIG_REPOS_OVERRIDE")
             .env_remove("RENVVV_PROVISION_RENV")
             .env("RENVVV_TOOL_DIR", engine)
-            .args(["--profile", "fast", "restore"])
+            .args(["--profile", "fast", "restore", "cliFixture"])
             .args(flags)
             .arg("--library")
             .arg(&warm),
@@ -328,10 +370,36 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
             assert_eq!(row("cliFixture")["requested_version"], "1.0.0");
             assert_eq!(row("cliFixture")["actual_version"], "1.2.3");
             assert_eq!(row("cliFixture")["acquisition"], "cache");
-            assert!(row("cliFixture")["attempts"].as_u64().unwrap() > 0);
+            // The mirror has no exact archive. Checking it and linking the
+            // verified cache substitute require no installer invocation.
+            assert_eq!(row("cliFixture")["attempts"], 0, "{result}");
             verify_fixture(root, &target);
         }
     }
+
+    let subset = json(
+        project(MAIN, root).args([
+            "restore",
+            "cliFixture",
+            "cliMissing",
+            "--exclude",
+            "cliMissing",
+            "--library",
+            "subset",
+        ]),
+        "partial",
+    );
+    assert_eq!(subset["scope"]["roots"], json!(["cliFixture"]));
+    assert_eq!(subset["scope"]["excluded"], json!(["cliMissing"]));
+    assert_eq!(subset["packages"].as_array().unwrap().len(), 1);
+    assert_eq!(subset["packages"][0]["restore_outcome"], "substituted");
+    verify_fixture(root, &root.join("subset"));
+    assert!(!root.join("subset/cliExact").exists());
+    json(
+        project(MAIN, root).args(["restore", "--exact", "absent", "--library", "invalid"]),
+        "error",
+    );
+    assert!(!root.join("invalid/cliExact").exists());
 
     let target = root.join("configured-exact");
     let result = json(
@@ -344,6 +412,37 @@ fn default_restore_substitutes_only_unresolved_pins_and_exact_never_substitutes(
     assert_eq!(result["recovery"]["mode"], "exact", "{result}");
     assert!(!target.join("cliFixture").exists());
     assert_eq!(fs::read(lock).unwrap(), bytes);
+}
+
+#[test]
+fn update_check_reads_candidates_without_upgrading() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let lock = root.join("project/renv.lock");
+    let before = fs::read(&lock).unwrap();
+    json(
+        project(MAIN, root).args(["restore", "--exact", "--library", "target"]),
+        "complete",
+    );
+    restore_fixture(root, &["update"]);
+    let result = json(
+        project(MAIN, root).args([
+            "update",
+            "--check",
+            "--library",
+            "target",
+            "--backend",
+            "pak",
+        ]),
+        "complete",
+    );
+    assert_eq!(result["preview"], true);
+    assert_eq!(result["attempts"], 0);
+    assert_eq!(result["packages"][0]["candidate"], "2.3.4");
+    assert_eq!(result["packages"][0]["outcome"], "would_update");
+    verify_fixture(root, &root.join("target"));
+    assert_eq!(fs::read(lock).unwrap(), before);
 }
 
 #[test]
@@ -560,10 +659,22 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
 fn setup_restores_discovers_and_updates_without_snapshotting() {
     let dir = tempdir().unwrap();
     let root = dir.path();
+    #[cfg(unix)]
+    let root = &{
+        let alias = root.join("alias");
+        fs::create_dir(root.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", &alias).unwrap();
+        alias
+    };
     restore_fixture(root, &[]);
     let path = root.join("project");
     let lock = path.join("renv.lock");
     let bytes = fs::read(&lock).unwrap();
+    #[cfg(unix)]
+    {
+        let lock: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(lock["R"]["Repositories"][0]["URL"], fixture_repo(root));
+    }
     fs::write(path.join("analysis.R"), "library(cliExact)").unwrap();
     fs::create_dir_all(path.join("renv")).unwrap();
     let activate = path.join("renv/activate.R");
@@ -798,7 +909,7 @@ fn status_reports_a_missing_configured_library_without_creating_it() {
     let path = root.join("project");
     fs::create_dir(&path).unwrap();
     fs::write(path.join(".Rprofile"), "source('renv/activate.R')").unwrap();
-    fs::write(path.join("renv.lock"), r#"{"R":{"Version":"4.6.2"},"Packages":{"cli":{"Package":"cli","Version":"3.6.6","Source":"Repository","Repository":"CRAN"}}}"#).unwrap();
+    fs::write(path.join("renv.lock"), r#"{"R":{"Version":"4.6.2"},"Packages":{"cli":{"Package":"cli","Version":"3.6.6","Source":"Repository","Repository":"CRAN","Requirements":["missingPin"]}}}"#).unwrap();
     let libraries = root.join("empty-root");
     for configured in [false, true] {
         let mut cmd = project(MAIN, root);
@@ -829,6 +940,66 @@ fn status_reports_a_missing_configured_library_without_creating_it() {
             .find(|x| x["package"] == "cli")
             .unwrap();
         assert!(cli["installed"].is_null());
+        let issue = result["issues"]["cli"].as_str().unwrap();
+        assert!(issue.contains("missingPin"), "{result}");
         assert!(!expected.exists());
     }
+}
+
+#[test]
+fn status_reads_a_relative_branch_lock_with_an_empty_saved_profile() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let path = root.join("project");
+    fs::create_dir_all(path.join("custom")).unwrap();
+    fs::write(path.join("custom/profile"), "").unwrap();
+    fs::write(path.join(".Rprofile"), "stop('no startup')").unwrap();
+    let branch = path.join("branch.lock");
+    fs::copy(path.join("renv.lock"), &branch).unwrap();
+    fs::write(path.join("renv.lock"), "unrelated lock").unwrap();
+    let before = fs::read(&branch).unwrap();
+    let sibling = root.join("sibling");
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("branch.lock"), "sibling lock").unwrap();
+    let run = || {
+        let mut cmd = project(MAIN, root);
+        cmd.env("RENV_PATHS_RENV", "custom")
+            .env("RENV_PATHS_LOCKFILE", "branch.lock");
+        cmd
+    };
+    let status = json(run().arg("status"), "complete");
+    assert!(
+        status["lockfile"]
+            .as_str()
+            .unwrap()
+            .ends_with("/project/branch.lock")
+    );
+    assert_eq!(status["profile"], "");
+    json(
+        run()
+            .args(["install", "cliFixture", "--backend", "native", "--repo"])
+            .arg(format!("CRAN={}", fixture_repo(root))),
+        "complete",
+    );
+    let loaded = json(run().args(["status", "--load"]), "complete");
+    assert_eq!(status["libraries"], loaded["libraries"]);
+    let row = loaded["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["package"] == "cliFixture")
+        .unwrap();
+    assert_eq!(row["loadability"], "loadable");
+    assert_eq!(row["version_match"], "match");
+    assert_eq!(fs::read(&branch).unwrap(), before);
+    assert_eq!(fs::read_to_string(path.join("custom/profile")).unwrap(), "");
+    assert_eq!(
+        fs::read_to_string(path.join("renv.lock")).unwrap(),
+        "unrelated lock"
+    );
+    assert_eq!(
+        fs::read_to_string(sibling.join("branch.lock")).unwrap(),
+        "sibling lock"
+    );
 }

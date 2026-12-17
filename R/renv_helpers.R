@@ -13,7 +13,8 @@
                                          args_update = list(),
                                          prefer_cache = FALSE,
                                          report = NULL,
-                                         exact = FALSE) {
+                                         exact = FALSE,
+                                         cache_allowed = NULL) {
   lockfile_deps <- .renv_lockfile_deps_get(lockfile_list_pkg)
 
   cached_regular <- .renv_restore_or_update_actual_wrapper(
@@ -32,6 +33,7 @@
     args_install = args_install,
     args_update = args_update,
     prefer_cache = prefer_cache,
+    cache_allowed = cache_allowed,
     report = report,
     exact = exact
   )
@@ -52,6 +54,7 @@
     args_install = args_install,
     args_update = args_update,
     prefer_cache = prefer_cache,
+    cache_allowed = cache_allowed,
     report = report,
     exact = exact
   )
@@ -72,6 +75,7 @@
     args_install = args_install,
     args_update = args_update,
     prefer_cache = prefer_cache,
+    cache_allowed = cache_allowed,
     report = report,
     exact = exact
   )
@@ -111,7 +115,8 @@
                                                    args_update = list(),
                                                    prefer_cache = FALSE,
                                                    report = NULL,
-                                                   exact = FALSE) {
+                                                   exact = FALSE,
+                                                   cache_allowed = NULL) {
   pkg_names <- vapply(pkg, .extract_pkg_name, character(1))
   
   idx_keep <- !pkg_names %in% skip
@@ -154,7 +159,9 @@
         pins <- union(names(Filter(.policy_git, lockfile_packages)),
                       c(skip, "renv"))
         candidates <- pkg_to_process[!names_to_process %in% c(hits, pins)]
-        attr(candidates, "init_constraints") <- list(project = args_restore$project, retained = pins)
+        attr(candidates, "init_constraints") <- list(
+          project = args_restore$project, retained = pins, allowed = cache_allowed
+        )
       }
       cached <- if (length(candidates)) .renv_install_cached(
         candidates, library = library, prompt = prompt, report = report
@@ -698,6 +705,7 @@
       stop("Cache installation cancelled.")
     }
   }
+  .provision_check_library_globs(c(library, .provision_library(library)))
   constraints <- attr(packages, "init_constraints")
   cached <- .renv_install_cached_attempt(pkg_names, library, report, constraints)
   if (is.null(cached)) {
@@ -735,10 +743,17 @@
   linked <- tryCatch(
     .provision_attempt(report, pkg_names, library, "renv-cache", "cache", {
       # Link rather than copy, as for a project library.
-      old_options <- options(renv.cache.linkable = TRUE)
+      opts <- list(renv.cache.linkable = TRUE)
+      args <- list(paste0(names(versions), "@", versions), library = stage,
+                   project = constraints$project, prompt = FALSE)
+      if (!is.null(constraints$allowed)) {
+        # The selected closure already contains every permitted dependency.
+        args$dependencies <- FALSE
+        opts$renv.config.install.remotes <- FALSE
+      }
+      old_options <- options(opts)
       tryCatch(
-        renv::install(paste0(names(versions), "@", versions), library = stage,
-                      project = constraints$project, prompt = FALSE),
+        do.call(renv::install, args),
         finally = options(old_options)
       )
       stats::setNames(as.list(versions), names(versions))
@@ -749,6 +764,10 @@
     }
   )
   if (is.null(linked)) return(NULL)
+  # An implicit install in the stage must not satisfy validation for a subset.
+  if (!is.null(constraints$allowed) && length(setdiff(list.files(stage), names(linked)))) {
+    return(NULL)
+  }
 
   installed <- vapply(pkg_names, function(pkg) {
     length(find.package(pkg, lib.loc = stage, quiet = TRUE)) > 0L
@@ -838,10 +857,11 @@
 .renv_install <- function(pkg, biocmanager_install, is_bioc, prompt = FALSE,
                           args_install = list(), args_update = list(),
                           report = NULL) {
+  if (!length(pkg)) return(invisible(NULL))
   .ensure_cli()
   library <- args_update$library
   if (is.null(library)) library <- args_install$library
-  .provision_ensure_library(report, library)
+  .provision_ensure_library(library)
 
   if (is_bioc) {
     if (biocmanager_install) {
@@ -1332,16 +1352,18 @@
                             repos = getOption("repos"),
                             user_agent = getOption("HTTPUserAgent")) {
   opts <- list()
+  if (identical(getOption("renvvv.provider.type", .provider_type(os = sysname)), "source")) {
+    return(opts)
+  }
+  override <- .repository_override()
+  if (!is.null(override)) repos <- opts$repos <- override
   if (identical(sysname, "Linux")) {
     agent <- .provider_agent(user_agent)
     if (!identical(agent, user_agent)) opts$HTTPUserAgent <- agent
-  } else if (sysname %in% c("Darwin", "Windows")) {
-    opts$pkgType <- "both"
   }
   if (!isTRUE(getOption("renvvv.provision.keep_repos"))) {
-    plan <- .binary_providers(repos, platform = .provider_platform(NULL, repos, sysname,
-                                                                  os_release_path))
-    if (any(grepl("^PPM", names(plan$indexes)))) opts$renv.config.ppm.enabled <- TRUE
+    platform <- .provider_platform(NULL, repos, sysname, os_release_path)
+    plan <- .binary_providers(repos, explicit = !is.null(override), platform = platform)
     if ((length(plan$indexes) || "extraSource" %in% names(plan$repos)) &&
         !identical(plan$repos, repos)) opts$repos <- plan$repos
   }
@@ -1429,19 +1451,13 @@
                                        report = NULL, args = list(),
                                        with_candidates = FALSE) {
   if (length(pkgs) == 0L) return(character(0))
-  index_ok <- TRUE
   if (is.null(avail)) {
     query <- args[intersect(c("repos", "type"), names(args))]
     # Query the repositories renv will use, with or without a report.
     if (is.null(query$repos)) query$repos <- renv::config$repos.override()
-    avail <- tryCatch(
-      withCallingHandlers(
-        do.call(utils::available.packages, query),
-        warning = function(w) index_ok <<- FALSE
-      ),
-      error = function(e) NULL
-    )
+    avail <- .update_available(query)
   }
+  index_ok <- !isTRUE(attr(avail, "incomplete"))
   if (is.null(avail) || !("Version" %in% colnames(avail))) {
     if (!with_candidates) return(pkgs)
     return(structure(pkgs, candidates = stats::setNames(
@@ -1476,7 +1492,8 @@
 
   if (!with_candidates) return(pkgs[keep])
   names <- vapply(pkgs, .extract_pkg_name, character(1))
-  structure(pkgs[keep], candidates = stats::setNames(unname(avail_versions[names]), names))
+  structure(pkgs[keep], candidates = stats::setNames(unname(avail_versions[names]), names),
+            index_ok = index_ok && nrow(avail) > 0L)
 }
 
 .parse_dep_field <- function(field_val) {

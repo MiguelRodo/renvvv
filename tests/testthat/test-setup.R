@@ -83,6 +83,17 @@ test_that("setup, failed upgrade and cache restore preserve the working project 
   expect_identical(.recovery_run_fixture(sb$library, "setupClient"), "9.8.7")
 })
 
+# Remove the directory symlink before recursive sandbox cleanup on Windows.
+.setup_alias <- function(sb, target, env = parent.frame()) {
+  alias <- file.path(sb$root, "alias")
+  if (!suppressWarnings(file.symlink(target, alias))) return(NULL)
+  cleanup <- function() {
+    stopifnot(.recovery_is_link(alias), .recovery_unlink_link(alias), dir.exists(target))
+  }
+  do.call(on.exit, list(as.call(list(cleanup)), add = TRUE, after = FALSE), envir = env)
+  alias
+}
+
 test_that("native setup and population reject libraries that contain the project", {
   skip_on_cran()
   sb <- .recovery_sandbox()
@@ -98,9 +109,7 @@ test_that("native setup and population reject libraries that contain the project
   renv::lockfile_write(lock, path)
   before <- tools::md5sum(c(marker, path))
 
-  targets <- c(project, sb$project)
-  alias <- file.path(sb$root, "alias")
-  if (suppressWarnings(file.symlink(project, alias))) targets <- c(targets, alias)
+  targets <- c(project, sb$project, .setup_alias(sb, project))
   for (target in targets) {
     expect_error(renv3_setup(project, target), "project directory or its ancestor")
     expect_error(renv3_populate(project, target), "project directory or its ancestor")
@@ -141,9 +150,7 @@ test_that("native setup protects profile directories and lockfile overrides", {
   renv::lockfile_write(lock, override)
   before <- tools::md5sum(c(path, marker, root, override))
 
-  targets <- c(dirname(profiles), profiles, profile)
-  alias <- file.path(sb$root, "alias")
-  if (suppressWarnings(file.symlink(profiles, alias))) targets <- c(targets, alias)
+  targets <- c(dirname(profiles), profiles, profile, .setup_alias(sb, profiles))
   for (target in targets) {
     expect_error(renv3_setup(sb$project, target), "project metadata")
     expect_error(renv3_populate(sb$project, target), "project metadata")
@@ -180,9 +187,7 @@ test_that("native provisioning rejects cache targets even when cache reuse is di
     tools::md5sum(c(path, list.files(cache, recursive = TRUE, full.names = TRUE, all.files = TRUE)))
   }
   before <- checksums()
-  targets <- c(cache, dirname(cache), file.path(cache, "new-library"))
-  alias <- file.path(sb$root, "alias")
-  if (suppressWarnings(file.symlink(cache, alias))) targets <- c(targets, alias)
+  targets <- c(cache, dirname(cache), file.path(cache, "new-library"), .setup_alias(sb, cache))
   for (target in targets) {
     expect_error(renv3_setup(sb$project, target), "overlap the renv cache")
     expect_error(renv3_populate(sb$project, target), "overlap the renv cache")

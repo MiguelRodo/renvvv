@@ -189,9 +189,22 @@ NULL
   args
 }
 
-.provision_ensure_library <- function(report, library) {
-  if (is.null(report) || is.null(library)) return(invisible(NULL))
+.provision_check_library_globs <- function(library) {
+  # .libPaths() expands globs on both entry and restoration.
+  paths <- unique(path.expand(c(library, .libPaths())))
+  pattern <- if (.Platform$OS.type == "windows") "[*?[]" else "[*?[\\\\]"
+  for (path in paths[grepl(pattern, paths)]) {
+    if (!identical(Sys.glob(path), path)) {
+      stop("Cannot select library safely because glob expansion changes its path: ",
+           path, call. = FALSE)
+    }
+  }
+}
+
+.provision_ensure_library <- function(library) {
   path <- .provision_library(library)
+  .provision_check_library_globs(c(library, path))
+  if (is.null(library)) return(invisible(NULL))
   if (!dir.exists(path) && !dir.create(path, recursive = TRUE, showWarnings = FALSE) &&
       !dir.exists(path)) {
     stop("Cannot create the target library: ", path)
@@ -357,7 +370,8 @@ NULL
     code,
     error = function(e) {
       event$state <<- "error"
-      event$error <<- list(category = "unclassified", classes = I(class(e)),
+      category <- if (isTRUE(attr(e, "renvvv.resolution_failed"))) "source_resolution" else "unclassified"
+      event$error <<- list(category = category, classes = I(class(e)),
                            message = .condition_message(e))
     },
     warning = function(w) event$warnings <<- c(event$warnings, conditionMessage(w))
@@ -434,9 +448,9 @@ NULL
     events <- Filter(function(event) package %in% event$packages, report$events)
     primary <- Filter(function(event) event$library == library &&
                         event$backend != "renv-cache", events)
-    error <- if (length(primary)) {
-      primary[[length(primary)]]$error$message
-    }
+    last <- if (length(primary)) primary[[length(primary)]]
+    if (isTRUE(note$pins_repaired)) last$error <- NULL
+    error <- last$error$message
     fallback <- if (report$fallback != library &&
                     any(vapply(events, function(x) x$library == report$fallback,
                                logical(1)))) list(
@@ -498,6 +512,12 @@ NULL
     } else if (!is.null(note$held_back)) {
       reason <- paste("Update held back:", note$held_back)
       "held_back"
+    } else if (!is.null(note$rebuild_error)) {
+      reason <- note$rebuild_error
+      if (retained) "failed_retained" else "failed"
+    } else if (!is.null(note$pin_error)) {
+      reason <- note$pin_error
+      if (retained) "failed_retained" else "failed"
     } else if (dependency_status == "incompatible") {
       reason <- "Missing or incompatible dependencies in the target library."
       "dependency_blocked"
@@ -530,6 +550,10 @@ NULL
     } else if (report$operation == "restore" && match == "different") {
       reason <- if (!is.null(error)) error else "Installed metadata differs from the lockfile."
       if (retained && !is.null(error)) "failed_retained" else "failed"
+    } else if (length(last$packages) == 1L && identical(last$error$category, "source_resolution")) {
+      # A matching installed version cannot verify unresolved dependency pins.
+      reason <- error
+      if (retained) "failed_retained" else "failed"
     } else if (report$operation == "install" && match == "different") {
       reason <- if (!is.null(error)) error else "Installed metadata differs from the request."
       if (retained && !is.null(error)) "failed_retained" else "failed"

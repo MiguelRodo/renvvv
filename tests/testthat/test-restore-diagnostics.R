@@ -86,7 +86,7 @@ test_that("automatic and legacy restore skip excluded roots on every attempt", {
 test_that("a requested subset cannot silently become a full restore", {
   sb <- .recovery_sandbox()
   args <- list(project = sb$project, library = sb$library, packages = "dcMissing")
-  expect_error(renv3_restore(args_restore = args), "for a subset", fixed = TRUE)
+  expect_error(renv3_restore(args_restore = args), "Cannot read the requested renv lockfile", fixed = TRUE)
   expect_error(renv3_restore_and_update(args_restore = args), "for a subset", fixed = TRUE)
   expect_length(list.files(sb$library, all.files = TRUE, no.. = TRUE), 0L)
 })

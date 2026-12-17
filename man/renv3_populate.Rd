@@ -17,7 +17,9 @@ renv3_populate(
   ncpus = NULL,
   details = TRUE,
   scan = TRUE,
-  bioc = NULL
+  bioc = NULL,
+  dev = FALSE,
+  extra = character()
 )
 
 renv3_restore_relaxed(
@@ -28,7 +30,9 @@ renv3_restore_relaxed(
   ncpus = NULL,
   details = TRUE,
   scan = TRUE,
-  bioc = NULL
+  bioc = NULL,
+  dev = FALSE,
+  extra = character()
 )
 
 renv3_restore_exact(
@@ -37,7 +41,10 @@ renv3_restore_exact(
   lockfile = NULL,
   prefer_binaries = TRUE,
   ncpus = NULL,
-  details = TRUE
+  details = TRUE,
+  packages = NULL,
+  exclude = character(),
+  git_sources = NULL
 )
 
 renvvv_populate(
@@ -48,7 +55,9 @@ renvvv_populate(
   ncpus = NULL,
   details = TRUE,
   scan = TRUE,
-  bioc = NULL
+  bioc = NULL,
+  dev = FALSE,
+  extra = character()
 )
 
 renvvv_restore_relaxed(
@@ -59,7 +68,9 @@ renvvv_restore_relaxed(
   ncpus = NULL,
   details = TRUE,
   scan = TRUE,
-  bioc = NULL
+  bioc = NULL,
+  dev = FALSE,
+  extra = character()
 )
 
 renvvv_restore_exact(
@@ -68,7 +79,10 @@ renvvv_restore_exact(
   lockfile = NULL,
   prefer_binaries = TRUE,
   ncpus = NULL,
-  details = TRUE
+  details = TRUE,
+  packages = NULL,
+  exclude = character(),
+  git_sources = NULL
 )
 }
 \arguments{
@@ -80,10 +94,10 @@ requires the default project library.}
 \item{lockfile}{Optional lockfile path or parsed lockfile. Defaults to
 the project's active profile.}
 
-\item{prefer_binaries}{Logical. If \code{TRUE} (default), temporarily configures
-binary package repositories (Posit Package Manager on supported Linux
-distros, \code{pkgType = "both"} on macOS/Windows) and enables
-\code{renv.config.ppm.enabled} for faster installations.}
+\item{prefer_binaries}{Logical. If \code{TRUE} (default), look for compatible
+binaries within the caller's repository and package type settings.
+On Linux, use \code{args_install = list(type = "source")} to request source,
+since the default \code{pkgType = "source"} also serves Linux binaries.}
 
 \item{ncpus}{Integer or \code{NULL}. Number of CPUs for parallel source builds.
 When \code{NULL} (default), respects any existing \code{getOption("Ncpus")},
@@ -103,17 +117,37 @@ Use \code{FALSE} to limit restoration to the lockfile
 or initialise a bare project when there is none. Newly discovered
 repository packages and their hard dependencies are considered in memory
 using installed packages, the renv cache and the lockfile's repository
-indexes. A project DESCRIPTION declaring Remotes requires explicit
-pins for missing dependencies. The additional pass never replaces an
+indexes. Named Git Remotes are resolved individually with \code{\link[renv:record]{renv::record()}}
+in memory. A failed source blocks its hard dependents. The additional
+pass never replaces an
 installed package, even if its version is incompatible.}
 
 \item{bioc}{Optional Bioconductor release, for example \code{"3.20"}. Only
 population and its relaxed alias can request an in-memory migration.
 By default the locked release is preserved. An explicit change requires
 an existing lockfile and a compatible release. Git pins stay fixed.}
+
+\item{dev}{Include development dependencies discovered by
+\code{\link[renv:dependencies]{renv::dependencies()}}, including DESCRIPTION Suggests.}
+
+\item{extra}{Additional package names to request during discovery, for
+example helpers loaded dynamically. Project exclusions still apply.}
+
+\item{packages}{Optional locked root names for exact restore. See
+\code{\link[=renv3_restore]{renv3_restore()}} for subset scope and dependency handling.}
+
+\item{exclude}{Root names to omit from exact restore. Required dependencies
+can still be restored.}
+
+\item{git_sources}{Optional named character vector mapping Git packages to
+local checkout directories, relative to the selected project or absolute.
+The origin must match and the full locked commit must be available.
+Only the committed tree is used. No sibling directories are searched.}
 }
 \value{
-Invisibly, a provisioning result by default. For a scanned
+Invisibly, a provisioning result by default. \code{scan$selected} lists
+the DESCRIPTION fields, source files or explicit extras responsible for
+each direct discovery. For a scanned
 lockfile, \code{scan$requested} lists additional direct dependencies,
 \code{scan$planned} lists provisional records including transitive dependencies
 and \code{scan$unresolved} explains discovery failures. \code{scan$stale} reports
