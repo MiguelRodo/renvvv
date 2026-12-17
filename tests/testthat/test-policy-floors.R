@@ -63,6 +63,7 @@ test_that("offline repair follows shared, nested and newly discovered minima in 
   # A weaker client may make progress, but not against a mandatory project floor.
   cache <- file.path(renv::paths$cache(), "dcDep", "3.0")
   expect_true(file.rename(cache, paste0(cache, "-offline")))
+  expect_identical(names(.recovery_cache_candidates(lock$Packages$dcDep)), "2.0")
   scan <- .restore_scan(sb$project, lock, sb$library, remotes = list(),
                         discovered = list(deps = data.frame(Package = clients, Require = "")))
   lock$Packages <- c(lock$Packages, scan$records)
@@ -72,6 +73,7 @@ test_that("offline repair follows shared, nested and newly discovered minima in 
   limited <- .policy_plan(lock, sb$library, "exact_or_newer", FALSE, character(), sb$root)
   expect_identical(limited$records$dcDep$Version, "1.0")
 
+  attr(lock, "renvvv.upgrades") <- NULL
   add("dcAlt", "1.1", "dcDep (>= 4.0)")
   add("dcAlt", "1.2", "dcDep (>= 3.0)")
   add("dcAlt", "1.3", "dcDep (>= 2.0)")
