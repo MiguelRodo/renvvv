@@ -37,6 +37,7 @@ test_that("a worker solves shared dependencies before the caller reads an index"
   make("ddNeedsRenv", "renv")
   make("ddIndependent")
   make("renv")
+  make("MASS", version = "99.0")
   tools::write_PACKAGES(contrib, type = "source")
   lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = repo)),
                Packages = list(renv = list(Package = "renv", Source = "Repository",
@@ -142,6 +143,24 @@ test_that("a worker solves shared dependencies before the caller reads an index"
   expect_identical(.recovery_run_fixture(sb$library, "ddIndependent"), "1.2.0")
   expect_false(any(dir.exists(file.path(sb$library, c("renv", "ddNeedsRenv")))))
   expect_identical(tools::md5sum(path), before)
+
+  if ("MASS" %in% .snapshot_recommended() &&
+      utils::packageVersion("MASS", lib.loc = .Library) < "99.0") {
+    cold <- .recovery_sandbox()
+    target <- renv::paths$library(project = cold$project)
+    dir.create(target, recursive = TRUE)
+    stopifnot(file.copy(find.package("renv"), target, recursive = TRUE))
+    writeLines("# existing project", file.path(cold$project, "renv/activate.R"))
+    writeLines(c("Package: demo", "Version: 1.0", "Imports: MASS (>= 99.0), ddAbsent"),
+               file.path(cold$project, "DESCRIPTION"))
+    recovered <- renv3_populate(cold$project, ncpus = 1L)
+    expect_identical(recovered$status, "partial")
+    expect_true("pak" %in% recovered$effective_backends)
+    expect_identical(names(recovered$scan$unresolved), "ddAbsent")
+    expect_identical(.pkg_installed_version("MASS", target), "99.0")
+    expect_identical(.recovery_run_fixture(target, "MASS"), "99.0")
+    expect_false(file.exists(file.path(cold$project, "renv.lock")))
+  }
 
   # Keep the older tarball out of the index used by the cold worker.
   make("renv", version = "1.0.0")

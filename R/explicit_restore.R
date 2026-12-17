@@ -371,7 +371,8 @@ renvvv_restore_exact <- renv3_restore_exact
   } else discovered
   deps <- scan$deps
   issues <- if (!is.null(scan$issue)) c(scan = scan$issue)
-  protected <- c(names(lock$Packages), .populate_base(names(remotes$specs)), "renv", "R")
+  base <- .populate_base(c(names(remotes$specs), scan$project_packages))
+  protected <- c(names(lock$Packages), base, "renv", "R")
   requested <- setdiff(deps$Package, protected)
   # Seed unresolved names before walking the graph. A client cannot turn
   # a rejected direct constraint into an unconstrained transitive request.
