@@ -92,6 +92,7 @@ renv3_restore_and_update <- function(packages = NULL, exclude = NULL, skip = NUL
   }
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
+  .scope_profile(args_restore$project)
   .strategy_start("Restore and update", args_restore$project, args_restore$library, args_restore$lockfile,
     "Restore first, then check for updates even if some packages could not be restored.",
     if (isTRUE(prefer_cache) && .recovery_cache_enabled(args_restore$project))

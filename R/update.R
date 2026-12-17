@@ -190,6 +190,7 @@ renv3_update <- function(packages = NULL, exclude = NULL, skip = NULL,
   args_install[c("packages", "prompt")] <- NULL
   if (is.null(args_update$project)) args_update$project <- args_install$project
   if (is.null(args_update$library)) args_update$library <- args_install$library
+  .scope_profile(args_update$project)
   settings <- .update_settings(args_update$project)
   types <- settings$types
   skip <- union(skip, settings$ignored)

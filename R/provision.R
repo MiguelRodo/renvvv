@@ -537,11 +537,26 @@ renvvv_provision <- renv3_provision
   }, error = function(e) failure <<- e)
 }
 
+# renv path helpers read RENV_PROFILE directly. Keep the same selection for
+# settings, policy, worker handoff and verification, including on early exits.
+.scope_profile <- function(project, profile = NULL) {
+  if (is.null(project)) project <- renv::project(default = getwd())
+  profile <- .provision_profile(project, profile)
+  previous <- Sys.getenv("RENV_PROFILE", unset = NA)
+  restore <- if (is.na(previous)) quote(Sys.unsetenv("RENV_PROFILE")) else
+    substitute(Sys.setenv(RENV_PROFILE = value), list(value = previous))
+  do.call(on.exit, list(restore, add = TRUE), envir = parent.frame())
+  Sys.setenv(RENV_PROFILE = profile)
+  profile
+}
+
 .provision_profile <- function(project, profile) {
   if (is.null(profile)) {
-    profile <- Sys.getenv("RENV_PROFILE")
-    path <- file.path(.project_renv_root(project), "profile")
-    if (!nzchar(profile) && file.exists(path)) profile <- readLines(path, n = 1L, warn = FALSE)
+    profile <- Sys.getenv("RENV_PROFILE", unset = NA)
+    if (is.na(profile)) {
+      path <- file.path(.project_renv_root(project), "profile")
+      profile <- if (file.exists(path)) readLines(path, n = 1L, warn = FALSE) else ""
+    }
   }
   if (length(profile) == 0L) profile <- ""
   if (length(profile) != 1L || is.na(profile) || !grepl("^[a-zA-Z0-9_-]*$", profile)) {

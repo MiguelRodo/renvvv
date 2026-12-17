@@ -64,10 +64,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     if (!is.null(library)) stop("Upgrade requires the default project library.")
   }
   .upgrade_repos(repos)
-  profile <- .provision_profile(project, NULL)
-  old <- Sys.getenv("RENV_PROFILE", unset = NA)
-  on.exit(if (is.na(old)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = old))
-  Sys.setenv(RENV_PROFILE = profile)
+  profile <- .scope_profile(project)
   path <- renv::paths$lockfile(project = project)
   if (snapshot) baseline <- .setup_lock_state(path)
   if (!file.exists(path) && !is.null(library)) stop("Initialisation requires the default project library.")

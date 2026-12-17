@@ -345,6 +345,43 @@ fn verify_fixture_version(root: &Path, target: &Path, version: &str) {
 }
 
 #[test]
+fn exact_restore_uses_saved_profile_for_policy_lock_and_library() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let path = root.join("project");
+    let dev = path.join("renv/profiles/dev");
+    fs::create_dir_all(&dev).unwrap();
+    let lock = path.join("renv.lock");
+    let bytes = fs::read(&lock).unwrap();
+    fs::write(dev.join("renv.lock"), &bytes).unwrap();
+    let mut records: Value = serde_json::from_slice(&bytes).unwrap();
+    records["Packages"]["cliFixture"]["Version"] = "9.0.0".into();
+    let original = serde_json::to_vec(&records).unwrap();
+    fs::write(&lock, &original).unwrap();
+    fs::write(path.join("renv/profile"), "dev\n").unwrap();
+    let rules = json!({"profiles":{"dev":{"pins":{"cliFixture":{"version":"locked"}}}}});
+    fs::write(path.join("renvvv.json"), rules.to_string()).unwrap();
+
+    let result = json(project(MAIN, root).args(["restore", "--exact"]), "complete");
+    let target = Path::new(result["packages"][0]["library"].as_str().unwrap());
+    assert!(
+        target
+            .canonicalize()
+            .unwrap()
+            .starts_with(dev.canonicalize().unwrap())
+    );
+    assert_eq!(
+        result["policy_sources"]["pins"]["cliFixture"]["version"],
+        "renvvv.json.profiles.dev"
+    );
+    verify_fixture(root, target);
+    assert!(!path.join("renv/library").exists());
+    assert_eq!(fs::read(lock).unwrap(), original);
+    assert_eq!(fs::read(dev.join("renv.lock")).unwrap(), bytes);
+}
+
+#[test]
 fn locked_restores_honor_repository_overrides_before_delegation() {
     let dir = tempdir().unwrap();
     let root = dir.path();

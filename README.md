@@ -367,6 +367,11 @@ unchanged. In a fresh R session, select the same development profile with
 `Sys.setenv(RENV_PROFILE = "dev")` before calling
 `renvvv::renv3_setup(dev = TRUE, extra = "languageserver")`.
 
+When `RENV_PROFILE` is unset, R and the CLI use the saved selection in
+`renv/profile` for package policy, the lockfile and the project library.
+Set `RENV_PROFILE` to an empty string to select the root profile explicitly.
+R operations restore the caller's environment on exit.
+
 `setup --no-snapshot` (`snapshot = FALSE` in R) skips the entire final
 write, including new project requirements. Setup still installs and
 verifies packages. An explicit renv upgrade can still change the pin.

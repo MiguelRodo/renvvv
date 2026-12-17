@@ -125,6 +125,7 @@ renv3_install <- function(packages,
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   project <- args_install$project
   if (is.null(project)) project <- renv::project(default = getwd())
+  .scope_profile(project)
   rules <- .operation_policy("install", project, args_install$library, NULL,
                              policy, NULL, exclude, skip, limit, pins, limits)
   if (.policy_scoped(rules) || .policy_restricted(rules)) {

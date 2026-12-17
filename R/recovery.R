@@ -2093,6 +2093,7 @@ renv3_prewarm <- function(lockfile = NULL, backend = "auto", split_depth = 3L,
   .check_renv()
   .ensure_cli()
   backend <- .backend_args(backend, FALSE, FALSE)
+  .scope_profile(project)
   provider_opts <- .provider_options(list(project = project), staged = TRUE)
   on.exit(options(provider_opts), add = TRUE)
   .strategy_start("Prewarming the cache", project, "temporary", lockfile,

@@ -86,6 +86,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   if (!dir.exists(project)) stop("Project directory not found: ", project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
 
+  .scope_profile(project)
   old <- options(renv.config.auto.snapshot = FALSE)
   on.exit(options(old), add = TRUE)
   lockfile <- renv::paths$lockfile(project = project)

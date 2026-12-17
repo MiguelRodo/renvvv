@@ -29,10 +29,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
                          check_load = FALSE) {
   .provision_project(project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
-  profile <- .provision_profile(project, profile)
-  old <- Sys.getenv("RENV_PROFILE", unset = NA)
-  on.exit(if (is.na(old)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = old))
-  Sys.setenv(RENV_PROFILE = profile)
+  profile <- .scope_profile(project, profile)
   if (!isTRUE(check_load) && !isFALSE(check_load)) stop("check_load must be TRUE or FALSE.")
   file <- renv::paths$lockfile(project = project)
   lock <- if (file.exists(file)) renv::lockfile_read(file)

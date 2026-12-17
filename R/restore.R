@@ -274,6 +274,7 @@ renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
     args_install = args_install, backend = backend, use_pak = use_pak)
   if (!is.null(control_reason) && is.null(backend)) backend <- "native"
   if ((isTRUE(relaxed) || !is.null(binary_policy)) && is.null(backend)) backend <- if (isTRUE(use_pak)) "pak" else "native"
+  .scope_profile(args_restore$project)
   # Check the caller's path before replacing it with a disposable mirror or
   # release plan. An unreadable explicit lock must never select the default.
   if (is.character(args_restore$lockfile)) args_restore <- .provision_target_args(args_restore)
