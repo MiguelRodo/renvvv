@@ -80,9 +80,12 @@
 #'   On Linux, use `args_install = list(type = "source")` to request source,
 #'   since the default `pkgType = "source"` also serves Linux binaries.
 #' @param binary_policy Staged policy. The default `"exact_then_newer"` first
-#'   attempts the locked set with normal splitting and recovery. Only unresolved
-#'   packages may then use a compatible newer installed, cached or binary
-#'   version from the same origin. `"exact"` requires
+#'   attempts the locked set with normal splitting and recovery. Unresolved
+#'   packages may then use compatible newer versions from the same origin.
+#'   When a client needs a higher prerequisite version, recovery stages them
+#'   together and checks working dependants before accepting the change.
+#'   Substitutions include the requested and installed versions and the
+#'   reason for upgrading a prerequisite. `"exact"` requires
 #'   locked versions. `"exact_or_newer"` permits compatible newer installed,
 #'   cached or binary versions from the same origin. Git pins remain exact.
 #'   With these policies, `prefer_binaries = FALSE` skips binary discovery.
@@ -361,7 +364,7 @@ renv3_restore <- function(github = TRUE,
     if (is.null(lock)) "Restoring packages" else
       paste("Restoring", count, if (count == 1L) "package" else "packages"),
     args_restore$project, args_restore$library, args_restore$lockfile,
-    if (first) "Exact first. Only unresolved packages may use compatible newer versions." else
+    if (first) "Exact first. Retry unresolved requests with compatible prerequisites." else
       if (identical(binary_policy, "exact_or_newer")) "Compatible newer versions allowed immediately." else
       if (use_cache) "Prefer cached versions, including older alternatives." else
       if (isTRUE(relaxed)) "Allow compatible alternatives and keep installed packages." else

@@ -9,20 +9,33 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   dir.create("builder")
   # Prefix names to avoid the real packages already loaded by testthat.
   build <- function(pkg, version, imports = NULL) {
-    dir.create(file.path(pkg, "R"), recursive = TRUE)
+    dir.create(file.path(pkg, "R"), recursive = TRUE, showWarnings = FALSE)
     writeLines(c(paste("Package:", pkg), paste("Version:", version),
                  "Title: Fallback Fixture", "Description: Test dependency upgrades.",
                  "Author: Test", "Maintainer: Test <test@example.invalid>", "License: MIT",
                  if (length(imports)) paste("Imports:", imports)), file.path(pkg, "DESCRIPTION"))
     writeLines(c("export(fixture)", if (length(imports))
       paste0("import(", sub(" .*", "", imports), ")")), file.path(pkg, "NAMESPACE"))
-    writeLines(paste("fixture <- function()", shQuote(version)), file.path(pkg, "R", "f.R"))
+    writeLines(c(paste("fixture <- function()", shQuote(version)),
+                 if (pkg == "dcVctrs") paste0(".onLoad <- function(...) if (file.exists(",
+                   shQuote(file.path(sb$root, "fail-load")), ")) stop('broken client')")),
+               file.path(pkg, "R", "f.R"))
     stopifnot(system2(file.path(R.home("bin"), "R"), c("CMD", "INSTALL", "-l", "builder", pkg),
                       stdout = FALSE, stderr = FALSE) == 0L)
     wd <- setwd("builder")
     on.exit(setwd(wd))
     utils::tar(file.path(contrib, paste0(pkg, "_", version, ".tar.gz")), pkg,
                compression = "gzip", tar = "internal")
+  }
+  build("dcRlang", "1.1.4")
+  build("dcPs", "1.8.1")
+  build("dcGuard", "1.0.0", "dcRlang (== 1.1.4)")
+  dir.create("exact")
+  for (pkg in c("dcRlang", "dcPs")) {
+    expect_true(file.copy(file.path("builder", pkg), "exact", recursive = TRUE))
+    cat("RemoteRepos:", .recovery_file_url("repo"), "\n",
+        file = file.path("exact", pkg, "DESCRIPTION"), append = TRUE)
+    file.remove(list.files(contrib, full.names = TRUE, pattern = paste0("^", pkg, "_")))
   }
   build("dcRlang", "1.3.0")
   build("dcVctrs", "0.7.3", "dcRlang (>= 1.1.7)")
@@ -42,7 +55,7 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
     Packages = list(dcVctrs = record("dcVctrs", "0.6.5", "dcRlang"),
                     dcProcessx = record("dcProcessx", "3.8.4", "dcPs"),
                     dcRlang = record("dcRlang", "1.1.4"), dcPs = record("dcPs", "1.8.1")))
-  # A successful exact rlang and a Git-pinned ps cannot move to satisfy clients.
+  # A missing prerequisite outside the retry scope and a Git pin cannot move.
   pinned <- lock
   pinned$Packages$dcPs <- list(Package = "dcPs", Version = "1.8.1", Source = "git",
                                RemoteType = "git", RemoteUrl = "file:///fixture.git",
@@ -62,6 +75,7 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   warm_lock$Packages$dcProcessx$Requirements <- NULL
   for (policy in c("exact_then_newer", "exact_or_newer")) {
     target <- .recovery_sandbox()$library
+    expect_true(all(file.copy(file.path("exact", c("dcRlang", "dcPs")), target, recursive = TRUE)))
     result <- suppressWarnings(renv3_restore(
       args_restore = list(lockfile = path, library = target, project = sb$project),
       binary_policy = policy, backend = "native", details = TRUE))
@@ -70,8 +84,70 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
       expect_identical(rows[[pkg]]$outcome, "substituted", info = paste(policy, pkg))
       expect_identical(.recovery_run_fixture(target, pkg), expected[[pkg]], info = paste(policy, pkg))
     }
+    expect_match(rows$dcRlang$reason, "dcVctrs requires dcRlang >= 1.1.7", fixed = TRUE)
+    expect_match(rows$dcPs$reason, "dcProcessx requires dcPs >= 1.9.3", fixed = TRUE)
     warm <- .policy_plan(warm_lock, target, "exact_or_newer", FALSE, character(), sb$root)
     expect_identical(unname(warm$acquisition), rep("installed", length(expected)))
     expect_identical(tools::md5sum(path), before)
   }
+
+  # The last run warmed this private cache. No network or index can help.
+  expect_true(file.rename(contrib, paste0(contrib, "-offline")))
+  testthat::local_mocked_bindings(available.packages = function(...) stop("offline"),
+                                   .package = "utils")
+  reduced <- lock
+  reduced$Packages <- reduced$Packages[c("dcRlang", "dcPs")]
+  renv::lockfile_write(reduced, path)
+  before <- tools::md5sum(path)
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcRlang (>= 1.1.7)"),
+             file.path(sb$project, "DESCRIPTION"))
+  prepare <- function() {
+    lib <- tempfile(tmpdir = sb$root)
+    dir.create(lib)
+    expect_true(all(file.copy(file.path("exact", c("dcRlang", "dcPs")), lib, recursive = TRUE)))
+    lib
+  }
+  lib <- prepare()
+  strict <- renv3_restore_exact(sb$project, lib, prefer_binaries = FALSE)
+  expect_identical(strict$status, "complete")
+  expect_identical(.recovery_run_fixture(lib, "dcRlang"), "1.1.4")
+  args <- list(project = sb$project, library = lib, prefer_binaries = FALSE)
+  if ("snapshot" %in% names(formals(renv3_setup))) args$snapshot <- FALSE
+  setup <- do.call(renv3_setup, args)
+  expect_identical(setup$phases$verify$status, "complete")
+  expect_identical(.recovery_run_fixture(lib, "dcRlang"), "1.3.0")
+  expect_identical(.recovery_run_fixture(lib, "dcPs"), "1.8.1")
+  expect_identical(tools::md5sum(path), before)
+
+  guarded <- prepare()
+  expect_true(file.copy("builder/dcGuard", guarded, recursive = TRUE))
+  failed <- suppressWarnings(renv3_populate(sb$project, guarded, prefer_binaries = FALSE))
+  expect_match(failed$scan$unresolved[["dcRlang"]], "1.1.7")
+  expect_identical(.recovery_run_fixture(guarded, "dcGuard"), "1.0.0")
+  expect_identical(.recovery_run_fixture(guarded, "dcRlang"), "1.1.4")
+
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcVctrs"),
+             file.path(sb$project, "DESCRIPTION"))
+  lib <- prepare()
+  extra <- renv3_restore_relaxed(sb$project, lib, prefer_binaries = FALSE)
+  expect_identical(.recovery_run_fixture(lib, "dcRlang"), "1.3.0")
+  expect_identical(.recovery_run_fixture(lib, "dcVctrs"), "0.7.3")
+  expect_identical(.recovery_run_fixture(lib, "dcPs"), "1.8.1")
+  expect_length(extra$effective_backends, 0L)
+  expect_identical(tools::md5sum(path), before)
+
+  blocked <- suppressWarnings(renv3_populate(sb$project, guarded, prefer_binaries = FALSE))
+  row <- Filter(function(row) row$package == "dcVctrs", blocked$packages)[[1L]]
+  expect_identical(row$recovery$blocked_by, "dcRlang")
+  expect_match(row$reason, "dcGuard")
+  expect_identical(.recovery_run_fixture(guarded, "dcGuard"), "1.0.0")
+  expect_false(dir.exists(file.path(guarded, "dcVctrs")))
+
+  file.create("fail-load")
+  lib <- prepare()
+  failed <- suppressWarnings(renv3_populate(sb$project, lib, prefer_binaries = FALSE))
+  expect_false(failed$status == "complete")
+  expect_false(dir.exists(file.path(lib, "dcVctrs")))
+  expect_identical(.recovery_run_fixture(lib, "dcRlang"), "1.1.4")
+  expect_identical(tools::md5sum(path), before)
 })

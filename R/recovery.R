@@ -900,6 +900,7 @@
   probe <- .recovery_probe_script(guard)
   # Installed entries an exact restore may still replace, and those replaced.
   replaceable <- replaced <- character()
+  blocked_upgrades <- list()
   if (is.null(project)) {
     project <- file.path(guard, "project")
     dir.create(project)
@@ -1210,6 +1211,18 @@
       deps <- closure(pkg)
       all(staged[deps] == "exact") && all(live[deps] == "exact" | open[deps])
     }, names(staged)[staged == "exact" & open])
+    # Never publish a prerequisite alone after its client failed or was
+    # split into a separate batch. Independent successes can still commit.
+    repeat {
+      withheld <- Filter(function(pkg) {
+        bound <- policy$upgrades[[pkg]]
+        !identical(bound$client, "DESCRIPTION") &&
+          (!bound$client %in% candidates ||
+           !identical(records[[bound$client]]$Version, bound$candidate))
+      }, intersect(candidates, names(policy$upgrades)))
+      if (!length(withheld)) break
+      candidates <- Filter(function(pkg) !any(closure(pkg) %in% withheld), candidates)
+    }
     ordered <- character()
     ready <- names(live)[live == "exact"]
     while (length(candidates)) {
@@ -1236,6 +1249,10 @@
           if (all(state(ordered) == "exact") && !length(broken)) return(TRUE)
           why <- if (length(broken)) paste("would break", paste(broken, collapse = ", ")) else
             "not verified in the target library"
+          for (pkg in intersect(replacing, names(policy$upgrades))) {
+            client <- policy$upgrades[[pkg]]$client
+            blocked_upgrades[[client]] <<- list(package = pkg, reason = why)
+          }
           cli::cli_alert_warning("Rolled back replacement of {.pkg {replacing}}: {why}")
           FALSE
         }
@@ -1356,8 +1373,12 @@
   }
 
   preexisting <- if (!prewarm) packages[!.recovery_absent(file.path(library, packages))]
-  if (replace && length(preexisting)) {
-    current <- state(preexisting)
+  eligible <- if (replace) preexisting else {
+    intersect(preexisting, intersect(names(policy$upgrades),
+                                    names(attr(lock, "renvvv.upgrades", exact = TRUE))))
+  }
+  if (length(eligible)) {
+    current <- state(eligible)
     replaceable <- names(current)[current != "exact"]
     if (!is.null(policy)) {
       # Do not publish an installed entry's own temporary link over itself.
@@ -1519,7 +1540,9 @@
   if (!is.null(policy)) {
     for (pkg in packages) {
       actual <- records[[pkg]]$Version
-      if (states[[pkg]] == "exact" && actual != policy$requested[[pkg]]$Version) {
+      if (identical(states[[pkg]], paste0("different@", policy$requested[[pkg]]$Version))) {
+        states[[pkg]] <- "exact"
+      } else if (states[[pkg]] == "exact" && actual != policy$requested[[pkg]]$Version) {
         states[[pkg]] <- paste0(if (prewarm) "substituted@" else "different@", actual)
       }
     }
@@ -1538,6 +1561,7 @@
     ))
   }
   list(states = states, rows = rows, variants = variants, repositories = repositories, checks = checks,
+       blocked_upgrades = blocked_upgrades,
        diagnostics = report$diagnostics,
        source_failures = union(names(sources$failed), intersect(native_failed, names(states)[states == "missing"])),
        closures = lapply(stats::setNames(packages, packages), closure))
@@ -1645,6 +1669,7 @@
   for (pkg in missing) {
     if (length(intersect(setdiff(run$closures[[pkg]], pkg), missing))) outcomes[pkg] <- "blocked"
   }
+  outcomes[intersect(missing, names(run$blocked_upgrades))] <- "blocked"
   outcomes[states == "dependency-mismatch"] <- "blocked"
   outcomes
 }
@@ -1692,7 +1717,11 @@
         "No verified candidate could be installed."
       }
     }
-    if (length(row$recovery$blocked_by)) {
+    conflict <- run$blocked_upgrades[[row$package]]
+    if (!is.null(conflict) && state == "missing") {
+      row$recovery$blocked_by <- conflict$package
+      row$reason <- paste("Blocked because upgrading", conflict$package, conflict$reason)
+    } else if (length(row$recovery$blocked_by)) {
       row$reason <- paste("Blocked by failed source:", paste(row$recovery$blocked_by, collapse = ", "))
     } else if (state == "missing" && run$outcomes[[row$package]] == "blocked") {
       row$recovery$blocked_by <- intersect(deps, names(run$states)[run$states == "missing"])
@@ -1862,7 +1891,7 @@
   })
   if (first && any(run$states != "exact")) {
     initial <- run
-    .strategy("Keeping ", sum(run$states == "exact"), " exact, checking compatible newer versions for ",
+    .strategy("Checking compatible newer versions and required prerequisites for ",
               sum(run$states != "exact"), " unresolved requests with native renv.")
     run <- .with_fast_options(prefer_binaries = FALSE, ncpus = ncpus,
       code = .with_backend("native", .policy_run(lock, library, project, "exact_or_newer",
@@ -1890,7 +1919,10 @@
     changes <- vapply(changed, function(pkg) {
       row <- run$rows[[pkg]]
       version <- if (pkg %in% names(run$original)) run$original[[pkg]]$Version else row$requested
-      paste0(pkg, " ", version, " -> ", row$version)
+      bound <- run$upgrades[[pkg]]
+      reason <- if (!is.null(bound)) paste0(" (", bound$client, " requires ",
+        if (bound$operator == ">=") "at least " else "more than ", bound$version, ")")
+      paste0(pkg, " ", version, " -> ", row$version, reason)
     }, "")
     .strategy("Substituted ", summarize(changes), ".")
   }

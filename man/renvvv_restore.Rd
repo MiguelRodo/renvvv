@@ -145,9 +145,12 @@ reported, as in a best-effort development environment. A relaxed restore
 always keeps installed packages.}
 
 \item{binary_policy}{Staged policy. The default \code{"exact_then_newer"} first
-attempts the locked set with normal splitting and recovery. Only unresolved
-packages may then use a compatible newer installed, cached or binary
-version from the same origin. \code{"exact"} requires
+attempts the locked set with normal splitting and recovery. Unresolved
+packages may then use compatible newer versions from the same origin.
+When a client needs a higher prerequisite version, recovery stages them
+together and checks working dependants before accepting the change.
+Substitutions include the requested and installed versions and the
+reason for upgrading a prerequisite. \code{"exact"} requires
 locked versions. \code{"exact_or_newer"} permits compatible newer installed,
 cached or binary versions from the same origin. Git pins remain exact.
 With these policies, \code{prefer_binaries = FALSE} skips binary discovery.

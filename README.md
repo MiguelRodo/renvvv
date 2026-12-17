@@ -140,7 +140,7 @@ installed, run these commands from a trusted project directory.
 
 ```sh
 renv3 setup                    # Prepare and verify a development project
-renv3 restore                  # Exact first, then compatible newer versions for misses
+renv3 restore                  # Exact first, then repair misses and required prerequisites
 renv3 restore --exact          # Require the locked versions
 renv3 populate                 # Allow alternatives immediately and discover dependencies
 renv3 restore --profile work   # Restore renv/profiles/work/renv.lock
@@ -478,8 +478,8 @@ snapshots describe the actual packages installed in their respective phases.
 ### Choose a restore default
 
 Ordinary restores try the lockfile as a set first, with cache-aware pak and
-batch splitting where supported. After recovery, only unresolved packages
-can use newer, compatible installations, cache entries or binaries. An
+batch splitting where supported. Unresolved packages and the prerequisites
+they need can use compatible newer versions from the same repositories. An
 exact source install takes priority over a newer cached build. Git commits
 and release URLs stay pinned. Use `renv3_restore_exact()` for a strict run.
 A report with substitutions is partial. Inspect `result$packages` before
@@ -487,9 +487,15 @@ deciding whether to take a new snapshot.
 
 Both newer-version policies evaluate dependencies together. A newer cached
 vctrs that requires rlang 1.1.7 can use rlang 1.3.0 selected in the same
-pass, even if the lockfile specified rlang 1.1.4. The planner rechecks
-affected candidates when a dependency changes. Each staged set must pass
-origin, dependency and loadability checks before publication.
+pass, even if rlang 1.1.4 was restored successfully. The planner keeps
+an already compatible version. The proposed set must pass origin,
+dependency and loadability checks together. A change that breaks a working
+dependant is rolled back. Check each package's `requested_version`,
+`actual_version` and `reason` in the result.
+
+Population, relaxed restore and setup also consider DESCRIPTION minimums
+during discovery. Ordinary restore stays within the lock. Use
+`renv3 setup --update` for broader updates.
 
 `renv3 restore --exact` and `renv3_restore_exact()` stop after exact
 recovery. Like ordinary restores, they can use cache-aware pak for eligible
@@ -528,8 +534,8 @@ Local candidates, multiple repositories, Git or Bioconductor constraints,
 and upper or exact version bounds need native planning to preserve the
 selected sources and versions. Native planning also handles incomplete
 worker results and any dependency that overlaps a locked or installed
-package. The discovery pass never replaces those entries. Exact restore
-does not run discovery.
+package. Only a verified project or client minimum can justify a
+prerequisite upgrade in this pass. Exact restore skips discovery.
 
 Explicit repository and package type settings, a disabled cache or a
 request for private copies keep automatic discovery in the current session.

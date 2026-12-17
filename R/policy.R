@@ -536,7 +536,11 @@
   }
   # Plan prerequisites first. A candidate can also introduce an edge absent
   # from the lock. Revisit just the clients waiting on a changed version.
-  waiting <- list()
+  waiting <- upgrades <- list()
+  if (policy == "exact_or_newer" && !is.null(library)) {
+    upgrades <- attr(lock, "renvvv.upgrades", exact = TRUE)
+    if (is.null(upgrades)) upgrades <- list()
+  }
   if (policy == "exact_or_newer") {
     edges <- lapply(names(records), function(pkg) {
       union(.deps_from_requirements_pkg(records[[pkg]]), deps[[pkg]]$package)
@@ -571,11 +575,14 @@
       records[[pkg]] <- rec
     }
     if (!portable && is.na(origin) && (!git || !isTRUE(grepl("^[[:xdigit:]]{40}$", rec$RemoteSha)))) next
+    bound <- upgrades[[pkg]]
+    needs <- NULL
     acceptable <- function(version) {
+      if (!is.null(bound) && !.recovery_version_ok(version, bound$operator, bound$version)) return(FALSE)
       if (!grepl("^[0-9]+([.-][0-9]+)+$", version)) return(FALSE)
       if (identical(version, rec$Version)) return(TRUE)
       if (portable || git || url || policy == "exact" || utils::compareVersion(version, rec$Version) <= 0L) return(FALSE)
-      if (length(followup) && !pkg %in% followup) return(FALSE)
+      if (length(followup) && !pkg %in% followup && is.null(bound)) return(FALSE)
       # Reverse constraints matter too: an upgrade can break an exact consumer.
       all(vapply(deps, function(d) {
         all(vapply(which(d$package == pkg & nzchar(d$operator)), function(i) {
@@ -591,6 +598,16 @@
         version <- if (name == "R") as.character(getRversion()) else versions[name]
         if (!is.na(version) && !.recovery_version_ok(version, d$operator[i], d$version[i])) {
           waiting[[name]] <<- union(waiting[[name]], pkg)
+          # Revisit a working prerequisite only when this candidate actually
+          # needs a higher version and no compatible client is selected.
+          if (policy == "exact_or_newer" && !is.null(library) &&
+              d$operator[i] %in% c(">=", ">") && is.null(needs) &&
+              is.null(upgrades[[name]]) && name %in% names(records) &&
+              .upgradeable(records[[name]]) && !name %in% names(local) &&
+              identical(acquisition[[name]], "installed")) {
+            needs <<- list(package = name, client = pkg, operator = d$operator[i],
+                           version = d$version[i], candidate = unname(desc["Version"]))
+          }
           return(FALSE)
         }
       }
@@ -726,6 +743,28 @@
         acquisition[pkg] <- "binary"
       }
     }
+    if (is.null(desc) && !is.null(bound) && !pkg %in% binary_only && !is.null(dir)) {
+      # A project minimum can require a source version unavailable in cache.
+      index <- tryCatch(suppressWarnings(utils::available.packages(repos = origin, type = "source")),
+                        error = function(e) {
+                          if (.recovery_fatal(e)) stop(e)
+                          NULL
+                        })
+      if (pkg %in% rownames(index) &&
+          isTRUE(index[pkg, "Repository"] == utils::contrib.url(origin, type = "source")) &&
+          acceptable(index[pkg, "Version"]) && compatible(index[pkg, ])) {
+        desc <- index[pkg, ]
+        acquisition[pkg] <- "source"
+      }
+    }
+    if (is.null(desc) && !is.null(bound)) next
+    if (!is.null(bound) && acquisition[[pkg]] %in% c("source", "binary")) {
+      reuse <- reuse[names(reuse) != pkg]
+    }
+    if (is.null(desc) && !is.null(needs)) {
+      upgrades[[needs$package]] <- needs
+      pending <- union(needs$package, pending)
+    }
     if (!is.null(desc)) {
       if (!identical(unname(desc["Version"]), rec$Version)) {
         rec$Hash <- NULL
@@ -749,7 +788,11 @@
     acquisition[acquisition == "source"] <- "unknown"
   }
   if (total) report("Candidate planning complete", force = TRUE)
-  list(records = choices, requested = records, repositories = repositories,
+  upgrades <- Filter(function(bound) {
+    version <- choices[[bound$package]]$Version
+    .recovery_version_ok(version, bound$operator, bound$version)
+  }, upgrades)
+  list(records = choices, requested = records, upgrades = upgrades, repositories = repositories,
        repo_of = repo_of, matches = matches, pin = pin, acquisition = acquisition, reuse = reuse,
        providers = rbind(providers$providers, pak_index$providers), policy = policy,
        local_failures = local_failures, binary_only = binary_only, bioc = bioc,
@@ -850,7 +893,8 @@
   # missing shared library). Retry failed alternatives once at locked source.
   failed <- names(run$states)[!grepl("^(exact|different@|substituted@)", run$states)]
   retry <- Filter(function(pkg) {
-    if (pkg %in% names(attr(lock, "renvvv.local")) || pkg %in% plan$binary_only ||
+    if (pkg %in% names(run$blocked_upgrades) ||
+        pkg %in% names(attr(lock, "renvvv.local")) || pkg %in% plan$binary_only ||
         .policy_release_url(plan$records[[pkg]])) return(FALSE)
     # Keep a dependent's selected archive when only a prerequisite failed.
     if (length(intersect(setdiff(run$closures[[pkg]], pkg), failed))) return(FALSE)
@@ -908,6 +952,7 @@
       plan$acquisition[pkg] <- "source"
     }
   }
+  run$upgrades <- plan$upgrades
   run$local_failures <- plan$local_failures
   run$providers <- plan$providers
   run$acquisition <- plan$acquisition
@@ -931,6 +976,10 @@
     pkg <- row$package
     if (pkg %in% names(run$local_failures) && row$outcome != "skipped") {
       row$reason <- run$local_failures[[pkg]]
+    }
+    bound <- run$upgrades[[pkg]]
+    if (!is.null(bound) && identical(row$outcome, "substituted")) {
+      row$reason <- paste(bound$client, "requires", pkg, bound$operator, bound$version)
     }
     row$requested_version <- row$requested$version
     row$actual_version <- if (is.null(row$after)) NA_character_ else row$after$version

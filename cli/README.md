@@ -118,7 +118,7 @@ renv3 --project "../another analysis" restore --profile work --json
 
 | Command | Version policy | Scope |
 | --- | --- | --- |
-| `restore` | Try exact pins first. Only unresolved packages can use compatible newer versions. | The selected lockfile is required. |
+| `restore` | Try exact pins first. Retry misses and upgrade prerequisites only as needed. | The selected lockfile is required. |
 | `restore --exact` | Require exact pins. Failed pins stay unresolved. | The selected lockfile is required. |
 | `populate` or `restore --relaxed` | Accept compatible newer versions immediately. | Also discover missing dependencies. Without a lock, this can create renv startup files. |
 
@@ -138,8 +138,10 @@ The `--exact` and `--relaxed` flags take precedence.
 The `prefer_cache` policy skips cache lookup when the selected project
 disables `use.cache` or you set `RENV_CONFIG_CACHE_ENABLED=false`.
 
-The default policy keeps successful exact restores and checks newer
-candidates against the dependencies selected in the same pass.
+The default policy keeps working packages unless a requested client
+needs a higher prerequisite version. Recovery checks the staged group
+together and rolls back any change that breaks a working dependant.
+Inspect `requested_version`, `actual_version` and `reason` for each upgrade.
 Both newer-version modes preserve Git pins and the selected Bioconductor
 release by default. None of these commands takes a snapshot.
 

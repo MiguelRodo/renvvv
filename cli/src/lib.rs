@@ -83,7 +83,7 @@ fn command() -> Command {
         .subcommand(
             Command::new("restore")
                 .arg(library.clone())
-                .about("Restore from a required lockfile, trying compatible newer versions only for unresolved pins by default")
+                .about("Try exact pins first, then repair unresolved packages and their required prerequisites")
                 .after_help("Plain restore honors RENVVV_RESTORE_POLICY (default exact_then_newer).")
                 .arg(repo.clone().conflicts_with_all(["relaxed", "update"]))
                 .arg(packages.clone().conflicts_with_all(["relaxed", "update"]).help("Restore only these roots and their locked dependencies"))
@@ -96,7 +96,7 @@ fn command() -> Command {
                     .conflicts_with_all(["relaxed", "update"])
                     .help("Read the locked commit from a matching local checkout (repeatable)"))
                 .arg(clap::arg!(--exact "Restore only exact lockfile pins"))
-                .arg(clap::arg!(--relaxed "Allow compatible alternatives and discover dependencies even without a lockfile"))
+                .arg(clap::arg!(--relaxed "Discover dependencies and allow compatible upgrades to meet minimum versions"))
                 .arg(clap::arg!(--update "Run restore and update"))
                 .arg(dev.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
                 .arg(extra.clone().requires("relaxed").conflicts_with_all(["exact", "update"]))
