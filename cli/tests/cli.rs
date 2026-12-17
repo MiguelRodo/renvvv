@@ -83,6 +83,7 @@ fn fixture_repo(root: &Path) -> String {
 fn isolated<'a>(cmd: &'a mut Command, root: &Path) -> &'a mut Command {
     cmd.current_dir(root)
         .env("R_ENVIRON", "")
+        .env("R_PACKAGES_MODE", "off")
         .env("RENV_PATHS_ROOT", root.join("root"))
         .env("RENV_CONFIG_PAK_ENABLED", "false")
         .env("RENV_PATHS_SANDBOX", root.join("sandbox"))
@@ -109,6 +110,20 @@ fn project(bin: &str, root: &Path) -> Command {
                 .expect("Set RENV3_TEST_TOOL_LIBRARY to the installed renvvv library"),
         );
     cmd
+}
+
+#[cfg(unix)]
+#[test]
+fn site_paths_use_only_the_registered_feature_profile() {
+    let dir = tempdir().unwrap();
+    run(
+        isolated(&mut Command::new("Rscript"), dir.path()).args([
+            "--vanilla",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/site-paths.R"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/dispatch.R"),
+        ]),
+        0,
+    );
 }
 
 #[test]

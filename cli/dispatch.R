@@ -1,14 +1,14 @@
 # One --vanilla process per request. Only the private result file is protocol data.
 paths <- commandArgs(trailingOnly = TRUE)
-ambient <- .libPaths()
+initial <- .libPaths()
 tool <- Sys.getenv("RENV3_TOOL_LIBRARY")
-if (nzchar(tool)) .libPaths(c(tool, ambient))
+if (nzchar(tool)) .libPaths(c(tool, initial))
 if (!requireNamespace("jsonlite", quietly = TRUE)) {
   stop("The renv3 CLI requires jsonlite in the R tool library.", call. = FALSE)
 }
 request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
 
-.inventory <- function(project, library, profile, check_load) {
+.inventory <- function(project, library, profile, check_load, ambient) {
   if ("renv3_status" %in% getNamespaceExports("renvvv")) {
     result <- renvvv::renv3_status(project, library, profile, check_load)
     if (length(result$issues)) result$issues <- as.list(result$issues)
@@ -153,12 +153,42 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   readRenviron(file)
 }
 
+# Trust only the system-installed feature and its exact site registration.
+.r_packages <- function() {
+  if (.Platform$OS.type != "unix" || Sys.getenv("R_PACKAGES_MODE") == "off") return()
+  profile <- "/usr/local/share/r-packages/profile.R"
+  site <- file.path(R.home("etc"), "Rprofile.site")
+  if (!isTRUE(file.size(profile) > 0) || !isTRUE(file.size(site) > 0) ||
+      dir.exists(profile) || dir.exists(site)) return()
+  registration <- sprintf('source("%s", local = TRUE)', profile)
+  if (!registration %in% readLines(site, warn = FALSE)) return()
+  if (normalizePath(profile, mustWork = TRUE) != profile) {
+    stop("Refusing a redirected r-packages profile. Set R_PACKAGES_MODE=off to disable it.")
+  }
+  unset <- is.na(Sys.getenv("RENV_PATHS_LIBRARY_ROOT", unset = NA_character_))
+  source(profile, local = TRUE)
+  # connect.sh links this storage directory into the workspace. Resolve only
+  # that link so infrastructure checks still reject redirected children.
+  storage <- "/r-packages/renv"
+  root <- Sys.getenv("RENV_PATHS_LIBRARY_ROOT")
+  if (unset && startsWith(root, paste0(storage, "/library/")) &&
+      isTRUE(nzchar(Sys.readlink(storage), keepNA = TRUE))) {
+    Sys.setenv(RENV_PATHS_LIBRARY_ROOT = paste0(normalizePath(storage, mustWork = TRUE),
+                                                substring(root, nchar(storage) + 1L)))
+  }
+}
+
 .dispatch <- function(req) {
   project <- req$project
   if (!dir.exists(project)) stop("Project directory does not exist.")
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
   if (!is.null(req$cache)) Sys.setenv(RENV_PATHS_CACHE = req$cache)
   .site_paths(req$site)
+  tools <- .libPaths()
+  .libPaths(initial)
+  .r_packages()
+  ambient <- .libPaths()
+  .libPaths(c(tools, ambient))
   options(renv.config.auto.snapshot = FALSE,
           renvvv.quiet = isTRUE(req$quiet),
           renvvv.cli.progress = if (!isTRUE(req$quiet)) file.path(dirname(paths[[1L]]), "progress"))
@@ -261,7 +291,7 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
            root = renv::paths$root(), sandbox = renv::paths$sandbox(),
            libraries = I(ambient), cache = I(cache), cache_access = access)
     },
-    status = .inventory(project, library, profile, isTRUE(req$check_load)),
+    status = .inventory(project, library, profile, isTRUE(req$check_load), ambient),
     cache_list = list(status = "complete", entries = renvvv::renv3_cache_list(req$packages)),
     snapshot = {
       result <- renvvv::renv3_snapshot(project, library, req$packages, profile)
