@@ -517,18 +517,22 @@ fn provisioning_commands_preserve_session_cache_and_external_lock() {
 
     let source = root.join("cliFixture").to_string_lossy().replace('\\', "/");
     for args in [&["install", source.as_str()][..], &["restore", "--update"]] {
-        let target = root.join(args[0]);
-        fs::create_dir(&target).unwrap();
-        let result = json(
-            eligible()
-                .env("R_LIBS_USER", &target)
-                .args(args)
-                .arg("--library")
-                .arg(&target),
-            "complete",
-        );
-        assert!(result["provisioner"].is_null(), "{args:?} {result}");
-        verify_fixture(root, &target);
+        for exists in [false, true] {
+            let target = root.join(format!("{}-{exists}", args[0]));
+            if exists {
+                fs::create_dir(&target).unwrap();
+            }
+            let result = json(
+                eligible()
+                    .env("R_LIBS_USER", &target)
+                    .args(args)
+                    .arg("--library")
+                    .arg(&target),
+                "complete",
+            );
+            assert!(result["provisioner"].is_null(), "{args:?} {result}");
+            verify_fixture(root, &target);
+        }
     }
 
     let lock = root.join("external.lock");
