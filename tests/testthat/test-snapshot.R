@@ -521,3 +521,29 @@ test_that("an activation hook protects the lock even if the renv directory is lo
   writeLines('# source("renv/activate.R")', profile)
   expect_identical(renv3_snapshot(sb$project, packages = "cli")$status, "complete")
 })
+
+test_that("a newer lock wins if it appears or changes while snapshot is staging", {
+  sb <- .snapshot_fixture()
+  path <- file.path(sb$project, "renv.lock")
+  validate <- .snapshot_validate
+  writer <- function(version) {
+    lock <- list(R = list(Version = as.character(getRversion())),
+                 Packages = list(other = list(Package = "other", Version = version,
+                                               Source = "Repository", Repository = "CRAN")))
+    renv::lockfile_write(lock, path)
+  }
+  local_mocked_bindings(.snapshot_validate = function(file, records) {
+    result <- validate(file, records)
+    writer("3.0.0")
+    result
+  })
+  for (existing in c(FALSE, TRUE)) {
+    if (existing) writer("1.0.0")
+    result <- renv3_snapshot(sb$project, sb$library, packages = "cli")
+    expect_identical(result$status, "failed")
+    expect_match(result$snapshot_error, "changed during snapshot")
+    expect_identical(renv::lockfile_read(path)$Packages$other$Version, "3.0.0")
+    expect_false(dir.exists(paste0(path, ".renvvv-stage")))
+    expect_length(list.files(sb$project, pattern = "incomplete"), 0L)
+  }
+})

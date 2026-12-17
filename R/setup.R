@@ -484,6 +484,9 @@ renvvv_setup <- renv3_setup
                                           packages = pkgs, repos = repos, prompt = FALSE)
     fresh <- .snapshot_recover(take, changed)$snapshot
     if (is.null(fresh)) stop("Cannot read any installed snapshot records.")
+    for (pkg in intersect(changed, verify$system)) {
+      fresh <- .snapshot_bundled(fresh, pkg, original)
+    }
     # Moving a branch alone cannot release a lock pin. Require a deliberate
     # replacement and verify its evidence against the final installation.
     safe <- Filter(function(pkg) {

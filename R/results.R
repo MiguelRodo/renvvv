@@ -666,7 +666,8 @@ NULL
                              "already_current", "update_unavailable", "cache_hit_exact",
                              "cache_hit_alternative", "cache_hit_unverified")
   success <- success & vapply(rows, function(row) {
-    row$usability$dependencies == "compatible"
+    row$usability$dependencies == "compatible" &&
+      !identical(row$usability$loadability, "unloadable")
   }, logical(1))
   if (all(success | outcomes == "skipped")) {
     "complete"

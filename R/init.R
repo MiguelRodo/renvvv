@@ -221,6 +221,9 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   if (length(retained) && isTRUE(details)) {
     result <- .init_merge(result, .provision_result(existing))
   }
+  if (discovery && is.null(planned_result) && isTRUE(details)) {
+    result <- .recovery_probe_rows(result, c(library, .Library))
+  }
   invalid <- intersect(names(bounds), c(packages, retained, attempted))
   invalid <- intersect(invalid, list.files(library))
   invalid <- invalid[!vapply(invalid, function(pkg) {

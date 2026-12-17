@@ -588,7 +588,7 @@ renvvv_update <- renv3_update
     .strategy("Update finished. ", length(remaining), " requests still outstanding.")
     return(TRUE)
   }
-  result <- .recovery_probe_rows(.provision_result(report), report$library)
+  result <- .recovery_probe_rows(.provision_result(report), report$libraries)
   # Keep the usability assessment separate from a retained copy's policy failure.
   if (length(violations)) result$packages <- lapply(result$packages, function(row) {
     if (row$package %in% violations && row$outcome %in% c("already_current", "update_unavailable")) {
