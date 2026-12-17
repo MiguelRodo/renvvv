@@ -141,6 +141,8 @@ test_that("explicit migration verifies the target marker and reuses its installe
   expect_identical(row$requested$version, "3.22.0")
   expect_identical(row$request_match, "match")
   expect_true(result$bioconductor$migrated)
+  expect_equal(result$fidelity$bioconductor$locked, "3.20")
+  expect_equal(result$fidelity$bioconductor$status, "different")
   expect_identical(.recovery_run_fixture(sb$library, "BiocVersion"), "3.22.0")
   expect_identical(tools::md5sum(path), before)
   index[1L, "MD5sum"] <- strrep("0", 32)

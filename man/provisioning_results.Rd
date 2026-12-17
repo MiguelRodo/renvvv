@@ -38,6 +38,15 @@ publication and mandatory policy failures. Setup uses the final verification.
 \item \code{lockfile_fidelity} is \code{exact}, \code{different}, \code{incomplete} for missing or
 unverified identities, or \code{not_applicable} without pins to compare. Restore
 compares requested pins. Setup also counts additions to the input lockfile.
+\item \code{fidelity} separates \code{package_identity}, \code{r_version}, \code{bioconductor}
+and \code{platform}. A comparison can be \code{match}, \code{different}, \code{unverified}
+when evidence is insufficient, or \code{not_applicable} without a constraint.
+Package rows report version, source, recorded archive checksums, renv
+cache hash and build compatibility. An archive digest is compared with
+installation metadata, without redownloading the archive. A cache hash
+is a separate identity and may be unavailable for a detached copy.
+Build compatibility checks the installed R series and platform. A
+different R version alone does not fail ordinary provisioning.
 \item \code{policy_compliance} is \code{compliant} unless a mandatory violation was
 reported. A violation sets it to \code{violated} and fails the operation.
 \item \code{snapshot_outcome} is \code{written}, \code{unchanged}, \code{skipped}, \code{partial} or

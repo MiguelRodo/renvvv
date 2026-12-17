@@ -190,6 +190,10 @@
   if (!identical(unname(desc["Package"]), record$Package) ||
       !.policy_built(desc, .policy_installed_files(path)) ||
       !isTRUE(.policy_archive_identity(desc, record))) return(FALSE)
+  .policy_source_matches(desc, record, repository, bioc, path, repositories)
+}
+
+.policy_source_matches <- function(desc, record, repository, bioc, path, repositories) {
   if (identical(record$Source, "Local") && identical(record$RemoteType, "local")) {
     return(!is.na(record$RemoteUrl) && identical(unname(desc["Version"]), record$Version) &&
              identical(unname(desc["RemoteType"]), "local") &&

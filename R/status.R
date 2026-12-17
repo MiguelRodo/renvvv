@@ -173,15 +173,16 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
   if (versions[1L] > versions[2L]) "newer" else "older"
 }
 
-.status_source <- function(path, rec, lock) {
+.status_source <- function(path, rec, lock, desc = NULL, identity_only = FALSE) {
   tryCatch({
-    desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+    if (is.null(desc)) desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+    if (!identical(unname(desc["Package"]), rec$Package)) return("different")
     bioc <- lock$Bioconductor$Version
     repositories <- vapply(unlist(lock$R$Repositories), .recovery_url, "")
     repo <- .policy_record_repository(rec, repositories, bioc)
     type <- tolower(unname(desc["RemoteType"]))
     git <- .policy_git(rec)
-    if (isFALSE(.policy_archive_identity(desc, rec))) return("different")
+    if (!identity_only && isFALSE(.policy_archive_identity(desc, rec))) return("different")
     if (git && .policy_git_conflict(desc, rec)) return("different")
     release <- identical(rec$Source, "URL")
     binary <- c("X-Binary-Source", "X-Binary-Revision", "X-Binary-Source-SHA256")
@@ -196,7 +197,8 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
     }
     if (.policy_is_bioc(rec, repo, bioc, repositories) &&
         isFALSE(.policy_bioc_identity(desc, rec, bioc))) return("different")
-    if (.policy_origin(desc, rec, repo, bioc, path, repositories)) return("match")
+    matches <- if (identity_only) .policy_source_matches else .policy_origin
+    if (matches(desc, rec, repo, bioc, path, repositories)) return("match")
     repository <- isTRUE(rec$Source %in% c("Repository", "Bioconductor"))
     if (repository && !is.na(type) && !type %in% c("standard", "cran", "bioc")) return("different")
     origin <- unname(desc["RemoteRepos"])

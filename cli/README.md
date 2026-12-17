@@ -361,7 +361,11 @@ a fatal input, configuration or execution error. Verified substitutions allowed 
 can complete with exit 0. A mandatory policy violation exits 2.
 Check `environment_status`, `lockfile_fidelity`, `policy_compliance` and
 `snapshot_outcome` separately. Setup compares against the original pins,
-even after it writes a new snapshot. Inventory completion does
+even after it writes a new snapshot. The `fidelity` object separates
+package identity, R version, Bioconductor release and build compatibility.
+A difference in R versions alone leaves ordinary provisioning successful.
+Package rows show whether available source and checksum evidence matched,
+differed or was insufficient. Inventory completion does
 not imply the environment matches its lockfile. Avoid concurrent writers
 to a project and inspect the project after interruption.
 

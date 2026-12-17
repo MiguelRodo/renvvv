@@ -1801,7 +1801,7 @@
                               non_github, prefer_cache, transactional, args_restore,
                               ncpus, details, retain_installed = FALSE,
                               binary_policy = NULL, prefer_binaries = TRUE,
-                              lock = .recovery_lock(args_restore)) {
+                              lock = .recovery_lock(args_restore), input = lock) {
   mode <- if (isTRUE(relaxed)) "relaxed" else "exact"
   if (!is.logical(retain_installed) || length(retain_installed) != 1L || is.na(retain_installed)) {
     stop("retain_installed must be TRUE or FALSE.", call. = FALSE)
@@ -1857,7 +1857,8 @@
     .strategy("Skipping the project renv pin. Check it separately in an isolated target library.")
   }
   # Without details track backend calls only, with no extra library inspection.
-  report <- .provision_begin("restore", if (isTRUE(details)) references else character(),
+  if (!is.null(population$input)) input <- population$input
+  report <- .provision_begin("restore", if (isTRUE(details)) references else character(), input = input,
                              lock$Packages, library = library, use_pak = selection$selected == "pak")
   if (length(population$attempts)) report$events <- population$attempts
   .provision_note(report, intersect(skip, references), "skipped", "Listed in skip.")

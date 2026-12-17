@@ -311,6 +311,7 @@ test_that("setup restores from the lock and updates from explicit repositories",
   expect_match(run$phases$populate$scan$unresolved[["dcUp"]], "1.0.0", fixed = TRUE)
   expect_identical(run$phases$update$packages[[1L]]$outcome, "updated")
   expect_identical(run$lockfile_fidelity, "different")
+  expect_identical(run$fidelity$package_identity, "different")
   expect_identical(run$snapshot_outcome, "written")
   expect_identical(run$environment_status, "complete")
   expect_identical(run$policy_compliance, "compliant")

@@ -554,6 +554,12 @@ a complete environment, different versions from the original lockfile,
 policy compliance and a written snapshot. Writing the lockfile leaves
 the original fidelity assessment intact.
 
+Check `result$fidelity` for package identity, R version, Bioconductor
+release and build compatibility. These comparisons use the original
+requests. An R version difference alone does not fail provisioning.
+A missing checksum or source required by a pin is unverified. Check each
+package's `fidelity` for the evidence behind the summary.
+
 Both newer-version policies evaluate dependencies together. A newer cached
 vctrs that requires rlang 1.1.7 can use rlang 1.3.0 selected in the same
 pass, even if rlang 1.1.4 was restored successfully. The planner keeps

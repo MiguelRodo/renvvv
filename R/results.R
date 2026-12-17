@@ -30,6 +30,15 @@
 #' - `lockfile_fidelity` is `exact`, `different`, `incomplete` for missing or
 #'   unverified identities, or `not_applicable` without pins to compare. Restore
 #'   compares requested pins. Setup also counts additions to the input lockfile.
+#' - `fidelity` separates `package_identity`, `r_version`, `bioconductor`
+#'   and `platform`. A comparison can be `match`, `different`, `unverified`
+#'   when evidence is insufficient, or `not_applicable` without a constraint.
+#'   Package rows report version, source, recorded archive checksums, renv
+#'   cache hash and build compatibility. An archive digest is compared with
+#'   installation metadata, without redownloading the archive. A cache hash
+#'   is a separate identity and may be unavailable for a detached copy.
+#'   Build compatibility checks the installed R series and platform. A
+#'   different R version alone does not fail ordinary provisioning.
 #' - `policy_compliance` is `compliant` unless a mandatory violation was
 #'   reported. A violation sets it to `violated` and fails the operation.
 #' - `snapshot_outcome` is `written`, `unchanged`, `skipped`, `partial` or
@@ -262,15 +271,18 @@ NULL
   list(version = field("Version"), source = source, commit = commit)
 }
 
-.provision_installed <- function(package, library, repositories = NULL) {
+.provision_description <- function(package, library) {
   if (!grepl("^[[:alnum:]][[:alnum:].]*$", package)) return(NULL)
   if (!file.exists(file.path(library, package, "DESCRIPTION"))) return(NULL)
   path <- find.package(package, lib.loc = library, quiet = TRUE)
   if (!length(path)) return(NULL)
-  record <- tryCatch(
-    as.list(read.dcf(file.path(path[1L], "DESCRIPTION"))[1L, ]),
-    error = function(e) NULL
-  )
+  tryCatch(as.list(read.dcf(file.path(path[1L], "DESCRIPTION"))[1L, ]),
+           error = function(e) NULL)
+}
+
+.provision_installed <- function(package, library, repositories = NULL,
+                                 record = .provision_description(package, library)) {
+  if (is.null(record)) return(NULL)
   identity <- .provision_identity(record)
   # Native renv can record only RemoteRepos, without the lock's repository label.
   if (is.na(identity$source) && length(repositories) && !is.null(record$RemoteRepos)) {
@@ -301,8 +313,9 @@ NULL
 }
 
 .provision_begin <- function(operation, references, records = NULL, library,
-                             fallback = NULL, use_pak, repositories = NULL) {
+                             fallback = NULL, use_pak, repositories = NULL, input = NULL) {
   report <- new.env(parent = emptyenv())
+  report$input <- if (is.list(input) && !isTRUE(attr(input, "renvvv.lockless"))) input
   report$operation <- operation
   report$repositories <- repositories
   report$started <- proc.time()[["elapsed"]]
@@ -435,9 +448,8 @@ NULL
 
 .provision_result <- function(report) {
   packages <- unique(vapply(report$packages, `[[`, character(1), "package"))
-  present <- packages[vapply(packages, function(package) {
-    !is.null(.provision_installed(package, report$library))
-  }, logical(1))]
+  descriptions <- stats::setNames(lapply(packages, .provision_description, library = report$library), packages)
+  present <- packages[!vapply(descriptions, is.null, FALSE)]
   inspection_errors <- list()
   compatible <- tryCatch(
     .cache_valid(present, report$libraries, on_error = function(pkg, e) {
@@ -454,7 +466,12 @@ NULL
     package <- row$package
     note <- report$notes[[package]]
     library <- report$library
-    after <- .provision_installed(package, library, report$repositories)
+    desc <- descriptions[[package]]
+    after <- .provision_installed(package, library, report$repositories, desc)
+    record <- report$input$Packages[[package]]
+    evidence <- if (!is.null(record)) {
+      .fidelity_package(record, desc, file.path(library, package), report$input)
+    }
     events <- Filter(function(event) package %in% event$packages, report$events)
     primary <- Filter(function(event) event$library == library &&
                         event$backend != "renv-cache", events)
@@ -595,6 +612,7 @@ NULL
            .provision_compare(row$lock, after)
          },
          outcome = outcome, reason = reason, cache = cache, policy_failure = note$policy_failure,
+         fidelity = evidence,
          usability = list(dependencies = dependency_status, loadability = "unverified",
                           reason = inspection_errors[[package]]),
          attempts = length(events),
@@ -605,6 +623,8 @@ NULL
   status <- .provision_status(rows)
   list(
     operation = report$operation, status = status, packages = rows,
+    fidelity = list(r_version = list(locked = report$input$R$Version),
+                    bioconductor = list(locked = report$input$Bioconductor$Version)),
     requested_backend = report$requested_backend,
     effective_backends = I(unique(vapply(report$events, `[[`, character(1), "backend"))),
     versions = list(
@@ -654,28 +674,31 @@ NULL
   }
 }
 
-# Compare only requested pins. An incomplete scan and a changed pin answer
-# different questions, so neither is inferred from overall success.
-.provision_fidelity <- function(rows) {
+# Fall back to the recorded comparison for older worker results.
+.provision_evidence <- function(rows) {
   locked <- Filter(function(row) !is.null(row$lockfile) && !identical(row$outcome, "skipped"), rows)
-  if (!length(locked)) return("not_applicable")
-  matches <- vapply(locked, function(row) {
-    if (identical(row$outcome, "substituted")) return("different")
-    if (identical(row$recovery$state, "unverified") || is.null(row$lockfile_match)) return("unverified")
-    row$lockfile_match
-  }, "")
-  if (any(matches %in% c("missing", "unverified"))) "incomplete" else
-    if (all(matches == "match")) "exact" else "different"
+  lapply(locked, function(row) {
+    if (!is.null(row$fidelity)) return(row$fidelity)
+    identity <- if (identical(row$outcome, "substituted") || identical(row$lockfile_match, "different")) {
+      "different"
+    } else "unverified"
+    list(identity = identity, platform = "unverified")
+  })
 }
 
 .provision_assess <- function(result, environment = result$status,
-                              fidelity = .provision_fidelity(result$packages),
-                              snapshot = "skipped") {
+                              fidelity = NULL, snapshot = "skipped") {
   violated <- function(phase) {
     length(phase$policy_failures) || identical(phase$policy_compliance, "violated") ||
       any(vapply(phase[["packages"]], function(row) length(row$policy_failure) > 0L, FALSE))
   }
   failed <- violated(result) || any(vapply(result$phases, violated, FALSE))
+  if (is.null(result$phases$verify)) {
+    result$fidelity <- .fidelity_report(.provision_evidence(result$packages),
+                                       result$fidelity$r_version$locked,
+                                       result$fidelity$bioconductor$locked)
+  }
+  if (is.null(fidelity)) fidelity <- .fidelity_label(result$fidelity$package_identity)
   result$environment_status <- environment
   result$lockfile_fidelity <- fidelity
   result$policy_compliance <- if (failed) "violated" else "compliant"

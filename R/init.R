@@ -135,7 +135,8 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     target <- list(project = project, library = library, lockfile = .restore_repositories(lock))
     planned_result <- .populate_locked(target, !identical(args$prefer_binaries, FALSE),
                                       args$ncpus, TRUE, TRUE, NULL, dev, extra,
-                                      backend = if ("backend" %in% names(args)) args$backend else "auto")
+                                      backend = if ("backend" %in% names(args)) args$backend else "auto",
+                                      input = lock)
     packages <- character()
   }
   selected <- NULL
