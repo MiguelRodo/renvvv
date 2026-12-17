@@ -52,7 +52,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
   .unify_validate_strings(library, "Library")
   if (!length(library) || any(!dir.exists(library))) stop("Expected existing snapshot libraries.")
   library <- unique(normalizePath(library, winslash = "/", mustWork = TRUE))
-  if (dir.exists(target) || .recovery_is_link(target)) stop("Unsafe lockfile destination.")
+  original <- .setup_lock_state(target)
   .strategy_start("Snapshot", project, library, target, profile = profile,
     "Validate a staged snapshot before replacing the lockfile.",
     if (!managed) " Use a temporary project to avoid creating renv infrastructure.")
@@ -162,6 +162,11 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       .strategy("Partial snapshot saved separately. Lockfile unchanged. Omitted ",
                 length(result$omitted), ", unresolved dependency groups ", length(result$unresolved), ".")
     } else {
+      # Serialize the final comparison and replacement with setup writers.
+      stage <- paste0(target, ".renvvv-stage")
+      if (!dir.create(stage, mode = "0700", showWarnings = FALSE)) stop("Cannot stage the project lockfile.")
+      on.exit(unlink(stage, recursive = TRUE), add = TRUE)
+      if (!identical(.setup_lock_state(target), original)) stop("Lockfile changed during snapshot.")
       if (!file.rename(path, target)) stop("Cannot replace the project lockfile.")
       result$status <- "complete"
       result$candidate <- target
