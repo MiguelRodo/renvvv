@@ -103,6 +103,13 @@ explicitly. Upgrades stage the installation and project files, then verify
 the pin and activation script before discarding the previous versions.
 Review the changes and restart active R sessions.
 
+Both upgrade routes honour `renvvv.json`, `--policy`, `--skip`, `--pin` and
+`--limit`. A skip or identity pin on renv blocks the upgrade. For example,
+`renv3 upgrade stable --limit renv=patch` checks the resolved release
+against the original lock or the installed project copy if unlocked.
+Setup checks explicit protections from every requested phase before
+changing renv. Standalone upgrade always targets renv.
+
 Use the default project library for initialisation and upgrades. With an
 existing lock, `setup --library DIR` supports a separate development target.
 

@@ -182,7 +182,10 @@ can still satisfy a requirement. Later selections and exclusions replace
 earlier ones. Hard skips accumulate.
 
 Movement limits are `exact`, `patch`, `minor` and `major`. Defaults are
-minor for ordinary setup, population and restoration, major for updates.
+minor for ordinary setup, population and restoration, major for updates
+and explicit project renv upgrades. A skip or identity pin on renv blocks
+`renv3_upgrade()` and the upgrade phase of `renv3_setup()`. Use
+`renv3_upgrade(limits = c(renv = "patch"))` to allow only patch movement.
 Only implicit defaults allow exceptions for required dependencies. A
 package limit overrides the global limit, so the example allows major
 updates of model outside the analysis profile. A broader global limit

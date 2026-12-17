@@ -206,6 +206,7 @@ fn command() -> Command {
         )
         .subcommand(
             Command::new("upgrade")
+                .args(rules().into_iter().filter(|arg| !matches!(arg.get_id().as_str(), "roots" | "exclude")))
                 .arg(upgrade.default_value("stable"))
                 .arg(repo)
                 .about("Upgrade the project renv pin, lockfile and activation script"),
@@ -1261,6 +1262,14 @@ mod tests {
             assert!(parse(&["restore", flag, "--extra", "a"]).is_err());
             assert!(parse(&["restore", flag, "--dev"]).is_err());
         }
+    }
+
+    #[test]
+    fn upgrade_accepts_protections_for_its_fixed_target() {
+        let req = parse(&["upgrade", "main", "--limit", "renv=patch", "--skip", "renv"]).unwrap();
+        assert_eq!(req["limits"]["renv"], "patch");
+        assert_eq!(req["skip"], json!(["renv"]));
+        assert!(parse(&["upgrade", "--packages", "other"]).is_err());
     }
 
     #[test]

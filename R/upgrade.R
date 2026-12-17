@@ -5,6 +5,11 @@
 #' restored if verification fails. A bare project gets a lock with only renv.
 #' Restart R to use the new version. This does not update a provisioning engine.
 #'
+#' A skip or identity pin for renv protects it from upgrade. Explicit movement
+#' limits apply to the requested release or resolved stable or main version,
+#' relative to the original lock or, without a pin, the installed project copy.
+#'
+#' @inheritParams renv3_policy
 #' @param project Existing renv project directory.
 #' @param version `"stable"` for the latest repository release, `"main"` for
 #'   rstudio/renv on GitHub, or an exact repository release such as `"1.3.1"`.
@@ -16,7 +21,8 @@
 #' @export
 #' @rdname renvvv_upgrade
 #' @aliases renvvv_upgrade
-renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, details = TRUE) {
+renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, details = TRUE,
+                          policy = NULL, skip = NULL, limit = NULL, limits = NULL, pins = NULL) {
   version <- .upgrade_version(version)
   .upgrade_repos(repos)
   .provision_project(project)
@@ -37,9 +43,16 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
   on.exit(.recovery_release(work), add = TRUE)
   lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile)
   before <- lock$Packages[["renv"]]
+  rules <- .operation_policy("upgrade", project, library, lock, policy, skip = skip,
+                             limit = limit, limits = limits, pins = pins)
+  .upgrade_protection(rules, version)
   .strategy_start("Upgrading project renv", project, library, lockfile,
     "Select ", version, ". Stage and verify the project renv, lockfile and activation script together.",
     lock = lock)
+  record <- rules$upgrade_record
+  if (is.null(record) && version %in% c("stable", "main")) {
+    record <- .upgrade_resolve(project, version, repos, rules)
+  }
   # Package projects can keep their library outside the profile directory.
   if (!dir.exists(dirname(lockfile)) &&
       !dir.create(dirname(lockfile), recursive = TRUE, showWarnings = FALSE)) {
@@ -66,30 +79,15 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
   on.exit(options(opts), add = TRUE)
   release <- NULL
   if (version == "main") {
-    if (renv::config$github.host() != "api.github.com") stop("Expected GitHub for main.")
-    # Resolve without modifying the project. Native upgrade writes before we can verify.
-    record <- renv::record("rstudio/renv@main", lockfile = list(), project = project,
-                           enrich = FALSE)$Packages$renv
     if (is.null(lock)) {
       lock <- list(R = list(Version = as.character(getRversion()), Repositories = repos))
     }
     write_lock <- !identical(before, record)
-    if (!identical(record$RemoteUsername, "rstudio") || !identical(record$RemoteRepo, "renv") ||
-        !identical(record$RemoteRef, "main") || !isTRUE(grepl("^[[:xdigit:]]{40}$", record$RemoteSha))) {
-      stop("Expected a verified rstudio/renv main commit.")
-    }
   } else {
     # renv 1.3.1 upgrade() may fall back to GitHub and treats versions as Git refs.
-    allowed <- paste0(sub("/+$", "", repos), "/")
-    override <- options(renv.download.override = function(url, ...) {
-      if (!any(startsWith(url, allowed))) stop("Upgrade requires renv in the configured repositories.")
-      utils::download.file(url, ...)
-    })
+    override <- options(renv.download.override = .upgrade_download(repos))
     on.exit(options(override), add = TRUE)
-    if (version == "stable") {
-      record <- renv::record("renv", lockfile = list(), project = project,
-                             enrich = FALSE)$Packages$renv
-    } else {
+    if (version != "stable") {
       release <- .upgrade_release(work, library, version, repos, use_cache)
       record <- release$record
     }
@@ -192,11 +190,59 @@ renv3_upgrade <- function(project = getwd(), version = "stable", repos = NULL, d
             " verified. Restart R to use it.")
   invisible(if (details) list(operation = "upgrade", status = "complete", changed = changed,
     library = library, lockfile = lockfile, before = before$Version, installed = record$Version,
-    requested = version, commit = if (version == "main") record$RemoteSha) else TRUE)
+    policy_sources = rules$sources, requested = version,
+    commit = if (version == "main") record$RemoteSha) else TRUE)
 }
 
 #' @export
 renvvv_upgrade <- renv3_upgrade
+
+# Setup checks protections before bare init can write an activation script.
+.upgrade_protection <- function(rules, version) {
+  if ("renv" %in% c(rules$skip, names(rules$pins))) {
+    stop("The package policy protects project renv from upgrade.")
+  }
+  # An explicit upgrade may cross implicit defaults from other setup phases.
+  if (!version %in% c("stable", "main") &&
+      !.policy_allows(list(Package = "renv"), version, required = TRUE, policy = rules)) {
+    stop("The project renv upgrade to ", version, " exceeds the explicit movement limit.")
+  }
+}
+
+.upgrade_download <- function(repos) {
+  allowed <- paste0(sub("/+$", "", repos), "/")
+  function(url, ...) {
+    if (!any(startsWith(url, allowed))) stop("Upgrade requires renv in the configured repositories.")
+    utils::download.file(url, ...)
+  }
+}
+
+.upgrade_resolve <- function(project, version, repos, rules) {
+  if (is.null(repos)) repos <- getOption("repos")
+  repos[repos == "@CRAN@"] <- "https://cloud.r-project.org"
+  opts <- options(repos = repos, renv.config.repos.override = repos,
+                  renv.config.ppm.enabled = FALSE, renv.config.crandb.enabled = FALSE,
+                  renv.verbose = FALSE)
+  on.exit(options(opts))
+  if (version == "main") {
+    if (renv::config$github.host() != "api.github.com") stop("Expected GitHub for main.")
+  } else {
+    .recovery_scope(list(R = list(Repositories = repos)), required = TRUE)
+    override <- options(renv.download.override = .upgrade_download(repos))
+    on.exit(options(override), add = TRUE)
+  }
+  # A list lockfile resolves the target without writing activate.R.
+  spec <- if (version == "main") "rstudio/renv@main" else "renv"
+  record <- renv::record(spec, lockfile = list(), project = project, enrich = FALSE)$Packages$renv
+  if (version == "main") {
+    if (!identical(record$RemoteUsername, "rstudio") || !identical(record$RemoteRepo, "renv") ||
+        !identical(record$RemoteRef, "main") || !isTRUE(grepl("^[[:xdigit:]]{40}$", record$RemoteSha))) {
+      stop("Expected a verified rstudio/renv main commit.")
+    }
+  }
+  .upgrade_protection(rules, record$Version)
+  record
+}
 
 .upgrade_repos <- function(repos) {
   if (!is.null(repos) && (!is.character(repos) || !length(repos) || is.null(names(repos)) ||

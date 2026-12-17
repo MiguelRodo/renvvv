@@ -92,23 +92,35 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   input <- if (file.exists(path)) renv::lockfile_read(path)
   # Check every requested phase before the first project write. Keep limits
   # anchored to the same original state throughout this setup.
-  operations <- c("restore", "populate", if (update) "update", if (snapshot) "snapshot")
+  operations <- c(if (!is.null(upgrade)) "upgrade", "restore", "populate",
+                  if (update) "update", if (snapshot) "snapshot")
   anchors <- .policy_anchors(input, library)
   rules <- stats::setNames(lapply(operations, function(phase) {
     .operation_policy(c("setup", phase), project, library, input, policy, packages,
                       exclude, skip, limit, pins, limits, anchors = anchors)
   }), operations)
-  if (!is.null(upgrade) && any(vapply(rules, function(x) {
-    "renv" %in% c(x$skip, names(x$pins))
-  }, FALSE))) stop("The package policy protects project renv from upgrade.")
+  init <- !file.exists(path) && !file.exists(file.path(.project_renv_root(project), "activate.R"))
+  if (!is.null(upgrade)) {
+    # Retain the tightest explicit renv protection across the requested phases.
+    caps <- vapply(rules, function(rule) {
+      .upgrade_protection(rule, upgrade)
+      if ("renv" %in% names(rule$limits)) rule$limits[["renv"]] else
+        if (rule$explicit_limit) rule$limit else "major"
+    }, "")
+    upgrade_rules <- rules[[which.min(match(caps, .rule_caps))]]
+    if (init && !is.null(anchors$renv) && upgrade %in% c("stable", "main")) {
+      upgrade_rules$upgrade_record <- .upgrade_resolve(project, upgrade, repos, upgrade_rules)
+    }
+  }
   old_rules <- options(renvvv.package.policy = rules$restore)
   on.exit(options(old_rules), add = TRUE)
   phases <- list()
-  if (!file.exists(path) && !file.exists(file.path(.project_renv_root(project), "activate.R"))) {
+  if (init) {
     phases$init <- renv3_init(project, packages = character(), snapshot = FALSE, details = TRUE)
   }
   if (!is.null(upgrade)) {
     .strategy("Upgrading project renv to ", upgrade, " before installing packages.")
+    options(renvvv.package.policy = upgrade_rules)
     phases$upgrade <- renv3_upgrade(project, upgrade, repos)
     if (snapshot) baseline <- .setup_lock_state(path)
   }

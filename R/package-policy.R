@@ -16,7 +16,7 @@
 #'
 #' @param project Existing project directory. Reading a file requires jsonlite.
 #' @param operation One of `restore`, `populate`, `setup`, `update`, `install`,
-#'   `init` or `snapshot`. Use e.g. `c("setup", "update")` for a setup phase.
+#'   `init`, `upgrade` or `snapshot`. Use e.g. `c("setup", "update")` for a setup phase.
 #' @param profile Explicit renv profile. Defaults to `RENV_PROFILE`, then
 #'   the saved project profile. Use `default` for the unnamed profile.
 #' @param policy Optional named list of one-off rules. Map operation and
@@ -26,7 +26,7 @@
 #' @param exclude Roots to leave out. Dependencies may still require them.
 #' @param skip Packages protected from changes even as dependencies.
 #' @param limit Movement cap, one of `exact`, `patch`, `minor` or `major`.
-#'   Defaults to minor except for updates (major).
+#'   Defaults to minor except for updates and explicit renv upgrades (major).
 #' @param limits Package-specific caps as a named character vector or list.
 #' @param pins Named list of package identity constraints. Combine
 #'   `exact = TRUE` (require the lock record), `version`, `commit` (40 hex),
@@ -69,7 +69,7 @@ renv3_policy <- function(project = getwd(), operation = "restore", profile = NUL
   direct <- list(packages = packages, exclude = exclude, skip = skip,
                  limit = limit, pins = pins, limits = limits)
   layers$argument <- .rule_fields(Filter(Negate(is.null), direct))
-  default <- if (operation[length(operation)] == "update") "major" else "minor"
+  default <- if (operation[length(operation)] %in% c("update", "upgrade")) "major" else "minor"
   result <- list(packages = NULL, exclude = character(), skip = character(), limit = default,
                  limits = character(), pins = list(), explicit_limit = FALSE, strict = strict)
   sources <- list(packages = "default", exclude = "default", skip = character(),
@@ -141,7 +141,7 @@ renv3_policy <- function(project = getwd(), operation = "restore", profile = NUL
 #' @export
 renvvv_policy <- renv3_policy
 
-.rule_operations <- c("restore", "populate", "setup", "update", "install", "init", "snapshot")
+.rule_operations <- c("restore", "populate", "setup", "update", "install", "init", "upgrade", "snapshot")
 .rule_caps <- c("exact", "patch", "minor", "major")
 
 .rule_cap <- function(cap, bound) {

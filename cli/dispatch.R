@@ -381,7 +381,9 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
     setup = invoke(renvvv::renv3_setup, c(target, list(
       upgrade = req$upgrade, update = isTRUE(req$update), repos = repos, details = TRUE
     ))),
-    upgrade = renvvv::renv3_upgrade(project, version = req$upgrade, repos = repos, details = TRUE),
+    upgrade = invoke(renvvv::renv3_upgrade, list(
+      project = project, version = req$upgrade, repos = repos, details = TRUE
+    )),
     stop("Unsupported operation.")
   )
   if (setup) {
