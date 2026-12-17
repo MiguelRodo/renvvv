@@ -1,4 +1,4 @@
-#' Set up a development project without taking a snapshot
+#' Set up a development project and snapshot verified packages
 #'
 #' Initialise a new project if needed, optionally upgrade its renv pin,
 #' restore locked packages with exact-first recovery, discover missing
@@ -12,9 +12,12 @@
 #'   and upgrading use the project's default library.
 #' @param upgrade Leave the project pin alone by default. Use `TRUE` or
 #'   `"stable"` for the latest released renv, `"main"` for rstudio/renv on
-#'   GitHub, or a release version. Only this step may change the lockfile.
-#' @param update If `TRUE`, run [renv3_update()] after population. No automatic
-#'   snapshot is taken, so installed versions can differ from the lockfile.
+#'   GitHub, or a release version. Only this step may change an existing renv pin.
+#' @param update If `TRUE`, run [renv3_update()] after population.
+#' @param snapshot Write verified packages to the selected lockfile by default.
+#'   Preserve unresolved records and report outstanding requirements even
+#'   when a partial setup writes a lockfile. A partial result does not
+#'   guarantee a reproducible restore. Set to `FALSE` to skip this step.
 #' @param repos Optional named repositories for initialisation, upgrade and
 #'   update. Restoration uses the project's recorded origins.
 #' @inheritParams renv3_populate
@@ -24,7 +27,10 @@
 #'   If an update resolves the only version shortfall, the population phase
 #'   retains that history and setup can finish with status `"complete"`.
 #'   A substitution leaves the restore phase and overall result partial.
-#'   With `details = FALSE`, invisibly returns `TRUE` after the attempt.
+#'   `snapshot` indicates that verified records were written or already
+#'   current. See `phases$snapshot` for the write flag and reason.
+#'   With `details = FALSE`, returns invisible `TRUE` after the attempt
+#'   and raises an error if snapshot publication fails.
 #' @examples
 #' \dontrun{
 #' renv3_setup()
@@ -35,11 +41,12 @@
 #' @aliases renvvv_setup
 renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, update = FALSE,
                         repos = NULL, details = TRUE, prefer_binaries = TRUE, ncpus = NULL,
-                        dev = FALSE, extra = character()) {
+                        dev = FALSE, extra = character(), snapshot = TRUE) {
   .check_discovery(dev, extra)
   .provision_project(project)
   project <- normalizePath(project, winslash = "/", mustWork = TRUE)
   if (!is.logical(update) || length(update) != 1L || is.na(update)) stop("update must be TRUE or FALSE.")
+  if (!is.logical(snapshot) || length(snapshot) != 1L || is.na(snapshot)) stop("snapshot must be TRUE or FALSE.")
   if (isTRUE(upgrade)) upgrade <- "stable"
   if (identical(upgrade, FALSE)) upgrade <- NULL
   if (!is.null(upgrade)) {
@@ -52,16 +59,17 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   on.exit(if (is.na(old)) Sys.unsetenv("RENV_PROFILE") else Sys.setenv(RENV_PROFILE = old))
   Sys.setenv(RENV_PROFILE = profile)
   path <- renv::paths$lockfile(project = project)
+  if (snapshot) baseline <- .setup_lock_state(path)
   if (!file.exists(path) && !is.null(library)) stop("Initialisation requires the default project library.")
   if (!is.null(upgrade)) .upgrade_check(project)
   target <- .provision_target_args(list(project = project, library = library))
   library <- target$library <- .provision_library(target$library)
   .strategy_start("Setting up the project", project, library, path,
     if (!file.exists(path)) "Initialise as needed. ",
-    if (!is.null(upgrade)) paste0("Upgrade project renv to ", upgrade, ". Only this step can change the lockfile. ") else
-      "Preserve the lockfile. ",
+    if (!is.null(upgrade)) paste0("Upgrade project renv to ", upgrade, ". "),
     "Try exact pins before compatible alternatives. Discover missing dependencies. ",
-    if (update) "Update packages without snapshotting. ", "Verify the final library.")
+    if (update) "Update packages. ", "Verify the final library. ",
+    if (snapshot) "Snapshot verified packages and retain outstanding pins." else "Skip the final snapshot.")
   opts <- options(renv.config.auto.snapshot = FALSE, renvvv.restore_policy = "exact_then_newer",
                   renvvv.strategy.started = TRUE)
   on.exit(options(opts), add = TRUE)
@@ -76,8 +84,10 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   if (!is.null(upgrade)) {
     .strategy("Upgrading project renv to ", upgrade, " before installing packages.")
     phases$upgrade <- renv3_upgrade(project, upgrade, repos)
+    if (snapshot) baseline <- .setup_lock_state(path)
   }
-  lock <- if (file.exists(path)) .restore_repositories(renv::lockfile_read(path))
+  original <- if (file.exists(path)) renv::lockfile_read(path)
+  lock <- .restore_repositories(original)
   requirements <- .populate_requirements(project, lock, dev, resolve_remotes = !is.null(lock))
   verify_opts <- options(renvvv.setup.verify = !update)
   on.exit(options(verify_opts), add = TRUE)
@@ -141,18 +151,29 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
                                    prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
     }
   }
-  phases$verify <- .setup_verify(phases, library, requirements, evidence)
+  phases$verify <- .setup_verify(phases, library, requirements, evidence, snapshot,
+                                 snapshot && is.null(original) && dir.exists(file.path(library, "renv")))
+  if (snapshot) {
+    sources <- if (!is.null(repos) && update) repos else .policy_repositories(lock)
+    phases$snapshot <- .setup_snapshot(project, library, path, baseline, original, phases$verify, sources)
+    .strategy(phases$snapshot$reason)
+    if (phases$snapshot$status == "failed" && !isTRUE(details)) stop(phases$snapshot$reason)
+  }
   status <- vapply(phases, `[[`, "", "status")
   if (update && isTRUE(phases$populate$scan$version_only) && phases$verify$status == "complete") {
     status["populate"] <- "complete"
   }
   status <- if (all(status == "complete")) "complete" else if (phases$verify$status == "failed") "failed" else "partial"
+  if (identical(phases$snapshot$status, "failed")) status <- "failed"
   used <- unique(as.character(unlist(lapply(phases, `[[`, "effective_backends"))))
   .strategy("Setup ", status, ". Verified ", phases$verify$verified, " of ", phases$verify$checked,
-            " packages. No snapshot taken.")
+            " packages.", if (status != "complete") " Review outstanding requirements before relying on this lockfile.")
+  if (length(phases$verify$unresolved)) {
+    .strategy("Outstanding requirements: ", paste(names(phases$verify$unresolved), collapse = ", "), ".")
+  }
   invisible(if (isTRUE(details)) list(operation = "setup", status = status, project = project,
     library = library, lockfile = path, profile = profile, phases = phases,
-    effective_backends = I(used), snapshot = FALSE) else TRUE)
+    effective_backends = I(used), snapshot = isTRUE(phases$snapshot$current)) else TRUE)
 }
 
 #' @export
@@ -180,11 +201,12 @@ renvvv_setup <- renv3_setup
   }, error = function(e) NULL, warning = function(w) NULL)
 }
 
-.setup_verify <- function(phases, library, requirements, evidence = NULL) {
+.setup_verify <- function(phases, library, requirements, evidence = NULL, snapshot = FALSE,
+                          include_renv = FALSE) {
   start <- proc.time()[["elapsed"]]
   rows <- list()
-  failures <- c("failed", "failed_retained", "unverified", "missing", "dependency_blocked")
-  for (phase in phases) for (row in phase$packages) {
+  failures <- c("failed", "failed_retained", "unverified", "missing", "dependency_blocked", "skipped_incompatible")
+  for (phase in phases) for (row in phase[["packages"]]) {
     if (identical(row$outcome, "skipped")) next
     previous <- rows[[row$package]]
     if (row$outcome %in% c("already_current", "update_unavailable", "held_back") &&
@@ -197,7 +219,12 @@ renvvv_setup <- renv3_setup
   remotes <- phases$populate$scan$remote_packages
   base <- .populate_base(remotes)
   packages <- union(names(rows), setdiff(deps$package, c("R", base)))
-  if (!is.null(phases$upgrade) || !is.null(pin)) packages <- union(packages, "renv")
+  if (include_renv || !is.null(phases$upgrade) || !is.null(pin)) packages <- union(packages, "renv")
+  # A native install can bring in dependencies without a separate result row.
+  if (snapshot && length(packages)) {
+    transitive <- .recovery_dependents_of(library, packages)
+    packages <- union(packages, setdiff(transitive, c(base, "renv")))
+  }
   progress <- .strategy_timer()
   reusable <- character()
   if (!is.null(evidence$identity) && is.null(phases$update) &&
@@ -230,10 +257,120 @@ renvvv_setup <- renv3_setup
     }
   }
   issues <- .populate_versions(requirements, library, base, issues)$unresolved
-  verified <- length(setdiff(packages, names(issues)))
+  verified <- setdiff(packages, names(issues))
   progress("Checked ", length(packages), " of ", length(packages),
            " final packages, reused ", reused, force = TRUE)
-  list(operation = "verify", status = if (!length(issues)) "complete" else if (verified) "partial" else "failed",
+  list(operation = "verify", status = if (!length(issues)) "complete" else if (length(verified)) "partial" else "failed",
        elapsed = proc.time()[["elapsed"]] - start, reused = reused,
-       checked = length(packages), verified = verified, unresolved = issues)
+       checked = length(packages), verified = length(verified),
+       packages_verified = I(as.character(verified)), unresolved = issues)
+}
+
+.setup_lock_state <- function(path) {
+  parent <- dirname(path)
+  while (dirname(parent) != parent) {
+    if (isTRUE(nzchar(Sys.readlink(parent), keepNA = TRUE)) ||
+        (dir.exists(parent) && normalizePath(parent, winslash = "/") != parent)) {
+      stop("Unsafe linked lockfile directory.")
+    }
+    parent <- dirname(parent)
+  }
+  if (.recovery_absent(path)) return(NULL)
+  if (.recovery_is_link(path) || !utils::file_test("-f", path)) stop("Unsafe lockfile destination.")
+  hash <- tools::md5sum(path)
+  if (is.na(hash)) stop("Cannot read the project lockfile.")
+  hash
+}
+
+.setup_snapshot <- function(project, library, path, baseline, original, verify, repos) {
+  omitted <- character()
+  result <- function(status, reason, written = FALSE, current = FALSE) {
+    if (length(omitted)) {
+      reason <- paste(reason, "Could not safely snapshot", paste(omitted, collapse = ", "),
+                      "and retained any previous pins.")
+      if (status == "complete") status <- "partial"
+    }
+    list(operation = "snapshot", status = status, reason = reason, lockfile = path,
+         written = written, current = current, omitted = I(omitted))
+  }
+  tryCatch({
+    packages <- as.character(verify$packages_verified)
+    if (!is.null(original)) packages <- setdiff(packages, "renv")
+    if (!length(packages)) {
+      return(result(if (length(verify$unresolved)) "partial" else "complete",
+                    "No verified package records to snapshot. Lockfile unchanged."))
+    }
+    # Exact pins already contain the authoritative hash and source metadata.
+    changed <- Filter(function(pkg) {
+      old <- original$Packages[[pkg]]
+      if (is.null(old)) return(TRUE)
+      installed <- .provision_installed(pkg, library)
+      !identical(old$Version, installed$version) ||
+        (.policy_git(old) && !identical(.provision_identity(old)$commit, installed$commit))
+    }, packages)
+    if (!identical(.setup_lock_state(path), baseline)) stop("Lockfile changed during setup.")
+    status <- if (length(verify$unresolved)) "partial" else "complete"
+    if (!length(changed)) return(result(status, "Verified records already current.", current = TRUE))
+
+    # A file snapshot may rewrite activation files and omit unresolved pins.
+    take <- function(pkgs) renv::snapshot(project = project, library = library, lockfile = NULL,
+                                          packages = pkgs, repos = repos, prompt = FALSE)
+    fresh <- .snapshot_recover(take, changed)$snapshot
+    if (is.null(fresh)) stop("Cannot read any installed snapshot records.")
+    # An explicit package update can move a Git branch. Setup never repins it.
+    safe <- Filter(function(pkg) {
+      record <- fresh$Packages[[pkg]]
+      installed <- .provision_installed(pkg, library)
+      old <- original$Packages[[pkg]]
+      if (is.null(record) || is.null(installed) || !identical(record$Version, installed$version) ||
+          .policy_git(old) || .policy_archive_pinned(old) || .policy_release_url(old)) return(FALSE)
+      if (.policy_git(record) || isTRUE(grepl("^[[:xdigit:]]{40}$", installed$commit))) {
+        return(.policy_git(record) && isTRUE(grepl("^[[:xdigit:]]{40}$", installed$commit)) &&
+                 identical(.provision_identity(record)$commit, installed$commit))
+      }
+      TRUE
+    }, changed)
+    omitted <- setdiff(changed, safe)
+    if (!length(safe)) return(result("partial", "Lockfile unchanged."))
+    fresh$Packages <- fresh$Packages[safe]
+    fresh <- .snapshot_origins(fresh, library)
+    candidate <- if (is.null(original)) fresh else original
+    for (pkg in safe) {
+      record <- fresh$Packages[[pkg]]
+      # A new mirror must not redirect a retained record sharing its label.
+      if (identical(record$Source, "Repository")) {
+        url <- .recovery_record_repository(record, unlist(fresh$R$Repositories))
+        if (!is.na(url)) {
+          existing <- unlist(candidate$R$Repositories)
+          if (!url %in% existing) {
+            label <- make.unique(c(names(existing), record$Repository))[length(existing) + 1L]
+            candidate$R$Repositories[[label]] <- url
+          }
+          record$Repository <- names(candidate$R$Repositories)[match(url, unlist(candidate$R$Repositories))]
+        }
+      }
+      candidate$Packages[[pkg]] <- record
+    }
+    if (!dir.exists(dirname(path)) && !dir.create(dirname(path), recursive = TRUE)) {
+      stop("Cannot create the lockfile directory.")
+    }
+    # Serialise competing setup writers for this destination only.
+    stage <- paste0(path, ".renvvv-stage")
+    if (!dir.create(stage, mode = "0700", showWarnings = FALSE)) stop("Cannot stage the project lockfile.")
+    on.exit(unlink(stage, recursive = TRUE))
+    file <- file.path(stage, "renv.lock")
+    renv::lockfile_write(candidate, file)
+    records <- .snapshot_validate(file, candidate$Packages)
+    for (pkg in names(candidate$Packages)) {
+      expected <- candidate$Packages[[pkg]]
+      keys <- if (pkg %in% safe) grep("^(Remote|Hash|Repository|SHA256|MD5sum)", names(expected),
+                                         value = TRUE) else names(expected)
+      if (!all(vapply(keys, function(key) identical(records[[pkg]][[key]], expected[[key]]), TRUE))) {
+        stop("Snapshot changed metadata for ", pkg, ".")
+      }
+    }
+    if (!identical(.setup_lock_state(path), baseline)) stop("Lockfile changed during setup.")
+    if (!file.rename(file, path)) stop("Cannot replace the project lockfile.")
+    result(status, paste("Wrote", length(safe), "verified package records to", path), TRUE, TRUE)
+  }, error = function(e) result("failed", paste("Snapshot failed.", conditionMessage(e))))
 }

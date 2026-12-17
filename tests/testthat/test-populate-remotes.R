@@ -48,7 +48,7 @@ test_that("named private Git dependencies are isolated from repository namesakes
       before <- tools::md5sum(path)
     }
     output <- capture.output(messages <- capture.output(
-      run <- renv3_setup(sb$project, if (locked) sb$library, repos = c(CRAN = fx$repo),
+      run <- renv3_setup(sb$project, if (locked) sb$library, snapshot = FALSE, repos = c(CRAN = fx$repo),
                          prefer_binaries = FALSE), type = "message"
     ))
     expect_false(any(grepl("fake-secret", c(output, messages, unlist(run)))))
@@ -119,7 +119,7 @@ test_that("unlocked setup never updates an installed public namesake after remot
   writeLines(c("Package: demo", "Version: 1.0", "Imports: dcUp", "Remotes: dcUp=team/private"),
              file.path(sb$project, "DESCRIPTION"))
   testthat::local_mocked_bindings(.remote_record = function(...) NULL)
-  run <- renv3_setup(sb$project, repos = c(CRAN = fx$new), update = TRUE, prefer_binaries = FALSE)
+  run <- renv3_setup(sb$project, snapshot = FALSE, repos = c(CRAN = fx$new), update = TRUE, prefer_binaries = FALSE)
   expect_false(identical(run$status, "complete"))
   expect_identical(run$phases$populate$scan$remote_packages, "dcUp")
   expect_identical(run$phases$update$attempts, 0L)
