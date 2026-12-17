@@ -245,8 +245,11 @@ renvvv_provision <- renv3_provision
     stop("Project external libraries are not supported by the isolated worker.")
   }
   # Keep population metadata in memory. The scratch lock is for activation only.
-  if (operation == "restore" && isTRUE(args$.staged) && !is.null(engine$population)) {
-    lock <- args$args_restore$lockfile <- engine$population
+  population <- isTRUE(args$.staged) && !is.null(engine$population)
+  discovery <- population && operation == "install"
+  if (population && operation %in% c("restore", "install")) {
+    lock <- engine$population
+    if (!discovery) args$args_restore$lockfile <- lock
     engine$population <- NULL
   } else {
     lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile)
@@ -395,9 +398,15 @@ renvvv_provision <- renv3_provision
     args$project <- scratch
     return(invisible(list(engine = engine, result = do.call(renvvv_prewarm, args))))
   }
-  result <- .provision_keep_renv(library, pin, {
+  result <- tryCatch(.provision_keep_renv(library, pin, {
     fun <- get(paste0("renvvv_", operation))
-    do.call(fun, args)
+    # The pin guard may signal during on.exit, after the install completed.
+    attempt <- do.call(fun, args)
+  }), renvvv_pin_rollback = function(e) {
+    # Only disposable discovery may retry natively after a successful rollback.
+    if (!discovery) stop(e)
+    attempt$pin_rollback <- TRUE
+    attempt
   })
   invisible(list(engine = engine, result = result))
 }
@@ -511,7 +520,8 @@ renvvv_provision <- renv3_provision
              ". The project renv was restored from a private copy.", original)
       }
       if (!unchanged && is.null(failure)) {
-        stop("Provisioning attempted to change the project's renv; the change was rolled back.")
+        stop(errorCondition("Provisioning attempted to change the project's renv; the change was rolled back.",
+                            class = "renvvv_pin_rollback"))
       }
     }
   }, add = TRUE, after = FALSE)

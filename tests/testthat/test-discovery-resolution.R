@@ -33,6 +33,9 @@ test_that("a worker solves shared dependencies before the caller reads an index"
   make("ddBroken", broken = TRUE)
   make("ddBlocked", "ddBroken")
   make("ddSuccess")
+  make("ddNeedsRenv", "renv")
+  make("ddIndependent")
+  make("renv")
   tools::write_PACKAGES(contrib, type = "source")
   lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = repo)),
                Packages = list(renv = list(Package = "renv", Source = "Repository",
@@ -56,7 +59,11 @@ test_that("a worker solves shared dependencies before the caller reads an index"
     calls <<- calls + 1L
     index(...)
   }, .package = "utils")
-  result <- renv3_populate(sb$project, sb$library, ncpus = 1L)
+  # The worker must use the selected in-memory lock even with an invalid default.
+  writeLines("{", path)
+  result <- renv3_populate(sb$project, sb$library, lockfile = lock, ncpus = 1L)
+  expect_identical(readLines(path), "{")
+  renv::lockfile_write(lock, path)
   expect_identical(calls, 0L)
   expect_identical(lookups, 0L)
   expect_identical(result$status, "complete")
@@ -91,6 +98,19 @@ test_that("a worker solves shared dependencies before the caller reads an index"
   expect_true("ddBroken" %in% rows$ddBlocked$recovery$blocked_by)
   expect_identical(.recovery_run_fixture(sb$library, "ddSuccess"), "1.2.0")
   expect_false(any(dir.exists(file.path(sb$library, c("ddBroken", "ddBlocked")))))
+  needs <- renv3_populate(sb$project, sb$library, ncpus = 1L,
+                          extra = c("ddNeedsRenv", "ddIndependent"))
+  expect_identical(needs$status, "partial")
+  expect_identical(needs$renv_pin$action, "blocked")
+  expect_true("pak" %in% needs$effective_backends)
+  pak_attempts <- Filter(function(event) {
+    identical(event$backend, "pak") && "ddNeedsRenv" %in% event$packages
+  }, needs$attempt_log)
+  expect_gt(length(pak_attempts), 0L)
+  expect_gte(needs$elapsed, sum(vapply(pak_attempts, `[[`, 0, "elapsed")))
+  expect_equal(needs$attempts, length(needs$attempt_log))
+  expect_identical(.recovery_run_fixture(sb$library, "ddIndependent"), "1.2.0")
+  expect_false(any(dir.exists(file.path(sb$library, c("renv", "ddNeedsRenv")))))
   expect_identical(tools::md5sum(path), before)
 })
 
@@ -118,6 +138,12 @@ test_that("a staged dependency cannot displace pins or bypass project constraint
   lock$Packages$shared <- list(Package = "shared", Source = "GitHub", RemoteSha = strrep("a", 40L))
   expect_null(check())
   lock$Packages$shared <- NULL
+  cat("Imports: boot\n", file = file.path(stage, "shared", "DESCRIPTION"), append = TRUE)
+  if ("boot" %in% .recovery_base_packages()) expect_named(check(), c("client", "shared"))
+  lock$Packages$boot <- list(Package = "boot", Source = "Repository", Version = "99.0")
+  expect_null(check())
+  lock$Packages$boot <- NULL
+  write_candidate("shared")
   plan$discovered$deps$Version <- "2.0.0"
   expect_null(check())
   plan$discovered$deps <- bounds

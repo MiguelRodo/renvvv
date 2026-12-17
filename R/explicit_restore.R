@@ -144,13 +144,15 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   if (!is.null(plan$discovered)) {
     stage <- tempfile("renvvv-discovery-")
     on.exit(.recovery_cleanup(stage), add = TRUE)
-    worker <- .backend_delegate("install", "auto", list(init_misses = TRUE), list(
+    worker <- .backend_delegate("install", "auto", list(init_misses = TRUE, lock = lock), list(
       packages = plan$requested, repos = plan$repos, details = TRUE, ncpus = ncpus,
       prefer_binaries = prefer_binaries, args_install = list(project = project, library = stage)
     ))
     if (!is.null(worker)) {
       backend <- "native"
-      plan$records <- .scan_staged(stage, plan, lock, args$library)
+      if (!isTRUE(worker$pin_rollback)) {
+        plan$records <- .scan_staged(stage, plan, lock, args$library)
+      }
       if (!length(plan$records)) {
         .strategy("Checking incomplete or incompatible worker results with native discovery.")
       }
@@ -508,19 +510,20 @@ renvvv_restore_exact <- renv3_restore_exact
 .scan_cached <- function(pkg, library, repos, bioc, acceptable) {
   record <- list(Package = pkg, Version = "0.0", Source = "Repository")
   installed <- file.path(library, pkg)
+  installed_desc <- if (file.exists(file.path(installed, "DESCRIPTION"))) {
+    read.dcf(file.path(installed, "DESCRIPTION"))[1L, ]
+  }
+  cached <- NULL
   for (name in names(repos)) {
-    origin <- repos[[name]]
-    matches <- function(desc, pkg, path) {
-      acceptable(unname(desc["Version"])) && .policy_origin(desc, record, origin, bioc, path)
+    matches <- function(desc, path) {
+      acceptable(unname(desc["Version"])) && .policy_origin(desc, record, repos[[name]], bioc, path)
     }
-    if (file.exists(file.path(installed, "DESCRIPTION"))) {
-      desc <- read.dcf(file.path(installed, "DESCRIPTION"))[1L, ]
-      if (matches(desc, pkg, installed)) return(list(desc = desc, repo = name))
+    if (!is.null(installed_desc) && matches(installed_desc, installed)) {
+      return(list(desc = installed_desc, repo = name))
     }
-    paths <- .recovery_cache_entries(record, origin, matches)
-    if (length(paths)) {
-      desc <- read.dcf(file.path(paths[1L], "DESCRIPTION"))[1L, ]
-      return(list(desc = desc, repo = name))
+    if (is.null(cached)) cached <- .recovery_cache_candidates(record)
+    for (entry in cached) {
+      if (matches(entry$desc, entry$path)) return(list(desc = entry$desc, repo = name))
     }
   }
 }
@@ -534,7 +537,7 @@ renvvv_restore_exact <- renv3_restore_exact
       any(packages %in% c("pak", "renv", names(lock$Packages))) ||
       any(!.recovery_absent(file.path(library, packages)))) return(NULL)
   deps <- plan$discovered$deps
-  allowed <- c(packages, .recovery_base_packages(), "R")
+  allowed <- c(packages, setdiff(.recovery_base_packages(), names(lock$Packages)), "R")
   records <- list()
   for (pkg in packages) {
     path <- file.path(stage, pkg)
