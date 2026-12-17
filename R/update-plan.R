@@ -105,6 +105,28 @@
   })
 }
 
+# Both staged and retained clients can import dependencies absent from the lock.
+# Changed packages and selected roots are checked directly by the caller.
+.update_dependency_failures <- function(roots, library) {
+  rules <- getOption("renvvv.package.policy")
+  pinned <- names(rules$identities)
+  constrained <- setdiff(c(pinned, names(rules$limits)), roots)
+  if (!length(constrained) && !isTRUE(rules$explicit_limit)) return(list())
+  deps <- .recovery_dependents_of(library, roots, include_missing = TRUE)
+  # A pin needs evidence. Movement caps only apply to installed, mutable copies.
+  inspect <- deps[deps %in% pinned | (!deps %in% rules$skip &
+                  file.exists(file.path(library, deps, "DESCRIPTION")))]
+  failed <- inspect[!vapply(inspect, .policy_installed_ok, FALSE, library = library)]
+  blocked <- list()
+  if (length(failed)) for (pkg in roots) {
+    bad <- intersect(failed, .recovery_dependents_of(library, pkg, include_missing = TRUE))
+    if (length(bad)) {
+      blocked[[pkg]] <- paste("Dependency violates package policy:", paste(bad, collapse = ", "))
+    }
+  }
+  blocked
+}
+
 # Inspect only metadata. Native update(check = TRUE) can initialise pak
 # or install BiocManager before processing the check flag.
 .update_review <- function(records, args, skip, types) {
@@ -153,19 +175,22 @@
     }
     held[[pkg]] <- .update_binary_hold(pkg, source[pkg, "Version"], binaries, source[pkg, ])
   }
+  # An already-current dependency may still violate its pin or movement cap.
+  retained <- setdiff(candidates, updates)
+  invalid <- Filter(function(pkg) !.policy_installed_ok(pkg, library), retained)
   # Propagate holds only when the installed dependency cannot satisfy a client.
   repeat {
     before <- length(held)
     for (pkg in setdiff(updates, names(held))) {
       deps <- .recovery_hard_deps(source[pkg, c("Depends", "Imports", "LinkingTo")])
-      for (i in which(deps$package %in% c(names(held), skip))) {
+      for (i in which(deps$package %in% c(names(held), skip, invalid))) {
         dep <- deps$package[i]
         installed <- .pkg_installed_version(dep, library)
         if (is.na(installed) || !.policy_installed_ok(dep, library) ||
             (nzchar(deps$operator[i]) &&
              !.recovery_version_ok(installed, deps$operator[i], deps$version[i]))) {
           held[[pkg]] <- trimws(paste("Requires held dependency", dep, deps$condition[i]))
-          if (dep %in% rules$skip || dep %in% names(policy_failures)) {
+          if (dep %in% c(rules$skip, invalid, names(policy_failures))) {
             policy_failures[[pkg]] <- held[[pkg]]
           }
           break
