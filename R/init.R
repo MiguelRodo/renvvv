@@ -124,12 +124,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     # Native dependency resolution by name could select a public namesake
     # or pull a rejected requirement back in through an otherwise valid client.
     args <- list(...)
-    lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile) else {
-      repos <- getOption("repos")
-      repos[repos == "@CRAN@"] <- "https://cloud.r-project.org"
-      list(R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
-           Packages = list())
-    }
+    lock <- if (file.exists(lockfile)) renv::lockfile_read(lockfile) else .init_empty_lock()
     # Discovery uses this same lock again after restore. Select the mirror
     # before either phase so the scan cannot query a superseded repository.
     target <- list(project = project, library = library, lockfile = .restore_repositories(lock))
@@ -169,7 +164,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
         retained <- c(retained, "renv")
       }
       attr(packages, "init_constraints") <- list(
-        project = project, bounds = bounds, retained = retained, discovery = discovery
+        project = project, bounds = bounds, retained = retained, discovery = discovery, dev = dev
       )
     }
     previous <- options(renvvv.strategy.started = TRUE)
@@ -260,6 +255,29 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   result$snapshot <- written
   result["snapshot_error"] <- list(snapshot_error)
   invisible(result)
+}
+
+.init_empty_lock <- function() {
+  repos <- getOption("repos")
+  repos[repos == "@CRAN@"] <- "https://cloud.r-project.org"
+  list(R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
+       Packages = list())
+}
+
+# Only delegate cache misses. Even a working renv can be replaced by a
+# transitive upgrade, so validate the worker's proposal outside the target.
+.init_worker <- function(packages, args, constraints, prefer_binaries, ncpus, split_depth) {
+  args$lockfile <- .init_empty_lock()
+  repos <- .recovery_scope(args$lockfile)
+  if (identical(repos, FALSE)) return(NULL)
+  deps <- data.frame(Package = packages, Require = "", Version = "", stringsAsFactors = FALSE)
+  bounds <- constraints$bounds
+  for (pkg in intersect(packages, names(bounds))) deps <- rbind(deps, bounds[[pkg]])
+  plan <- list(requested = packages, repos = repos, discovered = list(deps = deps))
+  requirements <- .populate_requirements(args$project, NULL, constraints$dev)
+  empty <- .provision_result(.provision_begin("install", character(), library = args$library, use_pak = FALSE))
+  .populate_discover(args, requirements, NULL, empty, prefer_binaries, ncpus, TRUE,
+                     init_plan = plan, split_depth = split_depth)
 }
 
 .init_bounds <- function(deps, lockfile, dev = FALSE) {

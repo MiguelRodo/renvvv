@@ -575,14 +575,12 @@
       TRUE
     }
     desc <- NULL
-    if (!is.null(library) && file.exists(file.path(library, pkg, "DESCRIPTION"))) {
-      installed <- read.dcf(file.path(library, pkg, "DESCRIPTION"))[1L, ]
-      if (matches(installed, pkg, file.path(library, pkg)) &&
-          acceptable(unname(installed["Version"])) && compatible(installed)) {
-        desc <- installed
-        reuse[pkg] <- file.path(library, pkg)
-        acquisition[pkg] <- "installed"
-      }
+    installed <- if (!is.null(library)) .recovery_description(file.path(library, pkg), pkg)
+    if (!is.null(installed) && matches(installed, pkg, file.path(library, pkg)) &&
+        acceptable(unname(installed["Version"])) && compatible(installed)) {
+      desc <- installed
+      reuse[pkg] <- file.path(library, pkg)
+      acquisition[pkg] <- "installed"
     }
     # renv::restore() includes .Library in its snapshot and does nothing
     # when a bundled package already matches, even with rebuild = TRUE.
