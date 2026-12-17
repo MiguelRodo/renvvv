@@ -101,7 +101,9 @@ lockfile.
 \details{
 If the project has neither a lockfile nor \code{renv/activate.R}, it is set up
 with \code{renv::init(bare = TRUE)}. A new library receives a copy of the
-loaded renv. If a working project renv is already installed, initialisation
+loaded renv. Bare initialisation stops before writing startup files if
+the required copy is skipped or the selected renv cannot satisfy its pin.
+If a working project renv is already installed, initialisation
 preserves it and configures activation for that version. Initialisation
 stops if the existing installation cannot be verified. An existing project, including
 its lockfile and renv version, is used as it is. The current session's

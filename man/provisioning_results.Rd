@@ -64,9 +64,9 @@ recorded metadata, not package contents or hashes.
 \code{usability}, \code{attempts}, \code{attempt_ids} and \code{backends}. The dependency
 check reports \code{compatible}, \code{incompatible}, \code{missing} or \code{unverified}.
 \code{usability$reason} contains a dependency-inspection error when available.
-Namespace loadability is \code{unverified} unless a staged restore or an
-update with an explicit \code{backend} loaded the namespace in a fresh R
-process (\code{loadable}, \code{unloadable} or \code{not-installed}). A package published
+Detailed installs, staged restores and updates with an explicit
+\code{backend} check namespace loadability in a fresh R process. Results are
+\code{loadable}, \code{unloadable}, \code{not-installed} or \code{unverified}. A package published
 from the cache by \code{prefer_cache} is also loaded in a fresh R process from
 the target libraries; if it does not load, its outcome is
 \code{dependency_blocked} and it does not count as complete. Compatibility uses
