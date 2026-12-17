@@ -43,3 +43,13 @@ test_that("malformed bounds are not converted into package requests", {
                            "A", character())
   expect_setequal(as.character(scope$dependencies), c("bar", "baz"))
 })
+
+test_that("keyed requirements survive a real renv lockfile read", {
+  path <- tempfile(fileext = ".lock")
+  writeLines('{"Packages":{"A":{"Package":"A","Version":"1.0",
+    "Requirements":{"foo":">= 1.0","bar":"*"}},
+    "foo":{"Package":"foo","Version":"1.0"},"bar":{"Package":"bar","Version":"2.0"}}}', path)
+  lock <- renv::lockfile_read(path)
+  expect_setequal(.deps_from_requirements_pkg(lock$Packages$A), c("foo", "bar"))
+  expect_setequal(as.character(.restore_subset(lock, "A", character())$dependencies), c("foo", "bar"))
+})
