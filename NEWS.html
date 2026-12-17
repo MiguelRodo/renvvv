@@ -46,7 +46,7 @@ ul.task-list li input[type="checkbox"] {
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-96e7cdb913fa55cb0816f9e453587b79.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-eda6d349c1577040fd99b649042f7ccb.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -146,7 +146,7 @@ ul.task-list li input[type="checkbox"] {
     <h2 id="toc-title">On this page</h2>
    
   <ul>
-  <li><a href="#renvvv-development-version" id="toc-renvvv-development-version" class="nav-link active" data-scroll-target="#renvvv-development-version">renvvv (development version)</a></li>
+  <li><a href="#renvvv-0.17.0" id="toc-renvvv-0.17.0" class="nav-link active" data-scroll-target="#renvvv-0.17.0">renvvv 0.17.0</a></li>
   <li><a href="#renvvv-0.16.0" id="toc-renvvv-0.16.0" class="nav-link" data-scroll-target="#renvvv-0.16.0">renvvv 0.16.0</a></li>
   <li><a href="#renvvv-0.15.0" id="toc-renvvv-0.15.0" class="nav-link" data-scroll-target="#renvvv-0.15.0">renvvv 0.15.0</a></li>
   <li><a href="#renvvv-0.14.0" id="toc-renvvv-0.14.0" class="nav-link" data-scroll-target="#renvvv-0.14.0">renvvv 0.14.0</a></li>
@@ -174,11 +174,15 @@ ul.task-list li input[type="checkbox"] {
 
 
 
-<section id="renvvv-development-version" class="level1">
-<h1>renvvv (development version)</h1>
+<section id="renvvv-0.17.0" class="level1">
+<h1>renvvv 0.17.0</h1>
 <ul>
-<li>Managed snapshots include required recommended packages bundled with R when missing from the project library. Explicit snapshot libraries still restrict the search (#177).</li>
-<li>Setup snapshots verified packages by default, preserving unresolved pins on partial runs. Use <code>renv3 setup --no-snapshot</code> or <code>renv3_setup(snapshot = FALSE)</code> to skip this step. Population still leaves the lockfile unchanged.</li>
+<li><strong>Setup now snapshots by default.</strong> Even a partial run can write verified results to the lockfile. Setup retains unresolved records and follows the project’s snapshot settings. Personal extras stay out of implicit snapshots. Use <code>renv3 setup --no-snapshot</code> or <code>renv3_setup(snapshot = FALSE)</code> to skip the final write. Population still leaves the lockfile unchanged (#196).</li>
+<li><strong>Package selection has changed.</strong> Replace <code>github</code> and <code>non_github</code> with <code>packages</code> and <code>exclude</code> to select roots by name. Excluded packages may still be dependencies. Use <code>skip</code> to prevent installation or changes. R and the CLI support project and profile rules in <code>renvvv.json</code>, including identity pins and version limits. Preview rules with <code>renv3_policy()</code> (#185, #188).</li>
+<li>Ordinary restore tries exact versions first. Recovery can upgrade a blocking prerequisite, including across a major version when required under implicit defaults. Explicit limits and pins still apply. Strict restore requires locked identities (#179).</li>
+<li>Results separate environment usability, fidelity to the original lock, policy compliance and snapshot outcome. Permitted substitutions can succeed even when versions differ from the lock (#187).</li>
+<li>Managed snapshots can record required recommended packages bundled with R when absent from the project library. Explicit snapshot libraries still restrict the search. Standalone lock status shows ordinary library copies separately from the restore target (#177, #193).</li>
+<li>Automatic discovery can use an isolated worker for missing repository packages. The CLI reports cache access and progress during long installs. GitHub Enterprise updates verify the repository and ref before publishing a staged package (#162).</li>
 </ul>
 </section>
 <section id="renvvv-0.16.0" class="level1">
