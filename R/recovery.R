@@ -892,13 +892,14 @@
                  "PKG_USE_BIOCONDUCTOR", "PKG_CRAN_MIRROR")
   if (restrict) variables <- c(variables, "RENV_PATHS_SOURCE", "RENV_PATHS_BINARY")
   environment_old <- Sys.getenv(variables, unset = NA)
-  on.exit({
+  restore_context <- function() {
     options(options_old)
     Sys.unsetenv(names(environment_old)[is.na(environment_old)])
     if (any(!is.na(environment_old))) {
       do.call(Sys.setenv, as.list(environment_old[!is.na(environment_old)]))
     }
-  }, add = TRUE)
+  }
+  on.exit(restore_context(), add = TRUE)
   if (restrict) {
     Sys.setenv(RENV_PATHS_SOURCE = file.path(guard, "source"),
                RENV_PATHS_BINARY = file.path(guard, "binary"))
@@ -1459,7 +1460,13 @@
       if (skip_incompatible) "; skip_incompatible", "): {.pkg {names(skipped)}}"
     ))
   }
-  identity <- if (!prewarm && isTRUE(getOption("renvvv.setup.verify"))) .setup_identity(library, base)
+  # Verify in the caller's environment. Installation-only variables can
+  # mask errors in .onLoad(). An isolated worker never shares this guard.
+  same_context <- getOption("renvvv.setup.verify")
+  identity <- if (!prewarm && is.function(same_context)) {
+    restore_context()
+    if (same_context(restore_backend = TRUE)) .setup_identity(library, base)
+  }
   states <- if (prewarm) observed else state(packages, label = "Verifying published target packages")
   checks <- if (!is.null(identity)) {
     list(identity = identity, packages = names(states)[grepl("^(exact|different@)", states)])

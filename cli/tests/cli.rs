@@ -795,6 +795,7 @@ fn setup_adds_an_unpinned_dependency_from_the_cache() {
     fs::write(path.join("analysis.R"), "library(cliFixture)").unwrap();
     let setup = json(
         project(MAIN, root)
+            .env("RENV_PATHS_LOCKFILE", "./other.lock")
             .args(["setup", "--repo"])
             .arg(format!("CRAN={}", fixture_repo(root))),
         "complete",
@@ -806,7 +807,8 @@ fn setup_adds_an_unpinned_dependency_from_the_cache() {
     assert_eq!(setup["phases"]["verify"]["status"], "complete");
     verify_fixture(root, Path::new(setup["library"].as_str().unwrap()));
     assert_eq!(setup["snapshot"], true);
-    let saved: Value = serde_json::from_slice(&fs::read(path.join("renv.lock")).unwrap()).unwrap();
+    assert!(!path.join("renv.lock").exists());
+    let saved: Value = serde_json::from_slice(&fs::read(path.join("other.lock")).unwrap()).unwrap();
     assert_eq!(saved["Packages"]["cliFixture"]["Version"], "1.2.3");
 }
 
@@ -967,6 +969,18 @@ fn setup_rejects_linked_lockfiles_before_installing() {
         result["message"],
         "Unsafe linked project infrastructure path."
     );
+    std::os::unix::fs::symlink(root, path.join("linked")).unwrap();
+    let result = json(
+        project(MAIN, root)
+            .env("RENV_PATHS_LOCKFILE", "./linked/other.lock")
+            .arg("setup"),
+        "error",
+    );
+    assert_eq!(
+        result["message"],
+        "Unsafe linked project infrastructure path."
+    );
+    assert!(!root.join("other.lock").exists());
     assert_eq!(fs::read_to_string(shared).unwrap(), "{}");
     assert!(!path.join("renv").exists());
 }
