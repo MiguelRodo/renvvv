@@ -1502,6 +1502,7 @@
 
 .deps_from_requirements_pkg <- function(pkg_info) {
   reqs <- pkg_info$Requirements
+  if (is.character(reqs) && !is.null(names(reqs))) reqs <- as.list(reqs)
   if (!is.character(reqs) && !is.list(reqs)) return(character())
   if (is.character(reqs) && all(grepl("^[A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]$|^[A-Za-z]$", reqs))) {
     return(unique(unname(reqs)))

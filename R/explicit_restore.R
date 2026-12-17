@@ -145,7 +145,7 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   if (!is.null(plan$discovered)) {
     stage <- tempfile("renvvv-discovery-")
     on.exit(.recovery_cleanup(stage), add = TRUE)
-    worker <- .backend_delegate("install", "auto", list(init_misses = TRUE), list(
+    worker <- .backend_delegate("install", "auto", list(init_misses = TRUE, lock = lock), list(
       packages = plan$requested, repos = plan$repos, details = TRUE, ncpus = ncpus,
       prefer_binaries = prefer_binaries, args_install = list(project = project, library = stage)
     ))
@@ -542,7 +542,7 @@ renvvv_restore_exact <- renv3_restore_exact
       any(packages %in% c("pak", "renv", names(lock$Packages))) ||
       any(!.recovery_absent(file.path(library, packages)))) return(NULL)
   deps <- plan$discovered$deps
-  allowed <- c(packages, .recovery_base_packages(), "R")
+  allowed <- c(packages, setdiff(.recovery_base_packages(), names(lock$Packages)), "R")
   records <- list()
   for (pkg in packages) {
     path <- file.path(stage, pkg)

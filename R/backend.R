@@ -347,7 +347,7 @@
     if (is.null(reason)) reason <- "the provisioner did not select a verified pak backend"
     return(give_up(reason, .strategy_reason(reason)))
   }
-  if (population) engine$population <- env$lock
+  if (discovery) engine$population <- env$lock
   if (!explicit) engine$fallback_native <- TRUE
   engine$ppm_enabled <- providers$ppm
   if (interactive() && is.null(getOption("renv.consent")) &&
