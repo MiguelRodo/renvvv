@@ -79,13 +79,19 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   }
   lock <- if (file.exists(path)) .restore_repositories(renv::lockfile_read(path))
   requirements <- .populate_requirements(project, lock, dev, resolve_remotes = !is.null(lock))
+  evidence <- NULL
   if (!is.null(lock)) {
     # A locked runtime dependency on renv must be met by the project, never by the worker.
     pin <- .populate_renv(lock, library, project, project_requires = requirements$renv)
     .strategy("Restoring locked packages. Only unresolved requests may use compatible newer versions.")
-    phases$restore <- renv3_restore(args_restore = target, skip = c("renv", requirements$remotes$held),
-                                   details = TRUE,
-                                   prefer_binaries = prefer_binaries, ncpus = ncpus)
+    verify_opts <- options(renvvv.setup.verify = !update)
+    phases$restore <- tryCatch(
+      renv3_restore(args_restore = target, skip = c("renv", requirements$remotes$held),
+                    details = TRUE, prefer_binaries = prefer_binaries, ncpus = ncpus),
+      finally = options(verify_opts)
+    )
+    evidence <- attr(phases$restore, "target_checks")
+    attr(phases$restore, "target_checks") <- NULL
     if (!is.null(pin)) phases$restore$renv_pin <- pin
     if (isTRUE(pin$native_attempted)) {
       phases$restore$effective_backends <- I(union("renv", phases$restore$effective_backends))
@@ -131,7 +137,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
                                    prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
     }
   }
-  phases$verify <- .setup_verify(phases, library, requirements)
+  phases$verify <- .setup_verify(phases, library, requirements, evidence)
   status <- vapply(phases, `[[`, "", "status")
   if (update && isTRUE(phases$populate$scan$version_only) && phases$verify$status == "complete") {
     status["populate"] <- "complete"
@@ -148,7 +154,30 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
 #' @export
 renvvv_setup <- renv3_setup
 
-.setup_verify <- function(phases, library, requirements) {
+# Only bridge a read-only discovery scan. Include the entire target because
+# even a package outside the lock can affect namespace resolution.
+.setup_identity <- function(library, base) {
+  tryCatch({
+    if (file.access(library, 4L) != 0L) return(NULL)
+    paths <- list.files(library, full.names = TRUE)
+    paths <- paths[file.exists(file.path(paths, "DESCRIPTION"))]
+    if (!length(paths)) return(NULL)
+    paths <- c(paths, file.path(.Library, base))
+    description <- file.path(paths, "DESCRIPTION")
+    hashes <- tools::md5sum(description)
+    files <- c(paths, list.files(paths, full.names = TRUE),
+               list.files(file.path(paths, "Meta"), full.names = TRUE),
+               list.files(file.path(paths, "R"), full.names = TRUE),
+               list.files(file.path(paths, "libs"), full.names = TRUE))
+    info <- file.info(files, extra_cols = FALSE)[c("size", "mtime", "ctime")]
+    if (anyNA(hashes) || anyNA(info)) return(NULL)
+    list(paths = normalizePath(paths, winslash = "/", mustWork = TRUE),
+         hashes = hashes, files = info)
+  }, error = function(e) NULL, warning = function(w) NULL)
+}
+
+.setup_verify <- function(phases, library, requirements, evidence = NULL) {
+  start <- proc.time()[["elapsed"]]
   rows <- list()
   failures <- c("failed", "failed_retained", "unverified", "missing", "dependency_blocked")
   for (phase in phases) for (row in phase$packages) {
@@ -165,14 +194,24 @@ renvvv_setup <- renv3_setup
   base <- .populate_base(remotes)
   packages <- union(names(rows), setdiff(deps$package, c("R", base)))
   if (!is.null(phases$upgrade) || !is.null(pin)) packages <- union(packages, "renv")
-  .strategy("Verifying the target library and project requirements.")
+  progress <- .strategy_timer()
+  reusable <- character()
+  if (!is.null(evidence$identity) && is.null(phases$update) &&
+      !length(phases$populate$scan$planned) && !length(phases$populate$packages) &&
+      identical(evidence$identity, .setup_identity(library, base))) {
+    reusable <- evidence$packages
+  }
+  reused <- 0L
   # Keep discovery failures and recheck versions against the final library.
   issues <- as.list(phases$populate$scan$discovery_issues)
   dir <- tempfile("renvvv-verify-")
   if (!dir.create(dir, mode = "0700")) stop("Could not create a verification directory.")
   on.exit(unlink(dir, recursive = TRUE))
   probe <- .recovery_probe_script(dir)
-  for (pkg in packages) {
+  for (i in seq_along(packages)) {
+    progress("Verifying the target library and project requirements. Checked ", i - 1L,
+             " of ", length(packages), ", reused ", reused)
+    pkg <- packages[[i]]
     row <- rows[[pkg]]
     if (pkg == "renv" && identical(pin$action, "blocked")) {
       issues[[pkg]] <- pin$reason
@@ -181,12 +220,17 @@ renvvv_setup <- renv3_setup
     } else if (pkg %in% remotes && (!isTRUE(grepl("^[[:xdigit:]]{40}$", row$requested$commit)) ||
                                     !identical(.provision_installed(pkg, library)$commit, row$requested$commit))) {
       issues[[pkg]] <- "Could not verify the declared Git commit in the final library."
+    } else if (pkg %in% reusable && identical(row$usability$loadability, "loadable")) {
+      reused <- reused + 1L
     } else if (!.recovery_usable(pkg, library, character(), probe, base)) {
       issues[[pkg]] <- "Missing or unusable in the final library."
     }
   }
   issues <- .populate_versions(requirements, library, base, issues)$unresolved
   verified <- length(setdiff(packages, names(issues)))
+  progress("Checked ", length(packages), " of ", length(packages),
+           " final packages, reused ", reused, force = TRUE)
   list(operation = "verify", status = if (!length(issues)) "complete" else if (verified) "partial" else "failed",
+       elapsed = proc.time()[["elapsed"]] - start, reused = reused,
        checked = length(packages), verified = verified, unresolved = issues)
 }
