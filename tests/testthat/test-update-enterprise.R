@@ -149,6 +149,10 @@ test_that("GitHub Enterprise port and subdirectory survive a same-version branch
   expect_identical(run_missing("refs/heads/main")$packages[[1L]]$outcome, "held_back")
   expect_false(dir.exists(file.path(missing, rec$Package)))
   expect_gt(length(requests), 0L)
+  # A tag named main now collides with the API's default branch. Even a
+  # fresh install at the recorded commit must reject the ambiguous source.
+  expect_identical(run_missing("HEAD")$packages[[1L]]$outcome, "held_back")
+  expect_false(dir.exists(file.path(missing, rec$Package)))
   short <- substr(sha, 1L, 8L)
   expect_identical(run_missing(short)$packages[[1L]]$outcome, "installed")
   pin_path <- file.path(missing, rec$Package, "DESCRIPTION")
