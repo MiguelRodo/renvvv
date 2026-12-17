@@ -206,9 +206,17 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
                                    prefer_binaries = prefer_binaries, ncpus = ncpus, details = TRUE)
     }
   }
+  # Snapshot type "all" includes tools installed during earlier setup runs.
+  inventory <- character()
+  if (identical(renv::settings$snapshot.type(project = project), "all") && dir.exists(library)) {
+    installed <- .snapshot_requests(project, library, NULL, "all", FALSE)
+    desc <- if (is.null(requirements$description_issue)) .snapshot_description(project, "all")
+    ignored <- c(renv::settings$ignored.packages(project = project), .snapshot_self(project, desc))
+    inventory <- .policy_roots(setdiff(installed, c("renv", ignored)), rules$populate)
+  }
   phases$verify <- .setup_verify(phases, library, requirements, evidence,
                                  is.null(original) && dir.exists(file.path(library, "renv")),
-                                 recommended, allow_system)
+                                 recommended, allow_system, inventory)
   if (!is.null(input)) {
     input$Packages <- input$Packages[intersect(names(input$Packages), c(selected, pending))]
   }
@@ -322,7 +330,8 @@ renvvv_setup <- renv3_setup
 }
 
 .setup_verify <- function(phases, library, requirements, evidence = NULL,
-                          include_renv = FALSE, recommended = .snapshot_recommended(), allow_system = FALSE) {
+                          include_renv = FALSE, recommended = .snapshot_recommended(), allow_system = FALSE,
+                          inventory = character()) {
   start <- proc.time()[["elapsed"]]
   rows <- list()
   failures <- c("failed", "failed_retained", "unverified", "missing", "dependency_blocked", "skipped_incompatible")
@@ -343,7 +352,7 @@ renvvv_setup <- renv3_setup
   # A native install can bring in dependencies without a separate result row.
   recommended <- intersect(recommended, base)
   selected <- intersect(recommended, names(phases$populate$scan$selected))
-  packages <- union(packages, selected)
+  packages <- union(packages, c(selected, inventory))
   if (length(packages)) {
     paths <- c(library, if (allow_system) .Library)
     transitive <- .recovery_dependents_of(paths, packages)
