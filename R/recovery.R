@@ -1242,7 +1242,26 @@
       ready <- union(ready, next_packages)
       candidates <- setdiff(candidates, next_packages)
     }
-    if (length(ordered)) {
+    # Rollback removes moved stage entries. Isolate independent upgrades
+    # before moving them, keeping shared prerequisites with all their clients.
+    groups <- list(ordered)
+    if (any(ordered %in% intersect(replaceable, names(policy$upgrades)))) {
+      edges <- requirements[ordered]
+      for (pkg in ordered) {
+        for (dep in intersect(requirements[[pkg]], ordered)) {
+          edges[[dep]] <- union(edges[[dep]], pkg)
+        }
+      }
+      groups <- list()
+      remaining <- ordered
+      while (length(remaining)) {
+        group <- intersect(remaining, closure(remaining[1L], edges))
+        groups[[length(groups) + 1L]] <- group
+        remaining <- setdiff(remaining, group)
+      }
+    }
+    for (ordered in groups) {
+      if (!length(ordered)) next
       replacing <- intersect(ordered, replaceable)
       backup <- verify <- NULL
       if (length(replacing)) {
@@ -1867,7 +1886,6 @@
   report <- .provision_begin("restore", if (isTRUE(details)) references else character(),
                              lock$Packages, library = library, use_pak = selection$selected == "pak")
   if (length(population$attempts)) report$events <- population$attempts
-  .provision_note(report, intersect(skip, references), "skipped", "Listed in skip.")
   # Full lockfiles can carry DESCRIPTION fields instead of Requirements.
   # Include these edges when choosing and verifying a pak batch.
   if (first && selection$selected == "pak") {
@@ -1916,6 +1934,14 @@
   run$unavailable <- population$unavailable
   migrated <- intersect(names(run$original), names(run$outcomes)[run$outcomes == "exact"])
   run$outcomes[migrated] <- "substituted"
+  # Discovery skips locked roots, but may have replaced nested prerequisites.
+  if (!is.null(population)) {
+    published <- Filter(function(pkg) {
+      run$rows[[pkg]]$publication %in% c("installed", "replaced")
+    }, intersect(names(run$upgrades), names(run$rows)))
+    skip <- setdiff(skip, published)
+  }
+  .provision_note(report, intersect(skip, references), "skipped", "Listed in skip.")
   outcomes <- run$outcomes[!names(run$outcomes) %in% skip]
   summarize <- function(items) {
     paste0(paste(utils::head(items, 4L), collapse = ", "),

@@ -29,9 +29,10 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   }
   build("dcRlang", "1.1.4")
   build("dcPs", "1.8.1")
+  build("dcProcessx", "3.8.4", "dcPs")
   build("dcGuard", "1.0.0", "dcRlang (== 1.1.4)")
   dir.create("exact")
-  for (pkg in c("dcRlang", "dcPs")) {
+  for (pkg in c("dcRlang", "dcPs", "dcProcessx")) {
     expect_true(file.copy(file.path("builder", pkg), "exact", recursive = TRUE))
     cat("RemoteRepos:", .recovery_file_url("repo"), "\n",
         file = file.path("exact", pkg, "DESCRIPTION"), append = TRUE)
@@ -153,6 +154,19 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   expect_identical(.recovery_run_fixture(guarded, "dcGuard"), "1.0.0")
   expect_false(dir.exists(file.path(guarded, "dcVctrs")))
 
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcVctrs, dcProcessx"),
+             file.path(sb$project, "DESCRIPTION"))
+  mixed <- suppressWarnings(renv3_populate(sb$project, guarded, prefer_binaries = FALSE))
+  rows <- stats::setNames(mixed$packages, vapply(mixed$packages, `[[`, "", "package"))
+  expect_match(rows$dcVctrs$reason, "dcGuard")
+  expect_identical(.recovery_run_fixture(guarded, "dcRlang"), "1.1.4")
+  expect_identical(.recovery_run_fixture(guarded, "dcGuard"), "1.0.0")
+  for (pkg in c("dcPs", "dcProcessx")) {
+    expect_identical(.recovery_run_fixture(guarded, pkg), expected[[pkg]])
+    expect_false("dcRlang" %in% rows[[pkg]]$recovery$blocked_by)
+  }
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcVctrs"),
+             file.path(sb$project, "DESCRIPTION"))
   file.create("fail-load")
   lib <- prepare()
   failed <- suppressWarnings(renv3_populate(sb$project, lib, prefer_binaries = FALSE))
@@ -160,4 +174,41 @@ test_that("fallback resolves vctrs/rlang and processx/ps upgrades together", {
   expect_false(dir.exists(file.path(lib, "dcVctrs")))
   expect_identical(.recovery_run_fixture(lib, "dcRlang"), "1.1.4")
   expect_identical(tools::md5sum(path), before)
+  file.remove("fail-load")
+
+  pair <- lock
+  pair$Packages <- pair$Packages[c("dcProcessx", "dcPs")]
+  renv::lockfile_write(pair, path)
+  before <- tools::md5sum(path)
+  writeLines(c("Package: demo", "Version: 1.0", "Imports: dcProcessx (>= 3.9.0)"),
+             file.path(sb$project, "DESCRIPTION"))
+  lib <- prepare()
+  expect_true(file.copy("exact/dcProcessx", lib, recursive = TRUE))
+  nested <- renv3_populate(sb$project, lib, prefer_binaries = FALSE)
+  rows <- stats::setNames(nested$packages, vapply(nested$packages, `[[`, "", "package"))
+  for (pkg in names(pair$Packages)) {
+    expect_identical(.recovery_run_fixture(lib, pkg), expected[[pkg]])
+    expect_identical(rows[[pkg]]$actual_version, expected[[pkg]])
+    expect_identical(rows[[pkg]]$outcome, "substituted")
+  }
+  expect_match(rows$dcProcessx$reason, "DESCRIPTION requires dcProcessx >= 3.9.0", fixed = TRUE)
+  expect_match(rows$dcPs$reason, "dcProcessx requires dcPs >= 1.9.3", fixed = TRUE)
+  expect_identical(tools::md5sum(path), before)
+
+  # The exact prerequisite is cached too, but cannot satisfy the only client.
+  cache <- file.path(renv::paths$cache(), "dcPs", "1.8.1", strrep("a", 32))
+  dir.create(cache, recursive = TRUE)
+  expect_true(file.copy("exact/dcPs", cache, recursive = TRUE))
+  pair$Packages$dcProcessx$Requirements <- NULL
+  for (records in list(pair$Packages, rev(pair$Packages))) {
+    pair$Packages <- records
+    renv::lockfile_write(pair, path)
+    lib <- tempfile(tmpdir = sb$root)
+    dir.create(lib)
+    result <- renv3_restore(args_restore = list(lockfile = path, library = lib, project = sb$project),
+                            binary_policy = "exact_or_newer", backend = "native", details = TRUE)
+    expect_identical(unname(vapply(result$packages, `[[`, "", "outcome")), rep("substituted", 2L))
+    expect_true(all(vapply(result$packages, function(row) row$acquisition == "cache", FALSE)))
+    for (pkg in names(records)) expect_identical(.recovery_run_fixture(lib, pkg), expected[[pkg]])
+  }
 })

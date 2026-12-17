@@ -205,9 +205,9 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
       }
       additions$packages <- Filter(function(row) {
         row$package %in% names(extra$records) ||
-          (row$package %in% names(upgrades) && row$outcome == "substituted")
+          (row$outcome == "substituted" && row$recovery$publication %in% c("installed", "replaced"))
       }, additions$packages)
-      changed <- intersect(names(upgrades), vapply(additions$packages, `[[`, "", "package"))
+      changed <- intersect(names(lock$Packages), vapply(additions$packages, `[[`, "", "package"))
       result$packages <- Filter(function(row) !row$package %in% changed, result$packages)
       # Provisional requests are not lockfile matches. Keep their attempt
       # identifiers distinct from those of the locked restore.
