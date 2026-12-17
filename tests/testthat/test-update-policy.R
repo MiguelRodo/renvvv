@@ -84,13 +84,25 @@ test_that("a retained client respects pins on dependencies added after the lock"
   on.exit(options(old))
   utils::install.packages(c("dcSkipped", "dcWant"), lib = sb$library, repos = repos,
                           type = "source", quiet = TRUE)
-  result <- renv3_update(args_update = list(project = sb$project, library = sb$library),
-                         backend = "native", prefer_binaries = FALSE, details = TRUE,
-                         packages = "dcWant", pins = list(dcSkipped = list(version = "locked")))
-  expect_identical(result$attempts, 0L)
-  expect_identical(result$policy_compliance, "violated")
-  expect_identical(result$packages[[1L]]$package, "dcWant")
-  expect_match(result$packages[[1L]]$policy_failure, "dcSkipped")
+  update <- function(version, skip = character()) {
+    renv3_update(args_update = list(project = sb$project, library = sb$library),
+                 backend = "native", prefer_binaries = FALSE, details = TRUE,
+                 packages = "dcWant", skip = skip, pins = list(dcSkipped = list(version = version)))
+  }
+  path <- file.path(sb$library, "dcSkipped", "DESCRIPTION")
+  before <- tools::md5sum(path)
+  for (skip in list(character(), "dcSkipped")) {
+    result <- update("locked", skip)
+    expect_identical(result$attempts, 0L)
+    expect_identical(result$policy_compliance, "violated")
+    expect_identical(result$packages[[1L]]$package, "dcWant")
+    expect_match(result$packages[[1L]]$policy_failure, "dcSkipped")
+  }
+  matching <- update("2.0.0", "dcSkipped")
+  expect_identical(matching$attempts, 0L)
+  expect_identical(matching$policy_compliance, "compliant")
+  expect_identical(tools::md5sum(path), before)
+  expect_identical(.recovery_run_fixture(sb$library, "dcSkipped"), "2.0.0")
   expect_identical(.recovery_run_fixture(sb$library, "dcWant"), "2.0.0")
 })
 

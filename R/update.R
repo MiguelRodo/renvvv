@@ -573,11 +573,12 @@ renvvv_update <- renv3_update
   # A retained newer client may import packages absent from its locked closure.
   deps <- character()
   if (length(setdiff(c(pinned, names(rules$limits)), active)) || isTRUE(rules$explicit_limit)) {
-    deps <- setdiff(.recovery_dependents_of(library, active, include_missing = TRUE), rules$skip)
+    deps <- .recovery_dependents_of(library, active, include_missing = TRUE)
+    deps <- deps[!deps %in% rules$skip | deps %in% pinned]
   }
   inspect <- union(active, deps)
   inspect <- inspect[inspect %in% pinned | file.exists(file.path(library, inspect, "DESCRIPTION"))]
-  failed <- inspect[!vapply(inspect, .policy_snapshot_ok, FALSE, library = library)]
+  failed <- inspect[!vapply(inspect, .policy_installed_ok, FALSE, library = library)]
   violations <- intersect(active, failed)
   if (any(failed %in% deps)) {
     for (pkg in setdiff(active, violations)) {
