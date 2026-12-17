@@ -569,26 +569,14 @@ renvvv_update <- renv3_update
   # without an installation, whereas a required pin still needs evidence.
   library <- .provision_library(library)
   rules <- getOption("renvvv.package.policy")
-  pinned <- names(rules$identities)
-  # A retained newer client may import packages absent from its locked closure.
-  deps <- character()
-  if (length(setdiff(c(pinned, names(rules$limits)), active)) || isTRUE(rules$explicit_limit)) {
-    deps <- .recovery_dependents_of(library, active, include_missing = TRUE)
-    deps <- deps[!deps %in% rules$skip | deps %in% pinned]
+  inspect <- active[active %in% names(rules$identities) |
+                    file.exists(file.path(library, active, "DESCRIPTION"))]
+  violations <- inspect[!vapply(inspect, .policy_installed_ok, FALSE, library = library)]
+  blocked <- .update_dependency_failures(active, library)
+  for (pkg in setdiff(names(blocked), violations)) {
+    .provision_note(report, pkg, "policy_failure", blocked[[pkg]])
   }
-  inspect <- union(active, deps)
-  inspect <- inspect[inspect %in% pinned | file.exists(file.path(library, inspect, "DESCRIPTION"))]
-  failed <- inspect[!vapply(inspect, .policy_installed_ok, FALSE, library = library)]
-  violations <- intersect(active, failed)
-  if (any(failed %in% deps)) {
-    for (pkg in setdiff(active, violations)) {
-      blocked <- intersect(failed, .recovery_dependents_of(library, pkg, include_missing = TRUE))
-      if (!length(blocked)) next
-      violations <- c(violations, pkg)
-      .provision_note(report, pkg, "policy_failure",
-                      paste("Dependency violates package policy:", paste(blocked, collapse = ", ")))
-    }
-  }
+  violations <- union(violations, names(blocked))
   if (length(violations)) {
     remaining <- union(remaining, violations)
     unexplained <- Filter(function(pkg) is.null(report$notes[[pkg]]$policy_failure), violations)

@@ -84,34 +84,38 @@ test_that("a retained client respects pins on dependencies added after the lock"
   on.exit(options(old))
   utils::install.packages("dcSkipped", lib = sb$library, repos = repos,
                           type = "source", quiet = TRUE)
-  update <- function(version, skip = character()) {
+  update <- function(version = NULL, skip = character(), limits = NULL) {
+    pins <- if (!is.null(version)) list(dcSkipped = list(version = version))
     renv3_update(args_update = list(project = sb$project, library = sb$library),
                  backend = "native", prefer_binaries = FALSE, details = TRUE,
-                 packages = "dcWant", skip = skip, pins = list(dcSkipped = list(version = version)))
+                 packages = "dcWant", skip = skip, pins = pins, limits = limits)
   }
   path <- file.path(sb$library, "dcSkipped", "DESCRIPTION")
   before <- tools::md5sum(path)
-  held <- update("locked", "dcSkipped")
-  expect_identical(held$attempts, 0L)
-  expect_identical(held$packages[[1L]]$outcome, "held_back")
-  expect_match(held$packages[[1L]]$reason, "dcSkipped")
-  expect_identical(.recovery_run_fixture(sb$library, "dcWant"), "1.0.0")
-
   # A stale preview may omit a dependency present in the actual package.
-  stale_update <- function() {
+  stale_update <- function(...) {
     index <- .update_index
     testthat::local_mocked_bindings(.update_index = function(repos, type) {
       db <- index(repos, type)
       db["dcWant", "Imports"] <- NA_character_
       db
     })
-    update("locked", "dcSkipped")
+    update(...)
   }
-  staged <- stale_update()
-  expect_gt(staged$attempts, 0L)
-  expect_identical(staged$packages[[1L]]$outcome, "held_back")
-  expect_match(staged$packages[[1L]]$reason, "dcSkipped")
-  expect_identical(.recovery_run_fixture(sb$library, "dcWant"), "1.0.0")
+  for (rules in list(list(version = "locked", skip = "dcSkipped"),
+                     list(limits = c(dcSkipped = "minor")))) {
+    held <- do.call(update, rules)
+    expect_identical(held$attempts, 0L)
+    expect_identical(held$packages[[1L]]$outcome, "held_back")
+    expect_match(held$packages[[1L]]$reason, "dcSkipped")
+    expect_identical(.recovery_run_fixture(sb$library, "dcWant"), "1.0.0")
+
+    staged <- do.call(stale_update, rules)
+    expect_gt(staged$attempts, 0L)
+    expect_identical(staged$packages[[1L]]$outcome, "held_back")
+    expect_match(staged$packages[[1L]]$reason, "dcSkipped")
+    expect_identical(.recovery_run_fixture(sb$library, "dcWant"), "1.0.0")
+  }
 
   allowed <- update("2.0.0", "dcSkipped")
   expect_identical(allowed$packages[[1L]]$outcome, "updated")
