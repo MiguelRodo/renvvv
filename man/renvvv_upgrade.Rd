@@ -9,7 +9,12 @@ renv3_upgrade(
   project = getwd(),
   version = "stable",
   repos = NULL,
-  details = TRUE
+  details = TRUE,
+  policy = NULL,
+  skip = NULL,
+  limit = NULL,
+  limits = NULL,
+  pins = NULL
 )
 }
 \arguments{
@@ -22,6 +27,24 @@ Only an explicit version requests a downgrade.}
 \item{repos}{Named package repository URLs. Defaults to the session repositories.}
 
 \item{details}{Return the upgrade result instead of \code{TRUE}.}
+
+\item{policy}{Optional named list of one-off rules. Map operation and
+profile names to rule lists in \code{operations} and \code{profiles}, respectively.}
+
+\item{skip}{Packages protected from changes even as dependencies.}
+
+\item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
+Defaults to minor except for updates and explicit renv upgrades (major).}
+
+\item{limits}{Package-specific caps as a named character vector or list.}
+
+\item{pins}{Named list of package identity constraints. Combine
+\code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
+\code{sha256} (64 hex) and \code{source} (named renv source fields such as
+\code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
+Each field except \code{exact} accepts \code{"locked"} for the original lockfile
+value or an explicit replacement. The preview preserves \code{"locked"}
+until the operation checks the original lock.}
 }
 \value{
 Invisibly, the operation, status, previous lock version, installed
@@ -32,4 +55,9 @@ Changes the selected profile's project library and renv lock record and
 refreshes the activation script. The previous files and installation are
 restored if verification fails. A bare project gets a lock with only renv.
 Restart R to use the new version. This does not update a provisioning engine.
+}
+\details{
+A skip or identity pin for renv protects it from upgrade. Explicit movement
+limits apply to the requested release or resolved stable or main version,
+relative to the original lock or, without a pin, the installed project copy.
 }

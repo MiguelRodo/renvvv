@@ -68,7 +68,7 @@ example helpers loaded dynamically. Project exclusions still apply.}
 profile names to rule lists in \code{operations} and \code{profiles}, respectively.}
 
 \item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
-Defaults to minor except for updates (major).}
+Defaults to minor except for updates and explicit renv upgrades (major).}
 
 \item{limits}{Package-specific caps as a named character vector or list.}
 

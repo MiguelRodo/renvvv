@@ -106,7 +106,8 @@ Recovery attempt strategies include \code{batch}, \code{partition}, \code{bisect
 \code{native_fallback}, \code{relaxed} and \code{project_pak}.
 \item \code{phases} is present for \code{restore_and_update}, with full \code{restore} and
 \code{update} results. The top-level \code{packages} and \code{status} reflect the
-final update targets. The top-level log and counts cover both phases.
+combined targets. An omitted or skipped update keeps the restore result.
+The top-level log and counts cover both phases.
 \item With \code{details = TRUE}, an explicitly supplied \code{project} selects its
 renv library unless the caller also supplies \code{library}. A restore's
 fallback inherits this target unless given a separate project or library.

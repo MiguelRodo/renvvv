@@ -23,7 +23,7 @@ renv3_policy(
 \item{project}{Existing project directory. Reading a file requires jsonlite.}
 
 \item{operation}{One of \code{restore}, \code{populate}, \code{setup}, \code{update}, \code{install},
-\code{init} or \code{snapshot}. Use e.g. \code{c("setup", "update")} for a setup phase.}
+\code{init}, \code{upgrade} or \code{snapshot}. Use e.g. \code{c("setup", "update")} for a setup phase.}
 
 \item{profile}{Explicit renv profile. Defaults to \code{RENV_PROFILE}, then
 the saved project profile. Use \code{default} for the unnamed profile.}
@@ -39,7 +39,7 @@ initially all. Use \code{character(0)} (JSON \verb{[]}) to select none.}
 \item{skip}{Packages protected from changes even as dependencies.}
 
 \item{limit}{Movement cap, one of \code{exact}, \code{patch}, \code{minor} or \code{major}.
-Defaults to minor except for updates (major).}
+Defaults to minor except for updates and explicit renv upgrades (major).}
 
 \item{pins}{Named list of package identity constraints. Combine
 \code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
