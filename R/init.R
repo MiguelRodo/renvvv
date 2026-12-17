@@ -8,7 +8,9 @@
 #'
 #' If the project has neither a lockfile nor `renv/activate.R`, it is set up
 #' with `renv::init(bare = TRUE)`. A new library receives a copy of the
-#' loaded renv. If a working project renv is already installed, initialisation
+#' loaded renv. If policy skips renv and the project copy is missing, bare
+#' initialisation stops before writing startup files.
+#' If a working project renv is already installed, initialisation
 #' preserves it and configures activation for that version. Initialisation
 #' stops if the existing installation cannot be verified. An existing project, including
 #' its lockfile and renv version, is used as it is. The current session's
@@ -371,7 +373,13 @@ renvvv_init <- renv3_init
   if ("load" %in% names(formals(renv::init))) args$load <- FALSE
   library <- renv::paths$library(project = project)
   path <- file.path(library, "renv")
-  if (.recovery_absent(path)) return(do.call(renv::init, args))
+  if (.recovery_absent(path)) {
+    if ("renv" %in% getOption("renvvv.package.policy")$skip) {
+      stop("Bare initialisation requires project renv, but package policy prohibits installing it.",
+           call. = FALSE)
+    }
+    return(do.call(renv::init, args))
+  }
 
   # Bare init copies the running renv, even over a working project installation.
   # Redirect that copy and point the generated bootstrap at the original pin.

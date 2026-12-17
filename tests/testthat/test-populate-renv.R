@@ -340,3 +340,42 @@ test_that("a hard skip allows a working project renv but prevents copying a matc
   .pin_copy(sb$library, lock$Packages$renv)
   expect_identical(check()$action, "present")
 })
+
+test_that("bare initialisation respects a skipped project renv before writing startup files", {
+  skip_if_not_installed("callr")
+  root <- getNamespaceInfo(asNamespace("renvvv"), "path")
+  sb <- .recovery_sandbox()
+  result <- callr::r(function(root, project, repo) {
+    Sys.unsetenv(c("RENV_PROJECT", "RENV_PROFILE", "RENV_PATHS_LIBRARY", "RENV_PATHS_LIBRARY_ROOT",
+                   "RENV_PATHS_LOCKFILE", "RENV_PATHS_RENV"))
+    if (length(list.files(file.path(root, "R"), pattern = "[.]R$"))) {
+      pkgload::load_all(root, quiet = TRUE, helpers = FALSE)
+    } else {
+      loadNamespace("renvvv", lib.loc = dirname(root))
+    }
+    options(repos = c(CRAN = repo), renv.config.pak.enabled = FALSE)
+    library <- renv::paths$library(project = project)
+    stopifnot(startsWith(library, paste0(project, "/")))
+    setup <- function() renvvv::renv3_setup(project, skip = "renv", snapshot = FALSE)
+    calls <- list(setup, function() renvvv::renv3_populate(project, skip = "renv"),
+                  function() renvvv::renv3_init(project, packages = character(), skip = "renv"))
+    errors <- vapply(calls, function(run) {
+      error <- tryCatch(run(), error = conditionMessage)
+      stopifnot(!length(list.files(project, all.files = TRUE, no.. = TRUE)))
+      error
+    }, "")
+
+    dir.create(library, recursive = TRUE)
+    stopifnot(file.copy(find.package("renv"), library, recursive = TRUE))
+    desc <- file.path(library, "renv/DESCRIPTION")
+    cat("X-Fixture: preserve the project copy\n", file = desc, append = TRUE)
+    before <- tools::md5sum(desc)
+    run <- setup()
+    list(errors = errors, status = run$status, unchanged = identical(before, tools::md5sum(desc)),
+         activated = file.exists(file.path(project, "renv/activate.R")))
+  }, list(root, sb$project, .empty_repo()), wd = sb$root, user_profile = FALSE)
+  expect_match(result$errors, "policy prohibits installing")
+  expect_identical(result$status, "complete")
+  expect_true(result$unchanged)
+  expect_true(result$activated)
+})
