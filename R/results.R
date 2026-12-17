@@ -298,6 +298,8 @@ NULL
 .provision_request <- function(reference) {
   record <- list()
   if (is.na(reference)) return(.provision_identity(record))
+  local <- .install_local_record(reference)
+  if (!is.null(local)) return(.provision_identity(local))
   spec <- sub("^github::|^https?://(www\\.)?github\\.com/", "", reference)
   if (grepl("^[[:alnum:]_.-]+/[[:alnum:]_.-]+(@[^/]+)?$", spec)) {
     repo <- strsplit(sub("@.*$", "", spec), "/", fixed = TRUE)[[1L]]

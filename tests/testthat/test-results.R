@@ -21,6 +21,31 @@
   path
 }
 
+test_that("install results distinguish caller-local sources from GitHub references", {
+  root <- .result_tempdir()
+  old <- setwd(root)
+  on.exit({
+    setwd(old)
+    unlink(root, recursive = TRUE)
+  })
+  dir.create("owner/demo", recursive = TRUE)
+  dir.create("demo")
+  writeLines(c("Package: demo", "Version: 1.2.3"), "demo/DESCRIPTION")
+  archive <- "owner/demo_1.2.3.tar.gz"
+  utils::tar(archive, "demo", compression = "gzip", tar = "internal")
+  for (path in c("./demo", normalizePath("demo", winslash = "/"), archive)) {
+    expect_identical(.extract_pkg_name(path), "demo")
+    expect_identical(.provision_request(path)$source, paste("local", path))
+    expect_identical(.provision_request(path)$version, "1.2.3")
+  }
+  expect_identical(.provision_request("local::owner/demo")$source, "local owner/demo")
+  expect_identical(.provision_request("owner/demo")$source, "github owner/demo")
+  sha <- strrep("a", 40L)
+  github <- .provision_request(paste0("github::owner/demo@", sha))
+  expect_identical(github$source, "github owner/demo")
+  expect_identical(github$commit, sha)
+})
+
 test_that("install records each attempt but verifies only the target library", {
   skip_if_not_installed("testthat", "3.1.7")
   target <- .result_tempdir()
