@@ -188,14 +188,26 @@
 # an operation after the worker has started modifying the target.
 .backend_delegate <- function(operation, backend, env) {
   auto_restore <- backend == "auto" && operation == "restore"
+  population <- operation == "restore" && isTRUE(env$pak_population)
+  init_misses <- operation == "install" && isTRUE(env$init_misses)
+  project_settings <- operation %in% c("restore", "update", "restore_and_update") || init_misses
   native_policy <- (!is.null(env$binary_policy) || isTRUE(env$configured_exact)) &&
-    !isTRUE(env$pak_exact)
+    !isTRUE(env$pak_exact) && !population
   # Cache-first operations can finish locally before a worker would be available.
-  if (backend == "auto" && isTRUE(env$prefer_cache)) return(NULL)
-  if (backend == "native" || isTRUE(getOption("renvvv.provision.keep_repos")) ||
-      (backend == "auto" && (native_policy || .backend_opted_out() ||
-                             identical(.backend_opt_in(), FALSE))) ||
-      (is.null(.backend_pak_problem(renv_only = TRUE)) && is.null(.backend_pak_problem()))) {
+  if (backend == "auto" && isTRUE(env$prefer_cache) && !init_misses) return(NULL)
+  discovery <- population || init_misses
+  if (backend == "native" || (backend == "auto" && native_policy)) return(NULL)
+  reason <- if (isTRUE(getOption("renvvv.provision.keep_repos"))) {
+    "the session controls repositories"
+  } else if (backend == "auto" && .backend_opted_out()) {
+    "pak is disabled"
+  } else if (backend == "auto" && identical(.backend_opt_in(), FALSE)) {
+    "automatic provisioning is disabled"
+  } else if (is.null(.backend_pak_problem(renv_only = TRUE)) && is.null(.backend_pak_problem())) {
+    "the session already supports cache-aware pak"
+  }
+  if (!is.null(reason)) {
+    if (discovery && backend == "auto") .strategy("Skipping isolated renv because ", reason, ".")
     return(NULL)
   }
   explicit <- backend == "pak"
@@ -210,6 +222,8 @@
   if (.cache_site_policy()) return(give_up("the worker cannot preserve site cache ownership or permissions"))
   fun <- get(paste0("renvvv_", operation))
   args <- mget(setdiff(names(formals(fun)), "..."), envir = env)
+  if (population) args$args_restore$lockfile <- NULL
+  if (init_misses) args$prefer_cache <- FALSE
   routes <- grep("^args_", names(args), value = TRUE)
   target <- function(field) {
     values <- unique(unlist(lapply(args[routes], `[[`, field)))
@@ -237,10 +251,18 @@
     return(give_up("the operation must preserve the caller's repository or package type settings"))
   }
   if (identical(getOption("renv.consent"), FALSE)) stop("renv consent has been withdrawn")
+  if (init_misses) {
+    if (any(dir.exists(file.path(.project_renv_root(project), c("cellar", "local")))) ||
+        any(file.exists(file.path(project, args$packages))) ||
+        any(args$packages %in% c("pak", "renv"))) {
+      return(give_up("the request includes local packages or provisioning tools"))
+    }
+    args$repos <- getOption("repos")
+  }
   if (!explicit && operation != "install") {
     path <- renv::paths$lockfile(project = project)
-    if (!file.exists(path)) return(give_up("no project lockfile is available to the worker"))
-    if (!startsWith(normalizePath(path, winslash = "/"),
+    if (!population && !file.exists(path)) return(give_up("no project lockfile is available to the worker"))
+    if (!startsWith(normalizePath(path, winslash = "/", mustWork = FALSE),
                     paste0(normalizePath(project, winslash = "/"), "/"))) {
       return(give_up("the lockfile is outside the project"))
     }
@@ -249,7 +271,10 @@
     return(give_up("the project uses external libraries"))
   }
   if (!explicit && operation %in% c("restore", "prewarm", "restore_and_update")) {
-    local <- tryCatch(.provision_check_sources(renv::lockfile_read(path)), error = identity)
+    local <- tryCatch(
+      .provision_check_sources(if (population) env$lock else renv::lockfile_read(path)),
+      error = identity
+    )
     if (inherits(local, "error")) {
       return(give_up(conditionMessage(local), "the worker could not verify lockfile sources"))
     }
@@ -261,11 +286,10 @@
   if (!explicit && (!.recovery_cache_enabled(project) || .recovery_copy_cache(library))) {
     return(give_up("the operation must preserve the caller's cache settings"))
   }
-  if (operation %in% c("restore", "update", "restore_and_update") &&
-      Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
+  if (project_settings && Sys.getenv("RENV_PATHS_RENV", "renv") != "renv") {
     return(give_up("the worker uses the default renv directory"))
   }
-  if (!explicit && operation %in% c("restore", "update")) {
+  if (!explicit && (operation %in% c("restore", "update") || init_misses)) {
     target_path <- .provision_library(library)
     if (target_path %in% .libPaths()) {
       if (!.provision_active_library(normalizePath(project, winslash = "/"), target_path)) {
@@ -283,21 +307,24 @@
       return(give_up("the worker requires a matching project renv pin"))
     }
   }
-  if (!explicit && isTRUE(env$pak_exact)) {
+  if (!explicit && (isTRUE(env$pak_exact) || population)) {
     # Probe local candidates only, before a bootstrap can touch the network.
-    plan <- .policy_plan(env$lock, library, "exact", FALSE, args$skip, dir = NULL)
+    policy <- if (population) "exact_or_newer" else "exact"
+    plan <- .policy_plan(env$lock, library, policy, FALSE, args$skip, dir = NULL)
     if (!length(.recovery_pak_sources(plan))) {
       return(give_up("no remaining repository packages need pak"))
     }
   }
   scratch <- tempfile("renvvv-tools-")
   on.exit(unlink(scratch, recursive = TRUE), add = TRUE)
+  if (discovery) .strategy("Checking the isolated cache-aware pak worker for repository requests.")
   engine <- .backend_engine(scratch)
   if (is.null(engine$library) || !identical(engine$backend, "pak")) {
     reason <- engine$reason
     if (is.null(reason)) reason <- "the provisioner did not select a verified pak backend"
     return(give_up(reason, .strategy_reason(reason)))
   }
+  if (population) engine$population <- env$lock
   if (!explicit) engine$fallback_native <- TRUE
   engine$ppm_enabled <- providers$ppm
   if (interactive() && is.null(getOption("renv.consent")) &&
@@ -307,7 +334,7 @@
   args[c("backend", "use_pak", "prompt", "biocmanager_install", "lockfile", "project")] <- NULL
   # The caller already resolved the lock and library for this profile. An
   # empty profile selects the root even when a different profile is saved.
-  if (operation %in% c("restore", "update", "restore_and_update")) {
+  if (project_settings) {
     args$profile <- Sys.getenv("RENV_PROFILE")
   }
   previous <- options(renvvv.strategy.started = TRUE)

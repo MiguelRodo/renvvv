@@ -371,7 +371,10 @@ renv3_restore <- function(github = TRUE,
     if (is.null(binary_policy)) .strategy_package_type(),
     " Preserve the lockfile.", lock = lock
   )
-  # Only the project's own lock can run in the isolated worker. The
+  # Population builds an in-memory lock including discovered dependencies.
+  pak_population <- identical(binary_policy, "exact_or_newer") &&
+    !is.null(attr(lock, "renvvv.population", exact = TRUE))
+  # Exact restores still require the project's own lock for delegation. The
   # project pak pin itself is restored by native renv, never by the tool.
   pak_exact <- (first || identical(binary_policy, "exact") || configured_exact) &&
     is.null(args_restore$lockfile) &&
@@ -392,6 +395,9 @@ renv3_restore <- function(github = TRUE,
     } else if (.recovery_copy_cache(args_restore$library)) {
       "renv cache links are disabled"
     }
+  }
+  if (pak_population && !is.null(native_reason)) {
+    .strategy("Skipping isolated renv because ", native_reason, ".")
   }
   if (!is.null(backend) && is.null(native_reason)) {
     delegated <- .backend_delegate("restore", backend, environment())
@@ -461,7 +467,7 @@ renv3_restore <- function(github = TRUE,
       if (!isTRUE(github)) {
         skip <- union(skip, names(Filter(.policy_git, lock$Packages)))
       }
-      if (!(first || pak_exact) || !is.null(getOption("renvvv.provider.type")) ||
+      if (!(first || pak_exact || pak_population) || !is.null(getOption("renvvv.provider.type")) ||
           !is.null(.recovery_blocker(lock, "exact"))) {
         selection <- .policy_backend(selection)
       }

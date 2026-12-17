@@ -144,7 +144,9 @@ renv3_install <- function(packages,
     if (!is.null(native_reason) && !identical(getOption("renvvv.provider.type"), "source"))
       " Bypass the installed-package cache during native rebuilds.",
     if (isTRUE(args_install$lock)) " Allow renv to update the lockfile." else " No snapshot requested.")
-  if (!is.null(backend) && is.null(native_reason)) {
+  discovery <- isTRUE(attr(packages, "init_constraints")$discovery) &&
+    identical(backend, "auto") && isTRUE(prefer_cache) && is.null(native_reason)
+  if (!discovery && !is.null(backend) && is.null(native_reason)) {
     delegated <- .backend_delegate("install", backend, environment())
     if (!is.null(delegated)) return(invisible(delegated))
   }
@@ -157,7 +159,7 @@ renv3_install <- function(packages,
   selection <- if (!is.null(native_reason)) {
     requested <- if (!is.null(backend)) backend else if (isTRUE(use_pak)) "pak" else "renv"
     list(requested = requested, selected = "native", reason = native_reason)
-  } else if (!is.null(backend)) {
+  } else if (!is.null(backend) && !discovery) {
     .backend_select(backend, vapply(packages, .extract_pkg_name, character(1)))
   }
 
@@ -181,6 +183,30 @@ renv3_install <- function(packages,
     if (length(packages)) .strategy("Trying the remaining requests after checking the cache.")
   }
 
+  init_misses <- discovery && length(packages) > 0L
+  if (init_misses) {
+    delegated <- .backend_delegate("install", backend, environment())
+    if (!is.null(delegated)) {
+      .check_cache_final(requested, args_install$library, report, cached)
+      if (!is.list(delegated) || (!length(cached) && !length(report$events))) {
+        return(invisible(delegated))
+      }
+      # Retain the caller's before-state and cache events for mixed batches.
+      for (event in delegated$attempt_log) {
+        event$id <- paste0("install:", length(report$events) + 1L)
+        report$events[[length(report$events) + 1L]] <- event
+      }
+      result <- .backend_record(.provision_result(report), list(
+        requested = backend, selected = delegated$selected_backend, reason = delegated$backend_reason
+      ))
+      result$versions <- delegated$versions
+      result$provisioner <- delegated$provisioner
+      return(invisible(result))
+    }
+  } else if (discovery) {
+    .strategy("Skipping isolated renv because the cache satisfied all requests.")
+  }
+  if (discovery) selection <- .backend_select(backend)
   if (length(packages) == 0L) {
     if (isTRUE(prefer_cache)) {
       .check_cache_final(requested, library = args_install$library, report = report,

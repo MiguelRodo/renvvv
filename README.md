@@ -489,11 +489,17 @@ before installing a temporary tool from the r-lib stable feed. CI or explicit
 provisioning permission allows this without a prompt. Project pins stay intact.
 Explicit `backend = NULL` or an explicit `use_pak` preserves legacy behaviour.
 
-Automatic cache-first installs, including initialisation without a lock,
-stay in the current R session. They can use a warm cache without fetching
-a worker. The selected project's cache settings apply even when R starts
-in another project. Disabling the cache or requesting private copies also
-keeps automatic installs in the current session.
+Setup, population and relaxed restore check installed packages and the
+cache before starting an isolated worker. This also applies to discovery
+without a lockfile. Eligible repository requests go to cache-aware pak
+before native binary discovery. Native renv handles Git pins, selected
+archives and recovery. Discovery plans stay in memory and population
+never snapshots. Check the strategy messages for the worker decision and
+`effective_backends` for the installers used.
+
+Explicit repository and package type settings, a disabled cache or a
+request for private copies keep automatic discovery in the current session.
+Standalone `renv3_install(prefer_cache = TRUE)` also stays in the session.
 
 ### Select a repository or build from source
 
