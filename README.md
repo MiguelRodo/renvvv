@@ -99,7 +99,9 @@ packageVersion("renvvv")
 find.package("renvvv")
 ```
 
-This leaves `renv.lock` unchanged. If renvvv is part of the analysis,
+With renv's default settings this leaves `renv.lock` unchanged.
+If you have enabled `renv.config.auto.snapshot`, interactive renv sessions
+can still snapshot automatically. Check the diff. If renvvv is part of the analysis,
 declare it in the project and review a separate `renv::snapshot()` when
 you are ready to record the change.
 

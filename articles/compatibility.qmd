@@ -99,8 +99,8 @@ library.
 
 ## Cache-aware pak
 
-Cache-aware pak needs pak 0.11.2 or later and
-a version of renv containing [rstudio/renv#2518](https://github.com/rstudio/renv/pull/2518).
+In the current R session, renvvv accepts pak 0.11.2 or later. The isolated
+worker checks for exactly pak 0.11.2. Both paths require renv with [rstudio/renv#2518](https://github.com/rstudio/renv/pull/2518).
 Released renv through 1.3.1 lacks that cache integration. The experimental
 combination below was tested on Linux R 4.6.2 with pak 0.11.2.
 See the [container verification](https://github.com/MiguelRodo/DevContainerFeatures/pull/325) for this revision.

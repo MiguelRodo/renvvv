@@ -70,12 +70,22 @@ provisioning engine. This requires an installed copy of `renvvv` and the
 optional packages `callr` and `fs` (`jsonlite` is needed to resolve and
 download upstream renv).
 
+If you have saved project or profile rules in `renvvv.json`, use
+`renvvv::renv3_restore(details = TRUE)` or the corresponding high-level
+operation. These wrappers resolve rules before delegation. In 0.17.0,
+[direct worker calls can miss saved rules](https://github.com/MiguelRodo/renvvv/issues/208),
+including packages you asked to skip. Use the direct examples below only
+for projects without those rules.
+
 ```r
 engine <- renvvv::renv3_provisioner("~/.cache/renvvv/tools")
-renvvv::renv3_provision(
+attempt <- renvvv::renv3_provision(
   engine, "restore", project = "/work/project",
-  library = "/work/project-library", cache = "/work/renv-cache"
+  library = "/work/project-library", cache = "/work/renv-cache",
+  details = TRUE
 )
+attempt$result$packages
+stopifnot(identical(attempt$result$status, "complete"))
 ```
 
 Use `"install"` (with `packages = ...`), `"update"`, or
@@ -130,8 +140,9 @@ engine <- renvvv::renv3_provisioner(
 # Explicitly request native renv for this call
 attempt <- renvvv::renv3_provision(
   engine, "restore", project = "/work/project",
-  library = "/work/project-library", backend = "native"
+  library = "/work/project-library", backend = "native", details = TRUE
 )
+stopifnot(identical(attempt$result$status, "complete"))
 attempt$engine[c("version", "source", "commit", "requested_backend",
                  "attempt_backend", "backend", "pak_version", "fallback_reason")]
 ```

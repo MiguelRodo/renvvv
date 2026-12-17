@@ -124,7 +124,9 @@ packageVersion("renvvv")
 find.package("renvvv")
 ```
 
-This leaves `renv.lock` unchanged. If renvvv is part of the analysis,
+With renv's default settings this leaves `renv.lock` unchanged.
+If you have enabled `renv.config.auto.snapshot`, interactive renv sessions
+can still snapshot automatically. Check the diff. If renvvv is part of the analysis,
 declare it in the project and review a separate `renv::snapshot()` when
 you are ready to record the change.
 
@@ -158,13 +160,14 @@ Add `--json` to get the report as a single JSON object.
 ### R
 
 ```r
-result <- renvvv::renv3_setup(snapshot = FALSE)
+project <- getwd()  # Or set this to the full path to the project
+result <- renvvv::renv3_setup(project = project, snapshot = FALSE)
 result$status
 result$phases$verify$unresolved
 ```
 
-If you installed renvvv outside the project, you can also pass a path
-such as `project = "path/to/analysis"` from that R session.
+If you run R outside the project, set `project` to the intended directory
+before the first call. Keep using that same path in the following steps.
 
 ::::
 
@@ -172,15 +175,15 @@ If a package failed to compile, look for the first compiler error and
 check for missing system libraries. If renv could not parse a script,
 fix its syntax so discovery can finish. Rerun the same command to retry.
 For a package loaded dynamically, try `renv3 setup --no-snapshot --extra knitr`
-or `renvvv::renv3_setup(snapshot = FALSE, extra = "knitr")`.
+or `renvvv::renv3_setup(project = project, snapshot = FALSE, extra = "knitr")`.
 
 ## Record the verified dependencies
 
 When you want to create or update `renv.lock`, run `renv3 setup` in the
-terminal or use the following R code.
+terminal or reuse the `project` path from the first R call.
 
 ```r
-result <- renvvv::renv3_setup()
+result <- renvvv::renv3_setup(project = project)
 result$phases$snapshot
 result$phases$verify$unresolved
 ```
@@ -230,7 +233,8 @@ for return values and options.
 
 Native renv restoration works without pak. For the isolated worker,
 install `callr`, `fs` and `jsonlite`. The cache-aware pak backend uses
-a verified upstream renv and the tested pak 0.11.2. Check the reported
+a verified upstream renv. The isolated pak worker requires exactly
+pak 0.11.2. In-session use accepts pak 0.11.2 or later. Check the reported
 backend because repositories can supply a different pak version.
 
 For the CLI, install these tools outside the project in a library visible
