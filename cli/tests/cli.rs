@@ -407,6 +407,89 @@ fn discovery_commands_use_verified_pak_engine() {
 }
 
 #[test]
+fn provisioning_commands_let_r_select_the_verified_worker() {
+    let Some(engine) = env::var_os("RENVVV_TEST_PAK_ENGINE").filter(|p| !p.is_empty()) else {
+        eprintln!("Skipping worker comparison without RENVVV_TEST_PAK_ENGINE");
+        return;
+    };
+    for args in [
+        &["install", "cliFixture"][..],
+        &["update"],
+        &["restore", "--update"],
+        &["prewarm"],
+    ] {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        restore_fixture(root, &[]);
+        let lock = root.join("project/renv.lock");
+        let bytes = fs::read(&lock).unwrap();
+        let target = root.join("target");
+        let mut cmd = project(MAIN, root);
+        cmd.env_remove("RENV_CONFIG_PAK_ENABLED")
+            .env_remove("RENV_CONFIG_REPOS_OVERRIDE")
+            .env("RENVVV_PROVISION_RENV", "true")
+            .env("RENVVV_TOOL_DIR", &engine)
+            .args(args);
+        if args[0] != "prewarm" {
+            cmd.arg("--library").arg(&target);
+        }
+        let result = json(&mut cmd, "complete");
+        assert_eq!(result["provisioner"]["backend"], "pak", "{args:?} {result}");
+        assert!(
+            result["effective_backends"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("pak")),
+            "{args:?} {result}"
+        );
+        if args[0] == "prewarm" {
+            assert_eq!(result["packages"][0]["state"], "exact");
+            assert!(!root.join("project/renv/library").exists());
+            let cache = json(
+                project(MAIN, root).args(["cache", "list", "cliFixture"]),
+                "complete",
+            );
+            assert_eq!(cache["entries"][0]["version"], "1.2.3");
+        } else {
+            verify_fixture(root, &target);
+        }
+        assert_eq!(fs::read(lock).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn provisioning_commands_keep_opt_outs_and_repository_controls_native() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    restore_fixture(root, &[]);
+    let lock = root.join("project/renv.lock");
+    let bytes = fs::read(&lock).unwrap();
+    let prewarm = json(
+        project(MAIN, root)
+            .env_remove("RENV_CONFIG_REPOS_OVERRIDE")
+            .env("RENVVV_PROVISION_RENV", "true")
+            .arg("prewarm"),
+        "complete",
+    );
+    assert!(prewarm["provisioner"].is_null());
+    assert_eq!(prewarm["effective_backends"], json!(["renv"]));
+    assert_eq!(prewarm["packages"][0]["state"], "exact");
+    assert!(!root.join("project/renv/library").exists());
+    let install = json(
+        project(MAIN, root)
+            .env_remove("RENV_CONFIG_PAK_ENABLED")
+            .env("RENVVV_PROVISION_RENV", "true")
+            .args(["install", "cliExact", "--library", "native", "--repo"])
+            .arg(format!("CRAN={}", fixture_repo(root))),
+        "complete",
+    );
+    assert!(install["provisioner"].is_null());
+    assert_eq!(install["effective_backends"], json!(["renv"]));
+    assert_eq!(install["packages"][0]["after"]["version"], "1.2.3");
+    assert_eq!(fs::read(lock).unwrap(), bytes);
+}
+
+#[test]
 fn locked_restores_use_verified_pak_engine() {
     let Some(engine) = env::var_os("RENVVV_TEST_PAK_ENGINE").filter(|p| !p.is_empty()) else {
         eprintln!("Skipping pak restore without RENVVV_TEST_PAK_ENGINE");
@@ -678,6 +761,7 @@ fn update_check_reads_candidates_without_upgrading() {
         "complete",
     );
     assert_eq!(result["preview"], true);
+    assert!(result["provisioner"].is_null());
     assert_eq!(result["attempts"], 0);
     assert_eq!(result["packages"][0]["candidate"], "2.3.4");
     assert_eq!(result["packages"][0]["outcome"], "would_update");

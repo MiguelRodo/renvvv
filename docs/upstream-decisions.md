@@ -115,6 +115,11 @@ an upstream pin.
   reproduce them. Reassess worker provisioning when supported releases handle
   cache reuse and the caller's repository, authentication and cache rules.
   Check cold acquisition, an offline repeat and opt-outs in the backend tests.
+  In [#191](https://github.com/MiguelRodo/renvvv/issues/191) the installed
+  0.16.0 CLI forced native prewarming where R used the verified pak worker.
+  Let the R selector decide for install, update, combined restore and update,
+  and prewarm. Expose private tools during worker launch only so native
+  recovery cannot count them as project dependencies.
 - [Project renv](../R/populate-renv.R), [upgrade](../R/upgrade.R) and
   [setup](../R/setup.R) separate the activation version from the installer.
   An available tool namespace cannot prove that a project can load its own
