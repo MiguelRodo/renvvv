@@ -135,7 +135,8 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
           renvvv.cli.progress = if (!isTRUE(req$quiet)) file.path(dirname(paths[[1L]]), "progress"))
   locked <- req$operation %in% c("restore", "restore_exact")
   setup <- req$operation == "setup"
-  if (!locked && !setup) options(renvvv.provision_renv = FALSE)
+  worker <- locked || setup || req$operation %in% c("populate", "restore_relaxed")
+  if (!worker) options(renvvv.provision_renv = FALSE)
   repos <- unlist(req$repos)
   if (!is.null(repos)) {
     Sys.unsetenv("RENV_CONFIG_REPOS_OVERRIDE")
@@ -203,7 +204,7 @@ request <- jsonlite::read_json(paths[[1L]], simplifyVector = TRUE)
   }
   # The isolated restore worker needs the installed copy of renvvv. Other
   # operations, including snapshots, inspect only the ambient libraries.
-  if (!locked && !setup) .libPaths(ambient)
+  if (!worker) .libPaths(ambient)
   library <- req$library
   target <- list(project = project, library = library)
   if (setup || req$operation %in% c("restore_relaxed", "populate")) {

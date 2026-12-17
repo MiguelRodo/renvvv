@@ -182,6 +182,10 @@
 .backend_session_reason <- function(prefer_binaries) {
   if (!is.null(getOption("renv.download.headers")) || !is.null(getOption("renv.download.override"))) {
     "download hooks require native renv in this session"
+  } else if (nzchar(Sys.getenv("RENV_CACHE_VERSION"))) {
+    "the session selects the renv cache version"
+  } else if (any(nzchar(Sys.getenv(c("RENV_PATHS_CELLAR", "RENV_PATHS_LOCAL"))))) {
+    "the session supplies local package archives"
   } else if (isTRUE(prefer_binaries) &&
              (!is.null(getOption("renvvv.providers")) || length(.provider_urls()))) {
     "custom providers require native renv in this session"
@@ -272,8 +276,8 @@
   if (!explicit && (operation != "install" || init_misses)) {
     path <- renv::paths$lockfile(project = project)
     if (!discovery && !file.exists(path)) return(give_up("no project lockfile is available to the worker"))
-    if (!startsWith(normalizePath(path, winslash = "/", mustWork = FALSE),
-                    paste0(normalizePath(project, winslash = "/"), "/"))) {
+    if (!requireNamespace("fs", quietly = TRUE)) return(give_up("isolated provisioning requires 'fs'"))
+    if (!startsWith(.provision_path(path), paste0(.provision_path(project), "/"))) {
       return(give_up("the lockfile is outside the project"))
     }
   }
