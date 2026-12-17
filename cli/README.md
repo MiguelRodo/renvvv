@@ -267,6 +267,9 @@ creating files or testing a write. A missing directory might still be
 creatable. JSON includes these checks in `cache_access`.
 
 With a lockfile, status inspects the restore target even before it exists.
+In managed projects, `snapshot` and `setup` use required recommended
+packages from R's system library when absent from the project library.
+An explicit `snapshot --library` restricts lookup to the supplied paths.
 To compare a standalone snapshot with your ordinary R library instead,
 pass that library explicitly. Use `--library DIR` for an explicit target, repeatable in search order for
 status and snapshot. Use `--cache DIR` for a cache root. The development command

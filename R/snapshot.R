@@ -8,7 +8,8 @@
 #'
 #' @param project Existing project directory.
 #' @param library Existing libraries in search order. Defaults to the selected
-#'   renv library. Ordinary projects without renv setup use `.libPaths()`.
+#'   renv library, then R's system library for required recommended packages.
+#'   Explicit paths restrict the search. Ordinary projects use `.libPaths()`.
 #'   A lockfile alone does not initialise renv. A configured project with a
 #'   missing library requires an explicit library. The startup check recognises
 #'   standard activation calls and literal renv activation paths without running
@@ -49,6 +50,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     nzchar(Sys.getenv("RENV_PATHS_LIBRARY")) || !.recovery_absent(default) ||
     !.recovery_absent(dirname(renv::paths$settings(project = project))) ||
     .snapshot_activation(project)
+  use_system <- managed && is.null(library)
   if (is.null(library)) library <- if (managed) default else .libPaths()
   .unify_validate_strings(library, "Library")
   if (!length(library) || any(!dir.exists(library))) stop("Expected existing snapshot libraries.")
@@ -75,6 +77,12 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       requested <- c(requested, "renv")
     }
     requested <- setdiff(requested, c(names(base), ignored))
+    # "all" selects project packages only. Resolve their dependencies afterwards.
+    if (use_system) {
+      library <- result$libraries <- unique(c(library, .Library))
+      recommended <- setdiff(.snapshot_recommended(), names(.project_remotes(desc, profile)))
+      previous_lock <- if (file.exists(target)) renv::lockfile_read(target)
+    }
     dependencies <- list()
     if (type %in% c("explicit", "implicit", "packrat") && length(desc)) {
       dependencies$DESCRIPTION <- .project_description_deps(desc, profile, dev)
@@ -113,6 +121,14 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       location <- .snapshot_location(pkg, library, loaded, attached)
       result$locations[[pkg]] <- location
       if (is.null(snapshot$Packages[[pkg]])) next
+      if (use_system && identical(location$library, .Library) && !.Library %in% default) {
+        locked <- previous_lock$Packages[[pkg]]
+        if (!pkg %in% recommended || .policy_git(locked) || .policy_archive_pinned(locked) ||
+            (!is.null(locked) && !identical(locked$Source, "Repository"))) {
+          result$omitted[pkg] <- "System package cannot supply the requested source."
+          next
+        }
+      }
       deps <- tryCatch(.snapshot_dependencies(pkg, snapshot$Packages[[pkg]], library),
                        error = identity)
       if (inherits(deps, "error")) {
@@ -369,4 +385,8 @@ renvvv_snapshot <- renv3_snapshot
     stop("Invalid snapshot candidate.")
   }
   candidate$Packages
+}
+
+.snapshot_recommended <- function() {
+  rownames(utils::installed.packages(lib.loc = .Library, priority = "recommended"))
 }

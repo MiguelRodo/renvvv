@@ -62,6 +62,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   if (snapshot) baseline <- .setup_lock_state(path)
   if (!file.exists(path) && !is.null(library)) stop("Initialisation requires the default project library.")
   if (!is.null(upgrade)) .upgrade_check(project)
+  recommended <- if (snapshot && is.null(library)) .snapshot_recommended() else character()
   target <- .provision_target_args(list(project = project, library = library))
   library <- target$library <- .provision_library(target$library)
   .strategy_start("Setting up the project", project, library, path,
@@ -89,7 +90,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   original <- if (file.exists(path)) renv::lockfile_read(path)
   lock <- .restore_repositories(original)
   requirements <- .populate_requirements(project, lock, dev, resolve_remotes = !is.null(lock))
-  verify_opts <- options(renvvv.setup.verify = !update)
+  verify_opts <- options(renvvv.setup.verify = !update, renvvv.setup.recommended = recommended)
   on.exit(options(verify_opts), add = TRUE)
   if (!is.null(lock)) {
     # A locked runtime dependency on renv must be met by the project, never by the worker.
@@ -152,7 +153,8 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
     }
   }
   phases$verify <- .setup_verify(phases, library, requirements, evidence, snapshot,
-                                 snapshot && is.null(original) && dir.exists(file.path(library, "renv")))
+                                 snapshot && is.null(original) && dir.exists(file.path(library, "renv")),
+                                 recommended)
   if (snapshot) {
     sources <- if (!is.null(repos) && update) repos else .policy_repositories(lock)
     phases$snapshot <- .setup_snapshot(project, library, path, baseline, original, phases$verify, sources)
@@ -202,7 +204,7 @@ renvvv_setup <- renv3_setup
 }
 
 .setup_verify <- function(phases, library, requirements, evidence = NULL, snapshot = FALSE,
-                          include_renv = FALSE) {
+                          include_renv = FALSE, recommended = character()) {
   start <- proc.time()[["elapsed"]]
   rows <- list()
   failures <- c("failed", "failed_retained", "unverified", "missing", "dependency_blocked", "skipped_incompatible")
@@ -221,10 +223,16 @@ renvvv_setup <- renv3_setup
   packages <- union(names(rows), setdiff(deps$package, c("R", base)))
   if (include_renv || !is.null(phases$upgrade) || !is.null(pin)) packages <- union(packages, "renv")
   # A native install can bring in dependencies without a separate result row.
+  recommended <- intersect(recommended, base)
+  selected <- intersect(recommended, names(phases$populate$scan$selected))
+  packages <- union(packages, selected)
   if (snapshot && length(packages)) {
-    transitive <- .recovery_dependents_of(library, packages)
-    packages <- union(packages, setdiff(transitive, c(base, "renv")))
+    paths <- c(library, if (length(recommended)) .Library)
+    transitive <- .recovery_dependents_of(paths, packages)
+    packages <- union(packages, setdiff(transitive, c(setdiff(base, recommended), "renv")))
   }
+  system <- intersect(packages, recommended)
+  system <- system[.recovery_absent(file.path(library, system))]
   progress <- .strategy_timer()
   reusable <- character()
   if (!is.null(evidence$identity) && is.null(phases$update) &&
@@ -243,6 +251,7 @@ renvvv_setup <- renv3_setup
              " of ", length(packages), ", reused ", reused)
     pkg <- packages[[i]]
     row <- rows[[pkg]]
+    source <- if (pkg %in% system) .Library else library
     if (pkg == "renv" && identical(pin$action, "blocked")) {
       issues[[pkg]] <- pin$reason
     } else if (!is.null(row) && row$outcome %in% failures) {
@@ -252,7 +261,7 @@ renvvv_setup <- renv3_setup
       issues[[pkg]] <- "Could not verify the declared Git commit in the final library."
     } else if (pkg %in% reusable && identical(row$usability$loadability, "loadable")) {
       reused <- reused + 1L
-    } else if (!.recovery_usable(pkg, library, character(), probe, base)) {
+    } else if (!.recovery_usable(pkg, source, character(), probe, base)) {
       issues[[pkg]] <- "Missing or unusable in the final library."
     }
   }
@@ -263,7 +272,7 @@ renvvv_setup <- renv3_setup
   list(operation = "verify", status = if (!length(issues)) "complete" else if (length(verified)) "partial" else "failed",
        elapsed = proc.time()[["elapsed"]] - start, reused = reused,
        checked = length(packages), verified = length(verified),
-       packages_verified = I(as.character(verified)), unresolved = issues)
+       packages_verified = I(as.character(verified)), system = I(as.character(system)), unresolved = issues)
 }
 
 .setup_lock_state <- function(path) {
@@ -300,11 +309,12 @@ renvvv_setup <- renv3_setup
       return(result(if (length(verify$unresolved)) "partial" else "complete",
                     "No verified package records to snapshot. Lockfile unchanged."))
     }
+    source <- function(pkg) if (pkg %in% verify$system) .Library else library
     # Exact pins already contain the authoritative hash and source metadata.
     changed <- Filter(function(pkg) {
       old <- original$Packages[[pkg]]
       if (is.null(old)) return(TRUE)
-      installed <- .provision_installed(pkg, library)
+      installed <- .provision_installed(pkg, source(pkg))
       !identical(old$Version, installed$version) ||
         (.policy_git(old) && !identical(.provision_identity(old)$commit, installed$commit))
     }, packages)
@@ -313,14 +323,15 @@ renvvv_setup <- renv3_setup
     if (!length(changed)) return(result(status, "Verified records already current.", current = TRUE))
 
     # A file snapshot may rewrite activation files and omit unresolved pins.
-    take <- function(pkgs) renv::snapshot(project = project, library = library, lockfile = NULL,
+    paths <- c(library, if (length(verify$system)) .Library)
+    take <- function(pkgs) renv::snapshot(project = project, library = paths, lockfile = NULL,
                                           packages = pkgs, repos = repos, prompt = FALSE)
     fresh <- .snapshot_recover(take, changed)$snapshot
     if (is.null(fresh)) stop("Cannot read any installed snapshot records.")
     # An explicit package update can move a Git branch. Setup never repins it.
     safe <- Filter(function(pkg) {
       record <- fresh$Packages[[pkg]]
-      installed <- .provision_installed(pkg, library)
+      installed <- .provision_installed(pkg, source(pkg))
       old <- original$Packages[[pkg]]
       if (is.null(record) || is.null(installed) || !identical(record$Version, installed$version) ||
           .policy_git(old) || .policy_archive_pinned(old) || .policy_release_url(old)) return(FALSE)
@@ -333,7 +344,7 @@ renvvv_setup <- renv3_setup
     omitted <- setdiff(changed, safe)
     if (!length(safe)) return(result("partial", "Lockfile unchanged."))
     fresh$Packages <- fresh$Packages[safe]
-    fresh <- .snapshot_origins(fresh, library)
+    fresh <- .snapshot_origins(fresh, library, verify$system)
     candidate <- if (is.null(original)) fresh else original
     for (pkg in safe) {
       record <- fresh$Packages[[pkg]]
