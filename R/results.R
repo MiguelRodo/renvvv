@@ -699,6 +699,8 @@ NULL
                                        result$fidelity$bioconductor$locked)
   }
   if (is.null(fidelity)) fidelity <- .fidelity_label(result$fidelity$package_identity)
+  rules <- getOption("renvvv.package.policy")
+  if (!is.null(rules)) result$policy_sources <- rules$sources
   result$environment_status <- environment
   result$lockfile_fidelity <- fidelity
   result$policy_compliance <- if (failed) "violated" else "compliant"

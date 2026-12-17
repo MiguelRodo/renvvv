@@ -21,7 +21,7 @@ test_that("ordinary restore tries exact first and relaxes only unresolved versio
   on.exit(if (!is.na(previous)) Sys.setenv(RENVVV_RESTORE_POLICY = previous), add = TRUE)
   opts <- options(renvvv.restore_policy = NULL)
   on.exit(options(opts), add = TRUE)
-  result <- suppressWarnings(renv3_restore(args_restore = list(project = sb$project,
+  result <- suppressWarnings(renv3_restore(limits = c(catalogueDemo = "major"), args_restore = list(project = sb$project,
     lockfile = path, library = sb$library), details = TRUE))
   expect_identical(result$status, "complete")
   expect_identical(result$fidelity$r_version$status, "different")

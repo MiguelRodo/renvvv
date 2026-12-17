@@ -184,7 +184,7 @@ renvvv_policy <- renv3_policy
   for (key in intersect(names(x), c("packages", "exclude", "skip"))) {
     value <- x[[key]]
     if (!is.null(names(value)) || !(is.character(value) ||
-        (is.list(value) && all(vapply(value, .rule_string, TRUE))))) stop("Invalid package selection.")
+        (is.list(value) && all(vapply(value, .rule_string, TRUE))))) stop("Invalid package selection. Supply package names.")
     value <- as.character(value)
     check(value)
     x[[key]] <- value

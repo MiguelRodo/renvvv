@@ -167,7 +167,8 @@ renv3_update <- function(packages = NULL, exclude = NULL, skip = NULL,
   args_update <- .update_args(args_update)
   args_install <- .update_args(args_install)
   if (is.null(packages)) packages <- args_update[["packages"]]
-  exclude <- unique(c(exclude, args_update[["exclude"]], args_install[["exclude"]]))
+  # Preserve the low-level renv exclude contract for pass-through arguments.
+  skip <- unique(c(skip, args_update[["exclude"]], args_install[["exclude"]]))
   if (missing(backend) && missing(use_pak)) backend <- "auto"
   backend <- .backend_args(backend, use_pak, !missing(use_pak))
   .check_operation_controls("update", transactional, args_update = args_update,
@@ -223,6 +224,7 @@ renv3_update <- function(packages = NULL, exclude = NULL, skip = NULL,
     if (prefer_cache || biocmanager_install || transactional) stop("Package constraints require staged update.")
     if (is.null(backend)) backend <- "native"
   }
+  if (!is.null(target_lock)) path <- .policy_apply_pins(target_lock)
   if (check) {
     args <- .update_target_args(args_update, args_install)
     worker_repos <- NULL

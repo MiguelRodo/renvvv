@@ -202,7 +202,8 @@
          outcome = outcome, reason = reason, attempts = 0L)
   })
   unknown <- any(vapply(rows, function(row) row$outcome == "unverified", FALSE))
-  list(operation = "update", preview = TRUE, status = if (unknown) "partial" else "complete",
+  list(operation = "update", preview = TRUE, policy_sources = getOption("renvvv.package.policy")$sources,
+       status = if (unknown) "partial" else "complete",
        library = .provision_library(args$library), packages = rows, attempts = 0L,
        effective_backends = I(character()), attempt_log = list())
 }

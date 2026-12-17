@@ -1834,7 +1834,7 @@
     if (length(attr(lock, "renvvv.local", exact = TRUE))) {
       stop("Local sources require staged recovery: ", blocker, call. = FALSE)
     }
-    if ((!first && !is.null(binary_policy)) || identical(getOption("renvvv.provider.type"), "binary")) {
+    if (.policy_restricted() || (!first && !is.null(binary_policy)) || identical(getOption("renvvv.provider.type"), "binary")) {
       stop("Cannot apply binary_policy: ", blocker, call. = FALSE)
     }
     if (mode == "relaxed") stop("A relaxed restore is unavailable: ", blocker, call. = FALSE)
@@ -2496,7 +2496,7 @@ renvvv_prewarm <- renv3_prewarm
   # the index used for preview. Revert before probing clients for breakage.
   if (!is.null(rules)) for (p in changes()) {
     rec <- lockfile_packages[[p]]
-    if (is.null(rec)) rec <- list(Package = p)
+    rec$Package <- p
     path <- file.path(stage, p)
     desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
     if (!.policy_allows(rec, unname(desc["Version"])) || !.policy_pin_matches(rec, desc, path)) {

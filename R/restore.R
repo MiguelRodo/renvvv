@@ -245,7 +245,6 @@ renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
                            policy = NULL, limit = NULL, limits = NULL, pins = NULL) {
   if (is.null(packages)) packages <- args_restore[["packages"]]
   nested <- !is.null(getOption("renvvv.package.policy"))
-  if (nested && !is.null(attr(args_restore$lockfile, "renvvv.upgrades"))) packages <- NULL
   scope <- NULL
   defaults <- missing(binary_policy) && missing(prefer_cache) && missing(relaxed) &&
       !isTRUE(skip_incompatible) && missing(use_pak) && !isTRUE(transactional) && !isTRUE(biocmanager_install) &&
@@ -480,7 +479,7 @@ renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
   selection <- NULL
   if (!is.null(backend)) {
     args_restore <- .provision_target_args(args_restore)
-    if (is.null(scope) && !length(local)) lock <- .recovery_lock(args_restore)
+    if (is.null(scope) && !length(local)) lock <- .policy_apply_pins(.recovery_lock(args_restore))
     lock_packages <- names(lock$Packages)
     selection <- if (!is.null(native_reason)) {
       list(requested = backend, selected = "native", reason = native_reason)

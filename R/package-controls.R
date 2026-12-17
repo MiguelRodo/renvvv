@@ -14,6 +14,11 @@
     path <- renv::paths$lockfile(project = project)
     if (file.exists(path)) lock <- renv::lockfile_read(path)
   }
+  if (.policy_restricted(rules) || .policy_scoped(rules)) {
+    .strategy("Applying package policy for ", operation[length(operation)],
+              ". Limit ", rules$limit, " (", rules$sources$limit, "), ",
+              length(rules$pins), " pinned, ", length(rules$skip), " protected.")
+  }
   .policy_validate_pins(rules, lock, library[1L])
 }
 

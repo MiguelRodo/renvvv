@@ -207,6 +207,7 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   result <- .provision_assess(list(operation = "setup", status = status, phases = phases,
                                    fidelity = fidelity$report),
                               phases$verify$status, fidelity$summary, outcome)
+  result$policy_sources <- lapply(rules, `[[`, "sources")
   status <- result$status
   used <- unique(as.character(unlist(lapply(phases, `[[`, "effective_backends"))))
   .strategy("Setup ", status, ". Verified ", phases$verify$verified, " of ", phases$verify$checked,
