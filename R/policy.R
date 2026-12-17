@@ -515,7 +515,8 @@
       .policy_origin(desc, records[[pkg]], repo_of[[pkg]], bioc, path, repositories)
   }
   deps <- lapply(records, .policy_deps)
-  project <- attr(lock, "renvvv.discovery", exact = TRUE)$constraints
+  discovery <- attr(lock, "renvvv.discovery", exact = TRUE)
+  project <- discovery$constraints
   versions <- vapply(records, "[[", "", "Version")
   if (!is.null(pin)) versions["renv"] <- pin_version
   base <- .recovery_base_packages()
@@ -593,6 +594,11 @@
     first_visit <- acquisition[[pkg]] == "unknown"
     bound <- upgrades[[pkg]]
     limits <- which(project$package == pkg & nzchar(project$operator))
+    # Keep the initial locked baseline available until a repair is needed.
+    # Discovery handles unmet project minima independently of client repairs.
+    if (isTRUE(discovery$locked) && is.null(bound)) {
+      limits <- limits[!project$operator[limits] %in% c(">", ">=")]
+    }
     needs <- NULL
     acceptable <- function(version) {
       if (!pkg %in% rules$skip && !is.null(bound) &&
@@ -841,7 +847,8 @@
       for (i in which(d$package %in% names(upgrades) & d$operator %in% c(">", ">="))) {
         name <- d$package[i]
         have <- .pkg_installed_version(name, library)
-        if (!is.na(have) && !.recovery_version_ok(have, d$operator[i], d$version[i])) {
+        if (is.na(have)) have <- records[[name]]$Version
+        if (!.recovery_version_ok(have, d$operator[i], d$version[i])) {
           upgrades[[name]] <- .upgrade_bound(upgrades[[name]], list(
             package = name, client = pkg, candidate = selected,
             operator = d$operator[i], version = d$version[i]))
@@ -879,6 +886,9 @@
     request <- blocked_upgrades[[client]]
     blocked_upgrades[[client]]$reason <- paste("cannot satisfy", request$operator, request$version)
     acquisition[client] <- "unknown"
+  }
+  for (pkg in names(upgrades)) {
+    upgrades[[pkg]]$before <- .pkg_installed_version(pkg, library)
   }
   list(records = choices, requested = records, upgrades = upgrades, repositories = repositories,
        rejected = union(rejected, forbidden), conflicts = conflicts,
@@ -1096,8 +1106,13 @@
       if (!is.null(row$policy_failure)) row$reason <- row$policy_failure
     }
     bound <- run$upgrades[[pkg]]
-    if (!is.null(bound) && identical(row$outcome, "substituted")) {
+    replaced <- identical(row$recovery$publication, "replaced") &&
+      row$outcome %in% c("installed", "updated", "substituted")
+    if (!is.null(bound) && (replaced || identical(row$outcome, "substituted"))) {
       row$reason <- paste(bound$client, "requires", pkg, bound$operator, bound$version)
+      if (replaced && !is.na(bound$before)) {
+        row$reason <- paste0(row$reason, " (", bound$before, " -> ", row$after$version, ")")
+      }
     }
     row$requested_version <- row$requested$version
     row$actual_version <- if (is.null(row$after)) NA_character_ else row$after$version

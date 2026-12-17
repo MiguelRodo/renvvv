@@ -118,12 +118,16 @@ test_that("setup verifies a broken recommendation in an explicit library", {
     R = list(Version = as.character(getRversion()), Repositories = as.list(repos)),
     Packages = list()
   ), file.path(sb$project, "renv.lock"))
-  for (snapshot in c(FALSE, TRUE)) {
-    run <- renv3_setup(sb$project, sb$library, repos = repos, snapshot = snapshot,
-                       prefer_binaries = FALSE)
-    expect_identical(run$environment_status, "failed")
-    expect_length(run$phases$verify$system, 0L)
-    expect_true("MASS" %in% names(run$phases$verify$unresolved))
+  for (ignored in c(FALSE, TRUE)) {
+    if (ignored) renv::settings$ignored.packages("MASS", project = sb$project)
+    for (snapshot in c(FALSE, TRUE)) {
+      run <- renv3_setup(sb$project, sb$library, repos = repos, snapshot = snapshot,
+                         prefer_binaries = FALSE)
+      if (ignored) expect_null(run$phases$populate$scan$selected$MASS)
+      expect_identical(run$environment_status, "failed")
+      expect_length(run$phases$verify$system, 0L)
+      expect_true("MASS" %in% names(run$phases$verify$unresolved))
+    }
   }
 })
 

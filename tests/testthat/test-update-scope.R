@@ -75,6 +75,7 @@ test_that("update combines exclude with skip and updates independent packages", 
   expect_false(rows$dcWant$outcome %in% c("updated", "already_current"))
   for (pkg in c("dcSkipped", "dcAbsent", "dcStay")) {
     expect_identical(rows[[pkg]]$outcome, "skipped")
+    expect_identical(rows[[pkg]]$usability$loadability, "unverified")
   }
   expect_false(any(dir.exists(file.path(sb$library, c("dcAbsent", "dcStay")))))
   expect_identical(tools::md5sum(path), before)

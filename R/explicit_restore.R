@@ -132,6 +132,9 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
   if (!isTRUE(details) || identical(input, args$lockfile)) input <- NULL
   attr(args$lockfile, "renvvv.population") <- list(original = original, pin = pin, input = input,
                                                    unavailable = unavailable)
+  if (scan) {
+    attr(args$lockfile, "renvvv.discovery") <- list(locked = TRUE, constraints = requirements$constraints)
+  }
   result <- renvvv_restore(
     args_restore = args, binary_policy = "exact_or_newer", skip = requirements$remotes$held,
     backend = backend, prefer_binaries = prefer_binaries, ncpus = ncpus, details = details
@@ -548,7 +551,9 @@ renvvv_restore_exact <- renv3_restore_exact
       is.na(have) || (nzchar(hard$operator[i]) &&
         !.recovery_version_ok(have, hard$operator[i], hard$version[i]))
     }, which(required %in% checked))
-    if (length(conflicts) && !remote && all(vapply(conflicts, function(i) {
+    # A resolved Git client keeps its verified commit. Only its repository
+    # prerequisites may move, and publication still requires the staged client.
+    if (length(conflicts) && all(vapply(conflicts, function(i) {
       hard$operator[i] %in% c(">=", ">") && .upgradeable(lock$Packages[[required[i]]]) &&
         !required[i] %in% remotes$held
     }, FALSE))) {

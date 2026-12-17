@@ -79,7 +79,7 @@ test_that("a Git pin needs the original commit and detached copies cannot prove 
   expect_equal(evidence()$identity, "different")
 })
 
-test_that("lockless population and staged updates reject an unloadable current package", {
+test_that("lockless population and both update paths reject an unloadable current package", {
   sb <- .recovery_sandbox()
   fx <- .recovery_update_fixture()
   lib <- renv::paths$library(project = sb$project)
@@ -102,14 +102,23 @@ test_that("lockless population and staged updates reject an unloadable current p
   records <- lapply(packages, function(pkg) {
     list(Package = pkg, Version = "1.0.0", Source = "Repository", Repository = "CRAN")
   })
-  renv::lockfile_write(list(
-    R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$new)),
-    Packages = stats::setNames(records, packages)
-  ), path)
+  lock <- list(R = list(Version = as.character(getRversion()), Repositories = list(CRAN = fx$old)),
+               Packages = stats::setNames(records, packages))
+  renv::lockfile_write(lock, path)
+  options(repos = c(CRAN = fx$old), renv.config.repos.override = fx$old)
+  current <- renv3_update(args_update = list(project = sb$project, library = lib),
+                          backend = "native", prefer_cache = TRUE, prefer_binaries = FALSE,
+                          details = TRUE)
+  expect_true(all(vapply(current$packages, function(row) row$outcome == "already_current", FALSE)))
+  expect_identical(.recovery_run_fixture(lib, "dcUp"), "1.0.0")
+
+  lock$R$Repositories$CRAN <- fx$new
+  renv::lockfile_write(lock, path)
+  options(repos = c(CRAN = fx$new), renv.config.repos.override = fx$new)
   updated <- renv3_update(args_update = list(project = sb$project, library = lib),
                           backend = "native", prefer_binaries = FALSE, details = TRUE)
   expect_identical(.recovery_run_fixture(lib, "dcUp"), "2.0.0")
-  for (result in list(populated, updated)) {
+  for (result in list(populated, current, updated)) {
     rows <- stats::setNames(result$packages, vapply(result$packages, `[[`, "", "package"))
     expect_identical(rows$dcStay$usability$loadability, "unloadable")
     expect_identical(rows$dcUp$usability$loadability, "loadable")
