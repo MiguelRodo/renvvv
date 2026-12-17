@@ -313,7 +313,7 @@ renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
       args_restore <- .provision_target_args(args_restore)
       if (!isTRUE(details)) return(invisible(TRUE))
       result <- .provision_result(.provision_begin("restore", character(),
-        library = args_restore$library, use_pak = use_pak))
+        library = args_restore$library, use_pak = use_pak, input = lock))
       result$scope <- scope
       return(invisible(.provision_assess(result)))
     }
@@ -323,6 +323,8 @@ renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
     on.exit(options(old_scope), add = TRUE)
   }
   excluded <- skip
+  input <- lock
+  lock <- .policy_apply_pins(lock)
   lock <- .restore_repositories(lock, .repository_override(args_restore$repos), excluded)
   local <- .local_sources(args_restore$project, lock, git_sources)
   if (length(local)) {
@@ -496,7 +498,7 @@ renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
       prefer_cache = prefer_cache, transactional = transactional,
       args_restore = args_restore, ncpus = ncpus, details = details,
       retain_installed = retain_installed, binary_policy = binary_policy,
-      prefer_binaries = prefer_binaries, lock = lock
+      prefer_binaries = prefer_binaries, lock = lock, input = input
     )
     if (!is.null(staged)) {
       if (is.list(staged)) staged$scope <- scope
@@ -549,7 +551,7 @@ renv3_restore <- function(packages = NULL, exclude = NULL, skip = NULL,
           "restore", unlist(package_list, use.names = FALSE), lockfile_list_pkg,
           library = args_restore$library,
           fallback = args_install$library, use_pak = use_pak,
-          repositories = unlist(lock$R$Repositories)
+          repositories = unlist(lock$R$Repositories), input = input
         )
       }
       .renv_restore_or_update_impl(

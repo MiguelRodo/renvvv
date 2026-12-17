@@ -331,7 +331,7 @@ renv3_update <- function(packages = NULL, exclude = NULL, skip = NULL,
         .provision_begin(
           "update", unlist(package_list, use.names = FALSE), lock_packages,
           library = args_update$library, fallback = args_update$library,
-          use_pak = use_pak
+          use_pak = use_pak, input = lock_args$lockfile
         )
       }
       selected <- c(package_list$regular, package_list$bioc,
@@ -529,7 +529,7 @@ renvvv_update <- renv3_update
   all_references <- c(package_list$regular, package_list$bioc, package_list$gh)
   report <- if (isTRUE(details)) {
     .provision_begin("update", all_references, lock_packages, library = library,
-                     fallback = library, use_pak = selection$selected == "pak")
+                     fallback = library, use_pak = selection$selected == "pak", input = lock)
   }
   names <- names(references)
   .provision_note(report, intersect(skip, names), "skipped", "Skipped, excluded or ignored.")

@@ -606,6 +606,12 @@ During population and setup, a required DESCRIPTION minimum may cross
 a major version under the implicit minor default. Explicit caps, skips
 and pins still apply. Ordinary restores remain scoped to the lockfile.
 
+Check `result$fidelity` for package identity, R version, Bioconductor
+release and build compatibility. These comparisons use the original
+requests. An R version difference alone does not fail provisioning.
+A missing checksum or source required by a pin is unverified. Check each
+package's `fidelity` for the evidence behind the summary.
+
 Both newer-version policies evaluate dependencies together. A newer cached
 vctrs that requires rlang 1.1.7 can use rlang 1.3.0 selected in the same
 pass, even if rlang 1.1.4 was restored successfully. The planner keeps

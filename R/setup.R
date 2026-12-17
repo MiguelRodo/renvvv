@@ -204,8 +204,9 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   outcome <- if (is.null(publication)) "skipped" else if (publication$status != "complete") {
     publication$status
   } else if (publication$written) "written" else "unchanged"
-  result <- .provision_assess(list(operation = "setup", status = status, phases = phases),
-                              phases$verify$status, fidelity, outcome)
+  result <- .provision_assess(list(operation = "setup", status = status, phases = phases,
+                                   fidelity = fidelity$report),
+                              phases$verify$status, fidelity$summary, outcome)
   status <- result$status
   used <- unique(as.character(unlist(lapply(phases, `[[`, "effective_backends"))))
   .strategy("Setup ", status, ". Verified ", phases$verify$verified, " of ", phases$verify$checked,
@@ -224,28 +225,25 @@ renvvv_setup <- renv3_setup
 # Use the input lock even when setup explicitly upgrades renv or snapshots
 # the final library. Only compare pins in scope for this setup.
 .setup_fidelity <- function(input, phases, library) {
-  if (is.null(input)) return("not_applicable")
   pins <- input$Packages
   if (!"renv" %in% c(phases$verify$packages_verified, names(phases$verify$unresolved))) {
     pins$renv <- NULL
   }
-  changed <- length(setdiff(phases$verify$packages_verified, names(pins))) > 0L
   rows <- list()
   for (phase in phases) for (row in phase[["packages"]]) {
     if (!identical(row$outcome, "skipped")) rows[[row$package]] <- row
   }
-  for (pkg in names(pins)) {
-    pin <- pins[[pkg]]
+  evidence <- lapply(pins, function(pin) {
+    pkg <- pin$Package
     row <- rows[[pkg]]
-    if (identical(row$recovery$state, "unverified")) return("incomplete")
-    installed <- if (is.null(row)) .provision_installed(pkg, library) else row$after
-    if (is.null(installed)) return("incomplete")
-    if (!identical(pin$Version, installed$version) ||
-        (.policy_git(pin) && !identical(.provision_identity(pin)$commit, installed$commit))) {
-      changed <- TRUE
-    }
-  }
-  if (changed) "different" else "exact"
+    if (!is.null(row$fidelity) && identical(row$lockfile, .provision_identity(pin))) return(row$fidelity)
+    .fidelity_package(pin, .provision_description(pkg, library), file.path(library, pkg), input)
+  })
+  report <- .fidelity_report(evidence, input$R$Version, input$Bioconductor$Version)
+  extra <- setdiff(phases$verify$packages_verified, names(pins))
+  summary <- if (is.null(input)) "not_applicable" else if (length(extra)) "different" else
+    .fidelity_label(report$package_identity)
+  list(summary = summary, report = report)
 }
 
 .setup_context <- function() {
