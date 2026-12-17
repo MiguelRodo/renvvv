@@ -5,10 +5,12 @@
 `renvvv` wraps renv for resilient, best-effort R package provisioning, especially shared-cache devcontainer builds and workspace initialisation. A recoverable package failure should not stop independent packages being attempted. Exact reproducibility remains renv's responsibility; never silently change a project's lockfile or claim a partial environment is a reproducible restore.
 
 - Use public renv APIs and existing helpers before introducing custom cache, dependency or installation logic. Verify behaviour against the installed renv version; do not assume that current upstream APIs exist in older versions.
-- Ordinary restores try exact pins first, then compatible newer alternatives only for unresolved requests. Keep verified successes, Git and release pins, explicit policies and the strict restore helper intact. Report substitutions and preserve lock bytes.
+- Strict restore requires the lockfile, installs only exact records and never expands project scope. Ordinary restore attempts exact versions first. During recovery a previously successful prerequisite may move only if a requested package needs a compatible upgrade within the lockfile. Populate, relaxed restore and setup also consider discovered project requirements.
+- Prefer available compatible versions and minimise changes. Preserve Git commits, Bioconductor releases, repository restrictions and the project renv pin. Stage affected packages together and verify existing dependants before accepting replacements. Roll back a failed group, keep independent successes and report each substitution and its cause.
+- Restore and populate preserve lockfile bytes. Setup snapshots verified results by default, retains unresolved existing records and honours `--no-snapshot`. Only explicit setup `--update` requests broader package updates and only explicit upgrade changes a project's existing renv pin.
 - Distinguish recoverable package failures from invalid configuration, bootstrap failures and unsafe filesystem operations. Report missing, failed and skipped packages accurately. Existing functions may return invisible TRUE after attempting a partial operation; do not treat that as proof that all packages were installed.
 - Preserve working libraries, project/profile selection and explicit target libraries. Restore temporary options, environment variables, working directory and library paths on exit. Avoid modifying shared cache entries or damaging links/junctions.
-- Coordinate container integration with MiguelRodo/DevContainerFeatures (renv-cache). R 4.0.0 is the lower-bound target for that feature's compatibility investigation, not a claim that every current renv/renvvv dependency works on that version. Test and document supported combinations.
+- Coordinate container integration with MiguelRodo/DevContainerFeatures (r-packages and legacy renv-cache). R 4.0.0 is the lower-bound target for that feature's compatibility investigation, not a claim that every current renv/renvvv dependency works on that version. Test and document supported combinations.
 
 ## Code and documentation
 
@@ -42,6 +44,20 @@ Keep each PR focused and link relevant issues. Do not change DESCRIPTION version
 Read `.agents/skills/ponytail/SKILL.md` for coding, review and implementation design. Apply **full** by default; **ultra** only when explicitly requested. Repository-specific safety, validation, and compatibility requirements take precedence.
 
 ## Engineering principles
+
+**Delegate by default. Verify the result. Recover selectively.**
+
+Prefer native renv and cache-aware pak for dependency resolution, binary
+selection, downloads, installation and metadata handling. Remove duplicate
+implementations when upstream meets the required guarantees. Verify actual
+results against the requested versions, provenance, dependency requirements
+and target library. Recover only the affected packages.
+
+Maintain [the upstream exceptions](docs/upstream-exceptions.md) whenever
+adding, changing or removing overlapping logic. State the missing guarantee,
+the relevant upstream issue or tested version, a regression check and the
+condition for removing the exception. Reassess these exceptions when
+upgrading renv or pak, or when upstream gains the relevant capability.
 
 Optimise for operational simplicity, reliability, reproducibility and
 recoverability. Assume capable coding agents will maintain the
