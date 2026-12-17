@@ -2658,6 +2658,7 @@ renvvv_prewarm <- renv3_prewarm
   script <- .recovery_probe_script(dir)
   path <- paste(unique(libraries), collapse = .Platform$path.sep)
   result$packages <- lapply(result$packages, function(row) {
+    if (identical(row$outcome, "skipped")) return(row)
     if (is.null(row$after)) {
       row$usability$loadability <- "not-installed"
     } else if (identical(row$usability$dependencies, "compatible") &&
