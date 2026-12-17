@@ -621,14 +621,14 @@
       }
     }
     if (is.null(desc)) {
-      paths <- .recovery_cache_entries(rec, origin, matches)
-      for (i in order(numeric_version(names(paths)))) {
-        if (!acceptable(names(paths)[i])) next
-        if (pkg %in% followup && identical(names(paths)[i], rec$Version)) next
-        cached <- read.dcf(file.path(paths[[i]], "DESCRIPTION"))[1L, ]
-        if (!compatible(cached)) next
-        desc <- cached
-        reuse[pkg] <- paths[[i]]
+      cached <- .recovery_cache_candidates(rec)
+      for (i in order(numeric_version(names(cached)))) {
+        if (!acceptable(names(cached)[i])) next
+        if (pkg %in% followup && identical(names(cached)[i], rec$Version)) next
+        entry <- cached[[i]]
+        if (!matches(entry$desc, pkg, entry$path) || !compatible(entry$desc)) next
+        desc <- entry$desc
+        reuse[pkg] <- entry$path
         acquisition[pkg] <- "cache"
         break
       }
@@ -762,6 +762,9 @@
 # The full plan below rechecks publications alongside the original cache hits.
 .policy_pak_first <- function(lock, library, project, report, skip, replace, split_depth, dir) {
   plan <- .policy_plan(lock, library, "exact_or_newer", FALSE, skip, dir)
+  # With a complete local plan there are no acquisitions or intervening
+  # writes. Reuse it for staging, which rechecks the actual packages.
+  if (all(plan$acquisition %in% c("cache", "installed"))) return(list(plan = plan))
   batch <- .recovery_pak_sources(plan)
   if (!length(batch)) return(NULL)
   plan$pak_only <- TRUE
@@ -803,7 +806,10 @@
     early <- .policy_pak_first(lock, library, project, report, skip, replace, split_depth, dir)
     backend <- "native"
   }
-  plan <- .policy_plan(lock, library, binary_policy, prefer_binaries, skip, dir, unresolved)
+  plan <- early$plan
+  if (is.null(plan)) {
+    plan <- .policy_plan(lock, library, binary_policy, prefer_binaries, skip, dir, unresolved)
+  }
   if (!is.null(previous)) {
     plan <- .restore_alternatives(plan, previous, unresolved)
     if (is.null(plan)) return(previous)
