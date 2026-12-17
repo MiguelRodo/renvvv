@@ -45,11 +45,13 @@ Defaults to minor except for updates (major).}
 \code{exact = TRUE} (require the lock record), \code{version}, \code{commit} (40 hex),
 \code{sha256} (64 hex) and \code{source} (named renv source fields such as
 \code{Source}, \code{RemoteHost}, \code{RemoteUsername}, \code{RemoteRepo} and \code{RemoteSubdir}).
-Explicit values can be supplied without a lock.}
+Each field except \code{exact} accepts \code{"locked"} for the original lockfile
+value or an explicit replacement. The preview preserves \code{"locked"}
+until the operation checks the original lock.}
 
 \item{limits}{Package-specific caps as a named character vector or list.}
 
-\item{strict}{Force exact movement for all packages.}
+\item{strict}{Force exact movement. Reject incompatible one-off limits.}
 }
 \value{
 A list with \code{packages} (NULL for all), \code{exclude}, \code{skip}, \code{limit},
@@ -65,9 +67,10 @@ Apply the same sequence for \code{policy}, then apply direct arguments.
 }
 \details{
 Later selections and exclusions replace earlier ones. Skips accumulate.
-Explicit limits can tighten but cannot relax an earlier cap. Package limits
-override implicit defaults. Pins combine by package and field. Conflicting
-hard constraints are errors. No lockfile, library or project file is changed.
+Package limits take precedence over the global limit. A broader global
+limit cannot relax explicit rules. One-off policy and direct arguments
+can override individual package limits and pin fields. Unmentioned pins
+remain binding. No lockfile, library or project file is changed.
 This function resolves configuration only. It does not check lock evidence,
 solve dependencies or enforce these rules during installation.
 }
