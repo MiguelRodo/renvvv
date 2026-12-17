@@ -242,8 +242,9 @@ renv3_install <- function(packages,
     .check_cache_final(requested, library = args_install$library, report = report,
                          cached = cached)
   }
-  invisible(if (is.null(report)) result else
-    .backend_record(.provision_result(report), selection))
+  if (is.null(report)) return(invisible(result))
+  result <- .recovery_probe_rows(.provision_result(report), report$libraries)
+  invisible(.backend_record(result, selection))
 }
 
 #' @export
