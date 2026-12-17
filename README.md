@@ -517,6 +517,20 @@ archives and recovery. Discovery plans stay in memory and population
 never snapshots. Check the strategy messages for the worker decision and
 `effective_backends` for the installers used.
 
+When a project already has a lock, a cold batch of additional packages
+from one named repository can go straight to the worker by name.
+The worker installs into a temporary library. The caller checks the
+proposed versions against DESCRIPTION minimums and verifies repository
+origins, dependency constraints and loadability before publishing from
+the renv cache. An unrelated project renv pin stays in place.
+
+Local candidates, multiple repositories, Git or Bioconductor constraints,
+and upper or exact version bounds need native planning to preserve the
+selected sources and versions. Native planning also handles incomplete
+worker results and any dependency that overlaps a locked or installed
+package. The discovery pass never replaces those entries. Exact restore
+does not run discovery.
+
 Explicit repository and package type settings, a disabled cache or a
 request for private copies keep automatic discovery in the current session.
 Standalone `renv3_install(prefer_cache = TRUE)` also stays in the session.
