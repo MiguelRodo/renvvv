@@ -2611,7 +2611,6 @@ renvvv_prewarm <- renv3_prewarm
       remaining <- union(remaining, unknown)
     }
   }
-  if (!length(remaining)) cli::cli_alert_success("All requested packages are installed and current.")
   invisible(remaining)
 }
 

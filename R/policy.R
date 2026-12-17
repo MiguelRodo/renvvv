@@ -1026,17 +1026,17 @@
       row$reason <- run$local_failures[[pkg]]
     }
     rules <- getOption("renvvv.package.policy")
-    if (row$outcome %in% c("blocked", "failed")) {
+    if (row$outcome != "skipped" && run$outcomes[pkg] %in% c("blocked", "failed")) {
       unavailable <- intersect(run$closures[[pkg]], rules$skip)
       unavailable <- unavailable[run$states[unavailable] != "exact"]
       if (!is.null(run$conflicts[[pkg]])) {
         row$recovery$blocked_by <- run$conflicts[[pkg]]
         row$policy_failure <- paste("Required upgrade forbidden by policy for", run$conflicts[[pkg]])
-        row$outcome <- "blocked"
+        row$outcome <- "dependency_blocked"
       } else if (length(unavailable)) {
         row$policy_failure <- paste("Requires skipped dependency", unavailable[1L])
         row$recovery$blocked_by <- unavailable
-        row$outcome <- "blocked"
+        row$outcome <- "dependency_blocked"
       } else if (pkg %in% names(rules$pins)) {
         row$policy_failure <- "Could not verify the required package identity."
       } else if (pkg %in% run$rejected) {

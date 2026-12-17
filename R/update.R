@@ -305,7 +305,7 @@ renv3_update <- function(packages = NULL, exclude = NULL, skip = NULL,
     if (!isTRUE(prefer_cache) && !isTRUE(biocmanager_install)) {
       return(invisible(.renv_update_recover(
         lock_packages = lock_packages, selection = selection, split_depth = split_depth,
-        github = TRUE, lock = lock_args$lockfile,
+        github = TRUE, lock = target_lock,
         non_github = TRUE, skip = skip, args_update = args_update,
         args_install = args_install, prefer_binaries = prefer_binaries,
         ncpus = ncpus, details = details, types = types
@@ -539,7 +539,8 @@ renvvv_update <- renv3_update
   .provision_note(report, disabled, "skipped", "Source disabled.")
   .provision_note(report, intersect("renv", names), "skipped",
                   "The project renv pin is not updated.")
-  held <- .update_held(lock_packages, setdiff(names, skip), report, lock, staged = TRUE)
+  active <- setdiff(names, c(skip, "renv"))
+  held <- .update_held(lock_packages, active, report, lock, staged = TRUE)
   skip <- union(skip, held)
   review <- NULL
   if (length(types) || .policy_restricted()) {
@@ -568,11 +569,29 @@ renvvv_update <- renv3_update
                      report = report, lockfile_packages = lock_packages, skip = skip, bioc = bioc,
                      review = review)
   )
+  # Holds and unchanged packages bypass staged checks. Verify the final target.
+  violations <- active[!vapply(active, .policy_snapshot_ok, FALSE, library = library)]
+  if (length(violations)) {
+    remaining <- union(remaining, violations)
+    .provision_note(report, violations, "policy_failure",
+                    "Installed package does not satisfy the required identity or movement limit.")
+    cli::cli_alert_danger("Package policy not satisfied: {.pkg {violations}}")
+  } else if (length(references) && !length(remaining)) {
+    cli::cli_alert_success("All requested packages are installed and current.")
+  }
   if (is.null(report)) {
     .strategy("Update finished. ", length(remaining), " requests still outstanding.")
     return(TRUE)
   }
   result <- .recovery_probe_rows(.provision_result(report), report$library)
+  # Keep the usability assessment separate from a retained copy's policy failure.
+  if (length(violations)) result$packages <- lapply(result$packages, function(row) {
+    if (row$package %in% violations && row$outcome %in% c("already_current", "update_unavailable")) {
+      row$outcome <- if (is.null(row$after)) "missing" else "failed_retained"
+      row$reason <- row$policy_failure
+    }
+    row
+  })
   if (length(types) && result$status == "failed" &&
       all(vapply(result$packages, function(row) row$outcome %in% c("held_back", "skipped"), FALSE))) {
     result$status <- "partial"
