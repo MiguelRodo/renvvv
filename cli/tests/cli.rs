@@ -1397,8 +1397,8 @@ fn relocated_saved_profile_selects_the_status_and_install_target() {
     );
     assert_eq!(selected_root["profile"], "");
     assert_eq!(
-        Path::new(selected_root["lockfile"].as_str().unwrap()),
-        path.join("renv.lock")
+        fs::canonicalize(selected_root["lockfile"].as_str().unwrap()).unwrap(),
+        path.join("renv.lock").canonicalize().unwrap()
     );
     let sibling = json(
         command().env("RENV_PROFILE", "prod").arg("status"),
