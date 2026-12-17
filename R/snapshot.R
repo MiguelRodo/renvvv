@@ -381,7 +381,7 @@ renvvv_snapshot <- renv3_snapshot
       implicit = , packrat = , explicit = {
         path <- if (type == "explicit") file.path(project, "DESCRIPTION") else project
         if (!file.exists(path)) stop("Missing project DESCRIPTION.")
-        deps <- .scan_dependencies(path, root = project, errors = "fatal", dev = dev)
+        deps <- .scan_dependencies(path, root = project, library = library, errors = "fatal", dev = dev)
         # A lockfile itself adds a synthetic renv dependency on a second scan.
         # Keep explicit uses and avoid dropping an existing project pin.
         synthetic <- deps$Package == "renv" & basename(deps$Source) == "renv.lock"

@@ -231,7 +231,10 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
   }
 
   if (length(retained) && isTRUE(details)) {
-    result <- .init_merge(result, .provision_result(existing))
+    # Discovery may already have verified a retained root as a dependency.
+    reported <- vapply(result$packages, `[[`, "", "package")
+    existing$packages <- Filter(function(row) !row$package %in% reported, existing$packages)
+    if (length(existing$packages)) result <- .init_merge(result, .provision_result(existing))
   }
   if (discovery && is.null(planned_result) && isTRUE(details)) {
     result <- .recovery_probe_rows(result, c(library, .Library))
@@ -450,12 +453,28 @@ renvvv_init <- renv3_init
   if (grepl("^([~/\\\\]|[[:alpha:]]:[/\\\\])", root)) path.expand(root) else file.path(project, root)
 }
 
-.scan_dependencies <- function(path, ...) {
+.scan_dependencies <- function(path, ..., root = NULL, library = NULL) {
+  if (length(library)) {
+    project <- normalizePath(path, winslash = "/")
+    library <- unique(library[startsWith(library, paste0(project, "/"))])
+  }
+  if (length(library)) {
+    # Keep renv's project root and user patterns, including custom roots and raw regexes.
+    find_root <- get0("renv_dependencies_root", asNamespace("renv"), inherits = FALSE)
+    patterns <- get0("renv_renvignore_pattern_extra", asNamespace("renv"), inherits = FALSE)
+    if (is.null(root) && is.function(find_root)) root <- find_root(path)
+    if (is.null(root)) root <- project
+    if (is.function(patterns)) {
+      exclude <- c(patterns("exclude", root), paste0("^\\Q", library, "/\\E$"))
+      previous <- options(renv.renvignore.exclude = structure(exclude, asis = TRUE))
+      on.exit(options(previous), add = TRUE)
+    }
+  }
   # Cached file results omit parse problems on subsequent scans in this session.
   old <- options(renv.config.filebacked.cache = FALSE)
-  on.exit(options(old))
+  on.exit(options(old), add = TRUE)
   # renv prints source excerpts before signalling discovery problems.
-  utils::capture.output(deps <- renv::dependencies(path, progress = FALSE, ...))
+  utils::capture.output(deps <- renv::dependencies(path, root = root, progress = FALSE, ...))
   deps
 }
 
@@ -474,25 +493,11 @@ renvvv_init <- renv3_init
   }
 }
 
-.discover_dependencies <- function(project, ..., library = NULL) {
-  root <- NULL
-  path <- if (!is.null(library) && !is.null(project)) normalizePath(project, winslash = "/")
-  if (!is.null(path) && startsWith(library, paste0(path, "/"))) {
-    # Keep renv's project root and user patterns, including custom roots and raw regexes.
-    find_root <- get0("renv_dependencies_root", asNamespace("renv"), inherits = FALSE)
-    patterns <- get0("renv_renvignore_pattern_extra", asNamespace("renv"), inherits = FALSE)
-    if (is.function(find_root)) root <- find_root(project)
-    if (is.null(root)) root <- path
-    if (is.function(patterns)) {
-      exclude <- c(patterns("exclude", root), paste0("^\\Q", library, "/\\E$"))
-      old <- options(renv.renvignore.exclude = structure(exclude, asis = TRUE))
-      on.exit(options(old), add = TRUE)
-    }
-  }
+.discover_dependencies <- function(project, ...) {
   progress <- .strategy_timer()
   progress("Discovering project dependencies")
   issue <- NULL
-  deps <- withCallingHandlers(.project_dependencies(project, root = root, errors = "reported", ...),
+  deps <- withCallingHandlers(.project_dependencies(project, errors = "reported", ...),
     renv.dependencies.problems = function(cnd) {
       issue <<- "Dependency discovery was incomplete."
     }

@@ -62,10 +62,7 @@ renv3_status <- function(project = getwd(), library = NULL, profile = NULL,
       identical(unname(desc["Version"]), unname(installed[i, "Version"])) &&
       !is.na(numeric_version(desc["Version"], strict = FALSE))
   }
-  deps <- .project_dependencies(project, errors = "fatal")
-  for (lib in unique(c(library, target))) {
-    deps <- deps[!startsWith(deps$Source, paste0(lib, "/")), , drop = FALSE]
-  }
+  deps <- .project_dependencies(project, library = c(library, target), errors = "fatal")
   records <- lock$Packages
   if (is.null(records[["renv"]])) {
     # As in .snapshot_requests(), keep explicit imports but ignore the lockfile itself.
