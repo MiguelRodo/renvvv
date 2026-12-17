@@ -149,6 +149,12 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
     base <- rownames(utils::installed.packages(priority = "base"))
     packages <- setdiff(unique(deps$Package), c("renv", base))
     bounds <- .init_bounds(deps, lockfile, dev)
+    bundled <- intersect(packages, getOption("renvvv.setup.recommended"))
+    satisfied <- Filter(function(pkg) {
+      .recovery_absent(file.path(library, pkg)) &&
+        .init_satisfies(.pkg_installed_version(pkg, .Library), bounds[[pkg]])
+    }, bundled)
+    packages <- setdiff(packages, satisfied)
     retained <- packages[vapply(packages, function(pkg) {
       .init_satisfies(.pkg_installed_version(pkg, library), bounds[[pkg]])
     }, logical(1))]
@@ -287,13 +293,13 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
 renvvv_init <- renv3_init
 
 # Hard dependencies of the packages in `library` that it does not contain,
-# other than base packages (recommended ones are installed, as renv does).
+# except base packages and recommendations provided by setup.
 .init_missing_deps <- function(library) {
   installed <- list.files(library)
   installed <- installed[file.exists(file.path(library, installed, "DESCRIPTION"))]
   deps <- unique(unlist(lapply(file.path(library, installed), .recovery_dep_names)))
   base <- rownames(utils::installed.packages(lib.loc = .Library, priority = "base"))
-  setdiff(deps, c(installed, base))
+  setdiff(deps, c(installed, base, getOption("renvvv.setup.recommended")))
 }
 
 # Combine the results of successive installations into one.
@@ -444,7 +450,10 @@ renvvv_init <- renv3_init
   files <- c(file.path(project, c(".Rprofile", ".Rbuildignore")),
              file.path(root, c("profile", "activate.R", ".gitignore")),
              settings, file.path(dirname(settings), ".gitignore"))
-  if (upgrade) files <- c(files, renv::paths$lockfile(project = project))
+  if (upgrade) {
+    lock <- renv::paths$lockfile(project = project)
+    files <- c(files, gsub("/([.]/)+", "/", lock))
+  }
   if (any(dir.exists(files))) stop("Expected project infrastructure files.")
   library <- renv::paths$library(project = project)
   paths <- c(files, if (upgrade || startsWith(library, paste0(project, "/"))) library)
