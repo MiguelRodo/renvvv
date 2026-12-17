@@ -43,8 +43,12 @@
 }
 
 .policy_snapshot_ok <- function(pkg, library) {
+  !pkg %in% getOption("renvvv.package.policy")$skip && .policy_installed_ok(pkg, library)
+}
+
+# A skip prevents publication, but a client may still rely on the installed identity.
+.policy_installed_ok <- function(pkg, library) {
   rules <- getOption("renvvv.package.policy")
-  if (pkg %in% rules$skip) return(FALSE)
   if (is.null(rules$identities[[pkg]]) && !isTRUE(rules$explicit_limit) &&
       !pkg %in% names(rules$limits)) return(TRUE)
   path <- file.path(library, pkg)
