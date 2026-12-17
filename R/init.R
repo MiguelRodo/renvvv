@@ -426,7 +426,10 @@ renvvv_init <- renv3_init
   files <- c(file.path(project, c(".Rprofile", ".Rbuildignore")),
              file.path(root, c("profile", "activate.R", ".gitignore")),
              settings, file.path(dirname(settings), ".gitignore"))
-  if (upgrade) files <- c(files, renv::paths$lockfile(project = project))
+  if (upgrade) {
+    lock <- renv::paths$lockfile(project = project)
+    files <- c(files, gsub("/([.]/)+", "/", lock))
+  }
   if (any(dir.exists(files))) stop("Expected project infrastructure files.")
   library <- renv::paths$library(project = project)
   paths <- c(files, if (upgrade || startsWith(library, paste0(project, "/"))) library)

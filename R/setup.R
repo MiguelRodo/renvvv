@@ -267,7 +267,7 @@ renvvv_setup <- renv3_setup
 }
 
 .setup_lock_state <- function(path) {
-  parent <- dirname(path)
+  parent <- dirname(gsub("/([.]/)+", "/", path))
   while (dirname(parent) != parent) {
     if (isTRUE(nzchar(Sys.readlink(parent), keepNA = TRUE)) ||
         (dir.exists(parent) && normalizePath(parent, winslash = "/") != parent)) {
@@ -323,6 +323,8 @@ renvvv_setup <- renv3_setup
       installed <- .provision_installed(pkg, library)
       old <- original$Packages[[pkg]]
       if (is.null(record) || is.null(installed) || !identical(record$Version, installed$version) ||
+          length(record$Source) != 1L || is.na(record$Source) ||
+          tolower(trimws(record$Source)) %in% c("", "unknown") ||
           .policy_git(old) || .policy_archive_pinned(old) || .policy_release_url(old)) return(FALSE)
       if (.policy_git(record) || isTRUE(grepl("^[[:xdigit:]]{40}$", installed$commit))) {
         return(.policy_git(record) && isTRUE(grepl("^[[:xdigit:]]{40}$", installed$commit)) &&
@@ -351,6 +353,7 @@ renvvv_setup <- renv3_setup
       }
       candidate$Packages[[pkg]] <- record
     }
+    .recovery_scope(list(R = candidate$R), required = TRUE)
     if (!dir.exists(dirname(path)) && !dir.create(dirname(path), recursive = TRUE)) {
       stop("Cannot create the lockfile directory.")
     }

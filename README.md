@@ -167,11 +167,15 @@ after population. If an update satisfies the project's minimum version,
 the earlier shortfall stays in the population report and final verification
 checks the updated version.
 
-Starting with 0.16.0, setup snapshots verified packages by default. Use
+The published v0.16.0 bundle skips the final snapshot. The development
+version of setup snapshots verified packages by default. With the
+development CLI and R package, use
 `renv3 setup --no-snapshot` or `renv3_setup(snapshot = FALSE)` to skip
 the final write. An explicit renv upgrade can still change the pin.
 Setup creates the selected lockfile from verified packages or merges them
 into an existing lock, keeping unresolved pins and their source metadata.
+Packages with unknown sources appear in `result$phases$snapshot$omitted`.
+Use repository URLs without embedded credentials, queries or fragments.
 Review the diff even after a partial run. A partial lockfile does not
 guarantee a reproducible restore. Check `result$phases$snapshot` for the
 write outcome and `result$phases$verify$unresolved` for remaining work.
