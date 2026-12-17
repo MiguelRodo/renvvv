@@ -12,7 +12,7 @@
   library <- .provision_library(library)
   records <- lock$Packages[setdiff(names(lock$Packages), c("renv", skip))]
   dependents <- names(Filter(function(rec) {
-    "renv" %in% unlist(rec$Requirements) || "renv" %in% .policy_deps(rec)$package
+    "renv" %in% .deps_from_requirements_pkg(rec) || "renv" %in% .policy_deps(rec)$package
   }, records))
   if (project_requires) dependents <- c(dependents, "project DESCRIPTION")
   if (!length(dependents)) return(NULL)

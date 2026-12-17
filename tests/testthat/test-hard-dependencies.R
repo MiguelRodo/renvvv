@@ -1,0 +1,45 @@
+test_that("inspection and recovery share hard dependency names and bounds", {
+  forms <- list(
+    c("foo (>= 1.2-3)", "bar", "R (>= 4)"),
+    list("foo (>= 1.2-3)", "bar", "R (>= 4)"),
+    list(foo = ">= 1.2-3", bar = "*", R = ">= 4"),
+    "foo (>= 1.2-3), bar, R (>= 4)"
+  )
+  expected <- .recovery_hard_deps(forms[[1]])
+  expect_identical(expected$package, c("foo", "bar", "R"))
+  expect_identical(expected$operator, c(">=", "", ">="))
+  expect_identical(expected$version, c("1.2-3", "", "4"))
+  for (x in forms) {
+    expect_identical(.recovery_hard_deps(x), expected)
+    expect_identical(.deps_from_requirements_pkg(list(Requirements = x)), expected$package)
+    for (field in .strong_fields) {
+      record <- stats::setNames(list(x), field)
+      expect_identical(.policy_deps(record), expected)
+      expect_identical(.extract_pkg_deps(record), c("foo", "bar"))
+    }
+  }
+  records <- list(a = list(Requirements = list("foo", "bar", "foo")),
+                  b = list(Depends = "R, foo (>= 1)", LinkingTo = "foo, baz"),
+                  c = list(Imports = list()), d = list())
+  expect_identical(.renv_lockfile_deps_get(records),
+                   list(a = c("foo", "bar"), b = c("foo", "baz"), c = character(), d = character()))
+  expect_identical(.policy_deps(records$b)$version, c("", "1", "", ""))
+  expect_identical(.policy_pending(records, "b"), c("a", "c", "d"))
+  for (empty in list(NULL, NA_character_, "", character(), list())) {
+    expect_identical(.parse_dep_field(empty), character())
+    expect_identical(.extract_pkg_deps(list(Imports = empty)), character())
+  }
+})
+
+test_that("malformed bounds are not converted into package requests", {
+  for (bad in list("foo (bad)", "foo (>= 2..0)", "foo (=> 1.0)", "foo (>= )",
+                   list(foo = "not a bound"), list("foo (== 3-)"), "foo (1.2)")) {
+    expect_identical(.extract_pkg_deps(list(Imports = bad)), NA_character_)
+    expect_identical(.deps_from_requirements_pkg(list(Requirements = bad)), NA_character_)
+    expect_identical(.policy_deps(list(Depends = bad))$package, NA_character_)
+  }
+  record <- list(Requirements = list("bar"), Imports = "foo (bad), baz")
+  scope <- .restore_subset(list(Packages = list(A = record, foo = list(), bar = list(), baz = list())),
+                           "A", character())
+  expect_setequal(as.character(scope$dependencies), c("bar", "baz"))
+})

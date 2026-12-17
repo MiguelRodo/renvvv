@@ -1497,21 +1497,16 @@
 }
 
 .parse_dep_field <- function(field_val) {
-  if (is.null(field_val) || length(field_val) == 0) return(character(0))
-  pkgs <- trimws(gsub("\\s*\\(.*?\\)", "", as.character(field_val)))
-  pkgs[nzchar(pkgs)]
+  .recovery_hard_deps(field_val)$package
 }
 
 .deps_from_requirements_pkg <- function(pkg_info) {
   reqs <- pkg_info$Requirements
-  if (is.null(reqs)) return(character(0))
-
-  if (is.character(reqs)) {
-    return(as.character(reqs))
-  } else if (is.list(reqs)) {
-    return(names(reqs))
+  if (!is.character(reqs) && !is.list(reqs)) return(character())
+  if (is.character(reqs) && all(grepl("^[A-Za-z][A-Za-z0-9.]*[A-Za-z0-9]$|^[A-Za-z]$", reqs))) {
+    return(unique(unname(reqs)))
   }
-  character(0)
+  unique(.parse_dep_field(reqs))
 }
 
 .deps_from_requirements <- function(lockfile_list_pkg) {
@@ -1519,7 +1514,9 @@
     vapply(lockfile_list_pkg, function(x) !is.null(x$Requirements), logical(1))
   )
   if (!has_requirements) return(NULL)
-  lapply(lockfile_list_pkg, .deps_from_requirements_pkg)
+  lapply(lockfile_list_pkg, function(record) {
+    if (is.null(record$Requirements)) .extract_pkg_deps(record) else .deps_from_requirements_pkg(record)
+  })
 }
 
 .deps_from_description_fields <- function(lockfile_list_pkg) {
@@ -1532,24 +1529,7 @@
 }
 
 .extract_pkg_deps <- function(pkg_info) {
-  deps <- character(0)
-  fields <- c("Depends", "Imports", "LinkingTo")
-
-  for (field in fields) {
-    val <- pkg_info[[field]]
-    if (!is.null(val) && length(val) > 0) {
-      if (is.list(val)) {
-        val <- if (!is.null(names(val))) names(val) else unlist(val)
-      }
-      if (length(val) > 0) {
-        field_deps <- unlist(strsplit(as.character(val), ",\\s*"))
-        parsed <- unlist(lapply(field_deps, .parse_dep_field))
-        deps <- c(deps, parsed)
-      }
-    }
-  }
-
-  unique(deps[deps != "R"])
+  setdiff(.policy_deps(pkg_info)$package, "R")
 }
 
 .renv_lockfile_read_pkgs <- function() {
