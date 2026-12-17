@@ -104,10 +104,9 @@
   result
 }
 
-# A bundled recommended package cannot satisfy a project Git pin.
-.populate_base <- function(remotes) {
+# Keep Git pins and explicit project-library requests out of the bundled set.
+.populate_base <- function(project_packages) {
   base <- .recovery_base_packages()
-  if (!any(remotes %in% base)) return(base)
-  recommended <- rownames(utils::installed.packages(lib.loc = .Library, priority = "recommended"))
-  setdiff(base, intersect(remotes, recommended))
+  if (!any(project_packages %in% base)) return(base)
+  setdiff(base, intersect(project_packages, .snapshot_recommended()))
 }
