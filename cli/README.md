@@ -183,8 +183,12 @@ use native renv. Development population uses the native planner throughout.
 R explains its plan before installing. It identifies the project, profile,
 target library, version policy, cache settings and backend. If it downloads
 or reuses an isolated engine, it reports the upstream renv revision.
-Progress goes to stderr, including batch retries, changes of strategy and
-an elapsed time update every 15 seconds during quiet stages. Use
+Progress goes to stderr. During planning, R reports cache hits, verified
+binary archives and source candidates. It updates counts at most every
+five seconds between packages and reports stage changes separately.
+Archive verification precedes installation and load checks. During a
+long download or installation the CLI repeats the last progress message
+with total elapsed time every ten seconds until a new update arrives. Use
 `renv3 restore --json > restore.json` to save the final report while
 watching progress. The summary lists the selected backend separately from
 the installers that actually ran. A cache hit can need no installer. The
@@ -226,6 +230,16 @@ Use `--rscript PATH` to select R and `--tool-library DIR` or
 the installed commands find `../lib/renv3` beside the bin directory. Tools
 must be built for the selected R. A new process cannot inspect packages
 attached in another interactive session.
+
+Run `renv3 doctor` to check which cache directories this R process uses.
+The CLI starts Rscript with `--vanilla`, so a cache configured only in
+`Renviron.site` or `.Renviron` may be missing. Export `RENV_PATHS_CACHE`
+in the environment inherited by the CLI, or pass `--cache DIR` to each
+command to override it. Compare `renv3 --cache DIR doctor` with the
+default. Check each effective path, including renv's R and platform
+subdirectories. The access checks use existing directories without
+creating files or testing a write. A missing directory might still be
+creatable. JSON includes these checks in `cache_access`.
 
 With a lockfile, status inspects the restore target even before it exists.
 To compare a standalone snapshot with your ordinary R library instead,

@@ -132,13 +132,44 @@ fn status_and_doctor_leave_the_project_untouched() {
     assert_eq!(status["packages"][0]["loadability"], "not_checked");
     assert_eq!(status["packages"][0]["source_availability"], "not_checked");
     assert!(status["packages"][0]["installed"].is_null());
+    fs::write(path.join(".Rprofile"), "stop('unexpected startup')").unwrap();
     let doctor = json(
         project(ALIAS, root).args(["doctor", "--rscript", "Rscript"]),
         "complete",
     );
     assert_eq!(doctor["versions"]["renvvv"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(fs::read_dir(root.join("project")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(root.join("project")).unwrap().count(), 2);
+    assert_eq!(doctor["cache_access"][0]["path"], doctor["cache"][0]);
+    assert_eq!(doctor["cache_access"][0]["exists"], false);
     assert!(!root.join("shared cache").exists());
+    let cache = Path::new(doctor["cache"][0].as_str().unwrap());
+    fs::create_dir_all(cache).unwrap();
+    let ready = json(project(MAIN, root).arg("doctor"), "complete");
+    for key in ["exists", "readable", "writable"] {
+        assert_eq!(ready["cache_access"][0][key], true);
+    }
+    let check_unusable = |exists: bool| {
+        let report = json(project(MAIN, root).arg("doctor"), "complete");
+        let access = &report["cache_access"][0];
+        assert_eq!(access["exists"], exists);
+        assert_eq!(access["readable"], false);
+        assert_eq!(access["writable"], false);
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = cache.metadata().unwrap().permissions();
+        fs::set_permissions(cache, fs::Permissions::from_mode(0o666)).unwrap();
+        // Privileged users can still search the directory.
+        if !cache.join(".").exists() {
+            check_unusable(true);
+        }
+        fs::set_permissions(cache, permissions).unwrap();
+    }
+    fs::remove_dir(cache).unwrap();
+    fs::write(cache, "").unwrap();
+    check_unusable(false);
+    fs::remove_file(cache).unwrap();
     let missing = json(
         isolated(&mut cli(MAIN), root).args(["doctor", "--tool-library", "empty"]),
         "error",
@@ -565,6 +596,8 @@ fn exact_restore_reuses_cache_and_partial_snapshot_preserves_lock() {
         if library == "first library" {
             let log = fs::read_to_string(&progress).unwrap();
             assert!(log.contains("restore cliFixture via renv"), "{log}");
+            assert!(log.contains("Checking installed packages"), "{log}");
+            assert!(log.contains("Verifying staged packages"), "{log}");
             assert!(log.contains("exact cliFixture 1.2.3"), "{log}");
             let relaxed = || {
                 let mut cmd = project(MAIN, root);

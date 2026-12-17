@@ -1058,6 +1058,7 @@
       }
       # A new attempt supersedes evidence from a previous version or build.
       if (!is.null(report)) report$diagnostics[needed] <- NULL
+      if (length(needed)) .strategy("Installing with ", label, ". Batch size ", length(needed), ".")
       if (length(needed)) .recovery_install_log(.provision_attempt(
         report, needed, if (prewarm) stage else library, if (pak) "pak" else "renv",
         "restore", strategy = if (alternative) "relaxed" else strategy,
@@ -1115,6 +1116,7 @@
     if (!is.null(policy$pin) && !.recovery_link(policy$pin, file.path(stage, "renv"))) {
       stop("Cannot stage the project renv dependency.", call. = FALSE)
     }
+    .strategy("Verifying staged packages and dependencies. Batch size ", length(roots), ".")
     staged <- state(roots, stage, plan$Packages, imports)
     if (!is.null(imports) && staged[1L] == "exact") {
       # Carry only namespaces loaded by the isolated probe into later

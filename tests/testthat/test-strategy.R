@@ -117,3 +117,16 @@ test_that("the provisioner distinguishes reuse from downloads without network ac
   expect_message(expect_error(renv3_provisioner(sb$root, ref = .renvvv_pak_renv_ref),
                               "download intercepted"), "Downloading isolated renv")
 })
+
+test_that("timed progress throttles repeated updates and respects quiet mode", {
+  path <- tempfile()
+  old <- options(renvvv.cli.progress = path, renvvv.quiet = FALSE)
+  on.exit(options(old))
+  progress <- .strategy_timer()
+  expect_message(progress("Starting"), "Starting")
+  expect_silent(progress(stop("Throttled counts should stay lazy")))
+  expect_message(progress("Finished", force = TRUE), "Finished")
+  options(renvvv.quiet = TRUE)
+  expect_silent(progress("Quiet", force = TRUE))
+  expect_length(readLines(path), 2L)
+})
