@@ -206,8 +206,8 @@
 # neither project archives nor DESCRIPTION. Discovery already split out Remotes.
 .install_project_reason <- function(project, packages, discovery = FALSE) {
   if (is.null(project)) project <- renv::project(default = getwd())
-  root <- dirname(renv::paths$settings(project = project))
-  if (any(dir.exists(file.path(root, c("cellar", "local")))) ||
+  roots <- unique(c(.project_renv_root(project), dirname(renv::paths$settings(project = project))))
+  if (any(dir.exists(file.path(roots, "cellar"))) || any(dir.exists(file.path(roots, "local"))) ||
       any(file.exists(file.path(project, packages)))) {
     return("the project contains local package sources")
   }
