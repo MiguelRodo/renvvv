@@ -2304,6 +2304,8 @@ renvvv_prewarm <- renv3_prewarm
   }
   changes <- function() {
     entries <- list.files(stage)
+    # pak also creates a _cache directory in the staging library.
+    entries <- entries[file.exists(file.path(stage, entries, "DESCRIPTION"))]
     entries[!vapply(entries, same, FALSE)]
   }
   # Put the installed entry back in the stage. If that fails, stop before
