@@ -147,12 +147,14 @@ test_that("a worker solves shared dependencies before the caller reads an index"
   if ("MASS" %in% .snapshot_recommended() &&
       utils::packageVersion("MASS", lib.loc = .Library) < "99.0") {
     cold <- .recovery_sandbox()
+    # renv chooses a different library for package projects.
+    writeLines(c("Type: Project", "Imports: MASS (>= 99.0), ddAbsent"),
+               file.path(cold$project, "DESCRIPTION"))
+    dir.create(file.path(cold$project, "renv"))
+    writeLines("# existing project", file.path(cold$project, "renv/activate.R"))
     target <- renv::paths$library(project = cold$project)
     dir.create(target, recursive = TRUE)
     stopifnot(file.copy(find.package("renv"), target, recursive = TRUE))
-    writeLines("# existing project", file.path(cold$project, "renv/activate.R"))
-    writeLines(c("Package: demo", "Version: 1.0", "Imports: MASS (>= 99.0), ddAbsent"),
-               file.path(cold$project, "DESCRIPTION"))
     recovered <- renv3_populate(cold$project, ncpus = 1L)
     expect_identical(recovered$status, "partial")
     expect_true("pak" %in% recovered$effective_backends)
@@ -288,4 +290,23 @@ test_that("a staged dependency cannot displace pins or bypass project constraint
   write_candidate("shared")
   dir.create(file.path(sb$library, "shared"))
   expect_null(check())
+})
+
+test_that("lockless discovery requests recommendations outside the bundled version", {
+  skip_if_not("MASS" %in% .snapshot_recommended())
+  skip_if(utils::packageVersion("MASS", lib.loc = .Library) >= "99.0")
+  sb <- .recovery_sandbox()
+  contrib <- file.path(sb$root, "src", "contrib")
+  dir.create(contrib, recursive = TRUE)
+  writeLines(c("Package: MASS", "Version: 99.0"), file.path(contrib, "PACKAGES"))
+  lock <- .init_empty_lock()
+  lock$R$Repositories <- list(CRAN = .recovery_file_url(sb$root))
+  attr(lock, "renvvv.lockless") <- TRUE
+  scan <- function(version) {
+    writeLines(c("Type: Project", paste0("Imports: MASS (>= ", version, ")")),
+               file.path(sb$project, "DESCRIPTION"))
+    .restore_scan(sb$project, lock, sb$library)
+  }
+  expect_length(scan("1.0")$requested, 0L)
+  expect_identical(scan("99.0")$records$MASS$Version, "99.0")
 })

@@ -371,6 +371,15 @@ renvvv_restore_exact <- renv3_restore_exact
   } else discovered
   deps <- scan$deps
   issues <- if (!is.null(scan$issue)) c(scan = scan$issue)
+  # Lockless projects without a usable renv reach discovery before .init_worker().
+  # A bundled recommendation can only satisfy a compatible project bound.
+  if (is.null(scan$project_packages) && isTRUE(attr(lock, "renvvv.lockless"))) {
+    bounded <- deps[nzchar(deps$Require), , drop = FALSE]
+    scan$project_packages <- Filter(function(pkg) {
+      !.init_satisfies(.pkg_installed_version(pkg, .Library),
+                       bounded[bounded$Package == pkg, , drop = FALSE])
+    }, intersect(bounded$Package, .snapshot_recommended()))
+  }
   base <- .populate_base(c(names(remotes$specs), scan$project_packages))
   protected <- c(names(lock$Packages), base, "renv", "R")
   requested <- setdiff(deps$Package, protected)
