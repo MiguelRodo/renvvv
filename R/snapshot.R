@@ -80,7 +80,10 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     # "all" selects project packages only. Resolve their dependencies afterwards.
     if (use_system) {
       library <- result$libraries <- unique(c(library, .Library))
-      recommended <- setdiff(.snapshot_recommended(), names(.project_remotes(desc, profile)))
+      remotes <- .project_remotes(desc, profile)
+      # Unnamed remotes may supply a package unrelated to the repository
+      # name. A read-only snapshot cannot resolve that identity online.
+      recommended <- if (!any(names(remotes) == "")) setdiff(.snapshot_recommended(), names(remotes))
       previous_lock <- if (file.exists(target)) renv::lockfile_read(target)
     }
     dependencies <- list()
