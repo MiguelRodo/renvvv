@@ -72,8 +72,15 @@ test_that("explicit setup snapshots keep script-only dependencies out of the loc
   dir.create(file.path(sb$library, "brokenTool"))
   writeLines(c("Package: brokenTool", "Version: 1.0", "Repository: CRAN"),
              file.path(sb$library, "brokenTool", "DESCRIPTION"))
-  partial <- renv3_setup(sb$project, sb$library, prefer_binaries = FALSE)
-  expect_true("brokenTool" %in% names(partial$phases$verify$unresolved))
-  expect_identical(partial$snapshot_outcome, "partial")
+  dir.create(file.path(sb$library, "unreadableTool"))
+  writeLines("malformed DCF", file.path(sb$library, "unreadableTool", "DESCRIPTION"))
+  for (snapshot in c(FALSE, TRUE)) {
+    partial <- renv3_setup(sb$project, sb$library, prefer_binaries = FALSE, snapshot = snapshot)
+    expect_true(all(c("brokenTool", "unreadableTool") %in% names(partial$phases$verify$unresolved)))
+    expect_true("dcZAfter" %in% partial$phases$verify$packages_verified)
+    expect_identical(partial$environment_status, "partial")
+    expect_identical(partial$snapshot_outcome, if (snapshot) "partial" else "skipped")
+    if (!snapshot) expect_setequal(names(renv::lockfile_read(path)$Packages), packages)
+  }
   expect_setequal(names(renv::lockfile_read(path)$Packages), c(packages, "dcZAfter"))
 })

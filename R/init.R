@@ -285,6 +285,7 @@ renv3_init <- function(project = NULL, packages = NULL, prefer_cache = TRUE,
 # transitive upgrade, so validate the worker's proposal outside the target.
 .init_worker <- function(packages, args, constraints, prefer_binaries, ncpus, split_depth) {
   args$lockfile <- .init_empty_lock()
+  attr(args$lockfile, "renvvv.lockless") <- .recovery_absent(renv::paths$lockfile(project = args$project))
   repos <- .recovery_scope(args$lockfile)
   if (identical(repos, FALSE)) return(NULL)
   deps <- data.frame(Package = packages, Require = "", Version = "", stringsAsFactors = FALSE)
