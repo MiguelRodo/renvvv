@@ -165,7 +165,20 @@ on GitHub or name a release, for example `--upgrade 1.3.1`. Only an explicit
 upgrade may change the project pin. Add `--update` to update packages
 after population. If an update satisfies the project's minimum version,
 the earlier shortfall stays in the population report and final verification
-checks the updated version. Setup never takes a snapshot.
+checks the updated version.
+
+The published v0.16.0 bundle skips the final snapshot. The development
+version of setup snapshots verified packages by default. With the
+development CLI and R package, use
+`renv3 setup --no-snapshot` or `renv3_setup(snapshot = FALSE)` to skip
+the final write. An explicit renv upgrade can still change the pin.
+Setup creates the selected lockfile from verified packages or merges them
+into an existing lock, keeping unresolved pins and their source metadata.
+Packages with unknown sources appear in `result$phases$snapshot$omitted`.
+Use repository URLs without embedded credentials, queries or fragments.
+Review the diff even after a partial run. A partial lockfile does not
+guarantee a reproducible restore. Check `result$phases$snapshot` for the
+write outcome and `result$phases$verify$unresolved` for remaining work.
 
 If renv reports a script it cannot parse,
 setup keeps packages found in readable files and reports an incomplete scan
@@ -289,7 +302,7 @@ The report shows each package's source filename, DESCRIPTION field or
 files still contribute packages. Project exclusions apply to extras.
 A malformed version requirement withholds every discovery of that package,
 including duplicate references from scripts and extras.
-Setup and population never snapshot. With a lock, both still restore all
+Population never snapshots. With a lock, both still restore all
 pins for the selected profile before adding discoveries. Keep a separate
 production lock for a lean deployment. Exact restoration uses only the lock.
 
@@ -390,7 +403,13 @@ in order. A package already loaded in R can differ from the first installation
 on that path. Attaching a package alone adds it to the report without making
 it a project dependency. Only a complete snapshot replaces `renv.lock`.
 Inspect `result$candidate`, `result$omitted` and `result$unresolved` for a
-partial snapshot. A configured renv project still uses its own library.
+partial snapshot.
+
+In a managed project, snapshot and setup prefer the project installation.
+When a required recommended package such as MASS is missing there, they
+can record the copy bundled with R from `.Library`. Version requirements
+still apply. The `all` strategy selects project packages and their dependencies.
+Specify `library` explicitly to restrict snapshot lookup to those paths.
 
 ### Inspect a lock without installing
 

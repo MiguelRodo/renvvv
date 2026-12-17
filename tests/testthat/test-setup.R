@@ -52,7 +52,7 @@ test_that("setup, failed upgrade and cache restore preserve the working project 
       expect_false(dir.exists(file.path(library, "setupClient")))
     } else {
       writeLines("library(setupClient)", file.path(project, "analysis.R"))
-      expect_identical(renv3_setup(project, repos = repos)$status, "complete")
+      expect_identical(renv3_setup(project, repos = repos, snapshot = FALSE)$status, "complete")
     }
     expect_true('version <- "9.8.7"' %in% trimws(readLines(file.path(project, "renv/activate.R"))))
     expect_false(file.exists(renv::paths$lockfile(project = project)))
@@ -262,7 +262,7 @@ test_that("bare initialisation preserves a custom renv directory's profile", {
   dir.create(dirname(selector))
   writeLines("dev", selector)
   before <- tools::md5sum(selector)
-  run <- renv3_setup(sb$project)
+  run <- renv3_setup(sb$project, snapshot = FALSE)
   expect_identical(tools::md5sum(selector), before)
   expect_true(file.exists(file.path(sb$project, "custom/activate.R")))
   expect_identical(run$phases$verify$checked, 0L)
@@ -301,7 +301,6 @@ test_that("setup restores from the lock and updates from explicit repositories",
                                             Source = "Repository", Repository = "CRAN")))
   path <- file.path(sb$project, "renv.lock")
   renv::lockfile_write(lock, path)
-  before <- tools::md5sum(path)
   old <- options(renv.config.pak.enabled = FALSE, renv.config.repos.override = c(CRAN = fx$old),
                  renvvv.provision.keep_repos = FALSE)
   on.exit(options(old), add = TRUE)
@@ -316,7 +315,7 @@ test_that("setup restores from the lock and updates from explicit repositories",
   expect_identical(.recovery_run_fixture(sb$library, "dcUp"), "2.0.0")
   expect_identical(getOption("renv.config.repos.override"), c(CRAN = fx$old))
   expect_false(getOption("renvvv.provision.keep_repos"))
-  expect_identical(tools::md5sum(path), before)
+  expect_identical(renv::lockfile_read(path)$Packages$dcUp$Version, "2.0.0")
 })
 
 test_that("setup refuses to replace an unrelated directory with a new update dependency", {
@@ -415,22 +414,22 @@ test_that("setup restores once, adds discoveries and verifies actual project req
   path <- file.path(sb$project, "renv.lock")
   lock <- .recovery_fixture()$cases$left
   renv::lockfile_write(lock, path)
-  before <- tools::md5sum(path)
   writeLines("library(dcABefore)", file.path(sb$project, "analysis.R"))
   writeLines(c("Package: demo", "Version: 0.1", "Imports: dcDep (>= 2.0)"),
              file.path(sb$project, "DESCRIPTION"))
   run <- renv3_setup(sb$project, sb$library, prefer_binaries = FALSE)
-  expect_identical(names(run$phases), c("restore", "populate", "verify"))
+  expect_identical(names(run$phases), c("restore", "populate", "verify", "snapshot"))
   expect_identical(run$phases$restore$recovery$mode, "exact_then_newer")
   expect_identical(run$phases$restore$status, "complete")
   expect_identical(run$phases$populate$scan$planned, "dcABefore")
   expect_identical(run$phases$verify$checked, 3L)
   expect_match(run$phases$verify$unresolved$dcDep, ">= 2.0")
   expect_identical(run$status, "partial")
-  expect_false(run$snapshot)
+  expect_true(run$snapshot)
   expect_identical(.recovery_run_fixture(sb$library, "dcDep"), "1.0.0")
   expect_identical(.recovery_run_fixture(sb$library, "dcABefore"), "1.0.0")
-  expect_identical(tools::md5sum(path), before)
+  expect_identical(renv::lockfile_read(path)$Packages$dcDep, lock$Packages$dcDep)
+  expect_identical(renv::lockfile_read(path)$Packages$dcABefore$Version, "1.0.0")
   expect_identical(getOption("renvvv.restore_policy"), "prefer_cache")
 })
 
@@ -440,9 +439,10 @@ test_that("setup initialises bare projects without snapshotting and rejects inva
   old <- .libPaths()
   expect_error(renv3_setup(sb$project, upgrade = "other/fork"), "exact renv version")
   expect_error(renv3_setup(sb$project, sb$library, upgrade = TRUE), "default project library")
+  expect_error(renv3_setup(sb$project, snapshot = NA), "snapshot must be")
   expect_error(renv3_setup(sb$project, update = NA), "update must be")
   expect_false(dir.exists(file.path(sb$project, "renv")))
-  result <- withVisible(renvvv_setup(sb$project))
+  result <- withVisible(renvvv_setup(sb$project, snapshot = FALSE))
   expect_false(result$visible)
   expect_identical(result$value$status, "complete")
   expect_identical(names(result$value$phases), c("init", "populate", "verify"))
@@ -476,7 +476,7 @@ test_that("setup runs the requested upgrade before restoration and keeps updates
       list(operation = "update", status = "complete")
     }
   )
-  result <- renv3_setup(sb$project, upgrade = TRUE, update = TRUE, prefer_binaries = FALSE)
+  result <- renv3_setup(sb$project, snapshot = FALSE, upgrade = TRUE, update = TRUE, prefer_binaries = FALSE)
   expect_identical(versions, "stable")
   expect_identical(names(result$phases), c("upgrade", "restore", "populate", "update", "verify"))
   expect_identical(result$status, "complete")
@@ -571,7 +571,6 @@ test_that("locked setup retains readable discoveries and respects ignored packag
                                               Source = "Repository", Repository = "CRAN")))
   path <- file.path(sb$project, "renv.lock")
   renv::lockfile_write(lock, path)
-  before <- tools::md5sum(path)
   renv::settings$ignored.packages(c("dcSkipped", "dcAbsent"), project = sb$project)
   writeLines(c("Package: demo", "Version: 0.1", "Imports: dcAbsent (>= 1.0)"),
              file.path(sb$project, "DESCRIPTION"))
@@ -598,7 +597,7 @@ test_that("locked setup retains readable discoveries and respects ignored packag
   expect_identical(verify$unresolved$scan, scan$discovery_issues$scan)
   expect_match(verify$unresolved$scan, "discovery")
   expect_false(any(grepl("private_source", c(verify$unresolved$scan, messages, output))))
-  expect_identical(tools::md5sum(path), before)
+  expect_identical(renv::lockfile_read(path)$Packages$dcUp$Version, "2.0.0")
 
   writeLines("library(dcSkipped)", script)
   empty <- .restore_scan(sb$project, lock, sb$library)
@@ -626,7 +625,7 @@ test_that("unlocked setup reports incomplete discovery and installs readable scr
   expect_identical(run$phases$verify$unresolved[["scan"]], issue)
   expect_false(any(grepl("unknownpkg|fake-secret|x <-", c(issue, messages, output))))
   expect_identical(.recovery_run_fixture(run$library, "dcUp"), "2.0.0")
-  expect_false(file.exists(run$lockfile))
+  expect_identical(renv::lockfile_read(run$lockfile)$Packages$dcUp$Version, "2.0.0")
 
   renv::lockfile_write(list(R = list(Version = as.character(getRversion()),
                                      Repositories = list(CRAN = fx$new)),
@@ -675,11 +674,14 @@ test_that("unlocked setup upgrades a cached dependency to meet the active profil
   utils::install.packages(fx$newer, lib = cached, repos = NULL, type = "source", quiet = TRUE)
 
   run <- renv3_setup(sb$project, repos = c(CRAN = .empty_repo()), prefer_binaries = FALSE)
-  expect_identical(run$status, "complete")
+  # The cached local archive meets the version requirement but has no source.
+  expect_identical(run$phases$verify$status, "complete")
+  expect_identical(run$status, "partial")
+  expect_identical(as.character(run$phases$snapshot$omitted), "dcNew")
   expect_identical(run$library, dev)
   expect_identical(.recovery_run_fixture(dev, "dcNew"), "3.0.0")
   expect_identical(.recovery_run_fixture(default, "dcNew"), "1.0.0")
-  expect_false(file.exists(run$lockfile))
+  expect_null(renv::lockfile_read(run$lockfile)$Packages$dcNew)
   expect_false(file.exists(file.path(sb$project, "renv.lock")))
 })
 
@@ -717,9 +719,11 @@ test_that("unlocked setup uses the target project's cache when the active projec
   }, list(root, sb$project, .empty_repo()), wd = active, user_profile = FALSE,
   env = c(callr::rcmd_safe_env(), RENV_PROJECT = active))
   expect_false(result$caller_cache)
-  expect_identical(result$run$status, "complete")
+  expect_identical(result$run$phases$verify$status, "complete")
+  expect_identical(result$run$status, "partial")
+  expect_identical(as.character(result$run$phases$snapshot$omitted), "dcNew")
   expect_identical(.recovery_run_fixture(renv::paths$library(project = sb$project), "dcNew"), "3.0.0")
-  expect_false(file.exists(result$run$lockfile))
+  expect_true(file.exists(result$run$lockfile))
   expect_identical(result$active, active)
   expect_identical(active_files(), before)
 })
@@ -751,7 +755,7 @@ test_that("unlocked setup updates installed packages when the branch lockfile is
   expect_identical(run$phases$update$packages[[1L]]$outcome, "updated")
   expect_identical(.recovery_run_fixture(library, "dcUp"), "2.0.0")
   expect_identical(tools::md5sum(root), before)
-  expect_false(file.exists(branch))
+  expect_identical(renv::lockfile_read(branch)$Packages$dcUp$Version, "2.0.0")
 })
 
 test_that("unlocked setup uses explicit repositories before any update and restores caller options", {
@@ -767,7 +771,7 @@ test_that("unlocked setup uses explicit repositories before any update and resto
   run <- renv3_setup(sb$project, repos = c(CRAN = fx$new), update = TRUE, prefer_binaries = FALSE)
   expect_identical(run$phases$populate$packages[[1L]]$after$version, "2.0.0")
   expect_identical(.recovery_run_fixture(run$library, "dcUp"), "2.0.0")
-  expect_false(file.exists(run$lockfile))
+  expect_true(file.exists(run$lockfile))
   expect_identical(getOption("repos"), ambient)
   expect_identical(getOption("renv.config.repos.override"), ambient)
   expect_false(getOption("renvvv.provision.keep_repos"))
@@ -793,7 +797,7 @@ test_that("setup preserves malformed DESCRIPTION issues through final verificati
     for (fields in list(bad, c("Imports: dcMissing (=> 2.0)", "Depends: R (>= 999.0)"))) {
       writeLines(c("Package: demo", "Version: 0.1", fields), file.path(sb$project, "DESCRIPTION"))
       output <- capture.output(messages <- capture.output(
-        run <- renv3_setup(sb$project, repos = repos, prefer_binaries = FALSE),
+        run <- renv3_setup(sb$project, snapshot = FALSE, repos = repos, prefer_binaries = FALSE),
         type = "message"
       ))
       expect_false(identical(run$status, "complete"))
@@ -806,4 +810,58 @@ test_that("setup preserves malformed DESCRIPTION issues through final verificati
     }
     if (locked) expect_identical(tools::md5sum(path), before) else expect_false(file.exists(path))
   }
+})
+
+test_that("setup publishes only verified records and detects competing lockfile writes", {
+  skip_on_cran()
+  sb <- .recovery_sandbox()
+  fx <- .recovery_update_fixture()
+  repos <- c(CRAN = fx$new)
+  old <- options(renv.config.pak.enabled = FALSE, repos = repos)
+  on.exit(options(old), add = TRUE)
+  path <- file.path(sb$project, "renv.lock")
+  writeLines(c("library(dcUp)", "library(dcMissing)"), file.path(sb$project, "analysis.R"))
+  lib <- renv::paths$library(project = sb$project)
+  dir.create(lib, recursive = TRUE)
+  utils::install.packages("dcStay", lib = lib, repos = repos, type = "source", quiet = TRUE)
+  run <- renv3_setup(sb$project, repos = repos, prefer_binaries = FALSE)
+  expect_identical(run$status, "partial", info = run$phases$snapshot$reason)
+  expect_true(run$phases$snapshot$written)
+  expect_true("dcMissing" %in% names(run$phases$verify$unresolved))
+  expect_identical(.recovery_run_fixture(lib, "dcUp"), "2.0.0")
+  lock <- renv::lockfile_read(path)
+  expect_identical(lock$Packages$dcUp$Version, "2.0.0")
+  expect_false(any(c("dcStay", "dcMissing") %in% names(lock$Packages)))
+
+  lock$Packages$dcUp <- NULL
+  lock$Packages$dcMissing <- list(Package = "dcMissing", Version = "0.1",
+    Source = "GitHub", RemoteType = "github", RemoteHost = "api.github.com",
+    RemoteUsername = "user", RemoteRepo = "private", RemoteSha = strrep("a", 40),
+    Hash = strrep("b", 32))
+  lock$Packages$dcStay <- lock$Packages$dcMissing
+  lock$Packages$dcStay$Package <- "dcStay"
+  renv::lockfile_write(lock, path)
+  original <- renv::lockfile_read(path)
+  verify <- run$phases$verify
+  # A loadable namesake must not replace an existing Git pin.
+  expect_identical(.recovery_run_fixture(lib, "dcStay"), "1.0.0")
+  verify$packages_verified <- c(verify$packages_verified, "dcStay")
+  publish <- function(baseline) .setup_snapshot(sb$project, lib, path, baseline, original, verify, repos)
+  baseline <- .setup_lock_state(path)
+  stage <- paste0(path, ".renvvv-stage")
+  writeLines("unrelated content", stage)
+  expect_identical(publish(baseline)$status, "failed")
+  expect_identical(readLines(stage), "unrelated content")
+  expect_identical(.setup_lock_state(path), baseline)
+  unlink(stage)
+  result <- publish(baseline)
+  expect_true(result$written, info = result$reason)
+  records <- renv::lockfile_read(path)$Packages
+  expect_identical(records$dcMissing, original$Packages$dcMissing)
+  expect_identical(records$dcStay, original$Packages$dcStay)
+  expect_identical(as.character(result$omitted), "dcStay")
+  expect_identical(records$dcUp$Version, "2.0.0")
+  after <- tools::md5sum(path)
+  expect_identical(publish(baseline)$status, "failed")
+  expect_identical(tools::md5sum(path), after)
 })

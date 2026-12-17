@@ -8,7 +8,8 @@
 #'
 #' @param project Existing project directory.
 #' @param library Existing libraries in search order. Defaults to the selected
-#'   renv library. Ordinary projects without renv setup use `.libPaths()`.
+#'   renv library, then R's system library for required recommended packages.
+#'   Explicit paths restrict the search. Ordinary projects use `.libPaths()`.
 #'   A lockfile alone does not initialise renv. A configured project with a
 #'   missing library requires an explicit library. The startup check recognises
 #'   standard activation calls and literal renv activation paths without running
@@ -49,6 +50,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
     nzchar(Sys.getenv("RENV_PATHS_LIBRARY")) || !.recovery_absent(default) ||
     !.recovery_absent(dirname(renv::paths$settings(project = project))) ||
     .snapshot_activation(project)
+  use_system <- managed && is.null(library)
   if (is.null(library)) library <- if (managed) default else .libPaths()
   .unify_validate_strings(library, "Library")
   if (!length(library) || any(!dir.exists(library))) stop("Expected existing snapshot libraries.")
@@ -75,6 +77,15 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       requested <- c(requested, "renv")
     }
     requested <- setdiff(requested, c(names(base), ignored))
+    # "all" selects project packages only. Resolve their dependencies afterwards.
+    if (use_system) {
+      library <- result$libraries <- unique(c(library, .Library))
+      remotes <- .project_remotes(desc, profile)
+      # Unnamed remotes may supply a package unrelated to the repository
+      # name. A read-only snapshot cannot resolve that identity online.
+      recommended <- if (!any(names(remotes) == "")) setdiff(.snapshot_recommended(), names(remotes))
+      previous_lock <- if (file.exists(target)) renv::lockfile_read(target)
+    }
     dependencies <- list()
     if (type %in% c("explicit", "implicit", "packrat") && length(desc)) {
       dependencies$DESCRIPTION <- .project_description_deps(desc, profile, dev)
@@ -109,10 +120,19 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       snapshot <- recovery$snapshot
     }
     reported <- union(union(requested, names(snapshot$Packages)), setdiff(attached, names(base)))
+    bundled <- FALSE
     for (pkg in reported) {
       location <- .snapshot_location(pkg, library, loaded, attached)
       result$locations[[pkg]] <- location
       if (is.null(snapshot$Packages[[pkg]])) next
+      if (use_system && identical(location$library, .Library) && !.Library %in% default) {
+        bundled <- TRUE
+        if (pkg %in% recommended) snapshot <- .snapshot_bundled(snapshot, pkg, previous_lock)
+        if (!pkg %in% recommended || is.null(snapshot$Packages[[pkg]])) {
+          result$omitted[pkg] <- "System package cannot supply the requested source."
+          next
+        }
+      }
       deps <- tryCatch(.snapshot_dependencies(pkg, snapshot$Packages[[pkg]], library),
                        error = identity)
       if (inherits(deps, "error")) {
@@ -137,7 +157,7 @@ renv3_snapshot <- function(project = getwd(), library = NULL, packages = NULL,
       return(invisible(result))
     }
 
-    if (incomplete) renv::lockfile_write(snapshot, path)
+    if (incomplete || bundled) renv::lockfile_write(snapshot, path)
     result$packages <- .snapshot_validate(path, records)
     if (incomplete) {
       result$status <- "partial"
@@ -369,4 +389,37 @@ renvvv_snapshot <- renv3_snapshot
     stop("Invalid snapshot candidate.")
   }
   candidate$Packages
+}
+
+.snapshot_recommended <- function() {
+  rownames(utils::installed.packages(lib.loc = .Library, priority = "recommended"))
+}
+
+.snapshot_bundled <- function(snapshot, pkg, previous) {
+  record <- snapshot$Packages[[pkg]]
+  if (is.null(record)) return(snapshot)
+  locked <- previous$Packages[[pkg]]
+  repositories <- unlist(snapshot$R$Repositories)
+  url <- .policy_record_repository(record, repositories)
+  # A local repository can occupy the CRAN label. Only R's verified
+  # recommendation may use the public release stream in its place.
+  if (!.policy_cran_mirror(url) && identical(record$Repository, "CRAN") &&
+      !any(startsWith(names(record), "Remote"))) url <- "https://cloud.r-project.org"
+  path <- file.path(.Library, pkg)
+  desc <- read.dcf(file.path(path, "DESCRIPTION"))[1L, ]
+  if (!.policy_cran_mirror(url) || .policy_git(locked) || .policy_archive_pinned(locked) ||
+      (!is.null(locked) && !.policy_cran_mirror(
+        .policy_record_repository(locked, .policy_repositories(previous)))) ||
+      !identical(record$Source, "Repository") || !identical(record$Package, pkg) ||
+      !.policy_origin(desc, record, url, NULL, path)) {
+    snapshot$Packages[[pkg]] <- NULL
+    return(snapshot)
+  }
+  if (!url %in% repositories) {
+    label <- make.unique(c(names(repositories), "CRAN"))[length(repositories) + 1L]
+    snapshot$R$Repositories[[label]] <- url
+  }
+  snapshot$Packages[[pkg]]$Repository <- names(snapshot$R$Repositories)[
+    match(url, unlist(snapshot$R$Repositories))]
+  snapshot
 }

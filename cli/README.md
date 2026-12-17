@@ -53,12 +53,39 @@ contains a working renv, setup keeps it and configures activation for that
 version. Setup then optionally upgrades the project's renv, tries exact
 pins before compatible alternatives, discovers
 missing development dependencies, optionally updates packages and verifies
-the final library. Discovery reuses the restore result. It never snapshots
-package updates. Inspect the named `phases` in `--json` output for the
-individual outcomes and `phases.verify.unresolved` for remaining problems.
+the final library. Discovery reuses the restore result.
+
+The v0.16.0 bundle skips the final snapshot. In the development version,
+setup writes verified dependencies, including updates, to the selected
+lockfile by default. Even a partial run (exit 2) can change the lockfile.
+Setup preserves unresolved records and Git pins. Review the diff before
+committing. Use `renv3 setup --no-snapshot` with the development CLI to
+skip the final snapshot. An explicit `--upgrade` still changes the renv
+pin. Use `renv3 populate` for discovery and installation alone.
+
+In development builds with `--json`, inspect `phases.verify.unresolved`
+for remaining problems and `phases.snapshot` for the lockfile, write
+status and any reason given.
+The top-level `snapshot` flag is true when verified records were written
+or already current. Upgrade the CLI and R tool library together. Older
+CLI binaries call setup with the installed R package's defaults and
+cannot opt out of snapshots.
+
 For example, if the lock has 1.0 and DESCRIPTION requires at least 2.0,
 population records the shortfall. If `--update` installs a working 2.0
 and all other checks pass, setup exits successfully.
+
+Setup reuses successful load checks from the last staged restore or
+population in the same call, including projects without a lock. Only checks
+on the published target qualify. Changes to package paths, descriptions or
+nested file metadata trigger fresh checks. A different working directory,
+environment, isolated worker or update also requires fresh checks. Project version and
+Git requirements still apply. JSON reports the number of checks reused in
+`phases.verify.reused` and final verification seconds in `phases.verify.elapsed`.
+For staged operations, `phases.restore.timings` and `phases.populate.timings`
+separate recorded backend
+attempt seconds (`backend`) from package state checks (`verification`).
+These times exclude planning and do not sum to total elapsed time.
 
 If renv reports that it cannot parse a script, setup and
 populate keep packages found in readable files and exit 2. Fix the script
@@ -246,6 +273,9 @@ creating files or testing a write. A missing directory might still be
 creatable. JSON includes these checks in `cache_access`.
 
 With a lockfile, status inspects the restore target even before it exists.
+In managed projects, `snapshot` and `setup` use required recommended
+packages from R's system library when absent from the project library.
+An explicit `snapshot --library` restricts lookup to the supplied paths.
 To compare a standalone snapshot with your ordinary R library instead,
 pass that library explicitly. Use `--library DIR` for an explicit target, repeatable in search order for
 status and snapshot. Use `--cache DIR` for a cache root. The development command

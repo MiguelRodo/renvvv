@@ -157,7 +157,8 @@ fn command() -> Command {
             Command::new("setup")
                 .arg(dev)
                 .arg(extra)
-                .about("Initialize, restore, populate and verify a development library without snapshotting")
+                .about("Initialize, restore, populate and snapshot verified packages even on partial success")
+                .arg(clap::arg!(--"no-snapshot" "Skip the final snapshot (an explicit upgrade still changes the renv pin)"))
                 .arg(library)
                 .arg(repo.clone())
                 .arg(upgrade.clone().long("upgrade").num_args(0..=1).default_missing_value("stable"))
@@ -297,6 +298,7 @@ fn request(args: &ArgMatches) -> Result<Value, &'static str> {
     }
     if name == "setup" {
         data["update"] = json!(cmd.get_flag("update"));
+        data["snapshot"] = json!(!cmd.get_flag("no-snapshot"));
     }
     if name == "init" && cmd.get_flag("snapshot") {
         data["snapshot"] = json!(true);
@@ -691,6 +693,8 @@ fn summary(result: &Value) -> String {
         "candidate",
         "snapshot",
         "snapshot_error",
+        "written",
+        "reason",
         "omitted",
         "unresolved",
         "entries",
@@ -1043,7 +1047,9 @@ mod tests {
             "populate":{"operation":"populate","status":"complete"},
             "update":{"operation":"update","status":"complete"},
             "verify":{"operation":"verify","status":"partial","checked":2,"verified":1,
-                      "unresolved":{"example":"Missing from library."}}
+                      "unresolved":{"example":"Missing from library."}},
+            "snapshot":{"operation":"snapshot","status":"partial","written":true,
+                        "reason":"Kept unresolved pins."}
         }});
         let text = summary(&result);
         assert!(text.contains(concat!(
@@ -1052,6 +1058,7 @@ mod tests {
         )));
         assert!(text.contains("verified  1 of 2 packages"));
         assert!(text.contains("example=Missing from library."));
+        assert!(text.contains("snapshot partial\nwritten  true\nreason  Kept unresolved pins."));
         let upgrade = json!({"operation":"upgrade","status":"complete","commit":"a".repeat(40)});
         assert!(summary(&upgrade).contains(&format!("rstudio/renv@{}", "a".repeat(40))));
     }
@@ -1076,6 +1083,12 @@ mod tests {
         let setup = parse(&["setup"]).unwrap();
         assert!(setup.get("upgrade").is_none());
         assert_eq!(setup["update"], false);
+        assert_eq!(setup["snapshot"], true);
+        assert_eq!(
+            parse(&["setup", "--no-snapshot"]).unwrap()["snapshot"],
+            false
+        );
+        assert!(parse(&["populate", "--no-snapshot"]).is_err());
         let both = parse(&["setup", "--upgrade", "--update"]).unwrap();
         assert_eq!(both["upgrade"], "stable");
         assert_eq!(both["update"], true);

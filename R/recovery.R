@@ -147,13 +147,33 @@
          ">" = actual > required, "<" = actual < required)
 }
 
+# Older list records store the package name as a key and its bound as the value.
+.dependency_entries <- function(field) {
+  if (!is.list(field)) return(as.character(field))
+  if (is.null(names(field))) return(as.character(unlist(field, use.names = FALSE)))
+  vapply(seq_along(field), function(i) {
+    name <- names(field)[i]
+    bound <- field[[i]]
+    if (!nzchar(name)) return(as.character(bound))
+    if (!length(bound) || identical(bound, "*") || identical(bound, "")) return(name)
+    if (!is.character(bound) || length(bound) != 1L || is.na(bound)) return("?")
+    paste0(name, " (", bound, ")")
+  }, "")
+}
+
 .recovery_hard_deps <- function(fields) {
-  entries <- trimws(unlist(strsplit(as.character(fields[!is.na(fields)]), ",", fixed = TRUE)))
+  fields <- .dependency_entries(fields)
+  entries <- trimws(unlist(strsplit(fields[!is.na(fields)], ",", fixed = TRUE)))
   entries <- entries[nzchar(entries)]
-  utils::strcapture(
-    "^([[:alnum:].]+)([[:space:]]*\\([[:space:]]*(>=|<=|==|!=|>|<)[[:space:]]*([0-9.\\-]+)[[:space:]]*\\))?$",
-    entries, list(package = "", condition = "", operator = "", version = "")
+  parsed <- utils::strcapture(
+    "^([A-Za-z](?:[A-Za-z0-9.]*[A-Za-z0-9])?)([[:space:]]*\\([[:space:]]*(>=|<=|==|!=|>|<)[[:space:]]*([0-9]+(?:[.-][0-9]+)*)[[:space:]]*\\))?$",
+    entries, list(package = "", condition = "", operator = "", version = ""), perl = TRUE
   )
+  if (anyNA(parsed$package)) {
+    bad <- sub("[[:space:](<>=!].*$", "", entries[is.na(parsed$package)])
+    attr(parsed, "rejected") <- bad[.valid_dependency_name(bad)]
+  }
+  parsed
 }
 
 # Hard-dependency compatibility: TRUE, FALSE (a known version/absence conflict)
@@ -380,7 +400,7 @@
         any(!refs %in% c(pkg, paste0(pkg, "@", record$Version))) ||
         (!is.null(record$RemoteRepos) && !identical(.recovery_url(record$RemoteRepos), url)) ||
         (!is.null(record$RemoteSha) && !identical(record$RemoteSha, record$Version)) ||
-        any(!unlist(record$Requirements, use.names = FALSE) %in% c(packages, base, "R"))) {
+        any(!.deps_from_requirements_pkg(record) %in% c(packages, base, "R"))) {
       return(unsupported(paste(
         "Recovery requires repository records and their locked dependencies:", pkg
       )))
@@ -807,7 +827,7 @@
 
 # Only plain source closures may go to pak. Native renv consumes selected
 # archives, cache links and pins. Use the same rule before provisioning tools.
-.recovery_pak_sources <- function(plan, requirements = lapply(plan$records, `[[`, "Requirements")) {
+.recovery_pak_sources <- function(plan, requirements = lapply(plan$records, .deps_from_requirements_pkg)) {
   eligible <- Filter(function(p) {
     rec <- plan$requested[[p]]
     plan$acquisition[[p]] == "source" && identical(rec$Source, "Repository") &&
@@ -858,7 +878,7 @@
     repo_of <- policy$repo_of
     lock$Bioconductor <- lock$Python <- NULL
   }
-  requirements <- lapply(records, function(record) as.character(unlist(record$Requirements)))
+  requirements <- lapply(records, .deps_from_requirements_pkg)
   sources <- policy$sources
   for (p in names(sources$extra)) requirements[[p]] <- union(requirements[[p]], sources$extra[[p]])
   closure <- function(roots, edges = requirements) .restore_closure(roots, edges)
@@ -933,13 +953,14 @@
                  "PKG_USE_BIOCONDUCTOR", "PKG_CRAN_MIRROR")
   if (restrict) variables <- c(variables, "RENV_PATHS_SOURCE", "RENV_PATHS_BINARY")
   environment_old <- Sys.getenv(variables, unset = NA)
-  on.exit({
+  restore_context <- function() {
     options(options_old)
     Sys.unsetenv(names(environment_old)[is.na(environment_old)])
     if (any(!is.na(environment_old))) {
       do.call(Sys.setenv, as.list(environment_old[!is.na(environment_old)]))
     }
-  }, add = TRUE)
+  }
+  on.exit(restore_context(), add = TRUE)
   if (restrict) {
     Sys.setenv(RENV_PATHS_SOURCE = file.path(guard, "source"),
                RENV_PATHS_BINARY = file.path(guard, "binary"))
@@ -992,8 +1013,13 @@
     .recovery_same_origin(description, pkg, unname(repo_of[pkg]))
   }
   if (!is.null(policy)) same_origin <- policy$matches
-  state <- function(roots, lib = library, expected = records, imports = NULL) {
-    vapply(roots, function(pkg) {
+  state <- function(roots, lib = library, expected = records, imports = NULL, label = NULL) {
+    start <- proc.time()[["elapsed"]]
+    progress <- .strategy_timer()
+    checked <- 0L
+    values <- vapply(roots, function(pkg) {
+      if (!is.null(label)) progress(label, ". Checked ", checked, " of ", length(roots))
+      checked <<- checked + 1L
       path <- file.path(lib, pkg, "DESCRIPTION")
       if (!file.exists(path)) {
         return(if (.recovery_absent(dirname(path))) "missing" else "unusable")
@@ -1010,6 +1036,11 @@
       version <- unname(record["Version"])
       if (identical(version, expected[[pkg]]$Version)) "exact" else paste0("different@", version)
     }, "", USE.NAMES = TRUE)
+    if (!is.null(label)) progress(label, ". Checked ", checked, " of ", length(roots), force = TRUE)
+    if (!is.null(report)) {
+      report$verification <- sum(report$verification, proc.time()[["elapsed"]] - start)
+    }
+    values
   }
   attempt <- function(roots, pak, plan = NULL, strategy = "batch") {
     alternative <- !is.null(plan)
@@ -1168,8 +1199,7 @@
     if (!is.null(policy$pin) && !.recovery_link(policy$pin, file.path(stage, "renv"))) {
       stop("Cannot stage the project renv dependency.", call. = FALSE)
     }
-    .strategy("Verifying staged packages and dependencies. Batch size ", length(roots), ".")
-    staged <- state(roots, stage, plan$Packages, imports)
+    staged <- state(roots, stage, plan$Packages, imports, "Verifying staged packages and dependencies")
     if (!is.null(imports) && staged[1L] == "exact") {
       # Carry only namespaces loaded by the isolated probe into later
       # dependent stages. The probe cannot introduce a new lockfile record.
@@ -1548,7 +1578,17 @@
       if (skip_incompatible) "; skip_incompatible", "): {.pkg {names(skipped)}}"
     ))
   }
-  states <- if (prewarm) observed else state(packages)
+  # Verify in the caller's environment. Installation-only variables can
+  # mask errors in .onLoad(). An isolated worker never shares this guard.
+  same_context <- getOption("renvvv.setup.verify")
+  identity <- if (!prewarm && is.function(same_context)) {
+    restore_context()
+    if (same_context(restore_backend = TRUE)) .setup_identity(library, base)
+  }
+  states <- if (prewarm) observed else state(packages, label = "Verifying published target packages")
+  checks <- if (!is.null(identity)) {
+    list(identity = identity, packages = names(states)[grepl("^(exact|different@)", states)])
+  }
   if (!is.null(policy)) {
     for (pkg in packages) {
       actual <- records[[pkg]]$Version
@@ -1572,7 +1612,7 @@
       "{sum(states == 'exact')} at locked versions. Additional records: {.pkg {extra}}"
     ))
   }
-  list(states = states, rows = rows, variants = variants, repositories = repositories,
+  list(states = states, rows = rows, variants = variants, repositories = repositories, checks = checks,
        blocked_upgrades = blocked_upgrades,
        diagnostics = report$diagnostics,
        source_failures = union(names(sources$failed), intersect(native_failed, names(states)[states == "missing"])),
@@ -1878,7 +1918,7 @@
   if (first && selection$selected == "pak") {
     lock$Packages <- lapply(lock$Packages, function(rec) {
       deps <- .policy_deps(rec)$package
-      if (length(deps)) rec$Requirements <- union(unlist(rec$Requirements), deps)
+      if (length(deps)) rec$Requirements <- union(.deps_from_requirements_pkg(rec), deps)
       rec
     })
   }
@@ -1990,6 +2030,9 @@
     return(TRUE)
   }
   result <- .recovery_result(.provision_result(report), run, mode)
+  attr(result, "target_checks") <- run$checks
+  result$timings <- list(backend = sum(vapply(report$events, `[[`, 0, "elapsed")),
+                         verification = sum(report$verification))
   if (!is.null(pin)) result$renv_pin <- pin
   if (isTRUE(pin$native_attempted)) result$effective_backends <- I(union("renv", result$effective_backends))
   if (first) result$recovery$mode <- "exact_then_newer"
@@ -2350,6 +2393,16 @@ renvvv_prewarm <- renv3_prewarm
       }
       if (length(call_args$include) && !batch %in% call_args$include) return(invisible())
       call_args$include <- batch
+      record <- lockfile_packages[[batch]]
+      if (.update_enterprise(record)) {
+        resolved <- .update_enterprise_record(record, args$project)
+        if (is.null(resolved) || !.update_github_record_matches(record, resolved)) {
+          held[[batch]] <<- "cannot verify the GitHub host, package or ref"
+          cli::cli_alert_warning("Held back: {.pkg {batch}} ({held[[batch]]})")
+          return(invisible())
+        }
+        call_args$packages <- stats::setNames(list(resolved), batch)
+      }
     }
     before <- vapply(batch, commit, "")
     if (!is.null(report)) {
@@ -2426,8 +2479,12 @@ renvvv_prewarm <- renv3_prewarm
     changed <- remote[!mapply(identical, vapply(remote, commit, ""), before[remote])]
     checked <- if (completed) remote[vapply(remote, present, FALSE)] else changed
     for (name in checked) {
-      if (.update_source_matches(file.path(stage, name), lockfile_packages[[name]], bioc)) {
+      record <- lockfile_packages[[name]]
+      if (.update_source_matches(file.path(stage, name), record, bioc)) {
         confirmed <<- union(confirmed, name)
+        if (completed && same(name) && .update_enterprise(record)) {
+          .provision_note(report, name, "current", TRUE)
+        }
       } else {
         held[[name]] <<- "native update could not verify the recorded source"
       }
@@ -2450,6 +2507,17 @@ renvvv_prewarm <- renv3_prewarm
     matches
   }, batch)
 
+  # Verify private branches before either solver can look up the package.
+  for (name in outstanding(names)) {
+    record <- lockfile_packages[[name]]
+    if (!.update_enterprise(record)) next
+    reason <- .update_enterprise_reason(record, file.path(stage, name, "DESCRIPTION"))
+    if (!is.null(reason)) {
+      held[[name]] <- reason
+      skip <- union(skip, name)
+      cli::cli_alert_warning("Held back: {.pkg {name}} ({reason})")
+    }
+  }
   if (selection$selected == "pak") {
     eligible <- Filter(function(name) {
       reason <- .update_pak_reason(lockfile_packages[[name]], name, bioc)
@@ -2540,7 +2608,7 @@ renvvv_prewarm <- renv3_prewarm
     cli::cli_alert_success("Published updates: {.pkg {changed}}")
   }
   for (p in names(held)) .provision_note(report, p, "held_back", held[[p]])
-  remaining <- outstanding(names, library)
+  remaining <- union(outstanding(names, library), intersect(names(held), names))
   if (length(remaining)) {
     cli::cli_alert_danger("Not updated: {.pkg {remaining}}")
   }

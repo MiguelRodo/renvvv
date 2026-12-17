@@ -58,7 +58,7 @@ test_that("new and locked projects opt in to development and extra packages", {
   runtime <- renv3_setup(sb$project, repos = c(CRAN = fx$repo), extra = "dcProbe",
                          prefer_binaries = FALSE)
   expect_identical(runtime$status, "complete")
-  expect_false(file.exists(runtime$lockfile))
+  expect_true("dcProbe" %in% names(renv::lockfile_read(runtime$lockfile)$Packages))
   expect_false(dir.exists(file.path(runtime$library, "dcZAfter")))
   expect_identical(runtime$phases$populate$scan$selected$dcProbe, "extra")
   expect_identical(.recovery_run_fixture(runtime$library, "dcProbe"), "1.0.0")

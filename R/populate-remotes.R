@@ -76,7 +76,7 @@
   held <- conflicts
   while (length(held)) {
     clients <- names(Filter(function(rec) {
-      any(c(unlist(rec$Requirements), .policy_deps(rec)$package) %in% held)
+      any(c(.deps_from_requirements_pkg(rec), .policy_deps(rec)$package) %in% held)
     }, lock$Packages))
     if (all(clients %in% held)) break
     held <- union(held, clients)

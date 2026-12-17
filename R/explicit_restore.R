@@ -229,6 +229,13 @@ renv3_populate <- function(project = getwd(), library = NULL, lockfile = NULL,
         event
       })
       result <- .init_merge(result, additions)
+      # The additions pass saw the latest target, including any new dependencies.
+      attr(result, "target_checks") <- attr(additions, "target_checks")
+      if (!is.null(additions$timings)) {
+        for (key in names(additions$timings)) {
+          result$timings[[key]] <- sum(result$timings[[key]], additions$timings[[key]])
+        }
+      }
       if (length(changed) && result$status == "failed") result$status <- "partial"
     }
   }
@@ -480,6 +487,10 @@ renvvv_restore_exact <- renv3_restore_exact
     }
     hard <- .policy_deps(desc)
     required <- hard$package
+    if (anyNA(required)) {
+      unresolved[pkg] <- "Invalid hard dependency declaration."
+      next
+    }
     # A malformed declaration alone is an incomplete scan. Only report a
     # failed package when another request actually needs that dependency.
     failed <- union(failed, intersect(required, rejected))
