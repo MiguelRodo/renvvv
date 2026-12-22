@@ -272,16 +272,35 @@
 .policy_archive <- function(row, provider, agent, dir, git_record = NULL) {
   package <- unname(row["Package"])
   version <- unname(row["Version"])
-  ext <- switch(provider$type, source = ".tar.gz", win.binary = ".zip", ".tgz")
-  name <- paste0(package, "_", version, ext)
-  file <- if (is.na(row["File"])) name else row["File"]
-  if (!is.na(row["Path"])) file <- paste(row["Path"], file, sep = "/")
-  if (!grepl("^[a-zA-Z0-9_./+-]+$", file) || grepl("(^|/)\\.\\.(/|$)", file)) return(NULL)
-  url <- paste0(.recovery_url(row["Repository"]), "/", file)
-  path <- file.path(dir, name)
-  old <- options(HTTPUserAgent = agent)
-  on.exit(options(old))
-  if (utils::download.file(url, path, mode = "wb", quiet = TRUE) != 0L) return(NULL)
+  request <- .binary_request(row, provider)
+  if (is.null(request)) return(NULL)
+  ext <- request$ext
+  path <- file.path(dir, request$name)
+  cached <- .binary_cached(request)
+  if (!is.null(cached)) {
+    if (!file.copy(cached, path, overwrite = TRUE)) stop("Cannot stage downloaded binary.")
+  } else {
+    old <- options(HTTPUserAgent = agent)
+    on.exit(options(old))
+    reason <- "Download failed."
+    status <- withCallingHandlers(.policy_archive_download(request$url, path), warning = function(w) {
+      message <- conditionMessage(w)
+      if (grepl("could not connect|couldn't connect|connection refused", message, ignore.case = TRUE)) {
+        reason <<- "Could not connect to the server."
+      } else if (grepl("timeout|timed out", message, ignore.case = TRUE)) {
+        reason <<- "Download timed out."
+      } else if (grepl("HTTP [45][0-9]{2}", message)) {
+        reason <<- paste0(regmatches(message, regexpr("HTTP [45][0-9]{2}", message)), ".")
+      }
+      invokeRestart("muffleWarning")
+    })
+    if (status != 0L) {
+      .strategy("Binary unavailable for ", package, " ", version, ". ", reason, " Checking other candidates.")
+      return(NULL)
+    }
+  }
+  # Evict failed transfers before checking them so a bad file cannot poison a retry.
+  if (!is.null(cached)) .binary_transfers[[request$key]] <- NULL
   if (!is.na(row["SHA256"])) {
     sha <- .policy_sha256(path)
     if (is.null(sha)) return(NULL)
@@ -290,6 +309,13 @@
     }
   } else if (!is.na(row["MD5sum"]) && tools::md5sum(path) != row["MD5sum"]) {
     stop("MD5 checksum mismatch for ", package)
+  }
+  if (!is.null(request$key)) {
+    if (is.null(cached)) {
+      cached <- tempfile("renvvv-verified-")
+      if (!file.copy(path, cached)) cached <- NULL
+    }
+    .binary_transfers[[request$key]] <- cached
   }
   member <- paste0(package, "/DESCRIPTION")
   tmp <- tempfile(tmpdir = dir)
@@ -313,7 +339,7 @@
   list(path = path, desc = desc)
 }
 
-.policy_binary <- function(record, origin, providers, acceptable, compatible, dir, bioc, repositories = NULL) {
+.binary_candidates <- function(record, origin, providers, acceptable) {
   p <- providers$providers
   candidates <- list()
   for (i in which(p$selected & (p$origin == origin | startsWith(p$name, "extra")))) {
@@ -332,13 +358,18 @@
   }
   if (!length(candidates)) return(NULL)
   versions <- vapply(candidates, function(x) x$version, "")
-  for (candidate in candidates[order(numeric_version(versions))]) {
+  candidates[order(numeric_version(versions))]
+}
+
+.policy_binary <- function(record, origin, providers, acceptable, compatible, dir, bioc, repositories = NULL) {
+  p <- providers$providers
+  for (candidate in .binary_candidates(record, origin, providers, acceptable)) {
     provider <- p[candidate$i, ]
     archive <- tryCatch(.policy_archive(candidate$row, provider, providers$user_agent, dir,
                                        if (.policy_git(record)) record),
                         error = function(e) {
       if (.recovery_fatal(e)) stop(e)
-      cli::cli_alert_info("Binary unavailable for {record$Package}: {conditionMessage(e)}")
+      .strategy("Binary unavailable for ", record$Package, ". Checking other candidates.")
       NULL
     })
     if (is.null(archive) || !compatible(archive$desc)) next
@@ -573,12 +604,23 @@
   checking <- if (renv::config$cache.enabled()) "Checking installed packages and cache" else
     "Checking installed packages"
   report <- function(stage, force = FALSE) {
-    progress(stage, ". Pending ", length(pending), " of ", total,
+    progress(stage, ". Pending ", length(pending) + length(batch), " of ", total,
              ", installed ", sum(acquisition == "installed"), ", cache hits ", sum(acquisition == "cache"),
              ", binary archives verified ", verified, ", source candidates ", sum(acquisition == "source"),
              force = force)
   }
-  while (length(pending)) {
+  # Only batch exact misses after the normal local checks. Revisit them in
+  # order for verification. Never speculate about dependency upgrades.
+  batch <- list()
+  tried <- character()
+  parallel <- policy == "exact" && capabilities("libcurl")
+  while (length(pending) || length(batch)) {
+    if (length(batch) && (!length(pending) || length(batch) == 8L)) {
+      n <- .binary_fetch(batch, providers$user_agent)
+      if (n < length(batch)) .strategy("Retrying ", length(batch) - n, " failed binary transfers individually.")
+      pending <- c(names(batch), pending)
+      batch <- list()
+    }
     report(if (acquiring) "Checking local packages and acquiring binaries" else checking)
     pkg <- pending[[1L]]
     pending <- pending[-1L]
@@ -772,6 +814,17 @@
         acquiring <- TRUE
         progress("Acquiring and verifying binary archives", force = TRUE)
       }
+      if (parallel && !pkg %in% tried && !git && !identical(origin, pak_channel)) {
+        first <- .binary_candidates(records[[pkg]], origin, selected, candidate)
+        if (length(first)) {
+          request <- .binary_request(first[[1L]]$row, selected$providers[first[[1L]]$i, ])
+          if (!is.null(request$key) && is.null(.binary_cached(request))) {
+            tried <- c(tried, pkg)
+            batch[[pkg]] <- request
+            next
+          }
+        }
+      }
       archive <- .policy_binary(records[[pkg]], origin, selected, candidate, compatible, dir, bioc,
                                 repositories)
       if (is.null(archive) && !is.null(release)) stop("Rejected staged release for ", pkg)
@@ -912,8 +965,9 @@
 
 # Give pak the plain repository closures before looking for native binaries.
 # The full plan below rechecks publications alongside the original cache hits.
-.policy_pak_first <- function(lock, library, project, report, skip, replace, split_depth, dir) {
-  plan <- .policy_plan(lock, library, "exact_or_newer", FALSE, skip, dir)
+.policy_pak_first <- function(lock, library, project, binary_policy, report, skip, replace, split_depth, dir) {
+  # A newer local candidate must not displace a locked version on the exact pass.
+  plan <- .policy_plan(lock, library, binary_policy, FALSE, skip, dir)
   # With a complete local plan there are no acquisitions or intervening
   # writes. Reuse it for staging, which rechecks the actual packages.
   if (all(plan$acquisition %in% c("cache", "installed"))) return(list(plan = plan))
@@ -942,7 +996,7 @@
   }
   unresolved <- names(previous$states)[previous$states != "exact"]
   type <- getOption("renvvv.provider.type")
-  pak_first <- backend == "pak" && binary_policy == "exact_or_newer" && prefer_binaries &&
+  pak_first <- backend == "pak" && prefer_binaries &&
     !is.null(library) && is.null(previous) && is.null(type)
   if (is.null(previous)) {
     if (identical(type, "source")) prefer_binaries <- FALSE
@@ -955,7 +1009,7 @@
   }
   early <- NULL
   if (pak_first) {
-    early <- .policy_pak_first(lock, library, project, report, skip, replace, split_depth, dir)
+    early <- .policy_pak_first(lock, library, project, binary_policy, report, skip, replace, split_depth, dir)
     backend <- "native"
   }
   plan <- early$plan

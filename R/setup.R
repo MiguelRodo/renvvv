@@ -288,7 +288,16 @@ renv3_setup <- function(project = getwd(), library = NULL, upgrade = NULL, updat
   .strategy("Setup ", status, ". Verified ", phases$verify$verified, " of ", phases$verify$checked,
             " packages.", if (status != "complete") " Review outstanding requirements before relying on this lockfile.")
   if (length(phases$verify$unresolved)) {
-    .strategy("Outstanding requirements: ", paste(names(phases$verify$unresolved), collapse = ", "), ".")
+    .strategy("Outstanding requirements:")
+    for (pkg in names(phases$verify$unresolved)) {
+      reason <- phases$verify$unresolved[[pkg]]
+      # Keep the strategy protocol free of raw installer messages and URLs.
+      .strategy(pkg, ": ", gsub(">=", "at least", reason, fixed = TRUE))
+    }
+  }
+  if (interactive() && !identical(normalizePath(library, mustWork = FALSE), .libPaths()[1L])) {
+    .strategy("The setup library is not first in .libPaths(). This session may use different packages.",
+              if (allow_system) " Run renv::load() in the target project and profile before checking status.")
   }
   invisible(if (isTRUE(details)) c(result, list(project = project,
     library = library, lockfile = path, profile = profile,
@@ -424,7 +433,9 @@ renvvv_setup <- renv3_setup
     if (pkg == "renv" && identical(pin$action, "blocked")) {
       issues[[pkg]] <- pin$reason
     } else if (!is.null(row) && row$outcome %in% failures) {
-      issues[[pkg]] <- if (is.null(row$reason)) "Could not verify the package." else row$reason
+      cause <- row$recovery$error
+      issues[[pkg]] <- if (!is.null(cause)) cause else if (!is.null(row$reason)) row$reason else
+        "Could not verify the package."
     } else if (pkg %in% remotes && (!isTRUE(grepl("^[[:xdigit:]]{40}$", row$requested$commit)) ||
                                     !identical(.provision_installed(pkg, library)$commit, row$requested$commit))) {
       issues[[pkg]] <- "Could not verify the declared Git commit in the final library."

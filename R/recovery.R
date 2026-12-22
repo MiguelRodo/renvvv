@@ -89,15 +89,25 @@
 
   # Accept short, printable compiler diagnostics with a relative filename.
   # Drop commands, paths, URLs, environment assignments and credential markers.
+  # GCC uses typographic quotes, a suggestion and a warning flag suffix.
+  # Keep only the first diagnostic before applying the ASCII allowlist.
+  lines <- iconv(lines, to = "UTF-8", sub = "?")
+  lines <- chartr("\u2018\u2019\u201c\u201d", "''\"\"", lines)
+  lines <- sub("; did you mean .*| \\[-W[a-zA-Z0-9-]+\\]$", "", lines)
+  lines <- sub("; expected ([0-9]+), have ([0-9]+)$", ", expected \\1, have \\2", lines)
   candidates <- lines[grepl(
     "^[A-Za-z0-9_.-]{1,64}:[0-9]+(:[0-9]+)?: (fatal )?error: [A-Za-z0-9_. #'\":,()<>+-]{1,160}$",
     lines, useBytes = TRUE
   )]
-  safe <- candidates[!grepl(
+  safe <- function(x) !grepl(
     "password|passwd|secret|token|authorization|bearer|api.key|credential|gh[pousr]_|github_pat_|[A-Za-z0-9_]{32}",
-    candidates, ignore.case = TRUE, useBytes = TRUE
-  )]
-  if (length(safe)) return(safe[1L])
+    x, ignore.case = TRUE, useBytes = TRUE
+  )
+  candidates <- candidates[safe(candidates)]
+  if (length(candidates)) return(candidates[1L])
+  missing <- regmatches(lines, regexec("there is no package called '([A-Za-z][A-Za-z0-9.]{0,63})'", lines))
+  missing <- Filter(length, missing)
+  if (length(missing) && safe(missing[[1L]][2L])) return(paste("Missing package:", missing[[1L]][2L]))
   if (any(startsWith(lines, "ERROR: compilation failed"))) return("Compilation failed.")
   if (any(startsWith(lines, "ERROR: configuration failed"))) return("Configuration failed.")
   if (any(startsWith(lines, "ERROR: lazy loading failed"))) return("Lazy loading failed.")
@@ -116,7 +126,7 @@
   headers <- grep("^# [[:alnum:].]+ -+", output)
   sections <- headers[sub("^# ([[:alnum:].]+) -+.*", "\\1", output[headers]) %in% failed]
   bulletin <- if (length(sections)) output[seq_len(sections[1L] - 1L)] else output
-  result <- list()
+  result <- diagnostics <- list()
   for (pkg in direct) {
     start <- headers[startsWith(output[headers], paste0("# ", pkg, " "))]
     lines <- if (length(start)) {
@@ -127,12 +137,28 @@
     summary <- substring(bulletin[startsWith(bulletin, prefix)], nchar(prefix) + 1L)
     diagnostic <- .recovery_diagnostic(pkg, summary, lines)
     if (!is.null(diagnostic)) {
+      diagnostics[[pkg]] <- diagnostic
       if (!is.null(report)) report$diagnostics[[pkg]] <- diagnostic
       .strategy(pkg, ": ", diagnostic)
     }
     pattern <- "there is no package called .([[:alpha:]][[:alnum:].]*)."
     matched <- regmatches(lines, regexec(pattern, lines))
     result[[pkg]] <- unique(vapply(Filter(length, matched), `[[`, "", 2L))
+  }
+  if (length(diagnostics)) {
+    i <- length(report$events)
+    if (i) report$events[[i]]$diagnostics <- diagnostics
+    # Raw installer output can contain credentials. Persist only the same
+    # allowlisted, package-specific evidence retained in the attempt log.
+    dir <- Sys.getenv("RENVVV_LOG_DIR")
+    if (nzchar(dir)) {
+      tryCatch({
+        if (!dir.exists(dir)) stop("Missing log directory.")
+        path <- tempfile("renvvv-failure-", tmpdir = dir, fileext = ".log")
+        writeLines(paste(names(diagnostics), unlist(diagnostics), sep = ": "), path)
+        .strategy("Saved package diagnostics to ", .strategy_path(path))
+      }, error = function(e) .strategy("Could not save package diagnostics. Check RENVVV_LOG_DIR."))
+    }
   }
   result
 }
@@ -1500,11 +1526,11 @@
       split_batch(batch, split_depth, hints)
       pending <- missing(packages)
     }
-    if (isTRUE(policy$pak_only)) {
-      return(list(published = sources$published, replaced = replaced))
-    }
     if (length(pending)) {
       .strategy("Using native renv for remaining pins, selected archives and recovery.")
+    }
+    if (isTRUE(policy$pak_only)) {
+      return(list(published = sources$published, replaced = replaced))
     }
     use_pak <- FALSE
   }
@@ -1766,6 +1792,7 @@
     row$recovery <- list(state = ev$state, publication = ev$publication, origin = ev$origin,
                          cached_versions = ev$cached_versions, candidate = ev$candidate)
     if (row$outcome == "skipped") return(row)
+    if (row$package %in% names(run$acquisition)) row$recovery$planned_source <- run$acquisition[[row$package]]
     state <- ev$state
     deps <- setdiff(run$closures[[row$package]], row$package)
     row$recovery$blocked_by <- intersect(deps, run$source_failures)
@@ -2047,19 +2074,19 @@
   }
   counts <- table(factor(outcomes, c("exact", "substituted", "failed", "blocked")))
   .strategy("Restore results include ", paste(as.integer(counts), names(counts), collapse = ", "), ".")
+  failed <- names(outcomes)[outcomes == "failed"]
+  blocked <- names(outcomes)[outcomes == "blocked"]
+  if (length(failed)) .strategy("Could not restore ", summarize(failed), ".")
+  for (pkg in utils::head(blocked, 4L)) {
+    deps <- setdiff(run$closures[[pkg]], pkg)
+    causes <- intersect(deps, failed)
+    if (identical(pin$action, "blocked") && pkg %in% pin$dependents) causes <- union(causes, "renv")
+    if (!length(causes)) causes <- intersect(deps, blocked)
+    if (!length(causes)) causes <- "incompatible dependencies"
+    .strategy(pkg, " is blocked by ", summarize(causes), ".")
+  }
+  if (length(blocked) > 4L) .strategy(length(blocked) - 4L, " more blocked requests.")
   if (!isTRUE(details)) {
-    failed <- names(outcomes)[outcomes == "failed"]
-    blocked <- names(outcomes)[outcomes == "blocked"]
-    if (length(failed)) .strategy("Could not restore ", summarize(failed), ".")
-    for (pkg in utils::head(blocked, 4L)) {
-      deps <- setdiff(run$closures[[pkg]], pkg)
-      causes <- intersect(deps, failed)
-      if (identical(pin$action, "blocked") && pkg %in% pin$dependents) causes <- union(causes, "renv")
-      if (!length(causes)) causes <- intersect(deps, blocked)
-      if (!length(causes)) causes <- "incompatible dependencies"
-      .strategy(pkg, " is blocked by ", summarize(causes), ".")
-    }
-    if (length(blocked) > 4L) .strategy(length(blocked) - 4L, " more blocked requests.")
     used <- unique(vapply(report$events, `[[`, "", "backend"))
     if (isTRUE(pin$native_attempted)) used <- union("renv", used)
     .strategy_result(list(operation = "restore", status = "finished", effective_backends = used), selection)

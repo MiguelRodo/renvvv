@@ -20,12 +20,17 @@ before installing a temporary tool from the r-lib stable feed. CI or explicit
 provisioning permission allows this without a prompt. Project pins stay intact.
 Explicit `backend = NULL` or an explicit `use_pak` preserves legacy behaviour.
 
-Setup, population and relaxed restore check installed packages and the
-cache before starting an isolated worker. This also applies to discovery
-without a lockfile. Eligible repository requests go to cache-aware pak
-before native binary discovery. Native renv handles Git pins, selected
-archives and recovery. Discovery plans stay in memory and population
-never snapshots. Check the strategy messages for the worker decision and
+Setup, restore and population check installed packages and the cache
+before starting an isolated worker. This also applies to discovery
+without a lockfile. When pak is selected, it gets eligible repository
+requests before native binary discovery. Both the first pass of an
+ordinary restore and an exact-only restore require locked versions, even
+when a newer version is cached. Native renv handles remaining requests,
+including Git pins, selected archives and recovery. It can download up
+to eight eligible binaries at once during exact planning.
+
+Discovery plans stay in memory and population never snapshots. Check the
+strategy messages for the worker decision and
 `effective_backends` for the installers used.
 
 When a project already has a lock, a cold batch of additional packages

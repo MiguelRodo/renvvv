@@ -5,7 +5,21 @@
     rec <- plan$records[[pkg]]
     !identical(rec$Version, plan$requested[[pkg]]$Version)
   }, union(unresolved, names(plan$upgrades)))
-  if (!length(changed)) return(NULL)
+  for (pkg in setdiff(unresolved, changed)) {
+    rec <- plan$requested[[pkg]]
+    why <- if (pkg %in% plan$rejected) {
+      "Movement policy rejected a candidate."
+    } else if (.policy_git(rec)) {
+      "Preserving the Git identity."
+    } else if (identical(rec$Source, "Bioconductor")) {
+      "No compatible newer candidate in the selected Bioconductor release."
+    } else "No compatible newer candidate selected."
+    .strategy(pkg, " ", rec$Version, ". ", why)
+  }
+  if (!length(changed)) {
+    .strategy("Skipping unchanged installation attempts.")
+    return(NULL)
+  }
   retry <- Filter(function(pkg) {
     pkg %in% changed || length(intersect(previous$closures[[pkg]], changed)) > 0L
   }, unresolved)
