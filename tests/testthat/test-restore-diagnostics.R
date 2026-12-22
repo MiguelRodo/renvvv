@@ -18,6 +18,11 @@ test_that("native restore shows a direct compiler error and a separate download 
   expect_null(rows$dcBlocked$recovery$error)
   expect_identical(.recovery_run_fixture(sb$library, "dcZAfter"), "1.0.0")
   lines <- readLines(progress)
+  expect_true(any(grepl("dcBlocked is blocked by dcMissing", lines)))
+  expect_identical(rows$dcBroken$recovery$planned_source, "source")
+  expect_true(any(vapply(result$attempt_log, function(x) {
+    identical(x$diagnostics$dcBroken, rows$dcBroken$recovery$error)
+  }, FALSE)))
   for (pkg in c("dcBroken", "dcMissing")) {
     expect_true(paste0("strategy ", pkg, ": ", rows[[pkg]]$recovery$error) %in% lines)
   }
@@ -39,6 +44,10 @@ test_that("only safe package-specific evidence is visible even with verbose renv
   on.exit(options(old))
   report <- new.env(parent = emptyenv())
   log <- file.path(sb$root, "log")
+  previous <- Sys.getenv("RENVVV_LOG_DIR", unset = NA)
+  on.exit(if (is.na(previous)) Sys.unsetenv("RENVVV_LOG_DIR") else
+    Sys.setenv(RENVVV_LOG_DIR = previous), add = TRUE)
+  Sys.setenv(RENVVV_LOG_DIR = sb$root)
   output <- c(
     "- [fetch]: failed to download https://user:pw@example.org/file?token=private HTTP 404",
     "# build -----", "file.c:2:3: fatal error: missing.h: No such file or directory",
@@ -54,7 +63,10 @@ test_that("only safe package-specific evidence is visible even with verbose renv
   expect_identical(report$diagnostics, list(
     fetch = "Download failed: HTTP 404", build = output[3L], other = "Compilation failed."
   ))
-  expect_false(any(grepl("private|example.org|user:pw", readLines(progress))))
+  saved <- readLines(list.files(sb$root, "^renvvv-failure-", full.names = TRUE))
+  expect_length(saved, 3L)
+  expect_true(any(grepl("missing.h", saved)))
+  expect_false(any(grepl("private|example.org|user:pw", c(saved, readLines(progress)))))
 })
 
 test_that("automatic and legacy restore skip excluded roots on every attempt", {
@@ -89,4 +101,18 @@ test_that("a requested subset cannot silently become a full restore", {
   expect_error(renv3_restore(args_restore = args), "Cannot read the requested renv lockfile", fixed = TRUE)
   expect_error(renv3_restore_and_update(args_restore = args), "for a subset", fixed = TRUE)
   expect_length(list.files(sb$library, all.files = TRUE, no.. = TRUE), 0L)
+})
+
+test_that("GCC quotes and flags survive the diagnostic filter without leaking credentials", {
+  gcc <- "eval_utils.c:5:11: error: implicit declaration of function \u2018PRENV\u2019"
+  expect_identical(.recovery_diagnostic("pkg", NULL, paste0(gcc, " [-Wimplicit-function-declaration]")),
+                   "eval_utils.c:5:11: error: implicit declaration of function 'PRENV'")
+  expect_identical(.recovery_diagnostic("pkg", NULL, paste0(gcc, "; did you mean 'private'?")),
+                   "eval_utils.c:5:11: error: implicit declaration of function 'PRENV'")
+  arity <- "genstring.c:41:5: error: too many arguments to function 'fastrank'; expected 0, have 8"
+  expect_match(.recovery_diagnostic("pkg", NULL, arity), "fastrank.*expected 0, have 8")
+  expect_null(.recovery_diagnostic("pkg", NULL, paste(gcc, "token private")))
+  expect_null(.recovery_diagnostic("pkg", NULL, "there is no package called 'github_pat_private'"))
+  expect_identical(.recovery_diagnostic("pkg", NULL, "there is no package called 'helper'"),
+                   "Missing package: helper")
 })

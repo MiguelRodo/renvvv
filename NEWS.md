@@ -1,3 +1,18 @@
+# renvvv (development version)
+
+* Setup and exact restores check the library and cache, then try eligible
+  locked repository packages with cache-aware pak before native binary
+  discovery. Native renv still handles opt-outs, unsupported pins and
+  recovery. A newer cache entry cannot satisfy an exact request.
+* Exact native planning downloads up to eight eligible binaries together,
+  retries failed transfers individually and rechecks downloaded archives
+  before reuse in the same session.
+* Setup reports outstanding causes and flags a different active library
+  in interactive sessions. Restore reports blocked dependencies even with
+  detailed results. Native attempts retain filtered compiler diagnostics,
+  including common GCC quotes and warning flags. Set `RENVVV_LOG_DIR` to
+  an existing directory to save those diagnostics.
+
 # renvvv 0.17.0
 
 * **Setup now snapshots by default.** Even a partial run can write verified

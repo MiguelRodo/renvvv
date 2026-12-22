@@ -88,6 +88,19 @@ made the delegated run slower. A warm, reusable library should bypass both
 bootstrap and network work. Repeat this comparison when startup costs or
 upstream cache behaviour change.
 
+In a native restore, planning 226 requests took 739 seconds before
+installation. A previous interrupted run had already verified 31 binaries.
+In a loopback trial with eight responses delayed by 250 ms each, serial
+transfers took 2.64 seconds and a single batch took 0.95 seconds.
+For exact pins, use libcurl through vectorized `download.file()` after
+local checks, in groups of up to eight. Keep alternative selection ordered.
+Only reuse HTTPS transfers with a matching URL and index checksum within
+one R session. This costs temporary disk space until R exits. Custom
+download hooks keep individual transfers. Recheck every archive before
+use. Keep staged and published load checks separate because the two
+libraries can resolve different dependencies. Reassess batching when
+upstream supports equivalent verified transfers and retry reporting.
+
 Filtering two 25,121-row indexes to 121 requested names took 0.014 seconds
 including subsequent row searches, compared with 0.264 seconds for repeated
 full searches in a local microbenchmark. A small filter keeps duplicate
@@ -155,6 +168,12 @@ an upstream pin.
   both a fresh project and one with an existing activation script.
 - [Version policy](../R/policy.R) and [exact-first restore](../R/restore-first.R)
   separate exact successes, verified substitutions and blocked clients.
+  Run the local checks with the same version policy as the pending pass.
+  Searching native binary providers first removed otherwise eligible
+  packages from the pak batch. The [exact restore regression](../tests/testthat/test-pak-exact.R)
+  checks pak before native discovery, fallback at the locked version and
+  an explicit pak opt-out. Recheck published packages before planning the
+  remaining requests because a successful batch can leave missing pins.
   An unrestricted solver update can change unrelated packages
   ([renv #2659](https://github.com/rstudio/renv/issues/2659)).
   Reassess candidate selection when a constrained upstream plan preserves the

@@ -132,6 +132,34 @@ When you want to record verified dependencies, run `renv3 setup` or
 `result <- renvvv::renv3_setup()`. Setup keeps unresolved existing records.
 Review the lockfile diff before committing.
 
+### Investigate a partial restore
+
+Start with `result$phases$verify$unresolved`. It lists the remaining
+requirements and their causes. A package blocked by a dependency may
+recover once you fix that dependency. To see earlier failures, including
+ones that recovered, inspect the attempts in order.
+
+```r
+restore <- result$phases$restore
+lapply(restore$attempt_log, function(x) {
+  x[c("id", "backend", "strategy", "state", "elapsed", "diagnostics")]
+})
+```
+
+For a standalone restore, use `restore <- renvvv::renv3_restore(details = TRUE)`.
+Look in each entry of `restore$packages` for `recovery$planned_source`,
+`recovery$error`, `recovery$blocked_by` and `attempt_ids`. A planned
+source describes the candidate chosen before installation. Check
+`acquisition` and `outcome` for the result.
+
+To keep filtered native failure messages after R exits, set
+`RENVVV_LOG_DIR` to an existing private directory before running setup or
+restore. Each failed native batch with recognized diagnostics writes a
+separate file. Raw installer output can contain credentials and is discarded.
+
+Compare `result$library` with `.libPaths()[1]` before interpreting
+`renv::status()`. Setup preserves the calling session's library paths.
+
 ## Choose a different task
 
 Run one command from the project root. The R examples use `library(renvvv)`.
